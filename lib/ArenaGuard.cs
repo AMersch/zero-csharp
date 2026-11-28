@@ -63,8 +63,9 @@ public partial struct Arena
     ///   and Dump() show different numbers than without it, and memory is
     ///   never at the address it had before.
     /// - It works where the system can protect pages and has a 64-bit address
-    ///   space: Linux, macOS, Windows, Android and iOS. Elsewhere setting it
-    ///   does nothing, and it reads back false.
+    ///   space: Linux, macOS, Windows, Android and iOS (not on .NET, where
+    ///   the runtime handles page faults itself). Elsewhere setting it does
+    ///   nothing, and it reads back false.
     /// It goes well with DebugChecks, which reports a stale collection with a
     /// message of its own before the collection touches the freed memory.
     /// </summary>
@@ -80,6 +81,12 @@ public partial struct Arena
             // rest is never compiled in.
             if (sizeof(nuint) != 8)
                 return;
+#if ZERO_DOTNET
+            // On .NET it stays off, as where pages can't be protected: its
+            // fault handler would take SIGSEGV from .NET's runtime, which
+            // turns a null dereference into a NullReferenceException with it.
+            // (Arena mistakes are for the native targets to show.)
+#else
             unsafe
             {
                 // SAFETY: the pointers are to this file's functions; the
@@ -116,6 +123,7 @@ public partial struct Arena
                 }
                 s_guardMap = &MapPages;
             }
+#endif
         }
     }
 

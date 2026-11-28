@@ -1652,4 +1652,4 @@ int setsid(void) { return no_such_call(); }
 i64 syscall(i64 number, i64 a, i64 b, i64 c) { (void)number; (void)a; (void)b; (void)c; return no_such_call(); }
 int dup2(int fd, int to) { (void)fd; (void)to; return no_such_call(); }
 int access(const char *path, int mode) { (void)path; (void)mode; return no_such_call(); }
-int getdtablesize(void) { return no_such_call(); }
+int getrlimit(int resource, i64 *limits) { (void)resource; (void)limits; return no_such_call(); }

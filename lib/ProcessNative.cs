@@ -71,7 +71,7 @@ static class ProcessNative
     [DllImport("libc")] static unsafe extern int dup2(int fd, int newFd);
     [DllImport("libc")] static unsafe extern int chdir(byte* path);
     [DllImport("libc")] static unsafe extern int setsid();
-    [DllImport("libc")] static unsafe extern int getdtablesize();
+    [DllImport("libc")] static unsafe extern int getrlimit(int resource, long* limits);
     [DllImport("libc")] static unsafe extern nint syscall(nint number, nint a, nint b, nint c);
     [DllImport("*")] static unsafe extern int ZeroFcntl(int fd, int command, int argument);
     // The environment, as execve takes it: Linux's environ, macOS's
@@ -582,9 +582,11 @@ static class ProcessNative
             // SAFETY: plain numbers.
             if (Linux && Syscall(436, 3, report - 1, 0) == 0 && Syscall(436, report + 1, int.MaxValue, 0) == 0)
                 return;
-            int limit = getdtablesize();
-            if (limit <= 0 || limit > 65536)
-                limit = 65536;
+            // RLIMIT_NOFILE (7 on Linux and Android, 8 on macOS): its current
+            // limit. (Android's C library has no getdtablesize.)
+            long* limits = stackalloc long[2];
+            long open = getrlimit(Mac ? 8 : 7, limits) == 0 ? limits[0] : 65536;
+            int limit = open <= 0 || open > 65536 ? 65536 : (int)open;
             for (int fd = 3; fd < limit; fd++)
                 if (fd != report)
                     close(fd);

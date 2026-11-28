@@ -76,6 +76,7 @@ SAMPLES=(
     Casts
     Core
     Bits
+    Tables
     Files
     Paths
     Streams

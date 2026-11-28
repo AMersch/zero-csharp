@@ -2561,7 +2561,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads failure_keeps_output
+    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
@@ -3117,6 +3117,45 @@ test_simd_instruction_set() {
     if ! grep -qE "Path: (NEON|AVX)" <<< "$out"; then fail "$name" "not the SIMD path: $(grep Path: <<< "$out")"; return; fi
     if ! grep -q "Results match: True" <<< "$out"; then fail "$name" "the results don't match"; return; fi
     if ! run_in "$dir" simd-mac build -p:ZeroTarget=osx-arm64; then fail "$name" "the osx-arm64 build failed"; return; fi
+    pass "$name"
+}
+
+# [Comptime]: types whose static constructors ILC runs while compiling build
+# and run (a namespace, a nested type, a generic one), on the host and cross
+# to Linux, whose map names the program differently (after its output file).
+# One whose constructor shifts (ILC's interpreter has no >>) fails with ZERO017
+# at its line, and again on the next build: the program was deleted. Release:
+# ILC runs no static constructor while compiling unoptimized code, so Debug
+# isn't checked (and builds with the shift). F# isn't checked either (fsc runs
+# static values in a startup class of the file's, not the type's), only warned.
+test_comptime() {
+    local name="[Comptime] check" dir out
+    can_build "$name" || return
+    dir=$(fixture comptime)
+    if ! run_in "$dir" comptime build -c Release; then fail "$name" "dotnet build failed"; return; fi
+    out=$("$(exe "$dir/bin/Release/$TFM/comptime")" | tr -d '\r' | tr '\n' ' ')
+    if [ "$out" != "65025 500500 6 " ]; then fail "$name" "printed: $out"; return; fi
+    if ! run_in "$dir" comptime-linux build -c Release -p:ZeroTarget=linux-x64; then fail "$name" "the linux-x64 build failed"; return; fi
+    sed -i.bak 's|t\[i\] = i \* i;|t[i] = i >> 1;|' "$dir/Program.cs" && rm -f "$dir/Program.cs.bak"
+    if run_in "$dir" comptime-shift build -c Release; then fail "$name" "built with a shift in a [Comptime] constructor"; return; fi
+    if ! grep -q 'Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\]' "$LOG"; then fail "$name" "no ZERO017 for Squares at line 10"; return; fi
+    if grep -q 'ZERO017: Tables.Inside.Outer\|ZERO017: Tables.Inside.Sized' "$LOG"; then fail "$name" "ZERO017 for a type that folded"; return; fi
+    if run_in "$dir" comptime-shift-again build -c Release; then fail "$name" "the second build passed"; return; fi
+    if ! grep -q 'error ZERO017' "$LOG"; then fail "$name" "no ZERO017 in the second build"; return; fi
+    if run_in "$dir" comptime-shift-linux build -c Release -p:ZeroTarget=linux-x64; then fail "$name" "the linux-x64 build with a shift passed"; return; fi
+    if ! grep -q 'error ZERO017: Tables.Inside.Squares' "$LOG"; then fail "$name" "no ZERO017 on linux-x64"; return; fi
+    if ! run_in "$dir" comptime-debug build; then fail "$name" "the Debug build failed"; return; fi
+    dir=$(fixture fsapp fscomptime)
+    cat > "$dir/Shapes.fs" <<'EOF'
+module Shapes
+[<Comptime>]
+type Squares() =
+    static let table = Array.init 64 (fun i -> i * i)
+    static member Table = table
+EOF
+    printf 'printfn "%%d" Shapes.Squares.Table.[63]\n' > "$dir/Program.fs"
+    if ! run_in "$dir" fscomptime build -c Release; then fail "$name" "the F# build failed"; return; fi
+    if ! grep -q "warning ZERO017: Shapes.Squares is marked \\[<Comptime>\\], which isn't checked in F#" "$LOG"; then fail "$name" "no ZERO017 warning for F#"; return; fi
     pass "$name"
 }
 

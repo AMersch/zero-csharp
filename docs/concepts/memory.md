@@ -1125,6 +1125,68 @@ F# structs have no fixed-size buffers, so there is no F# version of this: an arr
 `FromBuffer` is unsafe because the arena can't check that the memory outlives it: an arena on the stack
 must not be used after the method that made it returns.
 
+## Constant tables
+
+A lookup table (a gamma curve, squares, a font) is the same on every run. Building it when the program
+starts costs time and heap, and in C you'd write it as `static const` data instead. C# has two ways to
+get the same result.
+
+Bytes written out in the source become part of the program file, and a `ReadOnlySpan<byte>` property
+points straight at them. Other primitive types, such as `int` and `float`, work the same way.
+
+<div class="lang-text" data-lang="csharp">
+
+<!-- sample: samples/Tables.cs span-table -->
+```csharp
+// The bytes are in the program file and the span points at them: no
+// copy, no heap, no code at startup. Read-only.
+static ReadOnlySpan<byte> Gamma => [0, 1, 4, 9, 16, 25, 36, 49];
+```
+
+</div>
+
+A table that is easier to compute than to type can be computed by the compiler. When it optimizes (a
+Release build), the native compiler runs a type's static constructor while compiling, if it can, and
+stores the statics it filled in as data. Loops, calls, arrays, structs and strings are fine. `^`, `>>`
+and `~` aren't, and neither are pointers, native calls, more than 100,000 IL instructions or an array of
+more than 8,192 elements. Then the compiler says nothing and compiles the static constructor, which runs
+the first time the type is used. `[Comptime]` turns that silent fallback into a build error, ZERO017,
+at the type's first static initializer.
+
+<div class="lang-text" data-lang="csharp">
+
+<!-- sample: samples/Tables.cs comptime-table -->
+```csharp
+// Worked out while compiling: the program starts with the table already
+// in its data. [Comptime] makes a Release build fail (ZERO017) if the
+// compiler can't, instead of quietly running Make at startup.
+[Comptime]
+static class Squares
+{
+    public static readonly int[] Table = Make();
+
+    static int[] Make()
+    {
+        var table = new int[256];
+        for (int i = 0; i < table.Length; i++)
+            table[i] = i * i;
+        return table;
+    }
+}
+```
+
+</div>
+
+Debug builds aren't checked, since the compiler runs nothing while compiling unoptimized code. Neither
+are the C64 and the microcontrollers.
+
+<div class="lang-text" data-lang="fsharp">
+
+F# compiles a file's static values into one startup class for the whole file, not into each type, so
+`[<Comptime>]` isn't checked there: the build warns ZERO017 instead.
+
+</div>
+
 ## Seeing what an arena does
 
 - **Names.** `Arena.Create(size, "frame")` names an arena, and failure messages then say which arena

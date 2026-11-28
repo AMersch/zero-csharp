@@ -113,6 +113,22 @@
     <Error Code="ZERO015" Condition="'$(_ZeroBflatExitCode)' != '0' and $(_ZeroBflatText.Contains('ThrowInvalidProgramExceptionWithArgument'))"
            Text="A method of the program has code the native compiler can't compile (invalid IL), so the build stops here instead of the program failing when the method runs. ILC doesn't say which method; look for code new since the last good build that calls a method on a span or another ref struct that the type doesn't define itself (Equals, GetHashCode, ToString), or boxes one." />
     <Error Condition="'$(_ZeroBflatExitCode)' != '0'" Text="The command &quot;$(ZeroBflatExe)&quot; build @&quot;$(ZeroNativeArgsFile)&quot; exited with code $(_ZeroBflatExitCode)." />
+    <!-- ZERO017: a type marked [Comptime] whose static constructor ILC
+         couldn't run while compiling (Sdk/ZeroFSharpNative.cs.txt,
+         CheckComptime). The program bflat compiled is the C# sources, named
+         after its output file. F#: only a warning that it isn't checked. Not in
+         unoptimized builds (Debug): ILC runs no static constructor while
+         compiling then. bflat's output is deleted when the check fails, so
+         the next build checks again. -->
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ComptimeMap="$(ZeroComptimeMap)"
+                      ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeFSharp="$([System.String]::Equals('$(ZeroLanguage)', 'FSharp'))"
+                      ContinueOnError="ErrorAndContinue"
+                      Condition="'$(ZeroOptimizeFor)' != 'None'" />
+    <PropertyGroup>
+      <_ZeroComptimeOk>$(MSBuildLastTaskResult)</_ZeroComptimeOk>
+    </PropertyGroup>
+    <Delete Files="$(ZeroBflatOutput);$(ZeroNativeObject)" Condition="'$(_ZeroComptimeOk)' == 'false'" />
+    <Error Condition="'$(_ZeroComptimeOk)' == 'false'" Text="Types marked [Comptime] still have static constructors (ZERO017 above)." />
     <!-- F#: the program bflat wrote under its own name (and Windows' PDB). -->
     <Copy SourceFiles="$(ZeroBflatOutput)" DestinationFiles="$(ZeroNativeOutput)" Condition="'$(ZeroBflatOutput)' != '$(ZeroNativeOutput)' and '$(_ZeroApple)' != 'true'" />
     <Copy SourceFiles="$([System.IO.Path]::ChangeExtension('$(ZeroBflatOutput)', '.pdb'))" DestinationFiles="$([System.IO.Path]::ChangeExtension('$(ZeroNativeOutput)', '.pdb'))"
@@ -522,11 +538,17 @@
            and for a Windows library the exports' .def and import library. -->
       <ZeroFSharpEntrySource>$(IntermediateOutputPath)zero-fsharp-entry.$(ZeroTarget).cs</ZeroFSharpEntrySource>
       <ZeroFSharpDefFile Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroNativeLibrary)' == 'true' and '$(ZeroTarget)' == 'win-x64'">$(IntermediateOutputPath)zero-fsharp-exports.def</ZeroFSharpDefFile>
+      <!-- bflat's map of the program (its map option), for the [Comptime] check. -->
+      <ZeroComptimeMap>$(IntermediateOutputPath)zero-native.$(ZeroTarget).map.xml</ZeroComptimeMap>
       <ZeroFSharpImportLibrary>$([System.IO.Path]::ChangeExtension('$(ZeroNativeOutput)', '.lib'))</ZeroFSharpImportLibrary>
       <ZeroNativeArgsFile>$(IntermediateOutputPath)zero-native.args</ZeroNativeArgsFile>
       <ZeroNativeArgsFile Condition="'$(ZeroTargetFolder)' != ''">$(IntermediateOutputPath)zero-native.$(ZeroTarget).args</ZeroNativeArgsFile>
       <!-- macOS: bflat's object, then ld64.lld's command line. -->
       <ZeroNativeObject>$(IntermediateOutputPath)zero-native.$(ZeroTarget).o</ZeroNativeObject>
+      <!-- The name bflat gives the assembly it compiles (its output file's), for the [Comptime] check. -->
+      <_ZeroComptimeAssemblyName>$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBflatOutput)'))</_ZeroComptimeAssemblyName>
+      <_ZeroComptimeAssemblyName Condition="'$(_ZeroApple)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroNativeObject)'))</_ZeroComptimeAssemblyName>
+      <_ZeroComptimeAssemblyName Condition="'$(ZeroLanguage)' == 'FSharp'">$(AssemblyName)</_ZeroComptimeAssemblyName>
       <ZeroLinkArgsFile>$(IntermediateOutputPath)zero-link.$(ZeroTarget).args</ZeroLinkArgsFile>
       <!-- The macOS program's debug information stays in bflat's object (the
            program only points at it), so a missing object is a reason to rebuild. -->
@@ -622,6 +644,8 @@
       <_ZeroArg Include="-m $(ZeroInstructionSet)" Condition="'$(ZeroInstructionSet)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Feature switches (see zerocore's Switches): ILC drops what they guard. -->
       <_ZeroArg Include="--feature Zero.Globalization.IdeographOrders=false" Condition="'$(ZeroIdeographOrders)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <!-- The methods compiled into the program, for the [Comptime] check (ZeroComptimeCheck). -->
+      <_ZeroArg Include="--map &quot;$(ZeroComptimeMap)&quot;" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="-o &quot;$(ZeroBflatOutput)&quot;" Condition="'$(_ZeroApple)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="-o &quot;$(ZeroNativeObject)&quot;" Condition="'$(_ZeroApple)' == 'true'" />
       <!-- ld64.lld (macOS 12 or newer, arm64: what bflat's objects ask for). zerocore's module list comes

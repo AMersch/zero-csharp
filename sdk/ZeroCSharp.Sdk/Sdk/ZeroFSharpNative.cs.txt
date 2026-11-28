@@ -34,6 +34,12 @@
 // marked [<Safety "...">] or [<RequiresUnsafe>]: C# asks for an unsafe block
 // there, and F# has none to ask for.
 //
+// With ComptimeMap, for C# and F# programs alike, it checks that each type
+// marked [Comptime] lost its static constructor: ILC runs a static
+// constructor while compiling when it can, and stores the statics it filled
+// in as data. The map bflat wrote (--map) lists every method compiled into
+// the program, so a [Comptime] type's .cctor in it is ZERO017.
+//
 // System.Reflection.Metadata isn't available to inline tasks, so the tables
 // are read here; only what these files need.
 using System;
@@ -75,6 +81,13 @@ public class ZeroFSharpNative : Task
     public string LibraryName { get; set; }
     /// <summary>For Interop: the class the exports go in, Namespace.Class.</summary>
     public string InteropClass { get; set; }
+    // The map bflat wrote with --map: check the [Comptime] types (ZERO017).
+    public string ComptimeMap { get; set; }
+    // The name bflat gave the assembly it compiled, which starts the map's
+    // names: for C#, its output file's (the IL's own name otherwise).
+    public string ComptimeAssemblyName { get; set; }
+    // F#: [<Comptime>] isn't checked, only warned about (CheckComptime).
+    public bool ComptimeFSharp { get; set; }
 
     private byte[] _pe;
     private int _strings, _blobs, _stringIndex, _guidIndex, _blobIndex, _sections, _sectionCount;
@@ -180,6 +193,11 @@ public class ZeroFSharpNative : Task
                 Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for unsafe calls (ZERO007) was skipped: " + e.Message);
             }
             return ok;
+        }
+        if (!string.IsNullOrEmpty(ComptimeMap))
+        {
+            CheckComptime();
+            return !Log.HasLoggedErrors;
         }
         if (!string.IsNullOrEmpty(Interop) || !string.IsNullOrEmpty(InteropFSharp))
         {
@@ -503,6 +521,78 @@ public class ZeroFSharpNative : Task
         }
         _attributeParents.Add(attribute, parents);
         return parents;
+    }
+
+    // ---- Check: [Comptime] types (ZERO017) ------------------------------------
+
+    // ILC names a type's static constructor <assembly>_<Namespace>_<Outer>_<Inner>___cctor,
+    // with each character a C identifier can't have as '_' (Gen`1 is Gen_1),
+    // and a generic type's instantiation after it: Gen_1<Int32>___cctor.
+    // System.Private.X is S_P_X. A type the program doesn't use isn't in the
+    // map at all, which passes too: it has nothing to run.
+    private void CheckComptime()
+    {
+        HashSet<int> marked = AttributeParents("ComptimeAttribute");
+        if (marked.Count == 0) return;
+        // fsc runs a file's static lets (and a module's lets) in one static
+        // constructor, of the file's <StartupCode$...> class, which a type's
+        // own static constructor only triggers: the type's says nothing.
+        if (ComptimeFSharp)
+        {
+            for (int type = 1; type <= _rows[TypeDef]; type++)
+                if (marked.Contains(type << 5 | 3))
+                    Log.LogWarning(null, "ZERO017", null, Assembly, 0, 0, 0, 0,
+                        RuntimeTypeName(type).Replace("+", ".") + " is marked [<Comptime>], which isn't checked in F#:"
+                        + " fsc runs a file's static values in one static constructor of its own, not the type's.");
+            return;
+        }
+        var compiled = new HashSet<string>();
+        string map = File.ReadAllText(ComptimeMap);
+        const string start = "<MethodCode Name=\"";
+        for (int at = map.IndexOf(start); at >= 0; at = map.IndexOf(start, at))
+        {
+            at += start.Length;
+            int end = map.IndexOf('"', at);
+            string name = map.Substring(at, end - at).Replace("&lt;", "<").Replace("&gt;", ">").Replace("&amp;", "&");
+            if (name.EndsWith("___cctor")) compiled.Add(name.Substring(0, name.Length - "___cctor".Length));
+        }
+        string assembly = string.IsNullOrEmpty(ComptimeAssemblyName) ? Str(Cell(AssemblyTable, 1, 7)) : ComptimeAssemblyName;
+        if (assembly.StartsWith("System.Private.")) assembly = "S_P_" + assembly.Substring("System.Private.".Length);
+        int methods = _rows[MethodDef];
+        _methodOwner = Owners(5, methods);
+        Pdb pdb = null;
+        for (int type = 1; type <= _rows[TypeDef]; type++)
+        {
+            if (!marked.Contains(type << 5 | 3)) continue;
+            string prefix = Mangle(assembly) + "_" + Mangle(RuntimeTypeName(type).Replace("\\", ""));
+            bool kept = compiled.Contains(prefix);
+            foreach (string name in compiled)
+                if (!kept && name.StartsWith(prefix + "<") && name.EndsWith(">")) kept = true;
+            if (!kept) continue;
+            string file = Assembly;
+            int line = 0, column = 0;
+            for (int m = 1; m <= methods; m++)
+            {
+                if (_methodOwner[m] != type || MethodName(m) != ".cctor") continue;
+                if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
+                if (pdb == null || !pdb.Locate(m, 0, out file, out line, out column)) file = Assembly;
+                break;
+            }
+            Log.LogError(null, "ZERO017", null, file, line, column, 0, 0,
+                RuntimeTypeName(type).Replace("+", ".") + " is marked [Comptime], but its static constructor is still in the program,"
+                + " so it runs when the program starts: the native compiler couldn't run it while compiling. Its interpreter"
+                + " stops at ^, >> and ~, after 100,000 IL instructions, at an array of more than 8,192 elements, and at code"
+                + " it can't follow: pointers, native calls, reading another type's statics that aren't worked out while"
+                + " compiling. Rewrite the initializers without those, or generate the data as a ReadOnlySpan<T> literal.");
+        }
+    }
+
+    private static string Mangle(string name)
+    {
+        var mangled = new StringBuilder(name.Length);
+        foreach (char c in name)
+            mangled.Append(c < 128 && (char.IsLetterOrDigit(c) || c == '_') ? c : '_');
+        return mangled.ToString();
     }
 
     // ---- Check: calls to unsafe members (ZERO007) -----------------------------

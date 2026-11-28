@@ -726,11 +726,22 @@ public static class Program
         End("Fibers and tokens");
 
         // ValueTask: a method that doesn't wait allocates nothing.
-        long allocated = GC.GetTotalAllocatedBytes();
+        // GetTotalAllocatedBytes counts every thread, and on .NET a
+        // collection in between can move it too (dotnet/test.sh --gc-stress
+        // collects every 2 ms), so a few tries: a loop that allocates never
+        // reads 0, one disturbed from outside reads 0 on the next try.
+        long allocated, valueTaskBytes = 0;
         int quick = 0;
-        for (int i = 0; i < 100; i++)
-            quick += await Quick(i);
-        long valueTaskBytes = GC.GetTotalAllocatedBytes() - allocated;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            allocated = GC.GetTotalAllocatedBytes();
+            quick = 0;
+            for (int i = 0; i < 100; i++)
+                quick += await Quick(i);
+            valueTaskBytes = GC.GetTotalAllocatedBytes() - allocated;
+            if (valueTaskBytes == 0)
+                break;
+        }
         Check($"ValueTask without waiting: {valueTaskBytes} bytes", valueTaskBytes == 0 && quick == 5050);
         Check("ValueTask<T> waiting", await Slow(41) == 42);
         ValueTask paused = Pause();

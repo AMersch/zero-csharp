@@ -144,7 +144,9 @@ public partial struct Arena
     ///   grew after a Save() (into a new buffer or in place) and was used after
     ///   the Restore().
     /// - For an arena an object scope has used, Reset, Restore and Destroy
-    ///   first check that no static field points into what they free.
+    ///   first check that no static field points into what they free, and
+    ///   that no async work made in it is still queued: an async method
+    ///   waiting to resume, a Task.Delay still pending.
     /// It can't catch everything: once freed memory has been handed out again,
     /// a stale pointer into it looks valid. And it costs time: a fill on every
     /// free, a check on every collection operation.
@@ -744,7 +746,9 @@ public partial struct Arena
     /// anything created inside may outlive the block (not in a static field,
     /// not in an object or closure from outside, not a C# lambda run
     /// for the first time inside), and no collection created
-    /// before the scope may grow inside it.
+    /// before the scope may grow inside it. Async work started inside (an
+    /// async method that awaits, Task.Delay, Task.Run) must be awaited before
+    /// the block ends: the library keeps it on a queue until it runs.
     /// </safety>
     public unsafe ObjectScope OpenObjectScope()
     {
@@ -960,6 +964,12 @@ public partial struct Arena
         }
     }
 
+    // Set by lib/Tasks.cs the first time it queues work, so programs without
+    // async code don't link the check: what of this thread's queued async
+    // work (a resumed or yielded async method, a pending Task.Delay) lies in
+    // [start, end), or null.
+    internal static delegate*<byte*, byte*, string> s_queuedWorkInto;
+
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
@@ -991,6 +1001,9 @@ public partial struct Arena
                 if (start < end && System.Runtime.ObjectAllocator.StaticsReferInto(start, end))
                     Fail(state, name + ": a static field points at an object it is about to free. "
                         + "A C# lambda that captures nothing probably ran for the first time inside an object scope; run it once before.");
+                string work = start < end && s_queuedWorkInto != null ? s_queuedWorkInto(start, end) : null;
+                if (work != null)
+                    Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");
             }
         }
     }

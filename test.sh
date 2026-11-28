@@ -415,6 +415,10 @@ run_all() {
         [ -n "$line" ] || continue
         IFS='|' read -r -a fields <<< "$line"
         name=${fields[0]}
+        # Task.Delay needs fibers, which WebAssembly hasn't.
+        if [ "$name" = delay-in-scope ] && { [ "$target" = wasm ] || [ "$target" = page ]; }; then
+            continue
+        fi
         status=0
         out=$("${run[@]}" Guards "$name" < /dev/null 2>&1) || status=$?
         missing=

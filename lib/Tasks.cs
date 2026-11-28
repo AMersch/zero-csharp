@@ -958,9 +958,20 @@ namespace System.Threading.Tasks
         // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
         static readonly Action<int> s_run = static _ => Run();
 
+        // For Arena.DebugChecks: whether a delay on this thread's list is in
+        // [start, end).
+        internal static bool WaitingInto(byte* start, byte* end)
+        {
+            for (DelayTimer? t = t_first; t != null; t = t._next)
+                if (AsyncMethods.Inside(t, start, end))
+                    return true;
+            return false;
+        }
+
         // Puts this delay on the list, due in `milliseconds`. Not while it's on it.
         internal void Schedule(int milliseconds)
         {
+            unsafe { Arena.s_queuedWorkInto = &AsyncMethods.QueuedWorkInto; } // SAFETY: a function of lib/
             DelayTimer task = this;
             task._due = Clock.Monotonic + milliseconds * 1_000_000L;
             task._queued = true;
@@ -1684,6 +1695,27 @@ namespace System.Runtime.CompilerServices
             }
         }
 
+        // Arena.s_queuedWorkInto: what of this thread's queued work lies in
+        // [start, end), memory an object scope's arena is about to free.
+        internal static string QueuedWorkInto(byte* start, byte* end)
+        {
+            for (Continuation? box = t_readyHead; box != null; box = box.NextReady)
+                if (Inside(box, start, end))
+                    return "an async method";
+            for (Continuation? box = t_yieldedHead; box != null; box = box.NextReady)
+                if (Inside(box, start, end))
+                    return "an async method (after Task.Yield)";
+            return DelayTimer.WaitingInto(start, end) ? "a Task.Delay" : null;
+        }
+
+        // Whether the object is in [start, end): addresses only.
+        internal static bool Inside(object o, byte* start, byte* end)
+        {
+            byte* p;
+            unsafe { p = *(byte**)Unsafe.AsPointer(ref o); } // SAFETY: reads the reference itself, nothing through it
+            return p >= start && p < end;
+        }
+
         internal static void Ready(Continuation box)
         {
             Append(ref t_readyHead, ref t_readyTail, box);
@@ -1692,6 +1724,8 @@ namespace System.Runtime.CompilerServices
 
         static void Append(ref Continuation? head, ref Continuation? tail, Continuation box)
         {
+            unsafe { Arena.s_queuedWorkInto = &QueuedWorkInto; } // SAFETY: a function of this class
+
             box.NextReady = null;
             if (tail == null)
                 head = box;

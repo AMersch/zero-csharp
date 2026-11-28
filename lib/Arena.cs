@@ -93,6 +93,7 @@ public partial struct Arena
         public bool StopOnOutOfMemory;
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
         public bool Guard;         // GuardPages was on when the arena was created
+        public bool Overruns;      // and GuardOverruns: an allocation per block, a guard page after each
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
@@ -183,7 +184,37 @@ public partial struct Arena
     static delegate*<State*, byte*, byte*, int, void> s_guardRetire;
     static nuint s_guardPage;
 
-    const int FreedByRestore = 0, FreedByReset = 1, FreedByDestroy = 2, DestroyedArena = 3, NeverHandedOut = 4;
+    const int FreedByRestore = 0, FreedByReset = 1, FreedByDestroy = 2, DestroyedArena = 3, NeverHandedOut = 4, PastTheEnd = 5;
+
+    // GuardOverruns (ArenaGuard.cs) was on when Create ran: arenas made then
+    // give each allocation pages of its own, ending where a page without
+    // access begins.
+    static bool s_guardOverruns;
+
+    static bool Overruns(State* state)
+    {
+        unsafe { return sizeof(nuint) == 8 && state->Overruns; } // SAFETY: callers pass a live state.
+    }
+
+    // For GuardOverruns: an allocation of T ends at the guard page only if
+    // its size is a multiple of its alignment, so the default alignment (16)
+    // gives way to T's own: the largest power of two up to 16 that divides
+    // its size. A byte buffer then ends exactly at the guard page.
+    nuint OwnAlign<T>(nuint align) where T : unmanaged
+    {
+        if (align != DefaultAlign || _state == null)
+            return align;
+        unsafe
+        {
+            // SAFETY: a non-null _state is live (see BlockCount).
+            if (!Overruns(_state))
+                return align;
+        }
+        nuint size = (nuint)sizeof(T), own = 1;
+        while (own < DefaultAlign && (size & (own * 2 - 1)) == 0)
+            own *= 2;
+        return own;
+    }
 
     // Whether the arena's blocks are pages of their own. Never on a 32-bit
     // or smaller machine, whose address space is too small to retire what
@@ -222,7 +253,10 @@ public partial struct Arena
     public static Arena Create(nuint blockSize = 4096, string name = null, bool stopOnOutOfMemory = false,
         nuint maxCapacity = 0)
     {
-#if ZERO_GUARD_PAGES
+#if ZERO_GUARD_OVERRUNS
+        // Built with ZERO_GUARD_OVERRUNS=1 (build.sh): on before the first arena.
+        GuardOverruns = true;
+#elif ZERO_GUARD_PAGES
         // Built with ZERO_GUARD_PAGES=1 (build.sh): on before the first arena.
         GuardPages = true;
 #endif
@@ -248,6 +282,7 @@ public partial struct Arena
             // SAFETY: state holds sizeof(State) bytes.
             memset(state, 0, (nuint)sizeof(State));
             state->Guard = guard;
+            state->Overruns = guard && s_guardOverruns;
             state->InitialSize = blockSize == 0 ? 4096 : blockSize;
             if (maxCapacity != 0 && state->InitialSize > maxCapacity)
                 state->InitialSize = maxCapacity;
@@ -261,7 +296,9 @@ public partial struct Arena
 #endif
             state->StopOnOutOfMemory = stopOnOutOfMemory;
 
-            if (AddBlock(state, state->InitialSize) == null)
+            // With GuardOverruns every allocation gets a block of its own: the
+            // first block is empty, so it takes nothing from maxCapacity.
+            if (AddBlock(state, state->Overruns ? 0 : state->InitialSize) == null)
             {
                 OutOfMemory(state);
                 FreeState(state);
@@ -499,6 +536,21 @@ public partial struct Arena
         unsafe
         {
             byte* p = AlignUp(state->Ptr, align);
+            if (Overruns(state))
+            {
+                // A block of its own, ending at a guard page; then the block
+                // is full, so the next allocation gets one too.
+                if (size > MaxSize - align || AddBlock(state, size, align) == null)
+                    return OutOfMemory(state, size);
+                p = state->Ptr;
+                state->Ptr = state->Current->End;
+                state->Used += size;
+                if (state->Used > state->PeakUsed)
+                    state->PeakUsed = state->Used;
+                if (zero && size != 0)
+                    memset(p, 0, size); // SAFETY: [p, p + size) lies inside the new block.
+                return p;
+            }
             if (!Fits(state, p, size))
             {
                 if (size > MaxSize - align)
@@ -537,7 +589,7 @@ public partial struct Arena
     }
 
     public T* Alloc<T>(nuint align = DefaultAlign) where T : unmanaged
-        => (T*)Alloc((nuint)sizeof(T), align);
+        => (T*)Alloc((nuint)sizeof(T), OwnAlign<T>(align));
 
     /// <summary>Returns room for <paramref name="count"/> elements, or null on overflow or OOM.</summary>
     public T* AllocArray<T>(int count, nuint align = DefaultAlign, bool zero = true) where T : unmanaged
@@ -549,7 +601,7 @@ public partial struct Arena
         if ((nuint)count > MaxSize / elementSize)
             return null;
 
-        return (T*)Alloc((nuint)count * elementSize, align, zero);
+        return (T*)Alloc((nuint)count * elementSize, OwnAlign<T>(align), zero);
     }
 
     /// <summary>Like AllocArray, wrapped in a span. Returns an empty span on failure.</summary>
@@ -1200,9 +1252,12 @@ public partial struct Arena
 
             nuint total = state->Capacity;
             // Save, with guard pages, takes the rest of a block out of the
-            // capacity.
+            // capacity. With GuardOverruns every allocation gets a block of
+            // its own: the one after Reset is empty, like Create's.
             if (total < state->InitialSize && Guarded(state))
                 total = state->InitialSize;
+            if (Overruns(state))
+                total = 0;
             FreeAllBlocks(state, FreedByReset);
 
             if (keepCapacity && AddBlock(state, total) != null)
@@ -1215,7 +1270,7 @@ public partial struct Arena
             // Shrink back (or fall back when the merged block can't be allocated).
             state->LastNormal = state->InitialSize;
             state->PrevNormal = 0;
-            if (AddBlock(state, state->InitialSize) == null)
+            if (AddBlock(state, Overruns(state) ? 0 : state->InitialSize) == null)
                 Fail(state, "Arena.Reset: out of memory");
         }
     }
@@ -1405,7 +1460,9 @@ public partial struct Arena
         }
     }
 
-    static unsafe Block* AddBlock(State* state, nuint size)
+    // align: with GuardOverruns, the start of the block's data, which ends
+    // at its guard page.
+    static unsafe Block* AddBlock(State* state, nuint size, nuint align = 1)
     {
         if (size > MaxSize - (nuint)sizeof(Block))
             return null;
@@ -1422,11 +1479,26 @@ public partial struct Arena
         {
             // Pages of its own, with the data at their end, so the block ends
             // on a page boundary whatever its size.
-            nuint mapped = GuardPageUp((nuint)sizeof(Block) + size);
+            nuint mapped = GuardPageUp((nuint)sizeof(Block) + size + align);
             if (mapped < size)
                 return null;
+            bool overruns = Overruns(state);
+            if (overruns)
+                mapped += s_guardPage; // the guard page
             unsafe { memory = s_guardMap(mapped); } // SAFETY: ArenaGuard.cs's MapPages.
-            start = memory + (mapped - size);
+            if (memory == null)
+                return null;
+            byte* end = memory + mapped;
+            if (overruns)
+            {
+                // The last page goes now: reading or writing past the end of
+                // the data stops the program there.
+                end -= s_guardPage;
+                unsafe { s_guardRetire(state, end, end + s_guardPage, PastTheEnd); } // SAFETY: pages just mapped
+            }
+            // The data ends at the guard page (or the page boundary), its
+            // start aligned down as asked.
+            start = (byte*)((nuint)(end - size) & ~(align - 1));
         }
         else
         {

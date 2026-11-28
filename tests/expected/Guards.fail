@@ -56,3 +56,6 @@ pages-span-after-scope|Arena "spans":|Arena.GuardPages: memory was used after Ar
 pages-scratch-pointer|Arena "scratch":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
 pages-after-destroy|Arena "short-lived":|Arena.GuardPages: memory was used after Arena.Destroy freed it
 pages-arena-after-destroy|Arena "short-lived":|Arena.GuardPages: an arena was used after Arena.Destroy
+pages-overrun-pointer|Arena "frame":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+pages-overrun-span|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)

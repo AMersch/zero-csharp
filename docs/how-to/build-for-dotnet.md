@@ -110,6 +110,8 @@ every sample check that comes out differently, and why.
 - **Arenas don't hold objects.** `AllocateObjectsHere` has no effect: objects go to .NET's garbage
   collector. Arena memory itself (spans, buffers, scratch) is still native memory, freed by the
   arena.
+- **`Arena.GuardPages` stays off.** Its fault handler would take page faults away from .NET's
+  runtime, so on .NET setting it does nothing, as on a system without page protection.
 - **Memory problems don't show.** Zero mode never frees an object outside an arena, so a program can
   slowly run out of memory natively. On .NET the collector frees those objects and hides the
   problem. Check memory on the native targets, not here.

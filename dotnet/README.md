@@ -82,6 +82,8 @@ and output, and the TLS cases. In short:
   `Catch.Run` run on .NET; zero mode jumps over them.
 - **`Catch.Run` catches more.** .NET can't tell `throw null` from a null dereference, so what
   zero mode ends the program for (a bad index, a failed cast) comes back as an exception.
+- **`Arena.GuardPages` stays off.** Its fault handler would take page faults from .NET's runtime,
+  which turns null dereferences into exceptions with them; setting it does nothing.
 - **Memory problems don't show.** Zero mode never frees an object outside an arena, and on .NET
   the collector frees those objects, so a program that slowly runs out of memory natively can
   look fine here. Check memory on the native targets.

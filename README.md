@@ -129,7 +129,7 @@ in:
 Arena app = Arena.Create();                  // lives as long as the program
 Arena frame = Arena.Create(64 * 1024);       // reset after every frame or request
 
-var names = List<int>.Create(app);           // collections live in the arena you give them
+var names = ArenaList<int>.Create(app);           // collections live in the arena you give them
 string line = Str.Format(frame, $"{x}, {y}");
 
 unsafe { frame.Reset(); }                    // SAFETY: line is not used after this
@@ -207,7 +207,7 @@ nothing AGPL is linked into them.
 | `Minimal` | Hello world through `puts` | 12 KB |
 | `Hello` | Hello world through `Console.WriteLine` | 13 KB |
 | `Arena` | The arena allocator: growth, alignment, `Save`/`Restore`, scopes, objects in an arena, debug checks | 35 KB |
-| `Collections` | `List`, `Dict`, `RefList`, `StrDict`, `RefDict`: word counts, sorting, `foreach`, `Clone` | 84 KB |
+| `Collections` | `ArenaList`, `Dict`, `RefList`, `StrDict`, `RefDict`: word counts, sorting, `foreach`, `Clone` | 84 KB |
 | `VirtualTest` | Polymorphism three ways: function-pointer vtables, static abstract interfaces, virtual methods | 15 KB |
 | `Casts` | 41 checks of `is`, `as`, `(T)x`, boxing, interface calls and delegates | 32 KB |
 | `Core` | 32 checks of `Math`, `MathF`, `Interlocked`, `Volatile` and interface dispatch | 48 KB |

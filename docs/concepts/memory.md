@@ -19,12 +19,12 @@ program: one program often uses all three.
 | | Use it for | Who makes sure nothing is used after it's freed |
 |---|---|---|
 | Structs and `Arena.Scratch` | Temporary work inside one call: buffers, intermediate lists, building a string | The compiler, plus a check when the program runs for one nesting case |
-| An arena of yours with `List`, `Dict`, `StrBuilder`, `Ptr` | Data that lives for a while: a level, a request, a frame | You, when you call `Reset` or `Restore`, which are `unsafe`; `Arena.DebugChecks` catches mistakes while testing |
+| An arena of yours with `ArenaList`, `Dict`, `StrBuilder`, `Ptr` | Data that lives for a while: a level, a request, a frame | You, when you call `Reset` or `Restore`, which are `unsafe`; `Arena.DebugChecks` catches mistakes while testing |
 | Classes in `OpenObjectScope` | Class hierarchies, interfaces held as values, library code that calls `new` | You, entirely: nothing created inside may outlive the block |
 
 Interfaces alone don't need the last row: a generic method constrained to the interface
 (`where T : IShape`) calls a struct's methods directly, without boxing it. Classes are for when the
-values really differ in type, like a `List<IShape>` holding circles and squares, and for code you
+values really differ in type, like an `ArenaList<IShape>` holding circles and squares, and for code you
 didn't write. And whatever lives as long as the program can simply be created with `new`.
 
 The sections below go through each: arenas first, then
@@ -92,7 +92,7 @@ are independent of each other:
 // Arenas are independent: one per lifetime. Here a second arena holds a
 // list for a while and is dropped without touching the first.
 Arena frame = Arena.Create(256);
-List<int> numbers = List<int>.Create(frame);
+ArenaList<int> numbers = ArenaList<int>.Create(frame);
 for (int i = 0; i < 100; i++)
     numbers.Add(i);
 ```
@@ -104,7 +104,7 @@ for (int i = 0; i < 100; i++)
 // Arenas are independent: one per lifetime. Here a second arena holds a
 // list for a while and is dropped without touching the first.
 let frame = Arena.Create(256un)
-let numbers = List<int>.Create(frame)
+let numbers = ArenaList<int>.Create(frame)
 for i in 0 .. 99 do
     numbers.Add(i) |> ignore
 ```
@@ -182,12 +182,12 @@ marking means.
 
 ## The Restore hazard
 
-One mistake none of the above prevents. A `List`, `Dict` or `StrBuilder` created before the mark may
+One mistake none of the above prevents. An `ArenaList`, `Dict` or `StrBuilder` created before the mark may
 grow after it. Its new buffer is then allocated after the mark, so `Restore` frees it while the
 collection still points at it. Later allocations overwrite it, and nothing reports that:
 
 ```csharp no-sample
-List<int> numbers = List<int>.Create(arena, 4); // before the mark
+ArenaList<int> numbers = ArenaList<int>.Create(arena, 4); // before the mark
 Arena.Mark mark = arena.Save();
 for (int i = 0; i < 100; i++)
     numbers.Add(i);  // grows: the new buffer comes after the mark
@@ -199,7 +199,7 @@ temporary work has to add to long-lived collections, do it in **`Arena.Scratch`*
 whose memory is separate from your arenas, or in a separate arena of your own, and copy the result
 out before that memory is freed. With strings that copy is
 `sb.ToArenaString(target)` or `Str.ToArenaString(target, s)`; with collections it is
-`list.Clone(arena)` or `dict.Clone(arena)`. Copies are always explicit: `var b = a` on a `List`, `Dict`
+`list.Clone(arena)` or `dict.Clone(arena)`. Copies are always explicit: `var b = a` on an `ArenaList`, `Dict`
 or `StrBuilder` shares the contents, it doesn't copy them. [Keep a string](../how-to/keep-a-string.html)
 shows the pattern.
 
@@ -325,7 +325,7 @@ Arena.Scratch(Span<int>(squares), squaresInto)
 ```
 
 The memory comes from a scratch arena of the thread's own, not from one of yours, so the Restore hazard
-can't happen: a `List` of yours that grows during the callback grows in its own arena. Calls nest.
+can't happen: an `ArenaList` of yours that grows during the callback grows in its own arena. Calls nest.
 
 <!-- sample: samples/Scratch.cs growing -->
 ```csharp
@@ -333,7 +333,7 @@ can't happen: a `List` of yours that grows during the callback grows in its own 
 // arena, so the scratch memory going away doesn't touch it.
 Arena arena = Arena.Create(4096);
 Arena.DebugChecks = true;
-var growing = new Growing { Items = List<int>.Create(arena, 4) };
+var growing = new Growing { Items = ArenaList<int>.Create(arena, 4) };
 Arena.Scratch(ref growing,
     static (scoped ScratchScope scratch, scoped ref Growing state) =>
     {
@@ -350,16 +350,16 @@ Check("your list is intact",
 <!-- sample: samples/Memory.fs growing -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
 // A list of yours that grows during the callback grows in its own arena,
-// so the scratch memory going away doesn't touch it. A List is a handle:
+// so the scratch memory going away doesn't touch it. An ArenaList is a handle:
 // the callback's copy adds to the same list.
 let fillList =
-    ScratchActionIn<List<int>>(fun scratch items ->
+    ScratchActionIn<ArenaList<int>>(fun scratch items ->
         let temp = scratch.AllocSpan<int>(100)
         for i in 0 .. temp.Length - 1 do
             items.Add(i) |> ignore)
 
 let yours = Arena.Create(4096un)
-let growing = List<int>.Create(yours, 4)
+let growing = ArenaList<int>.Create(yours, 4)
 Arena.Scratch(growing, fillList)
 check "your list is intact" (growing.Count = 100 && growing.Get(99) = 99)
 ```
@@ -419,7 +419,7 @@ let report = Arena.Scratch(keep, evensReport)
 ```
 
 `scratch.Dict<TKey, TValue>()` and `scratch.HashSet<T>()` are the dictionary and set for scratch
-work, compared as `Dict` and `HashSet` are:
+work, compared as `Dict` and `ArenaHashSet` are:
 
 <!-- sample: samples/Scratch.cs dict -->
 ```csharp
@@ -815,7 +815,7 @@ let popped = Arena.Scratch(speeds)
 A class can't come from scratch memory, and neither can a struct holding a `string`, an array or any
 other reference. A reference can be copied anywhere (a static, a field of another object, the return
 value), so nothing can make sure it is gone when the callback returns. A `ref struct` that keeps an
-`Arena` and makes a `List<T>` in it is no better: nothing ties that arena to the callback. For those,
+`Arena` and makes an `ArenaList<T>` in it is no better: nothing ties that arena to the callback. For those,
 and for code you didn't write that creates objects with `new`, use `AllocateObjectsHere`, below, and
 its `unsafe` promise.
 
@@ -1167,7 +1167,7 @@ let resetDebug () = debug.Reset()
 ```
 
 Arenas created afterwards fill freed memory with `0xDD` bytes, so a stale pointer reads `0xDDDDDDDD`
-instead of plausible old data. `List`, `Dict` and `StrBuilder` also check on every use that their
+instead of plausible old data. `ArenaList`, `Dict` and `StrBuilder` also check on every use that their
 memory is still allocated, and stop the program with a message if it isn't. That catches a collection
 used after its arena was reset, and the Restore hazard above.
 

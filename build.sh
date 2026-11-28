@@ -104,6 +104,7 @@ ALL_SAMPLES=(
     Streams
     Catches
     Network
+    Processes
     Directories
     Dice
     Pipe
@@ -155,7 +156,7 @@ ALL_SAMPLES=(
 # program has no way to do, and Catches, CryptoErrors and Cultures catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Catches CryptoErrors Cultures Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -321,7 +322,7 @@ R4_SAMPLES=(
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network Https "
+NOT_UEFI=" Directories Network Processes Https "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")

@@ -217,7 +217,7 @@ jobs:
         timeout-minutes: 60
         run: |
           failed=0
-          for name in Files Paths Directories Streams Network Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
+          for name in Files Paths Directories Streams Network Processes Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
             # Not `out=$(...); status=$?`: under bash -e a failing program
             # would end the loop there, before its output is shown.
             status=0
@@ -475,7 +475,7 @@ jobs:
       - name: Test with the GC moving objects
         env:
           ZERO_TEST_TIMEOUT: 600
-        run: dotnet/test.sh --gc-stress Fibers Tasks Network Timers Catches Streams Files Strings SmallScratchBuffer SmallChannels Pipe
+        run: dotnet/test.sh --gc-stress Fibers Tasks Network Processes Timers Catches Streams Files Strings SmallScratchBuffer SmallChannels Pipe
       - name: TLS against OpenSSL's server
         run: |
           dotnet build dotnet/Faithful -c Release -p:Sample=Https -v q

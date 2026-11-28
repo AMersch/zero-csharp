@@ -110,7 +110,15 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+          ZERO_PREINIT_LOG: bin/preinit.log
         run: ./test.sh
+      # lib/'s and zerocore's static constructors that ILC couldn't run while
+      # compiling, from the build above: each must be in
+      # scripts/preinit-check/allowed.txt. x64 only, as the list is one list.
+      - name: Static constructors run at startup
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/preinit-check/check.sh bin/preinit.log
       # Every sample again with Arena.GuardPages on from the start: memory an
       # arena frees is taken away, so any use of it afterwards stops the
       # program (lib/ArenaGuard.cs). Like page heap on windows-native, for

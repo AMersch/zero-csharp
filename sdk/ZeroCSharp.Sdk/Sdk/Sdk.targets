@@ -98,8 +98,12 @@
          8191 characters, which a project's full source paths can pass. -->
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <!-- The output is kept, to explain one failure ILC reports in its own
-         terms (ZERO015); bflat's errors are reported as they come either way. -->
-    <Exec Command="&quot;$(ZeroBflatExe)&quot; build @&quot;$(ZeroNativeArgsFile)&quot;" ConsoleToMSBuild="true" IgnoreExitCode="true">
+         terms (ZERO015) and for the [Comptime] check (ZERO017); bflat's errors
+         are reported as they come either way. In optimized builds bflat runs
+         verbose for that check, so its output is shown only with -v:n or more,
+         and again in full below when bflat fails. -->
+    <Exec Command="&quot;$(ZeroBflatExe)&quot; build @&quot;$(ZeroNativeArgsFile)&quot;" ConsoleToMSBuild="true" IgnoreExitCode="true"
+          StandardOutputImportance="$(_ZeroBflatOutputImportance)">
       <Output TaskParameter="ExitCode" PropertyName="_ZeroBflatExitCode" />
       <Output TaskParameter="ConsoleOutput" ItemName="_ZeroBflatOutput" />
     </Exec>
@@ -112,16 +116,17 @@
          purpose: such a program fails here rather than when the method runs. -->
     <Error Code="ZERO015" Condition="'$(_ZeroBflatExitCode)' != '0' and $(_ZeroBflatText.Contains('ThrowInvalidProgramExceptionWithArgument'))"
            Text="A method of the program has code the native compiler can't compile (invalid IL), so the build stops here instead of the program failing when the method runs. ILC doesn't say which method; look for code new since the last good build that calls a method on a span or another ref struct that the type doesn't define itself (Equals, GetHashCode, ToString), or boxes one." />
+    <Message Importance="high" Text="@(_ZeroBflatOutput->'%(Identity)', '%0A')" Condition="'$(_ZeroBflatExitCode)' != '0' and '$(_ZeroBflatOutputImportance)' == 'low'" />
     <Error Condition="'$(_ZeroBflatExitCode)' != '0'" Text="The command &quot;$(ZeroBflatExe)&quot; build @&quot;$(ZeroNativeArgsFile)&quot; exited with code $(_ZeroBflatExitCode)." />
     <!-- ZERO017: a type marked [Comptime] whose static constructor ILC
          couldn't run while compiling (Sdk/ZeroFSharpNative.cs.txt,
-         CheckComptime). The program bflat compiled is the C# sources, named
-         after its output file. F#: only a warning that it isn't checked. Not in
-         unoptimized builds (Debug): ILC runs no static constructor while
-         compiling then. bflat's output is deleted when the check fails, so
-         the next build checks again. -->
+         CheckComptime), with ILC's reason from bflat's verbose output. The
+         program bflat compiled is the C# sources, named after its output
+         file (F#: the F# IL, under its own name). Not in unoptimized builds
+         (Debug): ILC runs no static constructor while compiling then. bflat's
+         output is deleted when the check fails, so the next build checks again. -->
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ComptimeMap="$(ZeroComptimeMap)"
-                      ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeFSharp="$([System.String]::Equals('$(ZeroLanguage)', 'FSharp'))"
+                      ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLog="$(_ZeroBflatText)"
                       ContinueOnError="ErrorAndContinue"
                       Condition="'$(ZeroOptimizeFor)' != 'None'" />
     <PropertyGroup>
@@ -540,6 +545,8 @@
       <ZeroFSharpDefFile Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroNativeLibrary)' == 'true' and '$(ZeroTarget)' == 'win-x64'">$(IntermediateOutputPath)zero-fsharp-exports.def</ZeroFSharpDefFile>
       <!-- bflat's map of the program (its map option), for the [Comptime] check. -->
       <ZeroComptimeMap>$(IntermediateOutputPath)zero-native.$(ZeroTarget).map.xml</ZeroComptimeMap>
+      <_ZeroBflatOutputImportance>high</_ZeroBflatOutputImportance>
+      <_ZeroBflatOutputImportance Condition="'$(_ZeroBitcodeTarget)' != 'true' and '$(ZeroOptimizeFor)' != 'None'">low</_ZeroBflatOutputImportance>
       <ZeroFSharpImportLibrary>$([System.IO.Path]::ChangeExtension('$(ZeroNativeOutput)', '.lib'))</ZeroFSharpImportLibrary>
       <ZeroNativeArgsFile>$(IntermediateOutputPath)zero-native.args</ZeroNativeArgsFile>
       <ZeroNativeArgsFile Condition="'$(ZeroTargetFolder)' != ''">$(IntermediateOutputPath)zero-native.$(ZeroTarget).args</ZeroNativeArgsFile>
@@ -644,8 +651,11 @@
       <_ZeroArg Include="-m $(ZeroInstructionSet)" Condition="'$(ZeroInstructionSet)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Feature switches (see zerocore's Switches): ILC drops what they guard. -->
       <_ZeroArg Include="--feature Zero.Globalization.IdeographOrders=false" Condition="'$(ZeroIdeographOrders)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
-      <!-- The methods compiled into the program, for the [Comptime] check (ZeroComptimeCheck). -->
+      <!-- For the [Comptime] check (ZeroNativeBuild): the methods compiled into
+           the program, and ILC saying why it couldn't run a static
+           constructor while compiling, which it tries only when optimizing. -->
       <_ZeroArg Include="--map &quot;$(ZeroComptimeMap)&quot;" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroArg Include="--verbose" Condition="'$(_ZeroBitcodeTarget)' != 'true' and '$(ZeroOptimizeFor)' != 'None'" />
       <_ZeroArg Include="-o &quot;$(ZeroBflatOutput)&quot;" Condition="'$(_ZeroApple)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="-o &quot;$(ZeroNativeObject)&quot;" Condition="'$(_ZeroApple)' == 'true'" />
       <!-- ld64.lld (macOS 12 or newer, arm64: what bflat's objects ask for). zerocore's module list comes

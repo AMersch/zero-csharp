@@ -21,17 +21,19 @@
 // [Comptime], the SDK reports that as ZERO017 (in Sdk.targets'
 // ZeroNativeBuild) instead.
 //
-// ILC's interpreter stops at ^, >> and ~, after 100,000 IL instructions, at an
-// array of more than 8,192 elements, and at what it can't follow: pointers,
-// native calls, statics of a type it didn't work out. Within that, loops,
-// calls, arrays, structs and strings are fine.
+// ILC's interpreter stops at ^, >>, >>> and ~, arrays of references
+// (string[]), formatting, native calls, pointers, more than 100,000 IL
+// instructions, and arrays of more than 8,192 elements. ZERO017 quotes its
+// reason (bflat --verbose). Within that, loops, calls, arrays of numbers and
+// structs, lambdas and string literals are fine.
 //
 // Checked in optimized SDK builds (Release; ILC runs nothing while
-// compiling unoptimized code, so Debug isn't checked) of C# programs, on the
-// targets bflat compiles itself: not the C64 and the microcontrollers, which
-// NativeAOT-LLVM compiles. F# gets a warning that it isn't checked: fsc runs
-// a file's static values in one static constructor of its own, not the
-// type's. Elsewhere, and on .NET, the attribute does nothing.
+// compiling unoptimized code, so Debug isn't checked), on the targets bflat
+// compiles itself: not the C64 and the microcontrollers, which NativeAOT-LLVM
+// compiles. In F# ([<Comptime>]) a type with static values always fails:
+// fsc sets them from its file's startup class, which stores into other
+// types' statics, and ILC won't run that. Elsewhere, and on .NET, the
+// attribute does nothing.
 [System.AttributeUsage(System.AttributeTargets.Class | System.AttributeTargets.Struct,
     Inherited = false)]
 public sealed class ComptimeAttribute : System.Attribute

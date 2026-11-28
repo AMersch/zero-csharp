@@ -86,8 +86,7 @@ public partial struct Arena
             // fault handler would take SIGSEGV from .NET's runtime, which
             // turns a null dereference into a NullReferenceException with it.
             // (Arena mistakes are for the native targets to show.)
-            return;
-#endif
+#else
             unsafe
             {
                 // SAFETY: the pointers are to this file's functions; the
@@ -124,6 +123,7 @@ public partial struct Arena
                 }
                 s_guardMap = &MapPages;
             }
+#endif
         }
     }
 

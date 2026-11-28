@@ -42,6 +42,7 @@ Timers|?took at least 3 periods|.NET's PeriodicTimer can tick a little early by 
 Timers|?one tick|.NET's timers call back on thread-pool threads, beside the program's own; with the machine busy the sample read its counts before a callback had finished (seen on macOS under load)
 Timers|?stopped before the handler|as "one tick"
 Timers|?restarted from its handler|as "one tick"
+Timers|?toggled before Run|as "one tick" (failed once on CI's Linux x64)
 Timers|?timers|as "one tick"
 Sorting|back to ordinal|with ICU, which the sample needs for its cultures, .NET's invariant culture compares strings by language rules ("a" before "B"); zerocore's compares them by character code, as .NET does in its invariant globalization mode, the default elsewhere
 Cultures|current UI and installed|.NET's InstalledUICulture is the system's; zerocore has no system culture

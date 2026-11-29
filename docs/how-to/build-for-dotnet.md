@@ -45,6 +45,10 @@ line, as here, or set it in a `Directory.Build.props` next to the project:
 
 `dotnet run -p:ZeroTarget=dotnet` and the debugger in your editor work as for any .NET program.
 
+To build the native program and the .NET one together, list both in the project with `ZeroTargets`
+(`linux-x64;dotnet`); [Build for several targets](build-for-several-targets.html) shows how, and how
+one package serves zero programs and .NET programs alike.
+
 ## Two modes: whose `Task`
 
 `lib/` has its own `Task`, streams, sockets, timers and `Console`, with the same names as .NET's,

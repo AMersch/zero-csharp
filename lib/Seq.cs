@@ -14,6 +14,11 @@
 // - A lambda that needs a value from outside takes it as a state argument
 //   instead of capturing it: Where(min, static (min, x) => x > min).
 //
+// - Where speed matters, the test or conversion can be a struct instead of
+//   a lambda (ISeqPredicate, ISeqSelector): its Invoke is called directly,
+//   and with every MoveNext inlined the whole query compiles to one loop, as
+//   fast as one written by hand. Its fields hold what a lambda would capture.
+//
 // Queries start from a span (arrays included), an ArenaList<T> (AsQuery) or
 // Seq.Range. Query syntax works too: `from x in numbers where x > 2 select x`.
 // ToList(arena) is the way to keep results.
@@ -36,6 +41,7 @@
 // ends, and a query can't be stored in a field (it's a ref struct).
 
 using System;
+using System.Runtime.CompilerServices;
 
 /// <summary>A source of items for a <see cref="Query{T, TSource}"/>, read one at a time.</summary>
 public interface ISeqSource<T>
@@ -59,6 +65,28 @@ public interface ISeqSource<T>
     /// lambda; false, having moved nowhere, if it can't.
     /// </summary>
     bool TrySkip(int count);
+}
+
+/// <summary>
+/// A test for <see cref="Query{T, TSource}.Where{TPredicate}(TPredicate)"/>,
+/// written as a struct instead of a lambda so the compiler can put it inside
+/// the query's loop. Its fields hold what a lambda would capture.
+/// </summary>
+public interface ISeqPredicate<T>
+{
+    /// <summary>Whether the query keeps <paramref name="item"/>.</summary>
+    bool Invoke(T item);
+}
+
+/// <summary>
+/// A conversion for <see cref="Query{T, TSource}.Select{TSelector, TResult}(TSelector)"/>,
+/// written as a struct instead of a lambda so the compiler can put it inside
+/// the query's loop. Its fields hold what a lambda would capture.
+/// </summary>
+public interface ISeqSelector<T, TResult>
+{
+    /// <summary>What <paramref name="item"/> becomes.</summary>
+    TResult Invoke(T item);
 }
 
 /// <summary>A query: a chain of operators over a source. Build one with <see cref="Seq"/>.</summary>
@@ -86,6 +114,20 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     /// <summary>Each item turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it instead of captured.</summary>
     public Query<TResult, SelectSource<T, TResult, TState, TSource>> Select<TState, TResult>(TState state, Func<TState, T, TResult> selector)
         => new(new SelectSource<T, TResult, TState, TSource>(_source, state, selector));
+
+    /// <summary>The items <paramref name="predicate"/> accepts, with a struct instead of a lambda: see <see cref="ISeqPredicate{T}"/>.</summary>
+    public Query<T, WhereStructSource<T, TPredicate, TSource>> Where<TPredicate>(TPredicate predicate)
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => new(new WhereStructSource<T, TPredicate, TSource>(_source, predicate));
+
+    /// <summary>
+    /// Each item turned into another by <paramref name="selector"/>, a struct
+    /// instead of a lambda: see <see cref="ISeqSelector{T, TResult}"/>. C#
+    /// can't infer TResult from the struct, so name both: Select&lt;Square, long&gt;(new()).
+    /// </summary>
+    public Query<TResult, SelectStructSource<T, TResult, TSelector, TSource>> Select<TSelector, TResult>(TSelector selector)
+        where TSelector : struct, ISeqSelector<T, TResult>, allows ref struct
+        => new(new SelectStructSource<T, TResult, TSelector, TSource>(_source, selector));
 
     /// <summary>The first <paramref name="count"/> items.</summary>
     public Query<T, TakeSource<T, TSource>> Take(int count)
@@ -189,6 +231,15 @@ public static class Seq
     /// <summary>Each item of <paramref name="span"/> turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
     public static Query<TResult, SelectSource<T, TResult, TState, SpanSource<T>>> Select<T, TState, TResult>(this ReadOnlySpan<T> span, TState state, Func<TState, T, TResult> selector)
         => span.AsQuery().Select(state, selector);
+
+    /// <summary>The items of <paramref name="span"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<T, WhereStructSource<T, TPredicate, SpanSource<T>>> Where<T, TPredicate>(this ReadOnlySpan<T> span, TPredicate predicate)
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => span.AsQuery().Where(predicate);
+
+    // No Select with a struct here: C# can't infer its TResult, and with T
+    // to name as well it would read span.Select<int, Square, long>(new()).
+    // span.AsQuery().Select<Square, long>(new()) reads better.
 
     /// <summary>A query over the items of <paramref name="list"/>, read with Get, so adding to the list while the query runs is safe.</summary>
     public static Query<T, ListSource<T>> AsQuery<T>(this ArenaList<T> list) where T : unmanaged
@@ -319,8 +370,13 @@ public struct ListSource<T> : ISeqSource<T> where T : unmanaged
         _index = -1;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext() => ++_index < _list.Count;
-    public T Current => _list.Get(_index);
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _list.Get(_index);
+    }
 
     public bool TryGetCount(out int count)
     {
@@ -347,8 +403,13 @@ public ref struct SpanSource<T> : ISeqSource<T>
         _index = -1;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext() => ++_index < _span.Length;
-    public T Current => _span[_index];
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _span[_index];
+    }
 
     public bool TryGetCount(out int count)
     {
@@ -377,6 +438,7 @@ public struct RangeSource : ISeqSource<int>
         _left = count;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         if (_left <= 0)
@@ -386,7 +448,11 @@ public struct RangeSource : ISeqSource<int>
         return true;
     }
 
-    public int Current => _current;
+    public int Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
 
     public bool TryGetCount(out int count)
     {
@@ -415,6 +481,7 @@ public ref struct WhereSource<T, TSource> : ISeqSource<T> where TSource : ISeqSo
         _predicate = predicate;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         while (_source.MoveNext())
@@ -425,7 +492,11 @@ public ref struct WhereSource<T, TSource> : ISeqSource<T> where TSource : ISeqSo
         return false;
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
 
     // Which items are left depends on the predicate, which has to run.
     public bool TryGetCount(out int count)
@@ -451,6 +522,7 @@ public ref struct WhereSource<T, TState, TSource> : ISeqSource<T> where TSource 
         _predicate = predicate;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         while (_source.MoveNext())
@@ -461,7 +533,11 @@ public ref struct WhereSource<T, TState, TSource> : ISeqSource<T> where TSource 
         return false;
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
 
     // Which items are left depends on the predicate, which has to run.
     public bool TryGetCount(out int count)
@@ -487,6 +563,7 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
         _current = default;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         if (!_source.MoveNext())
@@ -495,7 +572,11 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
         return true;
     }
 
-    public TResult Current => _current;
+    public TResult Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
 
     // .NET runs the selector for every item even to count them.
     public bool TryGetCount(out int count)
@@ -525,6 +606,7 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
         _current = default;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         if (!_source.MoveNext())
@@ -533,7 +615,11 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
         return true;
     }
 
-    public TResult Current => _current;
+    public TResult Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
 
     // .NET runs the selector for every item even to count them.
     public bool TryGetCount(out int count)
@@ -544,6 +630,88 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
 
     // .NET skips over a Select without running the selector for the skipped
     // items, when what's under it can skip (an array, a list, a range).
+    public bool TrySkip(int count) => _source.TrySkip(count);
+}
+
+/// <summary>Where's source, with a struct predicate.</summary>
+public ref struct WhereStructSource<T, TPredicate, TSource> : ISeqSource<T>
+    where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+    where TSource : ISeqSource<T>, allows ref struct
+{
+    TSource _source;
+    TPredicate _predicate; // not readonly: a call on a readonly field would copy it each time
+
+    internal WhereStructSource(TSource source, TPredicate predicate)
+    {
+        _source = source;
+        _predicate = predicate;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        while (_source.MoveNext())
+        {
+            if (_predicate.Invoke(_source.Current))
+                return true;
+        }
+        return false;
+    }
+
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => false;
+}
+
+/// <summary>Select's source, with a struct selector.</summary>
+public ref struct SelectStructSource<T, TResult, TSelector, TSource> : ISeqSource<TResult>
+    where TSelector : struct, ISeqSelector<T, TResult>, allows ref struct
+    where TSource : ISeqSource<T>, allows ref struct
+{
+    TSource _source;
+    TSelector _selector; // not readonly, as in WhereStructSource
+    TResult _current;
+
+    internal SelectStructSource(TSource source, TSelector selector)
+    {
+        _source = source;
+        _selector = selector;
+        _current = default;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        if (!_source.MoveNext())
+            return false;
+        _current = _selector.Invoke(_source.Current);
+        return true;
+    }
+
+    public TResult Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
+
+    // As SelectSource: the selector runs for every item counted, not for
+    // the items Skip jumps over.
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
     public bool TrySkip(int count) => _source.TrySkip(count);
 }
 
@@ -559,6 +727,7 @@ public ref struct TakeSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         _left = count;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         if (_left <= 0)
@@ -567,7 +736,11 @@ public ref struct TakeSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         return _source.MoveNext();
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
 
     public bool TryGetCount(out int count)
     {
@@ -601,6 +774,7 @@ public ref struct SkipSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         _skip = count < 0 ? 0 : count; // as .NET: a negative count skips none
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         // Over a span, list or range (Select included), in one step.
@@ -615,7 +789,11 @@ public ref struct SkipSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         return _source.MoveNext();
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
 
     public bool TryGetCount(out int count)
     {

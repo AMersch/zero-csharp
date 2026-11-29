@@ -74,6 +74,50 @@ for (int i = 0; i < 1000; i++)
 long captured = GC.GetTotalAllocatedBytes() - before;
 ```
 
+## Make a query as fast as a loop
+
+A lambda is called through a delegate, once per item. The compiler can't see inside it, so it can't
+fold the test into the loop around it, and in a query over many items the calls are most of the time.
+Where speed matters, write the test or the conversion as a struct instead. `Where` and `Select` then
+call its `Invoke` directly, the compiler puts that inside the query's loop, and the query runs as fast
+as the loop you'd write by hand:
+
+```text
+  lambdas:  Sum ── MoveNext ──▶ delegate call ──▶ x > limit     (per item)
+  structs:  Sum { for each x: if (x > Limit) sum += x * x }     (one loop)
+```
+
+<!-- sample: samples/Queries.cs struct-operators -->
+```csharp
+// The test and the conversion as structs: the compiler puts their Invoke
+// inside the query's loop, as if the loop were written by hand. A field
+// holds what a lambda would capture, so nothing is allocated for it.
+public struct Above : ISeqPredicate<int>
+{
+    public int Limit;
+    public bool Invoke(int x) => x > Limit;
+}
+
+public struct Square : ISeqSelector<int, long>
+{
+    public long Invoke(int x) => (long)x * x;
+}
+```
+
+The struct's fields hold what a lambda would capture, so the value from outside needs no state
+argument and nothing is allocated. A `ref struct` works too, and can hold a span.
+
+<!-- sample: samples/Queries.cs struct-query -->
+```csharp
+long squares = numbers.Where(new Above { Limit = threshold })
+                      .Select<Square, long>(new())
+                      .Sum();
+```
+
+C# can't work out what a struct's `Select` returns, so name both types: `Select<Square, long>(new())`.
+A query that starts with it starts from `AsQuery()`: `numbers.AsQuery().Select<Square, long>(new())`.
+Struct and lambda operators mix in one query.
+
 ## Use query syntax
 
 `from`, `where` and `select` work, because the compiler only looks for methods named `Where` and

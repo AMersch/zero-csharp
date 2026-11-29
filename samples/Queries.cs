@@ -13,6 +13,37 @@ using System;
 
 namespace QueriesSample;
 
+// docs:struct-operators
+// The test and the conversion as structs: the compiler puts their Invoke
+// inside the query's loop, as if the loop were written by hand. A field
+// holds what a lambda would capture, so nothing is allocated for it.
+public struct Above : ISeqPredicate<int>
+{
+    public int Limit;
+    public bool Invoke(int x) => x > Limit;
+}
+
+public struct Square : ISeqSelector<int, long>
+{
+    public long Invoke(int x) => (long)x * x;
+}
+// docs:end
+
+// A ref struct can be an operator too, and hold a span.
+public ref struct In : ISeqPredicate<int>
+{
+    public ReadOnlySpan<int> Allowed;
+    public bool Invoke(int x)
+    {
+        foreach (int allowed in Allowed)
+        {
+            if (allowed == x)
+                return true;
+        }
+        return false;
+    }
+}
+
 public struct Order
 {
     public int Id;
@@ -141,6 +172,12 @@ public static class Program
         }
         // docs:end
 
+        // docs:struct-query
+        long squares = numbers.Where(new Above { Limit = threshold })
+                              .Select<Square, long>(new())
+                              .Sum();
+        // docs:end
+        checksum += (int)squares;
         checksum += Seq.Range(1, 10).Skip(2).Take(3).Sum();
         checksum += Seq.Range(1, 5).Aggregate(1, static (product, x) => product * x);
 
@@ -192,6 +229,15 @@ public static class Program
         Check("ToList of a known count", kept.Count == 4 && kept.Get(0) == 3 && kept.Get(3) == 6);
         Check("long Sum", new long[] { long.MaxValue - 1, 1 }.AsQuery().Sum() == long.MaxValue);
         Section("shortcuts");
+
+        Check("struct Where, Select", numbers.Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 64 + 81 + 49);
+        Check("struct Where then lambda Select", numbers.Where(new Above { Limit = 7 }).Select(static x => -x).Sum() == -17);
+        Check("lambda Where then struct Select", numbers.Where(static x => x < 3).Select<Square, long>(new()).Sum() == 1 + 4);
+        Check("ref struct operator", numbers.Where(new In { Allowed = [2, 9, 100] }).Count() == 2);
+        Check("struct Select, Skip runs it only for what's read",
+            six.AsQuery().Select<Square, long>(new()).Skip(4).Sum() == 25 + 36);
+        Check("struct operators in query syntax's place", numbers.AsQuery().Where(new Above { Limit = 100 }).TryFirst(out _) == false);
+        Section("struct operators");
 
         int ids = 0;
         foreach (int id in from order in s_orders where order.Amount > 100 select order.Id)

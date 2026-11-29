@@ -9,6 +9,7 @@
 // stays allocated until the arena is reset. Out-of-range Get/Set fail fast.
 
 using System;
+using System.Runtime.CompilerServices;
 
 public struct ArenaList<T> where T : unmanaged
 {
@@ -29,6 +30,7 @@ public struct ArenaList<T> where T : unmanaged
 
     // Under Arena.DebugChecks: stops the program if another thread is adding
     // to or changing this list right now. Returns whether to call Unclaim.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     bool Claim()
     {
         if (!Arena.ThreadsChecked || !Arena.DebugChecks)
@@ -37,6 +39,7 @@ public struct ArenaList<T> where T : unmanaged
         unsafe { return Arena.ClaimFor(&_header->Busy, _header->Arena, TwoThreads); } // SAFETY: callers checked _header != null.
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void Unclaim()
     {
         unsafe { Arena.Unclaim(&_header->Busy); } // SAFETY: as in Claim

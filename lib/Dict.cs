@@ -16,6 +16,7 @@
 //   var byLastDigit = Dict<int, int, Modulo>.Create(arena, comparer: new Modulo { By = 10 });
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 
 public struct Dict<TKey, TValue, TComparer>
@@ -49,6 +50,7 @@ public struct Dict<TKey, TValue, TComparer>
 
     // As in ArenaList<T>: under Arena.DebugChecks, on targets with threads, stops
     // the program if another thread is changing this map right now.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     bool Claim()
     {
         if (!Arena.ThreadsChecked || !Arena.DebugChecks)
@@ -56,6 +58,7 @@ public struct Dict<TKey, TValue, TComparer>
         unsafe { return Arena.ClaimFor(&_header->Busy, _header->Arena, TwoThreads); } // SAFETY: callers checked the header, and DebugCheck it's live
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void Unclaim()
     {
         unsafe { Arena.Unclaim(&_header->Busy); } // SAFETY: as in Claim

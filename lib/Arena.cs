@@ -541,21 +541,10 @@ public partial struct Arena
     /// <summary>Returns <paramref name="size"/> bytes aligned to <paramref name="align"/>, or null.</summary>
     public void* Alloc(nuint size, nuint align = DefaultAlign, bool zero = true)
     {
-        State* state = _state;
-        bool claimed;
-        unsafe { claimed = ThreadsChecked && state != null && state->Poison; } // SAFETY: a non-null state is live
-        if (!claimed)
-            return AllocCore(size, align, zero);
-        bool mine;
-        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: as above
-        void* p = AllocCore(size, align, zero);
-        if (mine)
-            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
-        return p;
-    }
-
-    void* AllocCore(nuint size, nuint align, bool zero)
-    {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+            return AllocClaimed(size, align, zero);
         State* state = _state;
         if (state == null || align == 0 || (align & (align - 1)) != 0)
             return null;
@@ -615,6 +604,17 @@ public partial struct Arena
         }
     }
 
+    void* AllocClaimed(nuint size, nuint align, bool zero)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        void* result = Alloc(size, align, zero); // sees this thread holding it: runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
+        return result;
+    }
+
     public T* Alloc<T>(nuint align = DefaultAlign) where T : unmanaged
         => (T*)Alloc((nuint)sizeof(T), OwnAlign<T>(align));
 
@@ -650,21 +650,10 @@ public partial struct Arena
     /// <remarks>Lets a buffer that is still last in the arena grow without leaving its old copy behind.</remarks>
     public bool TryExtend(void* allocation, nuint oldSize, nuint newSize)
     {
-        State* state = _state;
-        bool claimed;
-        unsafe { claimed = ThreadsChecked && state != null && state->Poison; } // SAFETY: a non-null state is live
-        if (!claimed)
-            return TryExtendCore(allocation, oldSize, newSize);
-        bool mine;
-        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: as above
-        bool extended = TryExtendCore(allocation, oldSize, newSize);
-        if (mine)
-            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
-        return extended;
-    }
-
-    bool TryExtendCore(void* allocation, nuint oldSize, nuint newSize)
-    {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+            return TryExtendClaimed(allocation, oldSize, newSize);
         State* state = _state;
         if (state == null || allocation == null || newSize < oldSize)
             return false;
@@ -683,6 +672,17 @@ public partial struct Arena
                 state->PeakUsed = state->Used;
         }
         return true;
+    }
+
+    bool TryExtendClaimed(void* allocation, nuint oldSize, nuint newSize)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        bool result = TryExtend(allocation, oldSize, newSize); // sees this thread holding it: runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
+        return result;
     }
 
     /// <summary>
@@ -742,21 +742,10 @@ public partial struct Arena
     /// <summary>Remembers the arena's current position, for Restore().</summary>
     public Mark Save()
     {
-        State* state = _state;
-        bool claimed;
-        unsafe { claimed = ThreadsChecked && state != null && state->Poison; } // SAFETY: a non-null state is live
-        if (!claimed)
-            return SaveCore();
-        bool mine;
-        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: as above
-        Mark mark = SaveCore();
-        if (mine)
-            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
-        return mark;
-    }
-
-    Mark SaveCore()
-    {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+            return SaveClaimed();
         State* state = _state;
         if (state == null)
             return default;
@@ -785,6 +774,17 @@ public partial struct Arena
         }
     }
 
+    Mark SaveClaimed()
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        Mark result = Save(); // sees this thread holding it: runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
+        return result;
+    }
+
     /// <summary>
     /// Frees everything allocated since <paramref name="mark"/> was saved, and
     /// nothing from before it. Marks must be restored newest first: restoring a
@@ -805,26 +805,13 @@ public partial struct Arena
     /// </safety>
     public unsafe void Restore(Mark mark)
     {
-        State* state = _state;
-        bool claimed;
-        unsafe { claimed = ThreadsChecked && state != null && state->Poison; } // SAFETY: a non-null state is live
-        if (!claimed)
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
         {
-            unsafe { RestoreCore(mark); } // SAFETY: the caller's promise, passed on
+            unsafe { RestoreClaimed(mark); } // SAFETY: the caller's promise, passed on
             return;
         }
-        unsafe
-        {
-            // SAFETY: as above; and the caller's promise, passed on.
-            bool mine = Claim(&state->Busy, state, ArenaTwoThreads);
-            RestoreCore(mark);
-            if (mine)
-                Unclaim(&state->Busy);
-        }
-    }
-
-    unsafe void RestoreCore(Mark mark)
-    {
         State* state = _state;
         if (state == null)
             return;
@@ -870,6 +857,16 @@ public partial struct Arena
             state->LastNormal = mark.LastNormal;
             state->PrevNormal = mark.PrevNormal;
         }
+    }
+
+    unsafe void RestoreClaimed(Mark mark)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        unsafe { Restore(mark); } // SAFETY: the caller's promise, passed on; sees this thread holding it, so runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
     }
 
     /// <summary>
@@ -1299,26 +1296,13 @@ public partial struct Arena
     /// <safety>Every pointer, span and collection that points into the arena becomes dangling.</safety>
     public unsafe void Reset(bool keepCapacity = true)
     {
-        State* state = _state;
-        bool claimed;
-        unsafe { claimed = ThreadsChecked && state != null && state->Poison; } // SAFETY: a non-null state is live
-        if (!claimed)
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
         {
-            unsafe { ResetCore(keepCapacity); } // SAFETY: the caller's promise, passed on
+            unsafe { ResetClaimed(keepCapacity); } // SAFETY: the caller's promise, passed on
             return;
         }
-        unsafe
-        {
-            // SAFETY: as above; and the caller's promise, passed on.
-            bool mine = Claim(&state->Busy, state, ArenaTwoThreads);
-            ResetCore(keepCapacity);
-            if (mine)
-                Unclaim(&state->Busy);
-        }
-    }
-
-    unsafe void ResetCore(bool keepCapacity)
-    {
         State* state = _state;
         if (state == null)
             return;
@@ -1370,6 +1354,16 @@ public partial struct Arena
             if (AddBlock(state, Overruns(state) ? 0 : state->InitialSize) == null)
                 Fail(state, "Arena.Reset: out of memory");
         }
+    }
+
+    unsafe void ResetClaimed(bool keepCapacity)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        unsafe { Reset(keepCapacity); } // SAFETY: the caller's promise, passed on; sees this thread holding it, so runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
     }
 
     /// <summary>Returns all memory to the system. This handle becomes not-created.</summary>
@@ -1703,6 +1697,18 @@ public partial struct Arena
     // microcontrollers, the C64) there is one thread, fibers taking turns on
     // it, and this is a constant false: the checks compile to nothing.
     internal static bool ThreadsChecked => sizeof(nuint) == 8;
+
+    // Whether an operation must claim this arena first: DebugChecks is on
+    // for it and this thread doesn't hold it already. The Claimed methods
+    // (AllocClaimed and the rest) claim it, call the operation again, which
+    // finds it held and runs its body, and release it. So each operation's
+    // body is written once, and where ThreadsChecked is a constant false it
+    // is all the method is.
+    bool NeedsClaim()
+    {
+        State* state = _state;
+        unsafe { return state != null && state->Poison && state->Busy != ThreadIdentity(); } // SAFETY: a non-null state is live
+    }
 
     // Claim for a collection in `arena`: the message names the arena.
     internal static bool ClaimFor(nint* busy, Arena arena, string message)

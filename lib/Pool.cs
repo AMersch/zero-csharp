@@ -79,7 +79,7 @@ public struct Pool<T> where T : unmanaged
     {
         public Arena Arena;
         public int Id;            // carried by the pool's handles
-        public List<nint> Chunks; // Slot* each, ChunkSize slots; they never move
+        public ArenaList<nint> Chunks; // Slot* each, ChunkSize slots; they never move
         public int Shift;         // ChunkSize == 1 << Shift
         public int Count;         // items in the pool
         public int Used;          // slots ever handed out; the rest are untouched
@@ -107,7 +107,7 @@ public struct Pool<T> where T : unmanaged
         Header* header = arena.Alloc<Header>();
         if (header == null)
             return default;
-        List<nint> chunks = List<nint>.Create(arena, 4);
+        ArenaList<nint> chunks = ArenaList<nint>.Create(arena, 4);
         if (!chunks.IsCreated)
             return default;
         unsafe
@@ -132,7 +132,7 @@ public struct Pool<T> where T : unmanaged
         {
             if (_header == null)
                 return 0;
-            unsafe { return _header->Count; } // SAFETY: a live header (see List<T>).
+            unsafe { return _header->Count; } // SAFETY: a live header (see ArenaList<T>).
         }
     }
 

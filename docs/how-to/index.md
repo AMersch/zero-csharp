@@ -79,6 +79,11 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   them in QEMU, and booting a real PC from a USB stick.
 - [Build for microcontrollers](build-for-microcontrollers.html): the Raspberry Pi Pico 2 and the
   Arduino Uno R4, in QEMU; what fits in their RAM and flash, and why `float` beats `double` there.
+- Android and the iOS simulator: command-line programs, run through adb or `xcrun simctl`. With
+  dotnet, see [Android](../get-started/install-with-dotnet.html#android) and
+  [The iOS simulator](../get-started/install-with-dotnet.html#the-ios-simulator); from the
+  repository, [Android](../concepts/targets.html#android) and
+  [iOS simulator](../concepts/targets.html#ios-simulator) in Targets.
 - [Build for .NET](build-for-dotnet.html): the same project as an ordinary .NET program, for .NET's
   debugger and profilers, two modes for whose `Task` it gets, libraries any .NET project can use,
   and what differs.

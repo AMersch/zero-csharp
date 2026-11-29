@@ -531,3 +531,14 @@ static int file_system_errno;
 int *__errno_location(void) { return &file_system_errno; }
 int __xstat64(int version, const char *path, void *out) { (void)version; (void)path; (void)out; file_system_errno = 38; return -1; }
 int __lxstat64(int version, const char *path, void *out) { (void)version; (void)path; (void)out; file_system_errno = 38; return -1; }
+// Directories, moving and the working directory (Directory, File.Move):
+// there for the link too, so a program that uses them builds here and gets
+// a FileError instead of a link error (scripts/shim-coverage).
+int mkdir(const char *path, uint32_t mode) { (void)path; (void)mode; file_system_errno = 38; return -1; }
+int rmdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
+int rename(const char *from, const char *to) { (void)from; (void)to; file_system_errno = 38; return -1; }
+char *getcwd(char *buffer, size_t size) { (void)buffer; (void)size; file_system_errno = 38; return 0; }
+// Environment.ProcessPath asks for "/proc/self/exe": no such link here, so it
+// answers null (as UEFI's efi/runtime.c does).
+ssize_t readlink(const char *restrict path, char *restrict buffer, size_t size) { (void)path; (void)buffer; (void)size; return -1; }
+int chdir(const char *path) { (void)path; file_system_errno = 38; return -1; }

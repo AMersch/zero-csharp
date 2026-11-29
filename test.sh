@@ -55,6 +55,8 @@ SMALL_SAMPLES=(
     SmallStrDicts
     SmallText
     SmallFloats
+    SmallMath
+    SmallTrig
     SmallUnicode
     SmallEncoding
     SmallFormats
@@ -733,6 +735,7 @@ test_dos() {
 
 test_c64() {
     tests/c64-math/run.sh
+    tests/c64-libm/run.sh
     ./build.sh --c64 > /dev/null
     # Each program's size, against master's (scripts/sizes.sh).
     scripts/sizes.sh c64 || failures=$((failures + 1))

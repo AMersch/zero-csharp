@@ -117,8 +117,9 @@ lists where each method starts: an address belongs to the last method that start
 
 ## Memory
 
-A program, its data, its heap and its stack share the 50 KB from `$0801` to `$CFFF`. These are the
-programs `./test.sh --c64` runs:
+A program, its data, its heap and its stack share the 50 KB from `$0801` to `$CFFF`. In the repository,
+`tests/expected/sizes-c64.txt` records the size of each program `./test.sh --c64` builds, and the test
+fails when one grows by more than 256 bytes (`scripts/sizes.sh`). These are the programs it runs:
 
 | Sample | Size | What is left for heap and stack |
 |---|---|---|

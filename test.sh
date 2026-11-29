@@ -32,6 +32,8 @@
 #         ./test.sh --update   native, and rewrite tests/expected from the output
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS (see env.sh)
 set -euo pipefail
+# ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
+# processors, at most 4).
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -370,6 +372,15 @@ run_all() {
         run+=(--r4)
         samples=("${R4_SAMPLES[@]}")
     fi
+    # TEST_SHARD=i/n: only every n-th sample, starting at the i-th (1-based),
+    # for running a target's samples in several processes (test_uefi).
+    if [ -n "${TEST_SHARD:-}" ]; then
+        local shard=${TEST_SHARD%/*} shards=${TEST_SHARD#*/} picked=()
+        for i in "${!samples[@]}"; do
+            [ $((i % shards + 1)) = "$shard" ] && picked+=("${samples[$i]}")
+        done
+        samples=("${picked[@]}")
+    fi
     if [ "$TEST_TIMEOUT" != 0 ]; then
         run=(perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$TEST_TIMEOUT" "${run[@]}")
     fi
@@ -689,9 +700,32 @@ test_win() {
     run_all "Windows x64 (Wine)" win check
 }
 
+# Each program boots the firmware in QEMU: about 11 s each on an arm64 host
+# without KVM, so the samples run in ZERO_UEFI_JOBS processes at once
+# (default: the processors, at most 4), each with its own work folder, and
+# their reports are printed one after another.
 test_uefi() {
     ./build.sh --uefi > /dev/null
-    run_all "UEFI $BFLAT_ARCH (QEMU, OVMF)" uefi check
+    local jobs=${ZERO_UEFI_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)} i out=bin/uefi/shards
+    [ "$jobs" -gt 4 ] && [ -z "${ZERO_UEFI_JOBS:-}" ] && jobs=4
+    if [ "$jobs" -le 1 ]; then
+        run_all "UEFI $BFLAT_ARCH (QEMU, OVMF)" uefi check
+        return
+    fi
+    rm -rf "$out" && mkdir -p "$out"
+    for ((i = 1; i <= jobs; i++)); do
+        (
+            failures=0
+            export TEST_SHARD=$i/$jobs UEFI_WORK=bin/uefi/run-$i
+            run_all "UEFI $BFLAT_ARCH (QEMU, OVMF), part $i of $jobs" uefi check
+            echo "$failures" > "$out/$i.failures"
+        ) > "$out/$i.log" 2>&1 &
+    done
+    wait
+    for ((i = 1; i <= jobs; i++)); do
+        cat "$out/$i.log"
+        failures=$((failures + $(cat "$out/$i.failures" 2>/dev/null || echo 1)))
+    done
 }
 
 # build.sh --dos also checks every program for instructions newer than a 386.

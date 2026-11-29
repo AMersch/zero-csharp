@@ -28,6 +28,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   `Path.Combine` and `Normalize`; creating, listing and deleting directories.
 - [Use streams](use-streams.html): `Stream`, `MemoryStream` and `FileStream`, as in .NET, with
   buffers of a size you choose, from an arena.
+- [Read and write JSON](read-and-write-json.html): `Utf8JsonWriter` and `Utf8JsonReader`, as in .NET:
+  JSON written and read a token at a time, with .NET's escaping, numbers and error messages.
 - [Use the network](use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
   `Dns`, as in .NET, with a fiber per connection.
 - [Start programs](start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in

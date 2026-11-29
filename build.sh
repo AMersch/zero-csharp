@@ -152,13 +152,15 @@ ALL_SAMPLES=(
     Avx2Ops
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors and Cultures catch exceptions with Catch.Run,
+# program has no way to do, and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -215,6 +217,8 @@ DOS_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -291,6 +295,8 @@ ARM_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
 )

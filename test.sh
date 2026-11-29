@@ -131,13 +131,15 @@ SAMPLES=(
     Avx2Ops
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors and Cultures catch exceptions, which Catch.Run can't do there.
+# and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network Processes "
@@ -204,6 +206,8 @@ DOS_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -278,6 +282,8 @@ ARM_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
 )

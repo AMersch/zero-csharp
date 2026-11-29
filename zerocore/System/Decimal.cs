@@ -4,6 +4,8 @@
 // 32-bit targets need no 128-bit support. Results round half to even, as
 // .NET's do; scales, signs of zero and trailing zeros follow .NET's rules,
 // checked against .NET by fuzzing every operation (scripts/decimal-fuzz).
+using System.Globalization;
+
 namespace System
 {
     public readonly unsafe struct Decimal : IEquatable<Decimal>, IComparable<Decimal>, IComparable, ISpanFormattable
@@ -719,6 +721,56 @@ namespace System
         }
 
         public static bool TryParse(string s, out Decimal result) => ParseCore(s, out result) == 0;
+
+        // With styles and the provider's decimal separator: leading and
+        // trailing white, the leading sign, the decimal point and the exponent
+        // are each taken only when the style allows them. Thousands
+        // separators, currency symbols, parentheses and trailing signs aren't
+        // taken at all (Parse(string) never did): such text is not a number.
+        public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out Decimal result)
+        {
+            result = Zero;
+            string separator = NumberFormatInfo.GetInstance(provider).NumberDecimalSeparator;
+            int start = 0, end = s.Length;
+            while (start < end && IsWhite(s[start])) start++;
+            if (start > 0 && (style & NumberStyles.AllowLeadingWhite) == 0)
+                return false;
+            while (end > start && IsWhite(s[end - 1])) end--;
+            if (end < s.Length && (style & NumberStyles.AllowTrailingWhite) == 0)
+                return false;
+            Span<char> text = end - start <= 128 ? stackalloc char[end - start] : new char[end - start];
+            int n = 0;
+            for (int i = start; i < end; i++)
+            {
+                char c = s[i];
+                if (separator.Length > 0 && c == separator[0] && i + separator.Length <= end && IsAt(s, i, separator))
+                {
+                    if ((style & NumberStyles.AllowDecimalPoint) == 0)
+                        return false;
+                    text[n++] = '.';
+                    i += separator.Length - 1;
+                    continue;
+                }
+                if (c == '.' || c == ' ')
+                    return false;
+                if ((c == 'e' || c == 'E') && (style & NumberStyles.AllowExponent) == 0)
+                    return false;
+                if ((c == '-' || c == '+') && n == 0 && (style & NumberStyles.AllowLeadingSign) == 0)
+                    return false;
+                text[n++] = c;
+            }
+            return ParseCore(new string(text.Slice(0, n)), out result) == 0;
+        }
+
+        private static bool IsWhite(char c) => c == ' ' || (c >= '\t' && c <= '\r');
+
+        private static bool IsAt(ReadOnlySpan<char> s, int at, string text)
+        {
+            for (int k = 0; k < text.Length; k++)
+                if (s[at + k] != text[k])
+                    return false;
+            return true;
+        }
 
         // 0: parsed; 1: not a number; 2: too large.
         private static int ParseCore(string s, out Decimal result)

@@ -1,0 +1,16 @@
+{"name":"Ada","born":1815,"tags":["math","poetry"]}
+{
+  "note": "say \u0022hi\u0022 \u003Cb\u003E",
+  "ratio": 0.5
+}
+{"note":"say \"hi\" <b>","ratio":0.5}
+name: Ada
+born: 1815
+PASS Utf8JsonWriter (6 checks)
+PASS escaping (3 checks)
+PASS numbers written (1 checks)
+PASS Base64, comments, raw, streams (6 checks)
+PASS Utf8JsonReader (16 checks)
+PASS values read (14 checks)
+PASS reader options (6 checks)
+PASS round trip (5 checks)

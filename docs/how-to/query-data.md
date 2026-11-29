@@ -9,8 +9,8 @@ index: 10
 iterator, each lambda that captures a variable allocates a closure, and without a garbage collector
 none of that memory comes back. A query in a loop would make the program grow until it runs out.
 
-`lib/Seq.cs` has the common operators with the same names (`Where`, `Select`, `Count`, `Sum`, `Any`,
-`All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `GroupBy`, `ToList`) built so that a query allocates nothing
+`lib/Seq.cs` has the common operators with the same names (`Where`, `Select`, `Count`, `Sum`, `Min`,
+`Max`, `Any`, `All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `GroupBy`, `ToList`) built so that a query allocates nothing
 while it runs. `samples/Queries.cs` uses all of them and checks the allocation claim.
 
 ## Write a query
@@ -40,6 +40,23 @@ knows the answer without reading the items, `Skip` jumps instead of reading, and
 list the right size at once; `Skip` and `Take` keep that. A lambda runs as many times as on .NET:
 `Select`'s selector runs for every item `Count` counts, but not for the items `Skip` jumps over. `Sum`
 of ints or longs throws an `OverflowException` when the total doesn't fit, as on .NET.
+
+Straight over a span or a list, `Sum`, `Min` and `Max` of ints and longs use the processor's vector
+instructions (NEON, SSE2 or AVX2), several items at a time. `Sum` adds in the same lanes as .NET does,
+so it overflows where .NET's does. That isn't always where adding one item at a time would: each lane
+checks its own running total, so a total that overflows and comes back, inside one lane, throws, and
+one that does it across lanes doesn't. .NET adds in lanes only over a span of at least four vectors,
+16 ints with NEON or SSE2, 32 with AVX2; longs only with AVX2. Below that, after `Skip` or `Where`, and
+where there are no vector instructions (WebAssembly, DOS, the C64), items are added one at a time.
+
+```text
+  int.MaxValue, 1, 0, 0, 0, -1, 0, ... (16 items or more)
+
+  one at a time:  MaxValue + 1  overflows            -> OverflowException
+  in 4 lanes:     lane 0: MaxValue + 0 + ...  = MaxValue
+                  lane 1: 1 + -1 + ...        = 0
+                  lanes added: MaxValue + 0   = MaxValue   (as .NET)
+```
 
 ## Use a value from outside the lambda
 

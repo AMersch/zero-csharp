@@ -23,6 +23,9 @@ debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
 range-too-long|Range: out of range for the length
 sum-overflow|Unhandled exception: Arithmetic operation resulted in an overflow.
 seq-range-negative|Unhandled exception: Specified argument was out of the range of valid values. (Parameter 'count')
+min-of-none|Unhandled exception: Sequence contains no elements.
+sum-one-by-one|Unhandled exception: Arithmetic operation resulted in an overflow.
+sum-short|Unhandled exception: Arithmetic operation resulted in an overflow.
 bad-base64|Convert.FromBase64String: not valid Base64
 string-builder-range|Unhandled exception: Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'length')
 bad-pattern|Regex: missing ) at 0 in the pattern

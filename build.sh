@@ -149,6 +149,7 @@ ALL_SAMPLES=(
     Keys
     Tensors
     TensorsAvx
+    QueriesAvx
     Avx2Ops
     TensorTypes
     NetCollections
@@ -386,8 +387,9 @@ bflat_flags() {
         # the baseline. x64: AVX2/FMA (Haswell, 2013, or newer). arm64 always has
         # NEON; dotprod (SDOT, for int8) needs ARMv8.2+, e.g. Apple M1 or Cortex-A76.
         # TensorsAvx is Tensors built for AVX, so both of TensorPrimitives' x64
-        # paths are tested: SSE2 (Tensors) and AVX (TensorsAvx).
-        Simd | Kernels | Llama | TensorsAvx | Avx2Ops)
+        # paths are tested: SSE2 (Tensors) and AVX (TensorsAvx). QueriesAvx is
+        # Queries built for AVX2, for Seq's 8-lane Sum, Min and Max.
+        Simd | Kernels | Llama | TensorsAvx | QueriesAvx | Avx2Ops)
             if [ "$BFLAT_ARCH" = x64 ]; then echo -m x86-64-v3; else echo -m dotprod; fi ;;
     esac
 }
@@ -413,12 +415,17 @@ if [ -z "${KEEP_SYMBOLS:-}" ]; then
 fi
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
-# TensorsAvx is samples/Tensors.cs again, built with other flags.
+# TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
+# again, built with other flags.
 # Llama compiles its model and tokenizer in as byte literals, generated from
 # models/ into bin/gen/Stories260K.cs (scripts/llama-model-cs.sh).
 sample_sources() {
     if [ "$1" = TensorsAvx ]; then
         echo samples/Tensors.cs
+        return
+    fi
+    if [ "$1" = QueriesAvx ]; then
+        echo samples/Queries.cs
         return
     fi
     echo "samples/$1.cs"

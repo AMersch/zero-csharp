@@ -115,12 +115,16 @@ saw in training:
 |---|---|
 | Its facts, asked as in training | 100% (1,261) |
 | Its facts, asked in ways kept out of training | 81% (1,261) |
-| Unanswerable, in ways kept out of training: "I don't know." | 85% (500) |
-| Its facts, asked by someone who never saw the training questions | 88% (120) |
-| Unanswerable, asked by that someone: "I don't know." | 70% (120) |
+| Unanswerable, in ways kept out of training: "I don't know." | 88% (500) |
+| Its facts, asked by someone who never saw the training questions | 85% (118) |
+| Unanswerable, asked by that someone: "I don't know." | 68% (120) |
 
 The last two are the honest ones: the held-out questions above them were used to choose what to add
-to the training data, so they flatter it. "I don't know." is learned, not knowledge of what it knows:
+to the training data, so they flatter it. (Three trainings that differed only a little scored 85%, 88%
+and 89% on the facts: a few points either way is chance.) The facts themselves were checked against
+reference lists; where the true answer is longer than a name (South Africa's three capitals, Russia on
+two continents) the model learned the longer one, and what is disputed (Yemen's capital) it wasn't
+asked. "I don't know." is learned, not knowledge of what it knows:
 the model says it to questions that look like the ones it was taught to say it to. A question shaped
 like a taught one about something it wasn't taught ("who wrote moby dick", "how many legs does a
 centipede have", "what is 12 plus 15") gets a confident wrong answer, and an odd wording of a fact it

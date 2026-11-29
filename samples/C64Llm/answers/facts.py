@@ -5,7 +5,10 @@ from year to year, are left out: the model can't say "it depends".
 """
 
 # Country, capital, continent ("" for a capital that is disputed or moving,
-# and for a country on two continents: no question is made of it). Aliases
+# and for a continent where the answer depends on whom you ask: no question
+# is made of it; a capital shared between cities, and a country on two
+# continents, are answered in full). Checked against reference lists on
+# 2026-11-29. Aliases
 # below. Left out: countries whose capital itself is in dispute.
 COUNTRIES = [
     ("Afghanistan", "Kabul", "Asia"),
@@ -57,12 +60,12 @@ COUNTRIES = [
     ("the Dominican Republic", "Santo Domingo", "North America"),
     ("East Timor", "Dili", "Asia"),
     ("Ecuador", "Quito", "South America"),
-    ("Egypt", "Cairo", "Africa"),
+    ("Egypt", "Cairo", "Africa and Asia"),
     ("El Salvador", "San Salvador", "North America"),
     ("Equatorial Guinea", "", "Africa"),
     ("Eritrea", "Asmara", "Africa"),
     ("Estonia", "Tallinn", "Europe"),
-    ("Eswatini", "Mbabane", "Africa"),
+    ("Eswatini", "Mbabane, and Lobamba for the king and parliament", "Africa"),
     ("Ethiopia", "Addis Ababa", "Africa"),
     ("Fiji", "Suva", "Oceania"),
     ("Finland", "Helsinki", "Europe"),
@@ -92,7 +95,7 @@ COUNTRIES = [
     ("Jamaica", "Kingston", "North America"),
     ("Japan", "Tokyo", "Asia"),
     ("Jordan", "Amman", "Asia"),
-    ("Kazakhstan", "Astana", "Asia"),
+    ("Kazakhstan", "Astana", "Asia and Europe"),
     ("Kenya", "Nairobi", "Africa"),
     ("Kiribati", "Tarawa", "Oceania"),
     ("Kuwait", "Kuwait City", "Asia"),
@@ -147,7 +150,7 @@ COUNTRIES = [
     ("Qatar", "Doha", "Asia"),
     ("the Republic of the Congo", "Brazzaville", "Africa"),
     ("Romania", "Bucharest", "Europe"),
-    ("Russia", "Moscow", ""),
+    ("Russia", "Moscow", "Europe and Asia"),
     ("Rwanda", "Kigali", "Africa"),
     ("Saint Kitts and Nevis", "Basseterre", "North America"),
     ("Saint Lucia", "Castries", "North America"),
@@ -165,7 +168,7 @@ COUNTRIES = [
     ("Slovenia", "Ljubljana", "Europe"),
     ("the Solomon Islands", "Honiara", "Oceania"),
     ("Somalia", "Mogadishu", "Africa"),
-    ("South Africa", "Pretoria", "Africa"),
+    ("South Africa", "Pretoria, Cape Town and Bloemfontein: it has three", "Africa"),
     ("South Korea", "Seoul", "Asia"),
     ("South Sudan", "Juba", "Africa"),
     ("Spain", "Madrid", "Europe"),
@@ -181,7 +184,7 @@ COUNTRIES = [
     ("Tonga", "Nuku'alofa", "Oceania"),
     ("Trinidad and Tobago", "Port of Spain", "North America"),
     ("Tunisia", "Tunis", "Africa"),
-    ("Turkey", "Ankara", ""),
+    ("Turkey", "Ankara", "Europe and Asia"),
     ("Turkmenistan", "Ashgabat", "Asia"),
     ("Tuvalu", "Funafuti", "Oceania"),
     ("Uganda", "Kampala", "Africa"),
@@ -203,7 +206,7 @@ COUNTRIES = [
 # Other names people type for a country (the answer keeps the table's name).
 ALIASES = {
     "the United States": ["the USA", "the US", "America", "the United States of America"],
-    "the United Kingdom": ["the UK", "Britain", "Great Britain"],
+    "the United Kingdom": ["the UK"],
     "the Czech Republic": ["Czechia"],
     "the Netherlands": ["Holland"],
     "Ivory Coast": ["Cote d'Ivoire"],
@@ -217,7 +220,7 @@ ALIASES = {
 }
 
 # Country -> currency, for those using one currency without doubt.
-_EURO = ["Austria", "Belgium", "Croatia", "Cyprus", "Estonia", "Finland", "France", "Germany",
+_EURO = ["Austria", "Belgium", "Bulgaria", "Croatia", "Cyprus", "Estonia", "Finland", "France", "Germany",
          "Greece", "Ireland", "Italy", "Latvia", "Lithuania", "Luxembourg", "Malta",
          "the Netherlands", "Portugal", "Slovakia", "Slovenia", "Spain"]
 CURRENCIES = dict({c: "the euro" for c in _EURO}, **{
@@ -301,13 +304,12 @@ GENERAL = [
     (["what is the seventh planet from the sun", "which planet is seventh from the sun"], "Uranus"),
     (["what is the closest star to earth", "which star is nearest to earth"], "The Sun"),
     (["what is the largest ocean", "which ocean is the biggest"], "The Pacific Ocean"),
-    (["what is the highest mountain", "what is the tallest mountain in the world"], "Mount Everest"),
+    (["what is the highest mountain", "what is the highest mountain in the world"], "Mount Everest"),
     (["what is the longest river", "which river is the longest in the world"], "The Nile or the Amazon"),
     (["what is the largest country", "which country is the biggest"], "Russia"),
     (["what is the smallest country", "which country is the smallest"], "Vatican City"),
     (["which country has the most people", "what is the most populous country"], "India"),
     (["what is the largest continent", "which continent is the biggest"], "Asia"),
-    (["how many continents are there", "how many continents are on earth"], "Seven"),
     (["at what temperature does water boil", "what is the boiling point of water"], "100 degrees Celsius"),
     (["at what temperature does water freeze", "what is the freezing point of water"], "0 degrees Celsius"),
     (["what is the chemical formula of water", "what is the formula for water"], "H2O"),
@@ -374,7 +376,7 @@ GENERAL = [
     (["who wrote dracula", "who is the author of dracula"], "Bram Stoker"),
     (["who created sherlock holmes", "who wrote sherlock holmes"], "Arthur Conan Doyle"),
     (["who wrote the little prince", "who is the author of the little prince"], "Antoine de Saint-Exupery"),
-    (["who composed the fifth symphony", "who wrote the fifth symphony"], "Ludwig van Beethoven"),
+    (["who composed beethoven's fifth", "who wrote beethoven's fifth symphony"], "Ludwig van Beethoven"),
     (["who composed the magic flute", "who wrote the magic flute"], "Wolfgang Amadeus Mozart"),
     (["who discovered radium", "who found radium"], "Marie and Pierre Curie"),
     (["who invented the world wide web", "who made the web"], "Tim Berners-Lee"),
@@ -417,7 +419,7 @@ SOUNDS = [("cow", "Moo"), ("dog", "Woof"), ("cat", "Meow"), ("duck", "Quack"), (
 LEGS = [("spider", "Eight"), ("ant", "Six"), ("bee", "Six"), ("beetle", "Six"),
         ("dog", "Four"), ("cat", "Four"), ("horse", "Four"), ("cow", "Four"),
         ("chicken", "Two"), ("duck", "Two"), ("bird", "Two"), ("person", "Two"),
-        ("snake", "None"), ("fish", "None"), ("crab", "Ten"), ("octopus", "Eight arms")]
+        ("snake", "None"), ("fish", "None"), ("crab", "Ten, counting the claws"), ("octopus", "Eight arms")]
 
 NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
                 "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen",

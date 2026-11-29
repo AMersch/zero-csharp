@@ -20,6 +20,8 @@ on:
 permissions:
   contents: read
   packages: read # the fork's build restores packages from GitHub Packages
+  actions: read # scripts/sizes.sh reads master's sizes-c64/-r4 artifacts
+  pull-requests: read # and the size-ok label
 
 # A newer push to a pull request cancels the run for the older one; runs on
 # master and on tags always finish.
@@ -482,7 +484,19 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          GH_TOKEN: ${{ github.token }}
+          SIZE_PR: ${{ github.event.pull_request.number }}
+          # On master the sizes are only recorded, for pull requests to
+          # compare with; they were checked in the pull request.
+          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
         run: xvfb-run -a ./test.sh --c64
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: sizes-c64
+          path: zero-csharp/bin/c64/sizes.txt
+          if-no-files-found: ignore
+          retention-days: 90
 
   # The samples on .NET's own runtime (dotnet/README.md): built for net11.0
   # with lib/ compiled in, run, and checked against tests/expected as
@@ -557,4 +571,16 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          GH_TOKEN: ${{ github.token }}
+          SIZE_PR: ${{ github.event.pull_request.number }}
+          # On master the sizes are only recorded, for pull requests to
+          # compare with; they were checked in the pull request.
+          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
         run: ./test.sh --r4
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: sizes-r4
+          path: zero-csharp/bin/r4/sizes.txt
+          if-no-files-found: ignore
+          retention-days: 90

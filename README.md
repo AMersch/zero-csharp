@@ -113,6 +113,8 @@ that needs the runtime: no allocation, strings, `double` or calls into other met
 - Files and seeded random numbers, from `lib/`, on every target
 - SIMD intrinsics (NEON, AVX2, FMA), `Interlocked`, `Volatile`, threads through `Parallel.For`, and green threads (fibers) with channels
 - `async`/`await` with `Task`, `ValueTask` and cancellation, on fibers; async sockets and files
+- Starting programs with .NET 11's `Process.Run`, `RunAndCaptureText` and `Process`, their standard
+  streams, timeouts, signals and pipes between them (Linux, macOS, Android, Windows)
 
 Every `new` is a `calloc` that is never freed. There is no LINQ from .NET (`lib/Seq.cs`
 has `Where`, `Select` and friends without allocating), no collation (comparing is ordinal), and casts that need

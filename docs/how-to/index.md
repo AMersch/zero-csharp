@@ -30,6 +30,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   buffers of a size you choose, from an arena.
 - [Use the network](use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
   `Dns`, as in .NET, with a fiber per connection.
+- [Start programs](start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in
+  .NET 11: arguments, standard streams, timeouts, signals and pipes between programs.
 - [Use cryptography](use-cryptography.html): SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM and
   X25519 with .NET's names, random bytes from the system, an encrypted stream over a connection, and
   checking signatures and certificate chains.

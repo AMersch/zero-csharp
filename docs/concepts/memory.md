@@ -1081,8 +1081,10 @@ let fitsInBuffer () =
 
 For one that lives as long as the program, or one too big for the stack, use a static buffer: a struct
 with a `fixed` array, kept in a static field. It is part of the program's data, like a global array in
-C, so it costs neither heap nor stack. (A static `byte[]` wouldn't do that: `new byte[512]` comes from
-the heap.)
+C, so it costs neither heap nor stack, in every build. A `static readonly byte[]` made with
+`new byte[512]` usually ends up there too, but only in an optimized build: in Debug it comes from the
+heap when the program starts (see [Constant tables](#constant-tables)). The struct's array can also start
+filled in: a static constructor that writes it in a loop is worked out while compiling, like a table.
 
 <div class="lang-text" data-lang="csharp">
 
@@ -1118,12 +1120,89 @@ unsafe
 
 <div class="lang-text" data-lang="fsharp">
 
-F# structs have no fixed-size buffers, so there is no F# version of this: an array made once, as above, or memory from `NativeMemory.Alloc` does the same job from the heap.
+F# structs have no fixed-size buffers, so there is no F# version of this: an array made once, as above, or memory from `NativeMemory.Alloc` does the same job from the heap. (F# static values always come from the heap, even in Release: see [Constant tables](#constant-tables).)
 
 </div>
 
 `FromBuffer` is unsafe because the arena can't check that the memory outlives it: an arena on the stack
 must not be used after the method that made it returns.
+
+## Constant tables
+
+A lookup table (a gamma curve, squares, a font) is the same on every run. Building it when the program
+starts costs time and heap, and in C you'd write it as `static const` data instead. C# has two ways to
+get the same result.
+
+Bytes written out in the source become part of the program file, and a `ReadOnlySpan<byte>` property
+points straight at them. Other primitive types, such as `int` and `float`, work the same way.
+
+<div class="lang-text" data-lang="csharp">
+
+<!-- sample: samples/Tables.cs span-table -->
+```csharp
+// The bytes are in the program file and the span points at them: no
+// copy, no heap, no code at startup. Read-only.
+static ReadOnlySpan<byte> Gamma => [0, 1, 4, 9, 16, 25, 36, 49];
+```
+
+</div>
+
+A table that is easier to compute than to type can be computed by the compiler. When it optimizes (a
+Release build), the native compiler runs a type's static constructor while compiling, if it can, and
+stores the statics it filled in as data. Loops, calls, arrays of numbers and structs, lambdas and string
+literals are fine. Some things stop it:
+
+- the operators `^`, `>>`, `>>>` and `~`
+- arrays of references, such as `string[]`
+- formatting (`ToString`), native calls (`Math.Sqrt`) and pointers
+- more than 100,000 IL instructions, or an array of more than 8,192 elements
+
+Then the compiler says nothing and compiles the static constructor, which runs the first time the type
+is used. `[Comptime]` turns that silent fallback into a build error, ZERO017, at the type's first static
+initializer. The error quotes the compiler's reason:
+
+```text
+Program.cs(10,9): error ZERO017: Squares is marked [Comptime], but the native compiler couldn't
+work out its statics while compiling, ... ILC stopped at: Method 'Squares.Make()', opcode 'shr'.
+```
+
+<div class="lang-text" data-lang="csharp">
+
+<!-- sample: samples/Tables.cs comptime-table -->
+```csharp
+// Worked out while compiling: the program starts with the table already
+// in its data. [Comptime] makes a Release build fail (ZERO017) if the
+// compiler can't, instead of quietly running Make at startup.
+[Comptime]
+static class Squares
+{
+    public static readonly int[] Table = Make();
+
+    static int[] Make()
+    {
+        var table = new int[256];
+        for (int i = 0; i < table.Length; i++)
+            table[i] = i * i;
+        return table;
+    }
+}
+```
+
+</div>
+
+Debug builds aren't checked, since the compiler runs nothing while compiling unoptimized code. Neither
+are the C64 and the microcontrollers.
+
+<div class="lang-text" data-lang="fsharp">
+
+F# static values are never worked out while compiling. fsc sets a file's top-level values and its
+types' `static let` values from one startup class for the whole file, and the native compiler won't run
+code that stores into another type's statics. Even `let table = [| 1; 2; 3 |]` is built when the program
+starts. So `[<Comptime>]` on an F# type with static values always fails the build (ZERO017 says "Store
+into other static"). For an F# lookup table that costs nothing at startup, put it in a C# library, as a
+`ReadOnlySpan` property or a `[Comptime]` class.
+
+</div>
 
 ## Seeing what an arena does
 

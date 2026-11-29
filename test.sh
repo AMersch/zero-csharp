@@ -515,6 +515,20 @@ run_all() {
         fi
     fi
 
+    # A fiber that keeps its thread longer than Fiber.WatchdogMilliseconds
+    # without yielding must stop the program, saying which and for how long.
+    if [[ " ${samples[*]} " == *" Fibers "* ]]; then
+        status=0
+        out=$("${run[@]}" Fibers hog < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Fiber 1 ran for"* ]] || [[ "$out" != *"a fiber kept its thread too long"* ]]; then
+            echo "FAIL Fibers hog: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Fibers hog (stopped, as it must be)"
+        fi
+    fi
+
     # A throw in an interrupt handler must stop the program, also when the
     # code it interrupted is inside a Catch.Run (microcontrollers only: the
     # other targets have no handlers written in C#).
@@ -533,10 +547,11 @@ run_all() {
     # Awaiting a canceled task plainly, ThrowIfCancellationRequested on a
     # canceled token, ReceiveAsync on a closed channel, a timer's reused
     # ValueTask a second time, a throw in an async void method, and one in
-    # async Main after an await, and releasing a full semaphore must end the
-    # program with a message.
+    # async Main after an await, releasing a full semaphore, and an async
+    # method busy past Fiber.WatchdogMilliseconds must end the program with a
+    # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for")
         # Only where there are threads to complete it from.
         case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
         for case in "${cases[@]}"; do

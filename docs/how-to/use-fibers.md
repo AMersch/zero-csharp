@@ -972,9 +972,37 @@ bytes of memory. So a switch copies the part of it in use onto the fiber's stack
 fiber's part back: the deeper the calls when a fiber waits, the slower the switch, and the more of
 its stack the copy takes.
 
+## Find a fiber that keeps the others waiting
+
+Fibers take turns on one thread, so a fiber that doesn't yield stops all of them: a long loop, or a
+call that blocks (`Thread.Sleep`, reading a file or standard input). Nothing reports it. Timers fire
+late, sockets go unanswered, and the program just seems slow. While testing, set
+`Fiber.WatchdogMilliseconds`, and a fiber that keeps its thread longer than that between yields stops
+the program, saying which one and for how long:
+
+<!-- sample: samples/Fibers.cs fiber-hog -->
+```csharp
+Fiber.WatchdogMilliseconds = 50;
+Fiber.Spawn(200, static ms => Busy(ms));   // never yields for 200 ms
+Fiber.Spawn(10, static ms => Fiber.Sleep(ms));
+Fiber.Run();
+```
+
+```text
+Fiber 1 ran for 200 ms without yielding (Fiber.WatchdogMilliseconds is 50)
+Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (Thread.Sleep, a read that isn't async) or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.
+```
+
+An async method is checked from one `await` to the next (the message then says "An async method").
+The fix is the one above: `Fiber.Yield` in a long loop, or the slow call moved to another thread
+with `Task.RunOnThread`. It is 0, off, by default, and checks a turn when it ends: a fiber that never
+yields at all keeps the thread, the check included. In the repository, `ZERO_FIBER_WATCHDOG=1
+./test.sh` runs every sample with it at 200 ms.
+
 ## What to watch out for
 
-- A fiber that never yields keeps the others waiting. Long loops should call `Fiber.Yield`.
+- A fiber that never yields keeps the others waiting. Long loops should call `Fiber.Yield`;
+  `Fiber.WatchdogMilliseconds` finds them.
 - Fibers spawned on a system thread run on that thread, inside its `Fiber.Run`. To use several
   processors, give each `Parallel.For` part its own fibers and its own `Run`.
 - Reading a file or standard input blocks the whole thread, every fiber on it included. That holds

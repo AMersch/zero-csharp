@@ -14,7 +14,23 @@ name: Test
 on:
   push:
     branches: [master]
+  # A pull request that changes only what no job here reads (the docs site,
+  # Markdown, the SDK's packaging and its tests) doesn't start this workflow.
+  # Of sdk/, the build uses ZeroCSharp.Bitcode and ZeroCSharp.LibraryImport.
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'sdk/test/**'
+      - 'sdk/ZeroCSharp.Sdk/**'
+      - 'sdk/ZeroCSharp.Templates/**'
+      - 'sdk/ZeroCSharp.SDL3/**'
+      - 'sdk/ZeroCSharp.Stories260K/**'
+      - 'sdk/ZeroCSharp.Bflat/**'
+      - 'sdk/*.sh'
+      - 'sdk/version.props'
+      - '.github/workflows/sdk*.yml'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:

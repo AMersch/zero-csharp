@@ -52,7 +52,7 @@
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
+#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -351,6 +351,10 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # ends at a page without access, and an overrun stops the program
 # (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
+# ZERO_FIBER_WATCHDOG=1 builds lib/ with Fiber.WatchdogMilliseconds at 200
+# from the start: a fiber (or an async method) that keeps its thread longer
+# without yielding stops the program (lib/Fibers.cs).
+[ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -1556,7 +1560,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 

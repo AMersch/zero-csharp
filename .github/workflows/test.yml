@@ -134,6 +134,17 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_GUARD_PAGES: 1
         run: ./test.sh
+      # Every sample again with Fiber.WatchdogMilliseconds at 200 from the
+      # start: a fiber, or an async method between two awaits, that keeps its
+      # thread longer stops the program (lib/Fibers.cs). Catches blocking
+      # calls in lib/ that would make every other fiber on the thread wait.
+      - name: Test with the fiber watchdog
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+          ZERO_FIBER_WATCHDOG: 1
+        run: ./test.sh
       - name: Test with guard pages after every allocation
         if: matrix.arch == 'arm64'
         working-directory: zero-csharp

@@ -23,7 +23,7 @@ using System.Text.RegularExpressions;
 
 namespace ZeroBitcode;
 
-static partial class C64
+static class C64
 {
     static ToolFailure Fail(string message) => new("zero-bitcode", message);
 
@@ -137,10 +137,10 @@ static partial class C64
 
     // ---- llvm-mos -----------------------------------------------------------------
 
-    // platform: "c64", or "cx16" for the Commander X16 (llvm-mos has a config for
-    // each, and cx16 is c64 with another memory map, in cx16/runtime.c).
-    public static void Link(string[] args, string platform = "c64")
+    // target: the C64, or another 6502 machine (MosTarget.cs).
+    public static void Link(string[] args, MosTarget? target = null)
     {
+        target ??= new MosTarget();
         string? llvmMos = null;
         var positional = new List<string>();
         // The program's own C or assembly (ZeroC64Source in a project): 6502
@@ -166,7 +166,7 @@ static partial class C64
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail($"usage: zero-bitcode {platform}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
+            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         llvmMos ??= Tools.LlvmMosFolder();
         string clang = Path.Combine(llvmMos, "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
@@ -224,18 +224,16 @@ static partial class C64
         // so a C# local the 6502 compiler put in the zero page would be null
         // to C# as soon as its address was taken (a NullReferenceException
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
-        string[] mos = ["--config", $"mos-{platform}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
+        string[] mos = ["--config", $"mos-{target.Name}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
         string saveBasic = Path.Combine(llvmMos, "mos-platform", "commodore", "lib", "save-basic.o");
 
-        // The X16 keeps code that doesn't fit its fixed RAM in banks (X16.cs):
-        // extra compiler options, and the state of that, for the retries.
+        // The target's own compiler options, and what it needs to link again.
         var options = new List<string>();
-        X16Banks? banks = null;
-        if (platform == "cx16")
-            X16Prepare(ref banks, new(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos), options);
+        var link = new LinkContext(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos);
+        target.Prepare(link, options);
 
         while (true)
         {
@@ -243,22 +241,12 @@ static partial class C64
             File.WriteAllText(Path.Combine(outDir, "link.log"), log);
             if (code == 0)
             {
-                if (platform == "cx16")
-                {
-                    if (X16Improve(ref banks, new(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos), options))
-                        continue;
-                    X16Finish(banks, llvmMos, outDir, output, name);
-                }
+                if (target.Linked(link, options))
+                    continue;
                 return;
             }
-
-            // A try for more heap that doesn't link: what did link before it stays.
-            if (platform == "cx16" && !log.Contains("overflowed by", StringComparison.Ordinal)
-                && X16KeepBest(banks, new(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos)))
-            {
-                X16Finish(banks, llvmMos, outDir, output, name);
+            if (target.FallBack(link, log))
                 return;
-            }
 
             Match registers = Regex.Match(log, @"ran out of registers during register allocation in function '(.*?)'");
             string? method = registers.Success ? registers.Groups[1].Value : null;
@@ -288,7 +276,7 @@ static partial class C64
             }
             if (module != null)
             {
-                Console.Error.WriteLine($"[{platform}]   {name}: {method} is too much for the 6502's registers once optimized with the rest; compiling its module on its own");
+                Console.Error.WriteLine($"[{target.Name}]   {name}: {method} is too much for the 6502's registers once optimized with the rest; compiling its module on its own");
                 Tools.Run(clang, [.. mos, .. options, "-fno-lto", "-c", module, "-o", module + ".o"], $"compiling {Path.GetFileName(module)}");
                 separate.Add(module + ".o");
                 whole.Remove(module);
@@ -298,18 +286,17 @@ static partial class C64
             Match tooBig = Regex.Match(log, @"will not fit in region.*?overflowed by (.*)");
             if (tooBig.Success)
             {
-                if (platform == "cx16" && X16MoveToBanks(ref banks, new(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos), log, options))
+                Overflow overflow = target.Overflowed(link, log, options);
+                if (overflow == Overflow.Retry)
                     continue;
-                if (platform == "cx16" && X16KeepBest(banks, new(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos)))
-                {
-                    X16Finish(banks, llvmMos, outDir, output, name);
+                if (overflow == Overflow.Done)
                     return;
-                }
-                throw Fail($"{name} doesn't fit in {(platform == "c64" ? "a C64's" : "the " + platform + "'s")} memory:\n  too big by {tooBig.Groups[1].Value.Trim()}{string.Concat(X16TooLarge(banks).Select(l => "\n  " + l))}");
+                string hints = string.Concat(target.Hints.Select(line => "\n  " + line));
+                throw Fail($"{name} doesn't fit in {target.Memory} memory:\n  too big by {tooBig.Groups[1].Value.Trim()}{hints}");
             }
             var missing = Regex.Matches(log, @"undefined symbol: cs_([A-Za-z0-9_]*)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions the runtime ({platform}/runtime.c) doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}");
             if (method != null)
                 throw Fail($"{method} is too complex for llvm-mos (the 6502 has three registers). Split it into smaller methods.\n{log}");
             throw Fail($"linking {name} failed:\n{log}");

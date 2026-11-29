@@ -19,7 +19,7 @@
 //   - Banks for data (lib/Banks.cs) start after the code banks.
 //
 // The functions are chosen by size, largest first, only when the program
-// doesn't fit without: see C64.Link. That covers the program's own functions,
+// doesn't fit without: see X16Target's overrides, which C64.Link calls. That covers the program's own functions,
 // cx16/math.c's, and the floating point of the compiler's library (libcrt's
 // members are LLVM IR: some 25 KB for a program that computes with doubles).
 //
@@ -33,12 +33,55 @@ using System.Text.RegularExpressions;
 
 namespace ZeroBitcode;
 
-static partial class C64
+sealed class X16Target : MosTarget
 {
-    // ---- the X16: code that doesn't fit its fixed RAM goes in banks ----------------------
-    //
-    // C64.Link calls these when a cx16 program is too big. See the top of this
-    // file for what is done to the program.
+    // ---- what C64.Link does differently (MosTarget.cs) ----------------------------------
+
+    X16Banks? _banks;   // where moving functions into banks has got to, between the link's retries
+
+    public override string Name => "cx16";
+    public override string Memory => "the cx16's";
+    public override string Runtime => "the runtime (cx16/runtime.c)";
+
+    public override void Prepare(LinkContext link, List<string> options) => X16Prepare(ref _banks, link, options);
+
+    public override bool Linked(LinkContext link, List<string> options)
+    {
+        if (X16Improve(ref _banks, link, options))
+            return true;
+        Finish(link);
+        return false;
+    }
+
+    // A try for more heap that doesn't link: what did link before it stays. (One
+    // that is too big goes to Overflowed, which may find more to move.)
+    public override bool FallBack(LinkContext link, string log)
+    {
+        if (log.Contains("overflowed by", StringComparison.Ordinal) || !X16KeepBest(_banks, link))
+            return false;
+        Finish(link);
+        return true;
+    }
+
+    public override Overflow Overflowed(LinkContext link, string log, List<string> options)
+    {
+        if (X16MoveToBanks(ref _banks, link, log, options))
+            return Overflow.Retry;
+        if (!X16KeepBest(_banks, link))
+            return Overflow.GiveUp;
+        Finish(link);
+        return Overflow.Done;
+    }
+
+    public override IEnumerable<string> Hints => X16TooLarge(_banks);
+
+    void Finish(LinkContext link) => X16Finish(_banks, link.LlvmMos, link.OutDir, link.Output, link.Name);
+
+    static ToolFailure Fail(string message) => new("zero-bitcode", message);
+
+    static (int Code, string Log) Capture(string program, IEnumerable<string> arguments) => C64.Capture(program, arguments);
+
+    // ---- code that doesn't fit the X16's fixed RAM goes in banks -----------------------
 
     /// <summary>Where moving functions into banks has got to, between the link's retries.</summary>
     sealed class X16Banks
@@ -53,10 +96,6 @@ static partial class C64
         // Once a link has worked: the one that left the most heap so far, and how the tries for more have gone.
         public int BestFree = -1, BestCount, Tries, Worse;
     }
-
-    /// <summary>What Link has, for the X16 code to link again with.</summary>
-    sealed record X16Context(string Clang, string[] Mos, List<string> Whole, List<string> Separate, List<string> Extra,
-        string Runtime, string SaveBasic, string Output, string OutDir, string Name, string LlvmMos);
 
     // The largest function that is moved into a bank: a bank less some room, as the
     // measured sizes aren't quite the final ones.
@@ -79,7 +118,7 @@ static partial class C64
     /// Links once with room for all of the program, to see how big its functions
     /// are. Null if even that doesn't work.
     /// </summary>
-    static X16Banks? X16Measure(X16Context c)
+    static X16Banks? X16Measure(LinkContext c)
     {
         X16AddSoftFloat(c);
         string plain = Path.Combine(c.OutDir, "plain");
@@ -108,7 +147,7 @@ static partial class C64
     /// would take from libcrt.a otherwise, and the ones not called are dropped
     /// from the program as they would not have been taken.
     /// </summary>
-    static void X16AddSoftFloat(X16Context c)
+    static void X16AddSoftFloat(LinkContext c)
     {
         string library = Path.Combine(c.LlvmMos, "mos-platform", "common", "lib", "libcrt.a");
         string members = Path.Combine(c.OutDir, "crt");
@@ -126,10 +165,10 @@ static partial class C64
         }
     }
 
-    static string X16Tool(X16Context c, string name) => Path.Combine(c.LlvmMos, "bin", OperatingSystem.IsWindows() ? name + ".exe" : name);
+    static string X16Tool(LinkContext c, string name) => Path.Combine(c.LlvmMos, "bin", OperatingSystem.IsWindows() ? name + ".exe" : name);
 
     /// <summary>The bytes the linked program leaves for the heap (1 KB below the top is the stack's), or -1 if that can't be told.</summary>
-    static int X16HeapLeft(X16Context c)
+    static int X16HeapLeft(LinkContext c)
     {
         var (code, log) = Capture(X16Tool(c, "llvm-nm"), ["--radix=d", c.Output + ".elf"]);
         Match heap = Regex.Match(log, @"^\s*(\d+)\s+\w\s+__heap_start\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
@@ -141,7 +180,7 @@ static partial class C64
     /// before, and says whether to try again with more functions in banks. When
     /// not, the output is the best link's.
     /// </summary>
-    static bool X16Improve(ref X16Banks? banks, X16Context c, List<string> options)
+    static bool X16Improve(ref X16Banks? banks, LinkContext c, List<string> options)
     {
         int free = X16HeapLeft(c);
         if (banks == null)
@@ -180,7 +219,7 @@ static partial class C64
     }
 
     /// <summary>Puts the best link back as the output. False if no link has worked yet.</summary>
-    static bool X16KeepBest(X16Banks? banks, X16Context c)
+    static bool X16KeepBest(X16Banks? banks, LinkContext c)
     {
         if (banks == null || banks.BestFree < 0)
             return false;
@@ -191,7 +230,7 @@ static partial class C64
     }
 
     /// <summary>Moves the functions chosen so far, and sets the options for the next link.</summary>
-    static void X16Apply(X16Banks banks, X16Context c, List<string> options, string why)
+    static void X16Apply(X16Banks banks, LinkContext c, List<string> options, string why)
     {
         var (assignment, count) = Banking.Pack(banks.Candidates.Take(banks.Next), Banking.BankSize - banks.Headroom);
         Console.Error.WriteLine($"[cx16]   {c.Name}: {why}; {assignment.Count} functions in {count} code bank{(count == 1 ? "" : "s")}");
@@ -216,7 +255,7 @@ static partial class C64
     /// for the next try. False if there is nothing more to move. Every try
     /// differs from the one before, so that the retries end.
     /// </summary>
-    static bool X16MoveToBanks(ref X16Banks? banks, X16Context c, string log, List<string> options)
+    static bool X16MoveToBanks(ref X16Banks? banks, LinkContext c, string log, List<string> options)
     {
         // lld's "section '.text' will not fit in region 'ram': overflowed by 766 bytes".
         Match found = Regex.Match(log, @"region '(\w+)': overflowed by (\d+)");
@@ -290,7 +329,7 @@ static partial class C64
     /// name contains one of those into banks, whether the program needs it or
     /// not; nothing happens when that isn't set.
     /// </summary>
-    static void X16Prepare(ref X16Banks? banks, X16Context c, List<string> options)
+    static void X16Prepare(ref X16Banks? banks, LinkContext c, List<string> options)
     {
         options.AddRange(X16Defines(c.Whole));
         if (options.Contains("-DCX16_MATH"))

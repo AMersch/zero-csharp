@@ -95,7 +95,7 @@ static class Program
                     C64.Link(args[1..]);
                     return 0;
                 case "cx16-link":
-                    C64.Link(args[1..], "cx16");
+                    C64.Link(args[1..], new X16Target());
                     return 0;
                 case "arm-bitcode":
                     ArmTarget.Bitcode(args[1..]);

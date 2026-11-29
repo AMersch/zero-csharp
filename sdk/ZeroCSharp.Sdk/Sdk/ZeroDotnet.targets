@@ -153,6 +153,12 @@
 
   <!-- Before .NET's own check for a framework the SDK is too old for (NETSDK1045), so an old SDK gets this one, which says what to install. -->
   <Target Name="ZeroCheckDotnetTarget" BeforeTargets="_CheckForUnsupportedNETCoreVersion;Restore;_CheckForInvalidConfigurationAndPlatform;CoreCompile">
+    <!-- A framework older than .NET 11 first: whatever the SDK, lib/ for .NET
+         isn't built for it. (TargetFrameworks zero03;net8.0 lands here too:
+         restore evaluates net8.0 on its own before ZeroCheckTargetFrameworks
+         runs, and an older SDK would otherwise be blamed instead.) -->
+    <Error Code="ZERO001" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ZeroDotnetFramework)', '^net\d+\.\d+$')) and $([MSBuild]::VersionLessThan($([MSBuild]::GetTargetFrameworkVersion('$(ZeroDotnetFramework)')), '11.0'))"
+           Text="A zero project's frameworks are $(ZeroFramework) and .NET 11 or newer (net11.0); remove $(ZeroDotnetFramework) from TargetFrameworks or ZeroDotnetFramework." />
     <Error Code="ZERO016" Condition="'$(NETCoreSdkVersion)' != '' and $([MSBuild]::VersionLessThan($([System.Text.RegularExpressions.Regex]::Replace('$(NETCoreSdkVersion)', '-.*', '')), '11.0.100'))"
            Text="ZeroTarget=dotnet needs the .NET SDK 11.0.100 or newer (the program targets $(ZeroDotnetFramework)); this build uses $(NETCoreSdkVersion)." />
     <Error Code="ZERO016" Condition="'$(ZeroDotnetTypes)' != 'Zero' and '$(ZeroDotnetTypes)' != 'Net'"

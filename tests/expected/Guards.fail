@@ -26,6 +26,7 @@ seq-range-negative|Unhandled exception: Specified argument was out of the range 
 min-of-none|Unhandled exception: Sequence contains no elements.
 sum-one-by-one|Unhandled exception: Arithmetic operation resulted in an overflow.
 sum-short|Unhandled exception: Arithmetic operation resulted in an overflow.
+parallel-min-of-none|Unhandled exception: Sequence contains no elements.
 bad-base64|Convert.FromBase64String: not valid Base64
 string-builder-range|Unhandled exception: Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'length')
 bad-pattern|Regex: missing ) at 0 in the pattern

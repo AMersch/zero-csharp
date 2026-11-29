@@ -7,6 +7,8 @@ TensorsAvx|Sigmoid|as Tensors
 TensorsAvx|Tanh, vectors, exact near 0|as Tensors
 Queries|the same lambda in an object scope leaves nothing behind|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect)
 QueriesAvx|the same lambda in an object scope leaves nothing behind|as Queries
+Queries|parallel queries allocate nothing|.NET allocates ~210 bytes for each native thread that runs managed code (Parallel.For starts a pthread per worker): 228,496 bytes over 100 runs, as 231,176 for 1,100 bare pthreads calling an UnmanagedCallersOnly method
+QueriesAvx|parallel queries allocate nothing|as Queries
 Threads|workers' allocations went to their arenas|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect)
 Streams|the buffer came from the arena|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect)
 Catches|and its next read runs the factory again|.NET's Lazy keeps a factory's exception and throws it again on every read; zerocore's runs the factory again (the exception may be in an arena freed meanwhile)

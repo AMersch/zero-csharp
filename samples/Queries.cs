@@ -132,6 +132,9 @@ public static class Program
         => numbers.Where(x => x > limit).Count();
     // docs:end
 
+    static long ParallelPositives(int[] items)
+        => items.AsParallel().Where(static x => x > 0).Select(static x => (long)x).Sum();
+
     // Every query the sample runs, so the allocation check can repeat them.
     // Returns a checksum of the results.
     static int RunQueries(int[] numbers, int threshold, Arena scratch)
@@ -296,6 +299,50 @@ public static class Program
         Check("Min with NaN, as .NET", double.IsNaN(withNaN.AsQuery().Min()));
         Check("Max with NaN, as .NET", withNaN.AsQuery().Max() == 1 && double.IsNaN(new double[] { double.NaN, double.NaN }.AsQuery().Max()));
         Section("Sum, Min and Max in vectors");
+
+        // AsParallel: chunks on every processor, combined in order; each
+        // answer must be the one-piece query's (these sums don't overflow).
+        int[] many = new int[100_000];
+        long[] manyLongs = new long[many.Length];
+        double[] manyDoubles = new double[many.Length];
+        for (int i = 0; i < many.Length; i++)
+        {
+            many[i] = (i * 7919 % 1000 - 500) * Opaque(1);
+            manyLongs[i] = many[i] * 3_000_000_000L;
+            manyDoubles[i] = many[i];
+        }
+        Check("parallel Sum", many.AsParallel().Sum() == many.AsQuery().Sum()
+            && manyLongs.AsParallel().Sum() == manyLongs.AsQuery().Sum()
+            && manyDoubles.AsParallel().Sum() == manyDoubles.AsQuery().Sum());
+        // docs:parallel
+        // Each processor runs the query over a chunk of `many`; the chunks'
+        // sums are then added in order.
+        long threes = many.AsParallel()
+                          .Where(static x => x % 3 == 0)
+                          .Select(static x => (long)x * x)
+                          .Sum();
+        // docs:end
+        Check("parallel Where, Select, Sum",
+            threes == many.Where(static x => x % 3 == 0).Select(static x => (long)x * x).Sum());
+        Check("parallel struct operators",
+            many.AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
+            == many.Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum());
+        Check("parallel Count", many.AsParallel().Count() == many.Length
+            && many.AsParallel().Where(static x => x > 400).Count() == many.Where(static x => x > 400).Count());
+        Check("parallel Min, Max", many.AsParallel().Min() == -500 && many.AsParallel().Max() == 499
+            && manyLongs.AsParallel().Where(static x => x > 0).Min() == 3_000_000_000L
+            && many.AsParallel().Select(static x => -x).Max() == 500);
+        Check("parallel over a few items, in one piece", numbers.AsParallel().Sum() == 39);
+        long parallelSum = ParallelPositives(many); // allocates the lambdas
+        long beforeParallel = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 100; i++)
+            parallelSum += ParallelPositives(many);
+        long parallelAllocated = GC.GetTotalAllocatedBytes() - beforeParallel;
+        if (parallelAllocated != 0)
+            Console.WriteLine($"  allocated {parallelAllocated} bytes");
+        Check("parallel queries allocate nothing", parallelAllocated == 0
+            && parallelSum == 101 * many.Where(static x => x > 0).Select(static x => (long)x).Sum());
+        Section("AsParallel");
 
         int ids = 0;
         foreach (int id in from order in s_orders where order.Amount > 100 select order.Id)

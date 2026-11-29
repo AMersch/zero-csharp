@@ -941,6 +941,25 @@ F# has no trap of this kind. fsc keeps a lambda that captures nothing in a stati
 
 </div>
 
+Async work is the other thing that can outlive a scope without your code keeping a reference. An async
+method that awaits, a `Task.Delay`, a `Task.Run`: each is an object made in the scope, and the library
+keeps it on a queue until it runs. If the scope ends first, the queue points at freed memory, and the
+program goes wrong later, far from the cause. So await what a scope starts before the scope ends:
+
+```text
+ scope opens ── Task.Delay(1000) made in the arena, put on the timer list
+ scope ends  ── arena memory freed; the timer list still points at it
+ 1 s later   ── the timer fiber completes freed memory
+```
+
+With `Arena.DebugChecks` on when the arena was created, `Reset`, `Restore` and `Destroy` look at the
+thread's queues too, and stop the program naming what is still waiting:
+
+```text
+Arena "frame":
+Arena.Restore: a Task.Delay made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.
+```
+
 ### Freeing objects when the block ends
 
 `OpenObjectScope()` is `AllocateObjectsHere()` and `OpenScope()` in one: objects go into the arena while

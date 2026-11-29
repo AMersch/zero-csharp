@@ -167,9 +167,18 @@ void abort(void)
     for (;;) { }
 }
 
+#ifdef ZERO_STACK_CHECK
+static void stack_check_start(void);
+static int stack_check_at_exit(void);
+#endif
+
 // Environment.Exit. Files need no flushing: fwrite here isn't buffered.
 void exit(int code)
 {
+#ifdef ZERO_STACK_CHECK
+    if (stack_check_at_exit())
+        code = 134;
+#endif
     ExitProcess((u32)code);
     for (;;) { }
 }
@@ -290,7 +299,12 @@ void start(void)
     __asm__ volatile("fninit; fldcw %0" : : "m"(control));
 
     int argc = split_command_line(GetCommandLineA());
+#ifdef ZERO_STACK_CHECK
+    stack_check_start();
+    exit(__managed__Main(argc, arguments));
+#else
     ExitProcess((u32)__managed__Main(argc, arguments));
+#endif
 }
 
 // zerocore's startup (Runtime/Startup.cs) needs the module header to set up
@@ -308,6 +322,40 @@ void *ZeroGetModuleHeader(void *shadowStack)
 // 256 KB, and as much again for the ordinary stack (build.sh, /stack): small
 // enough to leave a 2 MB machine room for the program, roomy for recursion.
 static char shadow_stack[256 << 10] __attribute__((aligned(16)));
+
+#ifdef ZERO_STACK_CHECK
+// ZERO_STACK_CHECK (zerocore/native/stack-check.h): the shadow stack above,
+// and the machine stack where HX's thread block says it is (fs:[8] its
+// lowest byte, fs:[4] its top), if it says.
+#define ZERO_STACK_WRITE(text, length) write(2, text, length)
+#include "stack-check.h"
+static unsigned char *machine_bottom, *machine_top;
+
+static int stack_check_at_exit(void)
+{
+    int close = 0;
+    if (machine_bottom)
+        close = zero_stack_check("machine stack",
+            zero_stack_used_down(machine_bottom, machine_top), (unsigned long)(machine_top - machine_bottom));
+    close |= zero_stack_check("shadow stack",
+        zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack),
+        sizeof shadow_stack);
+    return close;
+}
+
+static void stack_check_start(void)
+{
+    unsigned char *top, *bottom, *here = (unsigned char *)__builtin_frame_address(0);
+    __asm__ volatile("movl %%fs:4, %0" : "=r"(top));
+    __asm__ volatile("movl %%fs:8, %0" : "=r"(bottom));
+    if (bottom && bottom < here && here < top) {
+        machine_bottom = bottom;
+        machine_top = top;
+        zero_stack_fill(bottom, here - 64);
+    }
+    zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack);
+}
+#endif
 
 void *RhpReversePInvokeAndPushSparseVirtualUnwindFrame(void *frame, void *a, void *b)
 {

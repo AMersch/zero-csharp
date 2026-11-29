@@ -152,8 +152,29 @@ sets both, in bytes, and the heap gets what they give back:
 <ZeroC64StackReserve>512</ZeroC64StackReserve>
 ```
 
-Nothing checks either for overflow, so measure first: fill them with a pattern, run the program, and
-see how much of the pattern is left.
+The link fails when a program's code and statics end closer to the stack than that reserve. Past
+it nothing stops a stack running into the memory below it, so measure first: fill the stacks with a
+pattern, run the program, and see how much of the pattern is left. In the repository,
+`ZERO_STACK_CHECK=2 ./build.sh --c64 <Sample>` builds a program that does that, and `./run.sh --c64
+<Sample>` then says at exit how much of each stack the run used:
+
+```text
+Stack check: soft stack used 447 of 1180 bytes
+Stack check: processor stack used 104 of 245 bytes
+Stack check: shadow stack used 60 of 1024 bytes
+```
+
+That is `SmallStack` recursing 256 bytes deep. The soft stack ends where the heap does: 1 KB below
+where the stack was at the first allocation. The processor's own stack, page 1, holds every call's
+return address, and in deep recursion it runs out first: 700 bytes deep takes 225 of its 245.
+Level 2 adds the code that prints numbers, so the biggest samples may not fit with it.
+
+`ZERO_STACK_CHECK=1 ./test.sh --c64` builds every sample with the check and stops any whose run left
+less than an eighth of a stack (exit code 134), on DOS and the microcontrollers too
+(`zerocore/native/stack-check.h`). On the C64 the check's code, about 800 bytes, comes out of the
+shadow stack, which has 1,024 in those builds, or the biggest samples would have no heap left. It
+finds a near miss on the inputs the tests give: a program that does run off a stack corrupts memory and may crash or hang before it reaches its exit, where the
+check is made, and a program stopped by `Environment.FailFast` isn't checked.
 
 The 6502 can't multiply: each multiplication of two `int`s is a loop of shifts and adds, about 1,100
 processor cycles for two 16-bit numbers. A program that multiplies a lot can trade 1 KB of RAM for a

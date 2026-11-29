@@ -134,6 +134,14 @@ The guards are tested the other way round. `lib/` stops the program when it catc
 case in `tests/expected/Guards.fail` and requires a non-zero exit code and the message on that line. A
 new guard needs a case in the sample and a line in that file.
 
+On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.
+`ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`, `--pico2`, `--r4`) builds the runtimes to fill the
+stacks with a pattern before `Main` and stops a program that left less than an eighth of one at exit
+(`zerocore/native/stack-check.h`); `ZERO_STACK_CHECK=2` also says how much each program used. It sees
+near misses on the tests' inputs only: a program that does run off its stack may crash before the
+check runs. `SmallStack` is the case it must stop, run deep by `test.sh`. CI runs it for the C64 and
+the Uno R4.
+
 The docs have their own checks: `scripts/check-doc-snippets.py` compares the excerpts in `docs/` with
 the regions they quote from `samples/`, and `scripts/build-docs.py` builds the site into `output/`.
 

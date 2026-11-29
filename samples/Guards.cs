@@ -53,6 +53,7 @@ public static class Program
             Console.WriteLine("  min-of-none          a query Min with no items");
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
+            Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
             Console.WriteLine("  bad-base64           Convert.FromBase64String on text that isn't Base64");
             Console.WriteLine("  string-builder-range a StringBuilder.Remove past the end");
             Console.WriteLine("  bad-pattern          Regex.Create with a pattern that isn't valid");
@@ -125,6 +126,9 @@ public static class Program
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
+            // A chunk per processor (at least 2048 items each), at most 4: the
+            // Uno R4's one processor gets 8 KB of its 32 KB, not 40.
+            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsParallel().Where(static x => x > 0).Min(); break;
             case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
             case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;

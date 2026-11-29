@@ -222,7 +222,7 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
 }
 
 /// <summary>Starting points for queries, and the operators that need a particular item type.</summary>
-public static class Seq
+public static partial class Seq
 {
     /// <summary>A query over <paramref name="span"/>.</summary>
     public static Query<T, SpanSource<T>> AsQuery<T>(this ReadOnlySpan<T> span)

@@ -53,7 +53,7 @@
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
+#         ZERO_STACK_CHECK, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -91,6 +91,7 @@ SMALL_SAMPLES=(
     SmallCatches
     SmallScratchBuffer
     SmallDot
+    SmallStack
 )
 ALL_SAMPLES=(
     Tiny
@@ -359,6 +360,25 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # from the start: a fiber (or an async method) that keeps its thread longer
 # without yielding stops the program (lib/Fibers.cs).
 [ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
+
+# ZERO_STACK_CHECK=1 builds the C64's, DOS's and the microcontrollers'
+# runtimes to fill their stacks with a pattern before Main and see at exit how
+# much of it was overwritten: a program that left less than an eighth of a
+# stack stops (exit code 134) and says which. On those targets running off a
+# stack corrupts memory without a word. ZERO_STACK_CHECK=2 also says how much
+# of each stack every program used. (zerocore/native/stack-check.h)
+NATIVE_STACK_CHECK=()
+C64_STACK_CHECK=()
+case "${ZERO_STACK_CHECK:-}" in
+    "") ;;
+    1|2) NATIVE_STACK_CHECK=(-DZERO_STACK_CHECK="$ZERO_STACK_CHECK" -Izerocore/native)
+         # On the C64 the check's code (about 800 bytes) comes out of the
+         # shadow stack (1024 of 2048), or the biggest samples would have no
+         # heap left: stricter, as a program with an eighth of 1024 left has
+         # more with 2048.
+         C64_STACK_CHECK=(--stack-check "$ZERO_STACK_CHECK") ;;
+    *) echo "Error: ZERO_STACK_CHECK is 1 or 2, not '$ZERO_STACK_CHECK'" >&2; exit 1 ;;
+esac
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -690,7 +710,7 @@ build_dos_bitcode() {
 build_dos_objects() {
     local clang=$1 name obj out source bc
     shift
-    "$clang" "${DOS_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra -c dos/runtime.c -o bin/dos/obj/runtime.o
+    "$clang" "${DOS_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra ${NATIVE_STACK_CHECK[@]+"${NATIVE_STACK_CHECK[@]}"} -c dos/runtime.c -o bin/dos/obj/runtime.o
     for name in "$@"; do
         echo "[dos]   $name -> 386 code"
         obj=bin/dos/obj/$name
@@ -798,6 +818,17 @@ build_c64_bitcode() {
     done
 }
 
+# The shadow stack each C64 program gets (C# keeps object references on it).
+# 2048 bytes by default; a program that needs the memory for its heap or its
+# soft stack, and uses little of this, gets less. ZERO_STACK_CHECK=2 says how
+# much each one uses.
+c64_shadow_stack() {
+    case "$1" in
+        SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
+        *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
+    esac
+}
+
 build_c64_programs() {
     local name
     for name in "$@"; do
@@ -807,7 +838,8 @@ build_c64_programs() {
         # c64/runtime.c, retrying a method that runs out of the 6502's
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
-        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm
+        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
+            --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"}
     done
 }
 
@@ -855,7 +887,7 @@ build_arm_programs() {
     mkdir -p "bin/$board/obj"
     # A section per function: --gc-sections then drops what a program never
     # calls, so a stub (mkdir, readlink...) costs only the programs using it.
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/runtime.c -o "bin/$board/obj/runtime.o"
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra ${NATIVE_STACK_CHECK[@]+"${NATIVE_STACK_CHECK[@]}"} -c arm/runtime.c -o "bin/$board/obj/runtime.o"
     "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
     # picolibc's linker script places everything; the board's says where its
     # flash and RAM are.
@@ -1598,7 +1630,7 @@ in_container() {
         -v "$PWD:/w" -v "$(cd "$BFLAT_DIR" && pwd):/bflat:ro" -w /w \
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
-        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
+        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
         -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }

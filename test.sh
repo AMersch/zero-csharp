@@ -72,6 +72,7 @@ SMALL_SAMPLES=(
     SmallCatches
     SmallScratchBuffer
     SmallDot
+    SmallStack
 )
 SAMPLES=(
     Tiny
@@ -453,6 +454,33 @@ run_all() {
         fi
     done
 
+    # Built with ZERO_STACK_CHECK, recursion that leaves less than an eighth
+    # of the machine stack must stop the program at exit, saying so
+    # (zerocore/native/stack-check.h). About 29/32 of each target's stack:
+    # deep enough to trip the check, short of running off the end.
+    if [ -n "${ZERO_STACK_CHECK:-}" ] && [[ " ${samples[*]} " == *" SmallStack "* ]]; then
+        depth= stack="machine stack"
+        case "$target" in
+            r4) depth=3712 ;;                          # 4 KB (arm/an386.ld.in)
+            pico2) depth=14848 ;;                      # 16 KB (arm/an505.ld.in)
+            dos) depth=237568 ;;                       # 256 KB (build.sh, /stack)
+            # On the C64 the 6502's own stack (page 1, return addresses) runs
+            # out first: 700 bytes deep takes about 222 of its 245.
+            c64) depth=700 stack="processor stack" ;;
+        esac
+        if [ -n "$depth" ]; then
+            status=0
+            out=$(echo "$depth" | "${run[@]}" SmallStack 2>&1) || status=$?
+            if [ "$status" = 0 ] || [[ "$out" != *"Stack check: the $stack "*"less than 1/8"* ]]; then
+                echo "FAIL SmallStack $depth: not stopped with the message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   SmallStack $depth (stopped, as it must be)"
+            fi
+        fi
+    fi
+
     # Guards and Files don't fit in a C64.
     [ "$target" = c64 ] && return
 
@@ -495,6 +523,7 @@ run_all() {
             echo "ok   Guards $name (stopped, as it must be)"
         fi
     done < "$EXPECTED/Guards.fail"
+
 
     # A file name outside ASCII must reach the system as it was written: Files
     # makes one and leaves it, and it must be here under exactly that name.
@@ -592,7 +621,7 @@ run_all() {
     # method busy past Fiber.WatchdogMilliseconds must end the program with a
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
         # Only where there are threads to complete it from.
         case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
         for case in "${cases[@]}"; do
@@ -772,8 +801,9 @@ test_c64() {
     tests/c64-math/run.sh
     tests/c64-libm/run.sh
     ./build.sh --c64 > /dev/null
-    # Each program's size, against master's (scripts/sizes.sh).
-    scripts/sizes.sh c64 || failures=$((failures + 1))
+    # Each program's size, against master's (scripts/sizes.sh); not
+    # with ZERO_STACK_CHECK, whose runtime is bigger.
+    [ -n "${ZERO_STACK_CHECK:-}" ] || scripts/sizes.sh c64 || failures=$((failures + 1))
     tests/c64-exit/run.sh
     # With a 512 KB REU, for C64Reu; the other samples don't use it.
     C64_VICE_OPTIONS="-reu -reusize 512" run_all "Commodore 64 (VICE)" c64 check
@@ -786,8 +816,9 @@ test_pico2() {
 
 test_r4() {
     ./build.sh --r4 > /dev/null
-    # Each program's flash and RAM, against master's (scripts/sizes.sh).
-    scripts/sizes.sh r4 || failures=$((failures + 1))
+    # Each program's flash and RAM, against master's (scripts/sizes.sh); not
+    # with ZERO_STACK_CHECK, whose runtime is bigger.
+    [ -n "${ZERO_STACK_CHECK:-}" ] || scripts/sizes.sh r4 || failures=$((failures + 1))
     run_all "Arduino Uno R4, Cortex-M4 with 32 KB of RAM (QEMU mps2-an386)" r4 check
 }
 

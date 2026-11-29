@@ -10,7 +10,7 @@ iterator, each lambda that captures a variable allocates a closure, and without 
 none of that memory comes back. A query in a loop would make the program grow until it runs out.
 
 `lib/Seq.cs` has the common operators with the same names (`Where`, `Select`, `Count`, `Sum`, `Min`,
-`Max`, `Any`, `All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `GroupBy`, `ToList`) built so that a query allocates nothing
+`Max`, `Any`, `All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `GroupBy`, `ToList`, `AsParallel`) built so that a query allocates nothing
 while it runs. `samples/Queries.cs` uses all of them and checks the allocation claim.
 
 ## Write a query
@@ -134,6 +134,42 @@ long squares = numbers.Where(new Above { Limit = threshold })
 C# can't work out what a struct's `Select` returns, so name both types: `Select<Square, long>(new())`.
 A query that starts with it starts from `AsQuery()`: `numbers.AsQuery().Select<Square, long>(new())`.
 Struct and lambda operators mix in one query.
+
+## Use every processor
+
+A query over a large span can run on all the processors at once. `AsParallel()` starts it, like PLINQ's:
+`Where` and `Select` then only record what to do, and `Sum`, `Count`, `Min` or `Max` cuts the span into
+one chunk per processor, runs the query over each chunk on its own thread, and combines the chunks'
+answers in order:
+
+```text
+  span:     [ chunk 0 ][ chunk 1 ][ chunk 2 ][ chunk 3 ]
+  threads:   caller     worker     worker     worker
+  each:      Where -> Select -> Sum over its chunk
+  answer:    ((sum 0 + sum 1) + sum 2) + sum 3
+```
+
+<!-- sample: samples/Queries.cs parallel -->
+```csharp
+// Each processor runs the query over a chunk of `many`; the chunks'
+// sums are then added in order.
+long threes = many.AsParallel()
+                  .Where(static x => x % 3 == 0)
+                  .Select(static x => (long)x * x)
+                  .Sum();
+```
+
+It allocates nothing, struct operators work too, and `AsParallel().Sum()` with no `Where` or `Select`
+still sums each chunk with vector instructions. A chunk is at least 2048 items, so a small span runs in one piece on the
+calling thread, as does every query where there are no threads (WebAssembly, DOS, UEFI, the C64).
+
+The lambdas run on several threads at once, so they must only read what they share, and a `throw` in
+one ends the program, as in any `Parallel.For` (PLINQ would collect it in an `AggregateException`).
+`Count`, `Min`, `Max` and a `Sum` that fits give the same answer as the query in one piece. As with PLINQ,
+a `double` `Sum` can round differently, and an `int` `Sum` that only overflows on the way can throw or
+not, depending on how many chunks there are. Threads are started for each query, so it pays off
+from a few hundred thousand items, or fewer when the lambdas do more work: on a 12-core Mac a `Where`,
+`Select` and `Sum` over ten million ints ran 3 to 4 times as fast.
 
 ## Use query syntax
 

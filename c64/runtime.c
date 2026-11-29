@@ -40,8 +40,17 @@ i32 __managed__Main(i32 argc, char **argv);
 // first, in case the program switched them off (C64.KernalRom,
 // C64.KernalInterrupt): without them BASIC would have no cursor and read no
 // keys.
+#ifdef ZERO_STACK_CHECK
+static void stack_check_start(void);
+static int stack_check_at_exit(void);
+#endif
+
 static void leave(int code)
 {
+#ifdef ZERO_STACK_CHECK
+    if (stack_check_at_exit())
+        code = 134;
+#endif
     // $36 at the processor port: the KERNAL ROM in, the RAM at $A000 kept.
     *(volatile unsigned char *)1 = (*(volatile unsigned char *)1 & 0xF8) | 0x06;
     *(volatile unsigned char *)0xDC0D = 0x81;
@@ -99,6 +108,9 @@ __asm__(
 
 int main(void)
 {
+#ifdef ZERO_STACK_CHECK
+    stack_check_start();
+#endif
     leave((int)__managed__Main(0, 0));
     return 0;
 }
@@ -246,6 +258,47 @@ extern char __heap_start[], __stack_reserve_size[];
 extern volatile unsigned char __rc0, __rc1;
 static chunk *free_list;
 static chunk *unused, *heap_end;
+
+#ifdef ZERO_STACK_CHECK
+// ZERO_STACK_CHECK (zerocore/native/stack-check.h) on a 6502's three stacks:
+// llvm-mos's soft stack, down from __stack ($D000) to where the heap ends
+// (heap_end, which the first malloc sets __stack_reserve_size below the stack
+// pointer of the time, or that much below where it is at the start if
+// nothing allocates); the processor's stack, page 1 below where S is at the
+// start; and the shadow stack.
+#define ZERO_STACK_PUTCHAR(c) zero_out(c)
+#define ZERO_STACK_SIZE unsigned
+#define ZERO_STACK_NO_NUMBERS
+#include "stack-check.h"
+extern unsigned char __stack[];
+static unsigned char *soft_stack_start, *page1_top;
+
+static int stack_check_at_exit(void)
+{
+    unsigned char *bottom = heap_end ? (unsigned char *)heap_end : soft_stack_start - (unsigned)__stack_reserve_size;
+    int close = zero_stack_check("soft stack", zero_stack_used_down(bottom, __stack), (unsigned)(__stack - bottom));
+    close |= zero_stack_check("processor stack",
+        zero_stack_used_down((unsigned char *)0x100, page1_top), (unsigned)(page1_top - (unsigned char *)0x100));
+    close |= zero_stack_check("shadow stack",
+        zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack),
+        sizeof shadow_stack);
+    return close;
+}
+
+// Before Main: all free memory below the soft stack (where the heap and the
+// stack will meet is decided later), page 1 below S, less a margin for the
+// frames filling them (and, on page 1, an interrupt), and the shadow stack.
+static void stack_check_start(void)
+{
+    unsigned char s;
+    __asm__ volatile("tsx" : "=x"(s));
+    soft_stack_start = (unsigned char *)(__rc0 | (unsigned)__rc1 << 8);
+    page1_top = (unsigned char *)0x100 + s + 1;
+    zero_stack_fill(unused ? (unsigned char *)unused : (unsigned char *)__heap_start, soft_stack_start - 32);
+    zero_stack_fill((unsigned char *)0x100, page1_top - 16);
+    zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack);
+}
+#endif
 
 // The C library's names: anything in it that allocates gets this heap too.
 // llvm-mos's malloc then never comes into the program, which is the point:

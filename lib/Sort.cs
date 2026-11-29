@@ -11,12 +11,14 @@
 // (zerocore/System/Equality.cs). A Comparison<T> lambda works too, through a
 // delegate call per comparison.
 //
-// The sort is a heapsort, as List<T>.Sort has always been: no extra memory,
+// The sort is a heapsort, as ArenaList<T>.Sort has always been: no extra memory,
 // n log n comparisons however the items start out, and not stable (items that
 // compare equal may end up in either order).
 
 using System.Collections.Generic;
 
+// Real .NET (dotnet/ZeroCompat) has these MemoryExtensions already.
+#if !ZERO_DOTNET
 namespace System
 {
     public static partial class MemoryExtensions
@@ -97,6 +99,7 @@ namespace System
         }
     }
 }
+#endif
 
 namespace System.Collections.Generic
 {
@@ -115,7 +118,7 @@ namespace System.Collections.Generic
 
         public int Compare(T x, T y)
         {
-            // SAFETY: _compare is the caller's comparison (List.Sort and
+            // SAFETY: _compare is the caller's comparison (ArenaList.Sort and
             // RefList.Sort check it isn't null), called with two of its items.
             unsafe { return _compare(x, y); }
         }

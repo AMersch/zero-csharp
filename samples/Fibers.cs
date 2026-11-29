@@ -94,7 +94,9 @@ public static class Program
     {
         Span<byte> first = scratch.AllocSpan<byte>(12_000);
         Span<byte> second = scratch.AllocSpan<byte>(12_000);
-        if (Unsafe.AreSame(ref Unsafe.Add(ref first[0], 12_000), ref second[0]))
+        bool adjacent;
+        unsafe { adjacent = Unsafe.AreSame(ref Unsafe.Add(ref first[0], 12_000), ref second[0]); } // SAFETY: one past the end, compared and never read
+        if (adjacent)
             s.log.Add(s.id);
     }
 
@@ -424,8 +426,9 @@ public static class Program
         Arena.ScratchSize = 0;
         Fiber.Spawn((together, 3), static s => Arena.Scratch(s, TwoSpans));
         Fiber.Run();
+        // (With Arena.GuardPages on, each Scratch call gets blocks of its own.)
         Check("ScratchSize sets the first block",
-            together.Count == 1 && together.Entries[0] == 2);
+            (together.Count == 1 && together.Entries[0] == 2) || Arena.GuardPages);
         // Each fiber waits inside a Scratch call in a buffer of its own,
         // which stands in for its scratch arena until the call returns; then
         // it does the same in its own arena.

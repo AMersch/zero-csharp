@@ -112,6 +112,13 @@ exit with their number of failed checks), and those whose output doesn't vary mu
 Simd and Kernels print timings, so only their exit codes are checked. So are Arena's and Collections'
 on WebAssembly and DOS, where 32-bit pointers change the byte counts they print.
 
+`./test.sh --c64` and `./test.sh --r4` also check each program's size against the ledgers
+`tests/expected/sizes-c64.txt` (the `.prg`) and `tests/expected/sizes-r4.txt` (flash and RAM before the
+heap): one that grew by more than 256 bytes fails, so a change that costs every small program a few KB
+says so in its pull request. If the growth is worth it, record it with `scripts/sizes.sh c64 --update`
+(or `r4`) and say what it buys in the pull request. A program that shrank is only reported: lower its
+line the same way.
+
 The Small samples (`SmallStrings`, `SmallIntegers`, `SmallObjects`, ...) are tests sized for a machine
 with little memory: each covers a piece of what the large samples check and fits in a Commodore 64,
 which has 50 KB for a program, its heap and its stack. They run on every target. When you add one,
@@ -131,6 +138,35 @@ For pushes to `master` and for pull requests, CI (`.github/workflows/test.yml`) 
 Linux x64 and arm64, Windows under Wine, UEFI x64 and arm64 in QEMU, macOS (compiled on Linux, linked
 and run on an Apple Silicon runner) and WebAssembly. It runs the SDK's tests on every host
 (`sdk.yml`).
+
+### The samples on .NET
+
+CI's `dotnet` job builds the same samples as ordinary .NET programs and checks them the same way
+(`dotnet/README.md` says what that is for). It needs only the .NET SDK 11, no bflat:
+
+```bash
+dotnet/test.sh                    # with lib/'s own Task, streams and sockets
+dotnet/test.sh --bcl-types        # with .NET's own
+dotnet/test.sh --gc-stress Tasks  # one sample, with the GC moving every object
+```
+
+A change here can turn that job red without breaking anything in zero mode:
+
+- **A new or changed check answers differently on .NET.** zerocore and `lib/` are meant to answer
+  as .NET does, so first see what .NET returns: often the difference is a bug here, and the fix is
+  in `lib/`. Where .NET is the one that differs, or can't do it (objects in arenas, a platform's
+  cryptography), add a line to `dotnet/known-differences.txt` (and `-bcl.txt`): the sample, the
+  check's name, and the reason, with what .NET returned. The file's entries show the forms,
+  including a check that differs on one system only.
+- **`lib/` code that only .NET's compiler refuses.** .NET 11 wants `Unsafe.As`, `Unsafe.Add` and
+  `MemoryMarshal.CreateSpan` inside an `unsafe` block; zerocore doesn't yet.
+- **`lib/` code that keeps an object's address.** Zero mode's objects never move and .NET's do.
+  The stress step fails for it, with a crash or a wrong answer in a sample that waits or does input
+  and output. It moves objects at moments it doesn't choose, so it can pass on one run and fail on
+  the next: a failure there is a real bug in how `lib/` runs on .NET, though not always one the
+  pull request made. Run the sample again a few times with `--gc-stress` to see it, and look for
+  `Unsafe.AsPointer`, a pointer used after its `fixed` block, or a reference kept in native
+  memory (`dotnet/README.md`, "Objects move").
 
 ## Editor setup
 

@@ -52,7 +52,8 @@
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
-#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS)
+#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
+#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -101,11 +102,13 @@ ALL_SAMPLES=(
     Casts
     Core
     Bits
+    Tables
     Files
     Paths
     Streams
     Catches
     Network
+    Processes
     Directories
     Dice
     Pipe
@@ -151,13 +154,14 @@ ALL_SAMPLES=(
     TensorsAvx
     Avx2Ops
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
 # program has no way to do, and Catches, CryptoErrors and Cultures catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Catches CryptoErrors Cultures Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -213,6 +217,7 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -288,6 +293,7 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Blink
 )
@@ -323,7 +329,7 @@ R4_SAMPLES=(
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network Https "
+NOT_UEFI=" Directories Network Processes Https "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")
@@ -331,6 +337,17 @@ done
 
 # Language version and memory safety rules for every sample.
 CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rules)
+
+# ZERO_GUARD_PAGES=1 builds lib/ with Arena.GuardPages on from the start, for
+# running every sample with it: memory an arena frees is taken away, so any
+# use of it afterwards stops the program (lib/ArenaGuard.cs). A build switch,
+# not a variable the programs read: reading one would put the guard-page code
+# in every program.
+[ -z "${ZERO_GUARD_PAGES:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES)
+# ZERO_GUARD_OVERRUNS=1: Arena.GuardOverruns too, so every arena allocation
+# ends at a page without access, and an overrun stops the program
+# (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
+[ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -480,6 +497,22 @@ build_lib() {
     done
 }
 
+# ZERO_PREINIT_LOG=<file>: native samples are built with bflat --verbose, where
+# ILC says which static constructors it couldn't run while compiling; the ones
+# of lib/ and zerocore are appended to the file, after the sample's name, for
+# scripts/preinit-check/check.sh. bflat's other output is shown as usual.
+preinit_log() {
+    local name=$1 line
+    while IFS= read -r line; do
+        case "$line" in
+            "ILC: Could not preinitialize '[S.P.CoreLib]"* | "ILC: Could not preinitialize '[BflatLib]"*)
+                echo "$name: ${line#ILC: }" >> "$ZERO_PREINIT_LOG" ;;
+            "ILC: "*) ;;
+            *) echo "$line" ;;
+        esac
+    done
+}
+
 build_native() {
     local name
     check_bflat
@@ -488,9 +521,16 @@ build_native() {
     build_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/$name"
-        # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-            "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
+                | preinit_log "$name"
+        else
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        fi
     done
 }
 
@@ -1539,7 +1579,8 @@ in_container() {
         -v "$PWD:/w" -v "$(cd "$BFLAT_DIR" && pwd):/bflat:ro" -w /w \
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
-        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" \
+        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
+        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 
@@ -1593,6 +1634,49 @@ case "$TARGET" in
         echo "[clang] gpu/cuda.c -> $PAYLOAD_DIR/native/linux-{x64,arm64}/cuda.o"
         "$WIN_CLANG" -target x86_64-linux-gnu -ffreestanding -O2 -Wall -Wextra -c gpu/cuda.c -o "$PAYLOAD_DIR/native/linux-x64/cuda.o"
         "$WIN_CLANG" -target aarch64-linux-gnu -ffreestanding -mno-outline-atomics -O2 -Wall -Wextra -c gpu/cuda.c -o "$PAYLOAD_DIR/native/linux-arm64/cuda.o"
+        # ZeroTarget=dotnet: lib/ as source, which the project compiles in
+        # (without its hashes, ciphers, certificates and TLS: .NET's own are
+        # used), what stands in for zerocore's internals and native code on
+        # .NET (dotnet/), and for macOS a library with glibc's names and
+        # layouts (mac/runtime.c again, for .NET to load). Linux needs none.
+        echo "[cp]    lib/*.cs, dotnet/ -> $PAYLOAD_DIR/dotnet"
+        mkdir -p "$PAYLOAD_DIR/dotnet/lib" "$PAYLOAD_DIR/dotnet/compat" "$PAYLOAD_DIR/dotnet/compat-zero" \
+            "$PAYLOAD_DIR/dotnet/compat-net" "$PAYLOAD_DIR/dotnet/native/osx"
+        cp lib/*.cs "$PAYLOAD_DIR/dotnet/lib/"
+        # (As dotnet/Faithful/Faithful.csproj: lib/'s own cryptography and
+        # TLS stay out, all but X25519, which .NET has no type for.)
+        rm "$PAYLOAD_DIR"/dotnet/lib/Crypto*.cs "$PAYLOAD_DIR/dotnet/lib/SslStream.cs" "$PAYLOAD_DIR"/dotnet/lib/Tls*.cs
+        cp lib/CryptoX25519.cs "$PAYLOAD_DIR/dotnet/lib/"
+        # compat/ for programs with lib/ compiled in, and compat-zero/ with
+        # lib/'s own types (the default: dotnet/Faithful). With .NET's own
+        # (ZeroDotnetTypes=Net) lib/ comes from the ZeroCSharp.Dotnet.Net
+        # package, and a C# program compiles only compat-net/'s startup.
+        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs "$PAYLOAD_DIR/dotnet/compat/"
+        cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
+        cp dotnet/Sample/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-net/"
+        # The warnings these files give are theirs to answer, not the
+        # project's that compiles them in: off for this folder only.
+        cp dotnet/payload.editorconfig "$PAYLOAD_DIR/dotnet/zero.editorconfig"
+        if [ "$(uname)" = Darwin ]; then
+            echo "[clang] dotnet/native/compat-mac.c, mac/runtime.c -> $PAYLOAD_DIR/dotnet/native/osx/libzerocompat.dylib"
+            clang -O2 -dynamiclib -arch arm64 -arch x86_64 dotnet/native/compat-mac.c mac/runtime.c \
+                -o "$PAYLOAD_DIR/dotnet/native/osx/libzerocompat.dylib"
+        else
+            # Built on a Mac only. CI's payload is built on Linux: its
+            # bflat-macos job builds the library and pack adds it
+            # (.github/workflows/sdk.yml). A package without it gives ZERO016
+            # for ZeroTarget=dotnet on a Mac.
+            echo "Warning: no libzerocompat.dylib in the payload (not on a Mac): ZeroTarget=dotnet won't build on macOS with it." >&2
+        fi
+        # Android (arm64): bflat links as for Linux, against the layout's
+        # Bionic (--libc bionic), with the Linux arm64 zerocore and
+        # android/runtime.c, the glibc names lib/ uses that Bionic lacks.
+        mkdir -p "$PAYLOAD_DIR/native/android-arm64"
+        echo "[clang] android/runtime.c -> $PAYLOAD_DIR/native/android-arm64"
+        cp "$PAYLOAD_DIR/native/linux-arm64/zerocore.o" "$PAYLOAD_DIR/native/android-arm64/"
+        "$WIN_CLANG" -target aarch64-linux-android21 -O2 -ffreestanding -fPIC -Wall -Wextra -c android/runtime.c -o "$PAYLOAD_DIR/native/android-arm64/runtime.o"
+        # dotnet run's launcher, which quotes the arguments for adb shell.
+        cp android/dotnet-run.sh "$PAYLOAD_DIR/native/android-arm64/"
         # zero-bitcode, which builds C64 programs from the IL (a .NET program,
         # the same on every host).
         echo "[dotnet] sdk/ZeroCSharp.Bitcode -> $PAYLOAD_DIR/tools/zero-bitcode"

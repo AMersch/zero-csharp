@@ -666,6 +666,7 @@ i32 cs_pthread_setspecific(u32 key, void *value)
 }
 
 char *cs_getenv(const char *name) { (void)name; return 0; } // no environment
+i32 cs_readlink(const char *path, char *buffer, u32 size) { (void)path; (void)buffer; (void)size; return -1; } // no /proc/self/exe: Environment.ProcessPath is null
 i32 cs_sched_yield(void) { return 0; }                      // no other thread to yield to
 i32 cs_get_nprocs(void) { return 1; }
 
@@ -3201,6 +3202,21 @@ i32 cs_mprotect(void *address, u32 length, i32 protection)
 {
     (void)address; (void)length; (void)protection;
     return 0;
+}
+
+// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// faults with sigaction. A 6502 has no pages to protect, so mmap fails,
+// and GuardPages stays off.
+void *cs_mmap(void *address, u32 length, i32 protection, i32 flags, i32 file, i64 offset)
+{
+    (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
+    return (void *)-1;
+}
+
+i32 cs_sigaction(i32 signal, const void *action, void *previous)
+{
+    (void)signal; (void)action; (void)previous;
+    return -1;
 }
 
 // Waits on the clock above, so with keep_time on it returns with

@@ -17,7 +17,7 @@
 // nested Arena.Scratch, stops the program instead (see below).
 //
 // The memory comes from a scratch arena of the thread's own, not from one of
-// yours, so a List or StrBuilder of yours that grows during the callback grows
+// yours, so an ArenaList or StrBuilder of yours that grows during the callback grows
 // in its own arena and is unaffected (with Arena.OpenScope it would grow into
 // memory the scope then frees). Scratch calls nest. Each thread keeps its
 // scratch arena for its whole life, but only the arena's first block (16 KB,
@@ -130,7 +130,7 @@ public ref struct ScratchScope
 
     /// <summary>An empty list whose items live until the callback returns.</summary>
     public ScratchList<T> List<T>(int initialCapacity = 16) where T : unmanaged
-        => new ScratchList<T>(global::List<T>.Create(Allocator(), initialCapacity), _thread, _depth);
+        => new ScratchList<T>(global::ArenaList<T>.Create(Allocator(), initialCapacity), _thread, _depth);
 
     /// <summary>An empty dictionary whose entries live until the callback returns.</summary>
     public ScratchDict<TKey, TValue> Dict<TKey, TValue>(int capacity = 32)
@@ -140,7 +140,7 @@ public ref struct ScratchScope
 
     /// <summary>An empty set whose items live until the callback returns.</summary>
     public ScratchHashSet<T> HashSet<T>(int capacity = 32) where T : unmanaged
-        => new ScratchHashSet<T>(global::HashSet<T>.Create(Allocator(), capacity), _thread, _depth);
+        => new ScratchHashSet<T>(global::ArenaHashSet<T>.Create(Allocator(), capacity), _thread, _depth);
 
     /// <summary>An empty pool whose items live until the callback returns.</summary>
     public ScratchPool<T> Pool<T>(int chunkSize = 64) where T : unmanaged
@@ -157,11 +157,11 @@ public ref struct ScratchScope
 /// </summary>
 public ref struct ScratchList<T> where T : unmanaged
 {
-    readonly List<T> _list;
+    readonly ArenaList<T> _list;
     readonly ScratchThread* _thread;
     readonly int _depth;
 
-    internal ScratchList(List<T> list, ScratchThread* thread, int depth)
+    internal ScratchList(ArenaList<T> list, ScratchThread* thread, int depth)
     {
         _list = list;
         _thread = thread;
@@ -295,16 +295,16 @@ public ref struct ScratchDict<TKey, TValue>
 
 /// <summary>
 /// A set from <see cref="ScratchScope.HashSet{T}"/>, freed when the
-/// Arena.Scratch callback returns; items are compared as HashSet's are. Clone
+/// Arena.Scratch callback returns; items are compared as ArenaHashSet's are. Clone
 /// copies it into an arena you keep. Copies share the same items.
 /// </summary>
 public ref struct ScratchHashSet<T> where T : unmanaged
 {
-    readonly HashSet<T> _set;
+    readonly ArenaHashSet<T> _set;
     readonly ScratchThread* _thread;
     readonly int _depth;
 
-    internal ScratchHashSet(HashSet<T> set, ScratchThread* thread, int depth)
+    internal ScratchHashSet(ArenaHashSet<T> set, ScratchThread* thread, int depth)
     {
         _set = set;
         _thread = thread;
@@ -338,10 +338,10 @@ public ref struct ScratchHashSet<T> where T : unmanaged
     public void Clear() => _set.Clear();
 
     /// <summary>For foreach: every item, in no particular order.</summary>
-    public HashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
+    public ArenaHashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
 
     /// <summary>A copy in <paramref name="target"/>, an arena you keep: how the result leaves the callback.</summary>
-    public HashSet<T> Clone(Arena target) => _set.Clone(target);
+    public ArenaHashSet<T> Clone(Arena target) => _set.Clone(target);
 }
 
 /// <summary>
@@ -847,9 +847,14 @@ public partial struct Arena
     /// </safety>
     public static unsafe void Scratch(Span<byte> buffer, ScratchAction action)
     {
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        action(new ScratchScope(thread));
-        LeaveBuffer(thread, previous);
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            action(new ScratchScope(thread));
+            LeaveBuffer(thread, previous);
+        }
     }
 
     /// <summary>The same, with a state the action can read and change, passed by ref.</summary>
@@ -857,19 +862,29 @@ public partial struct Arena
     public static unsafe void Scratch<TState>(Span<byte> buffer, ref TState state, ScratchAction<TState> action)
         where TState : allows ref struct
     {
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        action(new ScratchScope(thread), ref state);
-        LeaveBuffer(thread, previous);
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            action(new ScratchScope(thread), ref state);
+            LeaveBuffer(thread, previous);
+        }
     }
 
     /// <summary>The same, returning the action's result, which can't come from the scope's memory.</summary>
     /// <safety>As for Scratch(Span&lt;byte&gt;, ScratchAction).</safety>
     public static unsafe TResult Scratch<TResult>(Span<byte> buffer, ScratchFunc<TResult> func)
     {
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        TResult result = func(new ScratchScope(thread));
-        LeaveBuffer(thread, previous);
-        return result;
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            TResult result = func(new ScratchScope(thread));
+            LeaveBuffer(thread, previous);
+            return result;
+        }
     }
 
     /// <summary>The same, with a state and a result.</summary>
@@ -877,10 +892,15 @@ public partial struct Arena
     public static unsafe TResult Scratch<TState, TResult>(Span<byte> buffer, ref TState state, ScratchFunc<TState, TResult> func)
         where TState : allows ref struct
     {
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        TResult result = func(new ScratchScope(thread), ref state);
-        LeaveBuffer(thread, previous);
-        return result;
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            TResult result = func(new ScratchScope(thread), ref state);
+            LeaveBuffer(thread, previous);
+            return result;
+        }
     }
 
     /// <summary>The same, with an input the action gets a copy of.</summary>
@@ -888,9 +908,14 @@ public partial struct Arena
     public static unsafe void Scratch<TInput>(Span<byte> buffer, TInput input, ScratchActionIn<TInput> action)
         where TInput : allows ref struct
     {
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        action(new ScratchScope(thread), input);
-        LeaveBuffer(thread, previous);
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            action(new ScratchScope(thread), input);
+            LeaveBuffer(thread, previous);
+        }
     }
 
     /// <summary>The same, returning the action's result.</summary>
@@ -898,10 +923,15 @@ public partial struct Arena
     public static unsafe TResult Scratch<TInput, TResult>(Span<byte> buffer, TInput input, ScratchFuncIn<TInput, TResult> func)
         where TInput : allows ref struct
     {
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        TResult result = func(new ScratchScope(thread), input);
-        LeaveBuffer(thread, previous);
-        return result;
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            TResult result = func(new ScratchScope(thread), input);
+            LeaveBuffer(thread, previous);
+            return result;
+        }
     }
 
     /// <summary>
@@ -921,9 +951,14 @@ public partial struct Arena
     public static void ScratchOnStack(int bytes, ScratchAction action)
     {
         Span<byte> buffer = stackalloc byte[StackBytes(bytes)];
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        action(new ScratchScope(thread));
-        LeaveBuffer(thread, previous);
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            action(new ScratchScope(thread));
+            LeaveBuffer(thread, previous);
+        }
     }
 
     /// <summary>The same, with a state the action can read and change, passed by ref.</summary>
@@ -932,9 +967,14 @@ public partial struct Arena
         where TState : allows ref struct
     {
         Span<byte> buffer = stackalloc byte[StackBytes(bytes)];
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        action(new ScratchScope(thread), ref state);
-        LeaveBuffer(thread, previous);
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            action(new ScratchScope(thread), ref state);
+            LeaveBuffer(thread, previous);
+        }
     }
 
     /// <summary>The same, returning the action's result, which can't come from the scope's memory.</summary>
@@ -942,10 +982,15 @@ public partial struct Arena
     public static TResult ScratchOnStack<TResult>(int bytes, ScratchFunc<TResult> func)
     {
         Span<byte> buffer = stackalloc byte[StackBytes(bytes)];
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        TResult result = func(new ScratchScope(thread));
-        LeaveBuffer(thread, previous);
-        return result;
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            TResult result = func(new ScratchScope(thread));
+            LeaveBuffer(thread, previous);
+            return result;
+        }
     }
 
     /// <summary>The same, with a state and a result.</summary>
@@ -954,10 +999,15 @@ public partial struct Arena
         where TState : allows ref struct
     {
         Span<byte> buffer = stackalloc byte[StackBytes(bytes)];
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        TResult result = func(new ScratchScope(thread), ref state);
-        LeaveBuffer(thread, previous);
-        return result;
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            TResult result = func(new ScratchScope(thread), ref state);
+            LeaveBuffer(thread, previous);
+            return result;
+        }
     }
 
     /// <summary>The same, with an input the action gets a copy of.</summary>
@@ -966,9 +1016,14 @@ public partial struct Arena
         where TInput : allows ref struct
     {
         Span<byte> buffer = stackalloc byte[StackBytes(bytes)];
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        action(new ScratchScope(thread), input);
-        LeaveBuffer(thread, previous);
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            action(new ScratchScope(thread), input);
+            LeaveBuffer(thread, previous);
+        }
     }
 
     /// <summary>The same, returning the action's result.</summary>
@@ -977,10 +1032,15 @@ public partial struct Arena
         where TInput : allows ref struct
     {
         Span<byte> buffer = stackalloc byte[StackBytes(bytes)];
-        ScratchThread* thread = EnterBuffer(buffer, out void* previous);
-        TResult result = func(new ScratchScope(thread), input);
-        LeaveBuffer(thread, previous);
-        return result;
+#if ZERO_DOTNET
+        fixed (byte* pinned = buffer) // real .NET: its GC moves arrays; not this one while the call uses it
+#endif
+        {
+            ScratchThread* thread = EnterBuffer(buffer, out void* previous);
+            TResult result = func(new ScratchScope(thread), input);
+            LeaveBuffer(thread, previous);
+            return result;
+        }
     }
 
     // ScratchOnStack's size, checked: a negative one would be a stackalloc

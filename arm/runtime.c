@@ -392,6 +392,21 @@ int mprotect(void *address, size_t length, int protection)
     return 0;
 }
 
+// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// faults with sigaction. A microcontroller has no pages, so mmap fails,
+// and GuardPages stays off.
+void *mmap(void *address, size_t length, int protection, int flags, int file, long long offset)
+{
+    (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
+    return (void *)-1;
+}
+
+int sigaction(int signal, const void *action, void *previous)
+{
+    (void)signal; (void)action; (void)previous;
+    return -1;
+}
+
 int usleep(unsigned microseconds)
 {
     struct { int64_t seconds, nanoseconds; } now;
@@ -523,4 +538,7 @@ int mkdir(const char *path, uint32_t mode) { (void)path; (void)mode; file_system
 int rmdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
 int rename(const char *from, const char *to) { (void)from; (void)to; file_system_errno = 38; return -1; }
 char *getcwd(char *buffer, size_t size) { (void)buffer; (void)size; file_system_errno = 38; return 0; }
+// Environment.ProcessPath asks for "/proc/self/exe": no such link here, so it
+// answers null (as UEFI's efi/runtime.c does).
+ssize_t readlink(const char *restrict path, char *restrict buffer, size_t size) { (void)path; (void)buffer; (void)size; return -1; }
 int chdir(const char *path) { (void)path; file_system_errno = 38; return -1; }

@@ -32,6 +32,9 @@
 #         ./test.sh --update   native, and rewrite tests/expected from the output
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS (see env.sh)
 set -euo pipefail
+# ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
+# ZERO_GUARD_PAGES apply to it too.
+[ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
 cd "$(dirname "$0")"
 source ./env.sh
 
@@ -78,11 +81,13 @@ SAMPLES=(
     Casts
     Core
     Bits
+    Tables
     Files
     Paths
     Streams
     Catches
     Network
+    Processes
     Directories
     Dice
     Pipe
@@ -127,16 +132,17 @@ SAMPLES=(
     TensorsAvx
     Avx2Ops
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors and Cultures catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Catches CryptoErrors Cultures SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network "
+NOT_UEFI=" Directories Network Processes "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
 NOT_PAGE=" Files Streams Directories "
@@ -199,6 +205,7 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -272,6 +279,7 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Blink
 )
@@ -371,6 +379,13 @@ run_all() {
     echo
     echo "== $label"
     for name in "${samples[@]}"; do
+        # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.GuardPages
+        # on. These two use freed memory on purpose, to show what a stale
+        # pointer reads, so with it they are stopped, as they must be.
+        if [ -n "${ZERO_GUARD_PAGES:-}" ] && { [ "$name" = Arena ] || [ "$name" = Refs ]; }; then
+            echo "skip $name (uses freed memory on purpose)"
+            continue
+        fi
         status=0
         argument=
         [ "$name" = Vga ] && argument=test
@@ -381,6 +396,14 @@ run_all() {
         # The C library's puts ends lines with "\r\n" on Windows, as it should.
         [ "$target" = win ] && out=${out//$'\r'/}
         expected=$EXPECTED/$name.txt
+        # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
+        # nothing grows in place, so the bytes an arena used differ: those
+        # lines (Collections prints one) are left out of the comparison.
+        if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
+            out=$(echo "$out" | grep -v '^Arena used:' || true)
+            expected=$(mktemp)
+            grep -v '^Arena used:' "$EXPECTED/$name.txt" > "$expected" || true
+        fi
 
         if [ "$status" = 142 ]; then
             echo "FAIL $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
@@ -419,6 +442,17 @@ run_all() {
         [ -n "$line" ] || continue
         IFS='|' read -r -a fields <<< "$line"
         name=${fields[0]}
+        # Built with guard pages on, the stale list touches freed memory
+        # before DebugChecks gets to report it.
+        [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        # The pages- cases need Arena.GuardPages, which is there only where
+        # the system can protect pages (lib/ArenaGuard.cs); elsewhere the
+        # mistakes they make go unnoticed, as they do without it.
+        if [[ "$name" == pages-* ]]; then
+            case "$target" in
+                wasm|page|dos|uefi|pico2|r4) continue ;;
+            esac
+        fi
         status=0
         out=$("${run[@]}" Guards "$name" < /dev/null 2>&1) || status=$?
         missing=
@@ -675,6 +709,8 @@ test_c64() {
     tests/c64-math/run.sh
     tests/c64-libm/run.sh
     ./build.sh --c64 > /dev/null
+    # Each program's size, against tests/expected/sizes-c64.txt.
+    scripts/sizes.sh c64 || failures=$((failures + 1))
     tests/c64-exit/run.sh
     # With a 512 KB REU, for C64Reu; the other samples don't use it.
     C64_VICE_OPTIONS="-reu -reusize 512" run_all "Commodore 64 (VICE)" c64 check
@@ -687,6 +723,8 @@ test_pico2() {
 
 test_r4() {
     ./build.sh --r4 > /dev/null
+    # Each program's flash and RAM, against tests/expected/sizes-r4.txt.
+    scripts/sizes.sh r4 || failures=$((failures + 1))
     run_all "Arduino Uno R4, Cortex-M4 with 32 KB of RAM (QEMU mps2-an386)" r4 check
 }
 

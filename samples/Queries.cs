@@ -10,6 +10,8 @@
 // unless the call runs in an arena's object scope.
 
 using System;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 
 namespace QueriesSample;
 
@@ -238,6 +240,62 @@ public static class Program
             six.AsQuery().Select<Square, long>(new()).Skip(4).Sum() == 25 + 36);
         Check("struct operators in query syntax's place", numbers.AsQuery().Where(new Above { Limit = 100 }).TryFirst(out _) == false);
         Section("struct operators");
+
+        // Sum straight over a span adds in vector lanes where .NET would:
+        // [int.MaxValue, 1, 0 ..., -1 at 9] throws added one by one, not in
+        // 4 or 8 lanes (1 and -1 share lane 1 in both), once the span is 4
+        // vectors long.
+        bool intLanes = AdvSimd.Arm64.IsSupported || Sse2.IsSupported || Avx2.IsSupported;
+        int[] lanes = new int[32];
+        lanes[0] = int.MaxValue;
+        lanes[1] = Opaque(1);
+        lanes[9] = -1;
+        // Where it goes item by item (no vectors, after Skip, or short) it
+        // throws: Guards' sum-one-by-one and sum-short check that.
+        Check("Sum in lanes, as .NET", !intLanes || lanes.AsQuery().Sum() == int.MaxValue);
+        // Longs: in lanes only with AVX2, 4 to a vector (1 and -1 in lane 1).
+        long[] longLanes = new long[16];
+        longLanes[0] = long.MaxValue;
+        longLanes[1] = Opaque(1);
+        longLanes[5] = -1;
+        Check("long Sum in lanes, as .NET", !Avx2.IsSupported || longLanes.AsQuery().Sum() == long.MaxValue);
+        int[] ramp = new int[1000];
+        for (int i = 0; i < ramp.Length; i++)
+            ramp[i] = Opaque(i + 1);
+        Check("Sum of 1 to 1000", ramp.AsQuery().Sum() == 500500 && ramp.AsQuery().Skip(Opaque(0)).Sum() == 500500);
+        bool same = true;
+        for (int n = 0; n <= 40; n++)
+        {
+            int[] ints = new int[n];
+            long[] longs = new long[n];
+            for (int i = 0; i < n; i++)
+            {
+                ints[i] = (i * 7919 % 1000 - 500) * Opaque(1000);
+                longs[i] = ints[i] * 1_000_000_007L;
+            }
+            // Skip(0) goes item by item; straight over the span, in vectors.
+            same &= ints.AsQuery().Sum() == ints.AsQuery().Skip(0).Sum();
+            same &= longs.AsQuery().Sum() == longs.AsQuery().Skip(0).Sum();
+            if (n > 3)
+            {
+                ints[n / 2] = int.MinValue;
+                longs[n - 1] = long.MaxValue;
+            }
+            if (n > 0)
+            {
+                same &= ints.AsQuery().Min() == ints.AsQuery().Skip(0).Min();
+                same &= ints.AsQuery().Max() == ints.AsQuery().Skip(0).Max();
+                same &= longs.AsQuery().Min() == longs.AsQuery().Skip(0).Min();
+                same &= longs.AsQuery().Max() == longs.AsQuery().Skip(0).Max();
+            }
+        }
+        Check("Min, Max and Sum in vectors as one by one", same);
+        Check("Min, Max", numbers.AsQuery().Min() == 1 && numbers.AsQuery().Max() == 9
+            && numbers.Where(static x => x > 4).Min() == 5 && Seq.Range(-3, 5).Max() == 1);
+        double[] withNaN = { 1, double.NaN, -5 };
+        Check("Min with NaN, as .NET", double.IsNaN(withNaN.AsQuery().Min()));
+        Check("Max with NaN, as .NET", withNaN.AsQuery().Max() == 1 && double.IsNaN(new double[] { double.NaN, double.NaN }.AsQuery().Max()));
+        Section("Sum, Min and Max in vectors");
 
         int ids = 0;
         foreach (int id in from order in s_orders where order.Amount > 100 select order.Id)

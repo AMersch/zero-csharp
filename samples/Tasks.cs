@@ -14,9 +14,11 @@
 // first must be reported when Main returns, the second not, and the exit
 // code stays 0; `Tasks unobserved-exit` does the same but ends with
 // Environment.Exit(3), which must report it too. `Tasks full` releases a
-// semaphore past its maximum, and `Tasks crossthread` completes a plain
-// TaskCompletionSource on another thread (where there are threads): each
-// must end the program with a message. test.sh checks them.
+// semaphore past its maximum, `Tasks crossthread` completes a plain
+// TaskCompletionSource on another thread (where there are threads), and
+// `Tasks delay-in-scope` leaves a Task.Delay pending as the object scope
+// that made it ends (Arena.DebugChecks): each must end the program with a
+// message. test.sh checks them.
 // Build: ./build.sh Tasks
 
 using System;
@@ -417,6 +419,23 @@ public static class Program
         semaphore.Release();
     }
 
+    // Under Arena.DebugChecks, a Task.Delay made in an object scope and still
+    // pending when the scope ends stops the program: the timer fiber would
+    // complete freed memory.
+    static void DelayInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(4096, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            // Made in the scope's arena, and still on the timer list when the
+            // scope frees it: the timer fiber would complete freed memory.
+            _ = System.Threading.Tasks.Task.Delay(1000);
+        }
+    }
+
     static async Task<int> Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "canceled")
@@ -440,6 +459,11 @@ public static class Program
             await once;
             await timer.WaitForNextTickAsync();
             await once; // its task has been reused
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "delay-in-scope")
+        {
+            DelayInScope();
             return 0;
         }
         if (args.Length > 0 && args[0] == "full")

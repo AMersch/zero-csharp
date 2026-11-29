@@ -440,10 +440,6 @@ run_all() {
         [ -n "$line" ] || continue
         IFS='|' read -r -a fields <<< "$line"
         name=${fields[0]}
-        # Task.Delay needs fibers, which WebAssembly hasn't.
-        if [ "$name" = delay-in-scope ] && { [ "$target" = wasm ] || [ "$target" = page ]; }; then
-            continue
-        fi
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
         [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
@@ -554,7 +550,7 @@ run_all() {
     # async Main after an await, and releasing a full semaphore must end the
     # program with a message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
         # Only where there are threads to complete it from.
         case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
         for case in "${cases[@]}"; do

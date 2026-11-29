@@ -37,7 +37,6 @@ public static class Program
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
-            Console.WriteLine("  delay-in-scope       a Task.Delay started inside an object scope, still pending when it ends (DebugChecks)");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
@@ -102,7 +101,6 @@ public static class Program
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
-            case "delay-in-scope": DelayInScope(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
@@ -328,20 +326,6 @@ public static class Program
             System.Func<int, int> thrice = static x => x * 3;
             thrice(7);
         }   // Restore: the cached lambda is about to be freed
-    }
-
-    static void DelayInScope()
-    {
-        Arena.DebugChecks = true;
-        Arena frame = Arena.Create(4096, "frame");
-        Arena.ObjectScope objects;
-        unsafe { objects = frame.OpenObjectScope(); }
-        using (objects)
-        {
-            // Made in the scope's arena, and still on the timer list when the
-            // scope frees it: the timer fiber would complete freed memory.
-            _ = System.Threading.Tasks.Task.Delay(1000);
-        }
     }
 
     static void ScopeNotCreated()

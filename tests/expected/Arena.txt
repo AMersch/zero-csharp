@@ -53,5 +53,7 @@ Static kept from a scope on a lasting arena: True, a second Dispose left the new
 Comparers and encodings first made inside a scope: True
 lib's caches first made inside a scope: True
 
+With guard pages: older data intact: True, object rounds total 1046890, budget kept: True, scratch 42
+
 DebugChecks: pointer is live before Reset: True
 After Reset the stale pointer reads 0xDDDDDDDD, IsLive: False

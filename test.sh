@@ -712,7 +712,7 @@ test_dos() {
 test_c64() {
     tests/c64-math/run.sh
     ./build.sh --c64 > /dev/null
-    # Each program's size, against tests/expected/sizes-c64.txt.
+    # Each program's size, against master's (scripts/sizes.sh).
     scripts/sizes.sh c64 || failures=$((failures + 1))
     tests/c64-exit/run.sh
     # With a 512 KB REU, for C64Reu; the other samples don't use it.
@@ -726,7 +726,7 @@ test_pico2() {
 
 test_r4() {
     ./build.sh --r4 > /dev/null
-    # Each program's flash and RAM, against tests/expected/sizes-r4.txt.
+    # Each program's flash and RAM, against master's (scripts/sizes.sh).
     scripts/sizes.sh r4 || failures=$((failures + 1))
     run_all "Arduino Uno R4, Cortex-M4 with 32 KB of RAM (QEMU mps2-an386)" r4 check
 }

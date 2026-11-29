@@ -117,8 +117,9 @@ lists where each method starts: an address belongs to the last method that start
 
 ## Memory
 
-A program, its data, its heap and its stack share the 50 KB from `$0801` to `$CFFF`. These are the
-programs `./test.sh --c64` runs:
+A program, its data, its heap and its stack share the 50 KB from `$0801` to `$CFFF`. In the repository,
+`tests/expected/sizes-c64.txt` records the size of each program `./test.sh --c64` builds, and the test
+fails when one grows by more than 256 bytes (`scripts/sizes.sh`). These are the programs it runs:
 
 | Sample | Size | What is left for heap and stack |
 |---|---|---|
@@ -173,7 +174,7 @@ it (the collections and strings on top of an arena):
 | The runtime, with nothing else | 7.5 KB |
 | `Console.WriteLine` with `$"..."` formatting of whole numbers | 4 KB |
 | An arena | 9 KB |
-| `List<T>`, for two element types | 5.5 KB |
+| `ArenaList<T>`, for two element types | 5.5 KB |
 | `Dict<int, int>` | 7.5 KB |
 | `StrDict<int>` | 10 KB |
 | `StrBuilder`, `Str.Format` and `Str.Concat` | 10 KB |
@@ -261,7 +262,7 @@ static void Draw()
 
     // A generic list in an arena, filled with Fibonacci numbers.
     Arena arena = Arena.Create(1024);
-    List<int> fib = List<int>.Create(arena, 16);
+    ArenaList<int> fib = ArenaList<int>.Create(arena, 16);
     int a = 0, b = 1;
     for (int i = 0; i < 16; i++)
     {

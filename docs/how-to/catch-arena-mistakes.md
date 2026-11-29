@@ -10,15 +10,15 @@ nothing reports that. Zero mode has no exceptions, so when `lib/` does catch a m
 the program with a message. This guide turns on the checks, names arenas in the messages, and lists
 what the library stops the program for.
 
-There are two checks, and they find different things:
+There are three checks, and they find different things:
 
-| | `Arena.DebugChecks` | `Arena.GuardPages` |
-|---|---|---|
-| Catches | collections used after their memory was freed | any use of freed memory |
-| How a stale pointer shows | reads `0xDD` bytes, unnoticed | stops the program at that access |
-| After memory is handed out again | misses it | never handed out again |
-| Where | every target | Linux, macOS, Windows |
-| Cost | a fill on every free, a check per collection use | a system call per block and scope, a page per block |
+| | `Arena.DebugChecks` | `Arena.GuardPages` | `Arena.GuardOverruns` |
+|---|---|---|---|
+| Catches | collections used after their memory was freed | any use of freed memory | that, and reading or writing past the end of an allocation |
+| How a mistake shows | reads `0xDD` bytes, unnoticed | stops the program at that access | stops the program at that access |
+| After memory is handed out again | misses it | never handed out again | never handed out again |
+| Where | every target | Linux, macOS, Windows | Linux, macOS, Windows |
+| Cost | a fill on every free, a check per collection use | a system call per block and scope, a page per block | system calls and two pages per allocation |
 
 ## Turn on `Arena.DebugChecks`
 
@@ -34,9 +34,9 @@ While it is on:
   is freed (`Restore`, `Reset`, `Destroy`) and when a block is first obtained. A stale pointer then
   reads `0xDDDDDDDD` instead of the old value, and so does memory allocated with `zero: false` and never
   written. Arenas created before the line aren't poisoned, which is why it goes first.
-- **Collections check themselves.** `List`, `Dict`, `StrBuilder`, `StrDict`, and `RefList` and
+- **Collections check themselves.** `ArenaList`, `Dict`, `StrBuilder`, `StrDict`, and `RefList` and
   `RefDict` through the collections under them, check on every use that their memory is still
-  allocated, and stop the program if it isn't. `List`, `Dict` and `StrBuilder` check their whole
+  allocated, and stop the program if it isn't. `ArenaList`, `Dict` and `StrBuilder` check their whole
   buffer; `StrDict` checks only that its table's start is still allocated.
 - **Two threads at once are caught.** Arenas, `List` and `Dict` aren't thread-safe: two threads
   adding at once lose items or hand out the same memory twice, silently. With `DebugChecks` on, an
@@ -68,7 +68,7 @@ Here a list is used after its arena was reset:
 ```csharp
 Arena.DebugChecks = true;
 Arena arena = Arena.Create(256);
-List<int> list = List<int>.Create(arena);
+ArenaList<int> list = ArenaList<int>.Create(arena);
 list.Add(1);
 unsafe { arena.Reset(); }
 list.Add(2);
@@ -140,6 +140,55 @@ Set it first thing in `Main`, like `DebugChecks`; the two work together. Some th
 In the repository, `ZERO_GUARD_PAGES=1 ./test.sh` builds every sample with it on from the start, and CI
 runs the Linux tests that way.
 
+## Turn on `Arena.GuardOverruns`
+
+Spans and collections check their indexes, but a raw pointer doesn't, and neither does C code given
+one. A loop that runs one step too far writes into whatever comes next in the arena, usually the next
+allocation, and the damage shows somewhere else, later. `Arena.GuardOverruns` puts a page without
+access right after every allocation:
+
+```text
+ one allocation, with GuardOverruns:
+
+ | bookkeeping | unused |   the allocation's bytes   | no access |
+                                                     ^ page boundary
+```
+
+The first byte past the end is on that page, so writing or reading it stops the program there:
+
+<!-- sample: samples/Guards.cs pages-overrun-pointer -->
+```csharp
+Arena.GuardOverruns = true;
+Arena frame = Arena.Create(4096, "frame");
+int* totals = frame.AllocArray<int>(count);
+unsafe
+{
+    for (int i = 0; i <= count; i++)   // <= : one too many
+        totals[i] = i;                 // stops at i == count
+}
+```
+
+```text
+Arena "frame":
+Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+```
+
+It includes `GuardPages`, so freed memory loses all access too. Some things to know:
+
+- **Every allocation gets pages of its own,** objects made in an object scope included: at least two
+  pages and several system calls each. It is for testing, far slower than `GuardPages`. On Linux each
+  allocation still in use takes two of the 65,530 mappings a process may have.
+- **An allocation ends exactly at the guard page** when its size is a multiple of its alignment.
+  `Alloc<T>`, `AllocArray<T>` and `AllocSpan<T>` use `T`'s own alignment instead of 16 while it's on, so
+  that holds for them: a 10-byte buffer ends at the guard page. `Alloc(size, align)` with a size that
+  isn't a multiple of `align` leaves up to `align - 1` bytes unguarded after it.
+- **Only past the end.** Writing before the start of an allocation goes unnoticed.
+- **Nothing grows in place.** `TryExtend` always says no, so collections copy when they grow, and an
+  arena's `Used`, `Capacity` and `BlockCount` differ from a normal run.
+
+`ZERO_GUARD_OVERRUNS=1 ./test.sh` builds every sample with it on, and CI runs the arm64 Linux tests that
+way.
+
 ## Name your arenas
 
 `Arena.Create(size, name)` gives an arena a name, and the messages from `Restore`, from running out of
@@ -156,7 +205,7 @@ allocation, so it grows in place, past the scope's mark:
 ```csharp
 Arena.DebugChecks = true;
 Arena arena = Arena.Create(256, "in place");
-List<int> list = List<int>.Create(arena, 4);
+ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
 Arena.Scope temp;
 unsafe { temp = arena.OpenScope(); }
@@ -220,6 +269,9 @@ These need `Arena.GuardPages`, and a system that has it:
 | `pages-scratch-pointer` | a pointer into `Arena.Scratch` memory, used after the callback |
 | `pages-after-destroy` | memory used after its arena was destroyed |
 | `pages-arena-after-destroy` | a copy of an arena's handle used after `Destroy` |
+| `pages-overrun-pointer` | a pointer one element past the end of an array (`GuardOverruns`) |
+| `pages-overrun-span` | a byte written past a 10-byte span, through a pointer (`GuardOverruns`) |
+| `pages-overrun-copy` | a copy one byte longer than the buffer it goes to (`GuardOverruns`) |
 
 `Guards.fail` holds each case's message. A named arena's name goes to standard output, the message to
 standard error (both to standard output on DOS), and the program aborts with a non-zero exit code.

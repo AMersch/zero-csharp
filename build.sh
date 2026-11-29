@@ -51,8 +51,8 @@
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
-#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS),
-#         ZERO_GUARD_PAGES (see CSHARP_FLAGS)
+#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
+#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -99,11 +99,13 @@ ALL_SAMPLES=(
     Casts
     Core
     Bits
+    Tables
     Files
     Paths
     Streams
     Catches
     Network
+    Processes
     Directories
     Dice
     Pipe
@@ -149,13 +151,14 @@ ALL_SAMPLES=(
     TensorsAvx
     Avx2Ops
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
 # program has no way to do, and Catches, CryptoErrors and Cultures catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Catches CryptoErrors Cultures Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -211,6 +214,7 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -286,6 +290,7 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Blink
 )
@@ -321,7 +326,7 @@ R4_SAMPLES=(
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network Https "
+NOT_UEFI=" Directories Network Processes Https "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")
@@ -336,6 +341,10 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # not a variable the programs read: reading one would put the guard-page code
 # in every program.
 [ -z "${ZERO_GUARD_PAGES:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES)
+# ZERO_GUARD_OVERRUNS=1: Arena.GuardOverruns too, so every arena allocation
+# ends at a page without access, and an overrun stops the program
+# (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
+[ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -485,6 +494,22 @@ build_lib() {
     done
 }
 
+# ZERO_PREINIT_LOG=<file>: native samples are built with bflat --verbose, where
+# ILC says which static constructors it couldn't run while compiling; the ones
+# of lib/ and zerocore are appended to the file, after the sample's name, for
+# scripts/preinit-check/check.sh. bflat's other output is shown as usual.
+preinit_log() {
+    local name=$1 line
+    while IFS= read -r line; do
+        case "$line" in
+            "ILC: Could not preinitialize '[S.P.CoreLib]"* | "ILC: Could not preinitialize '[BflatLib]"*)
+                echo "$name: ${line#ILC: }" >> "$ZERO_PREINIT_LOG" ;;
+            "ILC: "*) ;;
+            *) echo "$line" ;;
+        esac
+    done
+}
+
 build_native() {
     local name
     check_bflat
@@ -493,9 +518,16 @@ build_native() {
     build_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/$name"
-        # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-            "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
+                | preinit_log "$name"
+        else
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        fi
     done
 }
 
@@ -1517,7 +1549,8 @@ in_container() {
         -v "$PWD:/w" -v "$(cd "$BFLAT_DIR" && pwd):/bflat:ro" -w /w \
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
-        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" \
+        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
+        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 

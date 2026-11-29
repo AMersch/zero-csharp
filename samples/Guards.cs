@@ -81,6 +81,9 @@ public static class Program
             Console.WriteLine("  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)");
             Console.WriteLine("  pages-after-destroy        memory used after its arena was destroyed (GuardPages)");
             Console.WriteLine("  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)");
+            Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
+            Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
+            Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
             return 0;
         }
 
@@ -147,6 +150,9 @@ public static class Program
             case "pages-scratch-pointer": PagesScratchPointer(); break;
             case "pages-after-destroy": PagesAfterDestroy(); break;
             case "pages-arena-after-destroy": PagesArenaAfterDestroy(); break;
+            case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
+            case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
+            case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -202,7 +208,7 @@ public static class Program
         // docs:list-after-reset
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256);
-        List<int> list = List<int>.Create(arena);
+        ArenaList<int> list = ArenaList<int>.Create(arena);
         list.Add(1);
         unsafe { arena.Reset(); }
         list.Add(2);
@@ -213,7 +219,7 @@ public static class Program
     {
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256, "lists");
-        List<int> list = List<int>.Create(arena, 4);
+        ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
         Arena.Scope temp;
         unsafe { temp = arena.OpenScope(); }
@@ -231,7 +237,7 @@ public static class Program
         // docs:grew-in-place
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256, "in place");
-        List<int> list = List<int>.Create(arena, 4);
+        ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
         Arena.Scope temp;
         unsafe { temp = arena.OpenScope(); }
@@ -265,7 +271,7 @@ public static class Program
     static void ListIndex()
     {
         Arena arena = Arena.Create(256);
-        List<int> list = List<int>.Create(arena);
+        ArenaList<int> list = ArenaList<int>.Create(arena);
         list.Add(1);
         list.Get(1);
     }
@@ -763,6 +769,47 @@ public static class Program
             arena.Destroy();
             Console.WriteLine(*count);
         }
+    }
+
+    // The GuardOverruns cases write just past the end of an allocation,
+    // which without it lands in the next allocation, or padding: nothing
+    // notices.
+
+    static void PagesOverrunPointer(int count)
+    {
+        // docs:pages-overrun-pointer
+        Arena.GuardOverruns = true;
+        Arena frame = Arena.Create(4096, "frame");
+        int* totals = frame.AllocArray<int>(count);
+        unsafe
+        {
+            for (int i = 0; i <= count; i++)   // <= : one too many
+                totals[i] = i;                 // stops at i == count
+        }
+        // docs:end
+    }
+
+    static void PagesOverrunSpan(int length)
+    {
+        Arena.GuardOverruns = true;
+        Arena buffers = Arena.Create(4096, "buffers");
+        unsafe
+        {
+            Span<byte> name = buffers.AllocSpan<byte>(length);
+            // The span checks its own indexes; a pointer from it doesn't.
+            fixed (byte* p = name)
+                p[length] = 0;
+        }
+    }
+
+    static void PagesOverrunCopy(int length)
+    {
+        Arena.GuardOverruns = true;
+        Arena buffers = Arena.Create(4096, "buffers");
+        byte* source = buffers.AllocArray<byte>(length + 1);
+        byte* target = buffers.AllocArray<byte>(length);
+        // C's memcpy, one byte too many: the fault comes from inside it.
+        unsafe { System.Runtime.InteropServices.NativeMemory.Copy(source, target, (nuint)length + 1); }
     }
 
     static void PagesArenaAfterDestroy()

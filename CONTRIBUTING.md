@@ -112,6 +112,13 @@ exit with their number of failed checks), and those whose output doesn't vary mu
 Simd and Kernels print timings, so only their exit codes are checked. So are Arena's and Collections'
 on WebAssembly and DOS, where 32-bit pointers change the byte counts they print.
 
+`./test.sh --c64` and `./test.sh --r4` also check each program's size against the ledgers
+`tests/expected/sizes-c64.txt` (the `.prg`) and `tests/expected/sizes-r4.txt` (flash and RAM before the
+heap): one that grew by more than 256 bytes fails, so a change that costs every small program a few KB
+says so in its pull request. If the growth is worth it, record it with `scripts/sizes.sh c64 --update`
+(or `r4`) and say what it buys in the pull request. A program that shrank is only reported: lower its
+line the same way.
+
 The Small samples (`SmallStrings`, `SmallIntegers`, `SmallObjects`, ...) are tests sized for a machine
 with little memory: each covers a piece of what the large samples check and fits in a Commodore 64,
 which has 50 KB for a program, its heap and its stack. They run on every target. When you add one,

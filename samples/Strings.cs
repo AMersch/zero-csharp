@@ -105,6 +105,18 @@ public static class Program
         Check("equal", "abc".SequenceEqual("abc"));
         Check("different char", !"abc".SequenceEqual("abd"));
         Check("different length", !"abc".SequenceEqual("ab"));
+
+        // new string(...) and a span's ToString, as in .NET: strings on the
+        // heap, never freed (here rather than in SmallBuilders, which must
+        // fit in a Commodore 64).
+        char[] letters = { 'z', 'e', 'r', 'o' };
+        ReadOnlySpan<char> middle = letters.AsSpan(1, 2);
+        Check("new string(span)", new string(middle) == "er");
+        Check("new string(char[])", new string(letters) == "zero" && new string((char[])null) == "");
+        Check("new string(char[], start, length)", new string(letters, 2, 2) == "ro");
+        Check("new string(char, count)", new string('-', 3) == "---" && new string('x', 0) == "");
+        Check("span ToString", middle.ToString() == "er" && letters.AsSpan().ToString() == "zero");
+        Check("other span ToString", new ReadOnlySpan<int>(new[] { 1, 2 }).ToString() == "System.ReadOnlySpan[2]");
         Check("null acts as empty", ((string)null).SequenceEqual(""));
         Check("StartsWith", "hello world".StartsWith("hello"));
         Check("StartsWith empty", "hello".StartsWith(""));
@@ -398,7 +410,8 @@ public static class Program
         bool allBcd = many.Length == 300;
         for (int i = 0; allBcd && i < 300; i += 3)
             allBcd = many.AsSpan().Slice(i, 3).SequenceEqual("bcd");
-        Check("Replace that grows in place", allBcd && Address(many.AsSpan()) == before);
+        // (Not with Arena.GuardOverruns: nothing grows in place.)
+        Check("Replace that grows in place", allBcd && (Address(many.AsSpan()) == before || Arena.GuardOverruns));
         edit.Clear();
         edit.Append("abc");
         edit.Insert(1, edit.AsSpan());

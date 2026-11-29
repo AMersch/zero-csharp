@@ -20,8 +20,8 @@ built:
 
 <!-- sample: samples/QuizStep2.cs ask -->
 ```csharp
-// Console.Write holds the prompt in a buffer; In.ReadLine writes it
-// out first, so it shows before the program waits for the answer.
+// Console.Write shows the prompt at once, before the program
+// waits for the answer.
 Console.Write($"Q{i}: {a} + {b} = ");
 int length = In.ReadLine(buffer);
 if (length < 0)
@@ -33,10 +33,11 @@ if (length < 0)
 asked++;
 ```
 
-`Console.Write` leaves the line open, as for a prompt. `Console.WriteLine` writes the buffer out after
-the newline; output without a newline waits until the buffer is full, until `In.ReadLine` or
-`Console.ReadKey` writes it out before reading, or until the program ends. `Out.Flush()`, from the
-`Out` class `Console` writes through, writes it out at once.
+`Console.Write` leaves the line open, as for a prompt, and shows its text at once, as in .NET.
+`Console.WriteLine` writes the whole line in one go. `Out`, the class `Console` writes through, is the
+faster one for a lot of output: `Out.Write` keeps text without a newline until the buffer is full, until
+`In.ReadLine` or `Console.ReadKey` writes it out before reading, until `Out.Flush()`, or until the
+program ends or fails.
 
 `Console.Write(x)` and `Console.WriteLine(x)` without `$"..."` take a string, a span, a `char`, a
 `bool`, any number, or an `object`, whose `ToString()` allocates. `Console.WriteLine("{0,8:F2}", x)`
@@ -218,7 +219,9 @@ Check("TryFormat that doesn't fit writes nothing",
     && written == 0);
 ```
 
-Every overload takes an `IFormatProvider` and ignores it: there are no cultures. A custom format such
+Every overload takes an `IFormatProvider`: `CultureInfo.InvariantCulture` gives the invariant
+culture's text, and a `NumberFormatInfo` of your own (or a culture that has one) gives its
+separators, signs and patterns (see [Formats of your own](../concepts/strings.html#formats-of-your-own)). A custom format such
 as `"0.00"` or `"#,##0"` isn't supported and ends the program with a `FormatException`, as does a
 malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on every target, and
 `scripts/format-check/check-formats.sh` compares the formatting with .NET's over millions of values.
@@ -227,7 +230,8 @@ malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on e
 
 - **No holes of other types.** A struct or class in a hole doesn't compile, unless it implements
   `ISpanFormattable`. Format its fields instead, or call its `ToString()`, which allocates.
-- **No culture, and no custom formats.** Formatting is invariant: `.` as the decimal point, `,` between
+- **No custom formats.** Without a culture or a `NumberFormatInfo` of your own, formatting is
+  invariant: `.` as the decimal point, `,` between
   thousands. A custom format such as `{x:0.00}` ends the program with a `FormatException`; use a
   standard one such as `{x:F2}`.
 - **`ToString`, `string.Format`, plain `$"..."` and numbers in `+`** (`"n=" + 5`) work, but

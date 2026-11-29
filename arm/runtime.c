@@ -127,6 +127,27 @@ int pthread_setspecific(unsigned key, void *value)
 
 int get_nprocs(void) { return 1; }
 
+// ---- random bytes: none to give (lib/CryptoRandom.cs throws) -------------------
+
+int getentropy(void *buffer, size_t length) { (void)buffer; (void)length; return -1; }
+
+// ZeroRootCertificate, for lib/CryptoX509Chain.cs: the system's trusted root
+// certificates one at a time. Only Windows keeps them where this can ask
+// (win/runtime.c); elsewhere there are none here, and X509Chain reads a PEM
+// bundle instead.
+const void *ZeroRootCertificate(const void *previous, const unsigned char **data, int *length)
+{
+    (void)previous; (void)data; (void)length;
+    return 0;
+}
+
+// Directories, for lib/Directory.cs: there are none to list here, so opendir
+// finds nothing. (X509Chain's search for the system's root certificates looks
+// for Android's directory of them and links these in.)
+void *opendir(const char *path) { (void)path; return 0; }
+void *readdir64(void *dir) { (void)dir; return 0; }
+int closedir(void *dir) { (void)dir; return -1; }
+
 // ---- flash is read-only ----------------------------------------------------------
 //
 // String literals stay in flash (zero-bitcode wasm2arm puts them in .rodata).
@@ -371,6 +392,21 @@ int mprotect(void *address, size_t length, int protection)
     return 0;
 }
 
+// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// faults with sigaction. A microcontroller has no pages, so mmap fails,
+// and GuardPages stays off.
+void *mmap(void *address, size_t length, int protection, int flags, int file, long long offset)
+{
+    (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
+    return (void *)-1;
+}
+
+int sigaction(int signal, const void *action, void *previous)
+{
+    (void)signal; (void)action; (void)previous;
+    return -1;
+}
+
 int usleep(unsigned microseconds)
 {
     struct { int64_t seconds, nanoseconds; } now;
@@ -381,6 +417,51 @@ int usleep(unsigned microseconds)
         clock_gettime(1, &now);
     while (now.seconds * 1000000 + now.nanoseconds / 1000 < until);
     return 0;
+}
+
+// Catch.Run (zerocore/Runtime/Catch.cs): a throw inside body jumps back
+// here through ZeroCatchJump, and ZeroCatchCall returns as if body had.
+// picolibc's setjmp saves what a function must keep for its caller. Managed
+// code passes its shadow stack first (see wasm/runtime.c); body gets the
+// caller's.
+//
+// An interrupt handler written in C# runs on top of the code it interrupted
+// and finds that code's marks. A throw in the handler mustn't jump to one:
+// the processor would be left inside the interrupt, with later ones never
+// served. So a mark remembers which interrupt it was made in (IPSR: 0 for
+// none), and ZeroCatchJump returns when it's called from another: the throw
+// then ends the program with its message, as it does with no Catch.Run. A
+// handler's own Catch.Run works.
+#include <setjmp.h>
+
+struct catch_mark
+{
+    jmp_buf buffer;
+    uint32_t exception;
+};
+
+static uint32_t current_exception(void)
+{
+    uint32_t exception;
+    __asm__ volatile("mrs %0, ipsr" : "=r"(exception));
+    return exception;
+}
+
+void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
+{
+    struct catch_mark mark;
+    mark.exception = current_exception();
+    *saved = &mark;
+    if (setjmp(mark.buffer) == 0)
+        body(shadowStack, argument);
+}
+
+void ZeroCatchJump(void *shadowStack, void *saved)
+{
+    struct catch_mark *mark = saved;
+    (void)shadowStack;
+    if (mark->exception == current_exception())
+        longjmp(mark->buffer, 1);
 }
 
 // r0: where to store this stack's pointer; r1: the stack pointer to resume.

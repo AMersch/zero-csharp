@@ -6,10 +6,15 @@
 //       OUTDIR/<name>.external.o. CORE.dll is zerocore built for bitcode
 //       targets (-d WASM). On a Mac it runs in a Linux container.
 //
-//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
+//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...]
+//                         [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply]
 //       llvm-mos: the bitcode in OBJDIR -> OUT.prg, through ll2mos and
 //       wasm2mos, linked with RUNTIME.c (c64/runtime.c, zerocore's native
-//       half) and llvm-mos's C library.
+//       half) and llvm-mos's C library. --shadow-stack sizes the stack
+//       compiled C# keeps object references on (2048 by default);
+//       --stack-reserve the room the heap leaves for the 6502's soft stack
+//       (1024 by default); --fast-multiply multiplies 32-bit numbers with a
+//       1 KB table of quarter squares, about twice as fast.
 //
 // Tools come from the cache (Tools.cs) unless given.
 using System.Diagnostics;
@@ -22,6 +27,12 @@ static partial class C64
 {
     static ToolFailure Fail(string message) => new("zero-bitcode", message);
 
+    // A size in bytes, as given: a whole number from 64 to 32768.
+    static int Bytes(string text) =>
+        int.TryParse(text, out int bytes) && bytes >= 64 && bytes <= 32768
+            ? bytes
+            : throw Fail($"'{text}' isn't a size in bytes (64 to 32768)");
+
     // ---- NativeAOT-LLVM -----------------------------------------------------------
 
     // optimize: --Os for the C64 (50 KB for everything), -O for the
@@ -31,11 +42,13 @@ static partial class C64
     public static void Bitcode(string[] args, string command = "c64-bitcode", string optimize = "--Os", bool entryPoints = false)
     {
         if (args.Length < 3)
-            throw Fail($"usage: zero-bitcode {command} IN.dll OUTDIR CORE.dll [REF.dll...]");
+            throw Fail($"usage: zero-bitcode {command} IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...]");
         string input = Path.GetFullPath(args[0]);
         string outDir = Path.GetFullPath(args[1]);
         string core = Path.GetFullPath(args[2]);
-        string[] references = args[3..].Select(Path.GetFullPath).ToArray();
+        // (Arguments starting --feature: are ILC's feature switches.)
+        string[] features = args[3..].Where(a => a.StartsWith("--feature:")).ToArray();
+        string[] references = args[3..].Where(a => !a.StartsWith("--feature:")).Select(Path.GetFullPath).ToArray();
         string name = Path.GetFileNameWithoutExtension(input);
         string ilcFolder = Tools.Ilc();
 
@@ -60,8 +73,8 @@ static partial class C64
             "--directpinvoke:libc", "--directpinvoke:libm.so.6"]);
         if (entryPoints)
             ilcArgs.Add($"--generateunmanagedentrypoints:{name}");
+        ilcArgs.AddRange(features);
         ilcArgs.Add($"-o:{Path.Combine(outDir, name + ".bc")}");
-
         if (OperatingSystem.IsMacOS())
         {
             // Microsoft publishes no NativeAOT-LLVM for Apple Silicon: Linux
@@ -130,15 +143,30 @@ static partial class C64
     {
         string? llvmMos = null;
         var positional = new List<string>();
+        // The program's own C or assembly (ZeroC64Source in a project): 6502
+        // code for what the IL is too big or too slow for, compiled and
+        // optimized with the rest.
+        var sources = new List<string>();
+        // The memory a program keeps for its two stacks, when it says how
+        // much: its heap gets the rest.
+        var sizes = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--llvm-mos" && i + 1 < args.Length)
                 llvmMos = args[++i];
+            else if (args[i] == "--source" && i + 1 < args.Length)
+                sources.Add(Path.GetFullPath(args[++i]));
+            else if (args[i] == "--shadow-stack" && i + 1 < args.Length)
+                sizes.Add($"-DZERO_SHADOW_STACK={Bytes(args[++i])}");
+            else if (args[i] == "--stack-reserve" && i + 1 < args.Length)
+                sizes.Add($"-Wl,--defsym,__stack_reserve_size={Bytes(args[++i])}");
+            else if (args[i] == "--fast-multiply")
+                sizes.Add("-DZERO_FAST_MULTIPLY");
             else
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail($"usage: zero-bitcode {platform}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]");
+            throw Fail($"usage: zero-bitcode {platform}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         llvmMos ??= Tools.LlvmMosFolder();
         string clang = Path.Combine(llvmMos, "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
@@ -188,6 +216,7 @@ static partial class C64
         var separate = new List<string>();
         var extra = Directory.GetFiles(outDir, "*.s").Order(StringComparer.Ordinal)
             .Concat(new[] { "data.c", "external.c" }.Select(f => Path.Combine(outDir, f)).Where(File.Exists))
+            .Concat(sources)
             .ToList();
         //
         // -mlto-zp=0: no zero page for the optimizer's variables and stack
@@ -195,7 +224,7 @@ static partial class C64
         // so a C# local the 6502 compiler put in the zero page would be null
         // to C# as soon as its address was taken (a NullReferenceException
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
-        string[] mos = ["--config", $"mos-{platform}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument"];
+        string[] mos = ["--config", $"mos-{platform}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
@@ -233,6 +262,12 @@ static partial class C64
 
             Match registers = Regex.Match(log, @"ran out of registers during register allocation in function '(.*?)'");
             string? method = registers.Success ? registers.Groups[1].Value : null;
+            // A crash of the backend (a segmentation fault in the register
+            // allocator, seen with an F# hash table lookup) names the
+            // function in LLVM's stack dump.
+            Match crash = Regex.Match(log, @"Running pass '.*?' on function '@(.*?)'");
+            if (method == null && crash.Success)
+                method = crash.Groups[1].Value.Trim('"');
             if (method == null && log.Contains("LLVM ERROR", StringComparison.Ordinal))
             {
                 var (_, trace) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output,

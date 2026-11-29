@@ -39,6 +39,8 @@ public static class Program
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
+            Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
+            Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
             Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
@@ -61,11 +63,24 @@ public static class Program
             Console.WriteLine("  builder-replace-empty  a StrBuilder Replace of an empty string");
             Console.WriteLine("  scratch-outer-edit   a ScratchText inserted into inside a nested Arena.Scratch");
             Console.WriteLine("  scratch-limit        an Arena.Scratch callback allocating past Arena.ScratchMaxCapacity");
+            Console.WriteLine("  scratch-buffer-full  an Arena.Scratch callback allocating past the end of its buffer");
+            Console.WriteLine("  scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for");
+            Console.WriteLine("  scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive");
             Console.WriteLine("  native-overflow      NativeMemory.Alloc with a count times size past the address space");
             Console.WriteLine("  native-zeroed-overflow  the same for NativeMemory.AllocZeroed");
             Console.WriteLine("  native-out-of-memory NativeMemory.Alloc of more than the system can give");
             Console.WriteLine("  native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two");
             Console.WriteLine("  native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment");
+            Console.WriteLine("  pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)");
+            Console.WriteLine("  pages-object-after-scope   an object made in an object scope, used after it (GuardPages)");
+            Console.WriteLine("  pages-field-after-scope    the same, kept in a field of an older object (GuardPages)");
+            Console.WriteLine("  pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)");
+            Console.WriteLine("  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)");
+            Console.WriteLine("  pages-after-destroy        memory used after its arena was destroyed (GuardPages)");
+            Console.WriteLine("  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)");
+            Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
+            Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
+            Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
             return 0;
         }
 
@@ -88,6 +103,8 @@ public static class Program
             case "destroy-in-scope": DestroyInScope(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
+            case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
+            case "throw-in-parallel-for": ThrowInParallelFor(); break;
             case "union-no-case": UnionNoCase(); break;
             case "debug-assert": DebugAssert(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
@@ -112,11 +129,24 @@ public static class Program
             case "builder-replace-empty": BuilderReplaceEmpty(); break;
             case "scratch-outer-edit": ScratchOuterEdit(); break;
             case "scratch-limit": ScratchLimit(); break;
+            case "scratch-buffer-full": ScratchBufferFull(); break;
+            case "scratch-stack-full": ScratchStackFull(); break;
+            case "scratch-stack-size": ScratchStackSize(Opaque(0) - 1); break;
             case "native-overflow": NativeOverflow(); break;
             case "native-zeroed-overflow": NativeZeroedOverflow(); break;
             case "native-out-of-memory": NativeOutOfMemory(); break;
             case "native-bad-alignment": NativeBadAlignment(); break;
             case "native-aligned-overflow": NativeAlignedOverflow(); break;
+            case "pages-pointer-after-reset": PagesPointerAfterReset(); break;
+            case "pages-object-after-scope": PagesObjectAfterScope(); break;
+            case "pages-field-after-scope": PagesFieldAfterScope(); break;
+            case "pages-span-after-scope": PagesSpanAfterScope(); break;
+            case "pages-scratch-pointer": PagesScratchPointer(); break;
+            case "pages-after-destroy": PagesAfterDestroy(); break;
+            case "pages-arena-after-destroy": PagesArenaAfterDestroy(); break;
+            case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
+            case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
+            case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -172,7 +202,7 @@ public static class Program
         // docs:list-after-reset
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256);
-        List<int> list = List<int>.Create(arena);
+        ArenaList<int> list = ArenaList<int>.Create(arena);
         list.Add(1);
         unsafe { arena.Reset(); }
         list.Add(2);
@@ -183,7 +213,7 @@ public static class Program
     {
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256, "lists");
-        List<int> list = List<int>.Create(arena, 4);
+        ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
         Arena.Scope temp;
         unsafe { temp = arena.OpenScope(); }
@@ -201,7 +231,7 @@ public static class Program
         // docs:grew-in-place
         Arena.DebugChecks = true;
         Arena arena = Arena.Create(256, "in place");
-        List<int> list = List<int>.Create(arena, 4);
+        ArenaList<int> list = ArenaList<int>.Create(arena, 4);
 
         Arena.Scope temp;
         unsafe { temp = arena.OpenScope(); }
@@ -235,7 +265,7 @@ public static class Program
     static void ListIndex()
     {
         Arena arena = Arena.Create(256);
-        List<int> list = List<int>.Create(arena);
+        ArenaList<int> list = ArenaList<int>.Create(arena);
         list.Add(1);
         list.Get(1);
     }
@@ -337,6 +367,32 @@ public static class Program
     static void ThrowNull()
     {
         throw null;
+    }
+
+    // A type whose static constructor throws.
+    static class Settings
+    {
+        public static readonly int Port = Load();
+
+        static int Load() => throw new System.InvalidOperationException("the settings are missing");
+    }
+
+    // Catch.Run gets a throw back, but not one out of a static constructor:
+    // jumping out of it would leave the type half made for good.
+    static void ThrowInStaticConstructor()
+    {
+        Exception error = Catch.Run(static () => Console.WriteLine(Settings.Port));
+        Console.WriteLine(error == null ? "returned" : "caught");
+    }
+
+    // Nor one out of a Parallel.For iteration: the loop's other threads
+    // would go on working for a loop that is gone. (One iteration, so that
+    // it's the calling thread's, the one with the Catch.Run.)
+    static void ThrowInParallelFor()
+    {
+        Exception error = Catch.Run(static () => Parallel.For(0, 1, 0,
+            static (_, i) => throw new System.InvalidOperationException("thrown in a Parallel.For")));
+        Console.WriteLine(error == null ? "returned" : "caught");
     }
 
     static int UnionNoCase()
@@ -451,6 +507,35 @@ public static class Program
         // docs:end
     }
 
+    static void ScratchBufferFull()
+    {
+        Span<byte> memory = stackalloc byte[512];
+        // SAFETY: nothing else uses memory until the call returns.
+        unsafe
+        {
+            Arena.Scratch(memory, static (scoped ScratchScope scratch) =>
+            {
+                scratch.AllocSpan<byte>(1000);
+            });
+        }
+    }
+
+    static void ScratchStackFull()
+    {
+        Arena.ScratchOnStack(512, static (scoped ScratchScope scratch) =>
+        {
+            scratch.AllocSpan<byte>(1000);
+        });
+    }
+
+    static void ScratchStackSize(int bytes)
+    {
+        Arena.ScratchOnStack(bytes, static (scoped ScratchScope scratch) =>
+        {
+            scratch.AllocSpan<byte>(10);
+        });
+    }
+
     static void PtrNull()
     {
         Ptr<int> nothing = default;
@@ -534,6 +619,168 @@ public static class Program
     static void NativeAlignedOverflow()
     {
         unsafe { System.Runtime.InteropServices.NativeMemory.AlignedAlloc(~(nuint)0 - 8, 64); }
+    }
+
+    // The GuardPages cases use freed memory in ways nothing else notices:
+    // without guard pages each of them reads its old data and carries on.
+
+    static void PagesPointerAfterReset()
+    {
+        // docs:pages-pointer-after-reset
+        Arena.GuardPages = true;
+        Arena frame = Arena.Create(4096, "frame");
+        unsafe
+        {
+            int* count = frame.Alloc<int>();
+            *count = 7;
+            frame.Reset();
+            Console.WriteLine(*count);   // stops here
+        }
+        // docs:end
+    }
+
+    sealed class Player
+    {
+        public string Name;
+        public int Score;
+    }
+
+    static void PagesObjectAfterScope()
+    {
+        // docs:pages-object-after-scope
+        Arena.GuardPages = true;
+        Arena frame = Arena.Create(4096, "frame");
+        Player best;
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            best = new Player { Name = "Ada", Score = Opaque(90) };
+        }   // best's memory is freed here
+        Console.WriteLine(ScoreOf(best));   // stops here
+        // docs:end
+    }
+
+    // A call the compiler can't see through: reading best.Score in place, it
+    // may still have the 90 at hand and never look at the freed memory.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int ScoreOf(Player player) => player.Score;
+
+    sealed class Team
+    {
+        public Player Captain;
+    }
+
+    static void PagesFieldAfterScope()
+    {
+        Arena.GuardPages = true;
+        Arena frame = Arena.Create(4096, "frame");
+        var team = new Team();
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            team.Captain = new Player { Name = "Ada", Score = Opaque(90) };
+        }
+        Console.WriteLine(ScoreOf(team.Captain));
+    }
+
+    static void PagesSpanAfterScope()
+    {
+        Arena.GuardPages = true;
+        Arena arena = Arena.Create(4096, "spans");
+        Span<int> numbers;
+        Arena.Scope temp;
+        unsafe
+        {
+            temp = arena.OpenScope();
+            using (temp)
+            {
+                numbers = arena.AllocSpan<int>(8);
+                numbers[3] = Opaque(5);
+            }
+        }
+        Console.WriteLine(numbers[3]);
+    }
+
+    static void PagesScratchPointer()
+    {
+        Arena.GuardPages = true;
+        nint kept = 0;
+        Arena.Scratch(ref kept, static (scoped ScratchScope scratch, scoped ref nint state) =>
+        {
+            Span<int> numbers = scratch.AllocSpan<int>(8);
+            numbers[0] = Opaque(5);
+            unsafe
+            {
+                fixed (int* first = numbers)
+                    state = (nint)first;
+            }
+        });
+        unsafe { Console.WriteLine(*(int*)kept); }
+    }
+
+    static void PagesAfterDestroy()
+    {
+        Arena.GuardPages = true;
+        Arena arena = Arena.Create(4096, "short-lived");
+        unsafe
+        {
+            int* count = arena.Alloc<int>();
+            *count = 7;
+            arena.Destroy();
+            Console.WriteLine(*count);
+        }
+    }
+
+    // The GuardOverruns cases write just past the end of an allocation,
+    // which without it lands in the next allocation, or padding: nothing
+    // notices.
+
+    static void PagesOverrunPointer(int count)
+    {
+        // docs:pages-overrun-pointer
+        Arena.GuardOverruns = true;
+        Arena frame = Arena.Create(4096, "frame");
+        int* totals = frame.AllocArray<int>(count);
+        unsafe
+        {
+            for (int i = 0; i <= count; i++)   // <= : one too many
+                totals[i] = i;                 // stops at i == count
+        }
+        // docs:end
+    }
+
+    static void PagesOverrunSpan(int length)
+    {
+        Arena.GuardOverruns = true;
+        Arena buffers = Arena.Create(4096, "buffers");
+        unsafe
+        {
+            Span<byte> name = buffers.AllocSpan<byte>(length);
+            // The span checks its own indexes; a pointer from it doesn't.
+            fixed (byte* p = name)
+                p[length] = 0;
+        }
+    }
+
+    static void PagesOverrunCopy(int length)
+    {
+        Arena.GuardOverruns = true;
+        Arena buffers = Arena.Create(4096, "buffers");
+        byte* source = buffers.AllocArray<byte>(length + 1);
+        byte* target = buffers.AllocArray<byte>(length);
+        // C's memcpy, one byte too many: the fault comes from inside it.
+        unsafe { System.Runtime.InteropServices.NativeMemory.Copy(source, target, (nuint)length + 1); }
+    }
+
+    static void PagesArenaAfterDestroy()
+    {
+        Arena.GuardPages = true;
+        Arena arena = Arena.Create(4096, "short-lived");
+        Arena copy = arena;
+        unsafe { arena.Destroy(); }
+        Console.WriteLine((long)copy.Used);
     }
 
     static void ScratchSetOuter()

@@ -36,6 +36,9 @@
 #         ./test.sh --update   native, and rewrite tests/expected from the output
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS (see env.sh)
 set -euo pipefail
+# ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
+# ZERO_GUARD_PAGES apply to it too.
+[ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
 cd "$(dirname "$0")"
 source ./env.sh
 
@@ -61,10 +64,14 @@ SMALL_SAMPLES=(
     SmallFormats
     SmallDoubleFormats
     SmallDecimalFormats
+    SmallParsing
     SmallKeys
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallCatches
+    SmallScratchBuffer
+    SmallDot
 )
 SAMPLES=(
     Tiny
@@ -76,10 +83,13 @@ SAMPLES=(
     Casts
     Core
     Bits
+    Tables
     Files
     Paths
     Streams
+    Catches
     Network
+    Processes
     Directories
     Dice
     Pipe
@@ -106,21 +116,36 @@ SAMPLES=(
     Llama
     Unicode
     Numerics
+    Crypto
+    CryptoErrors
+    Certificates
+    CryptoRandom
     Formats
+    Parsing
+    Cultures
+    Dates
+    Casing
+    CustomFormats
+    Locales
+    Sorting
+    SortingRoot
     Keys
     Tensors
     TensorsAvx
     Avx2Ops
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     SmallMath
 )
 
-# Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch Network "
+# Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
+# and Catches, CryptoErrors and Cultures catch exceptions, which Catch.Run can't do there.
+# SortingRoot needs a feature switch the WebAssembly build doesn't pass.
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network "
+NOT_UEFI=" Directories Network Processes "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
 NOT_PAGE=" Files Streams Directories "
@@ -145,6 +170,7 @@ DOS_SAMPLES=(
     Files
     Paths
     Streams
+    Catches
     Dice
     Pipe
     Env
@@ -168,10 +194,21 @@ DOS_SAMPLES=(
     Llama
     Unicode
     Numerics
+    Crypto
+    CryptoErrors
+    Certificates
     Formats
+    Parsing
+    Cultures
+    Dates
+    Casing
+    CustomFormats
+    Locales
+    Sorting
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -189,6 +226,8 @@ C64_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     C64Demo
     Paddles
+    C64Reu
+    C64RomOut
 )
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
@@ -264,6 +303,7 @@ ARM_SAMPLES=(
     Files
     Paths
     Streams
+    Catches
     Dice
     Pipe
     Env
@@ -287,15 +327,26 @@ ARM_SAMPLES=(
     Llama
     Unicode
     Numerics
+    Crypto
+    CryptoErrors
+    Certificates
     Formats
+    Parsing
+    Cultures
+    Dates
+    Casing
+    CustomFormats
+    Locales
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Blink
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
-# Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
+# Scratch, Links, Unicode, Cultures and Locales (each culture's names and
+# formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
@@ -317,12 +368,22 @@ R4_SAMPLES=(
     Records
     Shapes
     Refs
+    Dates
+    Casing
+    CustomFormats
     "${SMALL_SAMPLES[@]}"
     Blink
 )
 
 EXPECTED=tests/expected
 failures=0
+
+# Each program run gets this many seconds (ZERO_TEST_TIMEOUT; 0 for no
+# limit), so a hung one fails with its name instead of running until CI's
+# six-hour job limit. Generous, for the emulators (Bochs, VICE, QEMU).
+# perl's alarm, because macOS has no timeout(1); a stopped run exits with
+# 142 (SIGALRM).
+TEST_TIMEOUT=${ZERO_TEST_TIMEOUT:-900}
 
 # $1: a label for the report; $2: "native", "wasm", "dos", ...; $3: "check" or "update"
 run_all() {
@@ -376,10 +437,20 @@ run_all() {
         run+=(--r4)
         samples=("${R4_SAMPLES[@]}")
     fi
+    if [ "$TEST_TIMEOUT" != 0 ]; then
+        run=(perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$TEST_TIMEOUT" "${run[@]}")
+    fi
 
     echo
     echo "== $label"
     for name in "${samples[@]}"; do
+        # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.GuardPages
+        # on. These two use freed memory on purpose, to show what a stale
+        # pointer reads, so with it they are stopped, as they must be.
+        if [ -n "${ZERO_GUARD_PAGES:-}" ] && { [ "$name" = Arena ] || [ "$name" = Refs ]; }; then
+            echo "skip $name (uses freed memory on purpose)"
+            continue
+        fi
         status=0
         argument=
         [ "$name" = Vga ] && argument=test
@@ -390,9 +461,25 @@ run_all() {
         # The C library's puts ends lines with "\r\n" on Windows, as it should.
         [ "$target" = win ] && out=${out//$'\r'/}
         expected=$EXPECTED/$name.txt
+        # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
+        # nothing grows in place, so the bytes an arena used differ: those
+        # lines (Collections prints one) are left out of the comparison.
+        if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
+            out=$(echo "$out" | grep -v '^Arena used:' || true)
+            expected=$(mktemp)
+            grep -v '^Arena used:' "$EXPECTED/$name.txt" > "$expected" || true
+        fi
 
-        if [ "$status" != 0 ]; then
+        if [ "$status" = 142 ]; then
+            echo "FAIL $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+            echo "$out" | tail -5 | sed 's/^/       /'
+            failures=$((failures + 1))
+        elif [ "$status" != 0 ]; then
             echo "FAIL $name: exit code $status"
+            # The checks that failed, wherever in the output they are (the
+            # test samples print "failed: <check>" and "FAIL <section>"),
+            # then how the output ended.
+            echo "$out" | grep -E '^ *(failed:|FAIL )' | head -10 | sed 's/^/       /' || true
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
         elif [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
@@ -420,6 +507,17 @@ run_all() {
         [ -n "$line" ] || continue
         IFS='|' read -r -a fields <<< "$line"
         name=${fields[0]}
+        # Built with guard pages on, the stale list touches freed memory
+        # before DebugChecks gets to report it.
+        [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        # The pages- cases need Arena.GuardPages, which is there only where
+        # the system can protect pages (lib/ArenaGuard.cs); elsewhere the
+        # mistakes they make go unnoticed, as they do without it.
+        if [[ "$name" == pages-* ]]; then
+            case "$target" in
+                wasm|page|dos|uefi|pico2|r4) continue ;;
+            esac
+        fi
         status=0
         out=$("${run[@]}" Guards "$name" < /dev/null 2>&1) || status=$?
         missing=
@@ -484,11 +582,45 @@ run_all() {
         fi
     fi
 
+    # A fiber waiting for a lock its thread took outside the fibers can never
+    # get it: lib/Monitor.cs stops the program with a message instead.
+    if [[ " ${samples[*]} " == *" Fibers "* ]]; then
+        status=0
+        out=$("${run[@]}" Fibers deadlock < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"took outside the fibers"* ]]; then
+            echo "FAIL Fibers deadlock: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Fibers deadlock (stopped, as it must be)"
+        fi
+    fi
+
+    # A throw in an interrupt handler must stop the program, also when the
+    # code it interrupted is inside a Catch.Run (microcontrollers only: the
+    # other targets have no handlers written in C#).
+    if [[ " ${samples[*]} " == *" Blink "* ]]; then
+        status=0
+        out=$("${run[@]}" Blink throw < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Unhandled exception: thrown in an interrupt handler"* ]]; then
+            echo "FAIL Blink throw: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink throw (stopped, as it must be)"
+        fi
+    fi
+
     # Awaiting a canceled task plainly, ThrowIfCancellationRequested on a
-    # canceled token, ReceiveAsync on a closed channel, and a timer's reused
-    # ValueTask a second time must end the program with a message.
+    # canceled token, ReceiveAsync on a closed channel, a timer's reused
+    # ValueTask a second time, a throw in an async void method, and one in
+    # async Main after an await, and releasing a full semaphore must end the
+    # program with a message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        for case in "canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused"; do
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum")
+        # Only where there are threads to complete it from.
+        case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
+        for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
             status=0
@@ -499,6 +631,23 @@ run_all() {
                 failures=$((failures + 1))
             else
                 echo "ok   Tasks $arg (stopped, as it must be)"
+            fi
+        done
+
+        # A faulted task nothing awaited is reported when Main returns, and
+        # when Environment.Exit ends the program; one awaited after it
+        # faulted isn't; the exit code stays.
+        for case in "unobserved|0" "unobserved-exit|3"; do
+            arg=${case%%|*}
+            expected=${case#*|}
+            status=0
+            out=$("${run[@]}" Tasks "$arg" < /dev/null 2>&1) || status=$?
+            if [ "$status" != "$expected" ] || [[ "$out" != *"Unobserved task exception: a task faulted and nothing awaited it: never awaited"* ]] || [[ "$out" == *"awaited late"* ]]; then
+                echo "FAIL Tasks $arg: not reported as it must be (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Tasks $arg (reported)"
             fi
         done
     fi
@@ -677,7 +826,11 @@ test_cx16() {
 test_c64() {
     tests/c64-math/run.sh
     ./build.sh --c64 > /dev/null
-    run_all "Commodore 64 (VICE)" c64 check
+    # Each program's size, against master's (scripts/sizes.sh).
+    scripts/sizes.sh c64 || failures=$((failures + 1))
+    tests/c64-exit/run.sh
+    # With a 512 KB REU, for C64Reu; the other samples don't use it.
+    C64_VICE_OPTIONS="-reu -reusize 512" run_all "Commodore 64 (VICE)" c64 check
 }
 
 test_pico2() {
@@ -687,6 +840,8 @@ test_pico2() {
 
 test_r4() {
     ./build.sh --r4 > /dev/null
+    # Each program's flash and RAM, against master's (scripts/sizes.sh).
+    scripts/sizes.sh r4 || failures=$((failures + 1))
     run_all "Arduino Uno R4, Cortex-M4 with 32 KB of RAM (QEMU mps2-an386)" r4 check
 }
 

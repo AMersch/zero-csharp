@@ -5,7 +5,7 @@ index: 6
 
 # Limits
 
-Zero mode has no garbage collector, no exceptions you can catch, no async/await, no .NET LINQ, and almost no base class
+Zero mode has no garbage collector, no `catch` blocks, no .NET LINQ, and almost no base class
 library. A good deal of ordinary C# still works, because zerocore provides the parts the compiler
 needs. This page lists both sides and the known issues, so you can tell early whether a design fits.
 
@@ -23,8 +23,17 @@ With zerocore, as `build.sh` builds it:
 - **Static fields of every type**, including strings, objects and arrays, and static constructors,
   which run once even when several threads reach a type at the same time.
 - **Strings**: `==`, `+` (with numbers too: `"n=" + 5`), `switch`, `ToString()` and `string.Format`
-  with .NET's standard format strings (`"X4"`, `"F2"`, `"N0"`, `"{0,8:E2}"`), plus `lib/` for the rest
-  (see [Strings without a GC](strings.html)).
+  with .NET's standard format strings (`"X4"`, `"F2"`, `"N0"`, `"{0,8:E2}"`), `Parse` and `TryParse`
+  on every number type, with `NumberStyles`, `ToUpper`/`ToLower`, `ToTitleCase` and the
+  `StringComparison` overloads (ordinal, as .NET's invariant mode), plus `lib/` for the rest (see
+  [Strings without a GC](strings.html)).
+- **Cultures**: the invariant culture and about 80 common cultures from .NET's data, with their
+  numbers, dates, names and casing (Turkish i); others throw `CultureNotFoundException`. Formats of
+  your own work, and `CurrentCulture` is per thread. Comparing and sorting stay ordinal: there is no
+  collation (see [Cultures](strings.html#cultures)).
+- **Dates and times**: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`,
+  `TimeZoneInfo`, `ISOWeek` and `Stopwatch`, with .NET's results, messages and formats; local time
+  from the system's zone (see [Work with dates and times](../how-to/work-with-dates-and-times.html)).
 - **Records and anonymous types**: value equality, `with`, deconstruction and the generated `ToString`;
   `typeof` and `GetType()` for comparing types. With no reflection, a `Type` has no name, and a class
   without its own `ToString` prints `object`.
@@ -35,6 +44,10 @@ With zerocore, as `build.sh` builds it:
 - **Threads**: [`Parallel.For`](../how-to/run-in-parallel.html) runs a loop on every processor, with
   `Interlocked` and `Volatile` for shared state, and `[ThreadStatic]` fields for per-thread state.
   There is no `Thread` class or `lock`.
+- **`async` and `await`**, with `Task`, `ValueTask`, `CancellationToken` and `TimeProvider`, on
+  [fibers](../how-to/use-fibers.html#use-async-and-await) rather than a thread pool. Sockets and files
+  have their async methods. Awaiting a canceled task ends the program, as an uncaught
+  `OperationCanceledException` would, and no task ever faults.
 - **`Math` and `MathF`**, and `Main(string[] args)` and top-level statements.
 - **`System.Numerics`**: `Complex`, `Vector2`, `Vector3`, `Vector4`, `Matrix3x2`, `Matrix4x4`,
   `Quaternion` and `Plane`, with .NET's members, on every target (see
@@ -287,7 +300,7 @@ They differ from .NET in three ways:
   (where its results are off in the fourth digit) and for `Atan` of small values; zerocore's don't,
   and agree with a 40-digit reference. Elsewhere the results agree with .NET's to within a few units
   in the last place. At infinity `Atan` gives the limit, (±π/2, 0), where .NET 10 gives NaN.
-- **`ToString` ignores the culture**, as everything in zero mode does: `<1, 2.5>`, never `<1; 2,5>`.
+- **`ToString` uses the invariant culture**, as everything in zero mode does: `<1, 2.5>`, never `<1; 2,5>`.
 
 `Math` also gained `Asin`, `Acos`, `Atan`, the hyperbolic functions and their inverses, `Cbrt`,
 `Log(a, newBase)`, `IEEERemainder`, `Sign` and `CopySign`. They are built on the C math functions
@@ -452,7 +465,7 @@ Check("IEquatable<T> struct, compared without allocating",
 
 Every primitive and `string` implements `IComparable<T>`; strings compare by character code (see
 [Coming from .NET](../get-started/coming-from-dotnet.html#what-compiles-but-behaves-differently)).
-Enums compare by their value, and `Nullable<T>` puts null first. Spans, `List<T>` and `RefList<T>`
+Enums compare by their value, and `Nullable<T>` puts null first. Spans, `ArenaList<T>` and `RefList<T>`
 sort with these comparers ([Choose a collection](../how-to/choose-a-collection.html#sort-and-iterate)).
 
 ### Caller information and Debug.Assert
@@ -522,7 +535,7 @@ Check("Index and Range print as written",
 Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 ```
 
-`lib/`'s `List<T>` has no indexer, so `list[^1]` doesn't compile; `list.AsSpan()[^1]` does.
+`lib/`'s `ArenaList<T>` has no indexer, so `list[^1]` doesn't compile; `list.AsSpan()[^1]` does.
 
 ### NativeMemory
 
@@ -624,22 +637,28 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   [arenas](memory.html) for anything short-lived, or [`NativeMemory`](#nativememory) for a
   block you free yourself.
 - **Catching exceptions.** `throw` is a panic, like Rust's `panic!` built with `panic = "abort"`:
-  it prints the exception's message and ends the program. Nothing unwinds, so no `catch` block runs,
-  and neither do the `finally` blocks and `using` disposals between the `throw` and `Main`. A failure
-  that would throw in .NET, such as a failed cast, an index out of range or an overflow in `checked`
-  code, ends the program the same way. A null dereference is a plain segmentation fault. `lib/`
-  follows the same rule: when it catches a mistake, it can only end the program with a message.
-  Return errors as values instead, for example with a union (see above).
+  it prints the exception's message and ends the program, unless a
+  [`Catch.Run`](../how-to/recover-from-errors.html) is waiting for it, in which case it jumps back
+  there. Nothing unwinds either way, so no `catch` block runs, and neither do the `finally` blocks
+  and `using` disposals between the `throw` and `Main` (or `Catch.Run`). A failure that would throw
+  in .NET, such as a failed cast, an index out of range or an overflow in `checked` code, ends the
+  program at once, even inside `Catch.Run`. A null dereference is a plain segmentation fault. `lib/`
+  follows the same rule: a mistake ends the program with a message, and a failure of the outside
+  world (a missing file, a dropped connection) throws. Return errors you expect as values, for
+  example with a union (see above).
 - **Variance.** Casting or dispatching through it (`IEnumerable<string>` as `IEnumerable<object>`,
   `string[]` as `object[]`) aborts with a message saying so, instead of answering wrongly.
 - **Most of the base class library.** No .NET collections (use
   [`lib/`'s](../how-to/choose-a-collection.html)), no LINQ (use [`lib/Seq.cs`](../how-to/query-data.html)),
-  no `System.IO` (use [`File`](../how-to/read-and-write-files.html)), `DateTime`, `Stopwatch` or
-  `Random` (use [`Clock` and `Random`](../how-to/use-the-clock-and-random-numbers.html)), no
-  reflection (a `Type` only compares), async, `Thread`, or boxing of `Nullable<T>`.
+  of `System.IO` only [`File`](../how-to/read-and-write-files.html),
+  [`Path`, `Directory`](../how-to/work-with-paths-and-directories.html) and
+  [the streams](../how-to/use-streams.html), no time zone database (see
+  [Work with dates and times](../how-to/work-with-dates-and-times.html#whats-different-from.net)),
+  no `System.Random` (use [`lib/`'s `Random`](../how-to/use-the-clock-and-random-numbers.html)), no reflection (a `Type`
+  only compares), no `Thread`, and no boxing of `Nullable<T>`.
 - **A struct's default `Equals` compares bytes.** A reference field compares by reference, where .NET
   would call its `Equals`. Records and `IEquatable<T>` compare field by field. `EqualityComparer<T>`,
-  and so `Dict` and `HashSet` keys, compare such a struct by its bytes even if it overrides
+  and so `Dict` and `ArenaHashSet` keys, compare such a struct by its bytes even if it overrides
   `Equals(object)`: implement `IEquatable<T>` to have yours used.
 - **Reflection.** Builds need `--no-reflection`.
 - **Run-time CPU detection.** Instruction sets beyond the baseline are available only when the build

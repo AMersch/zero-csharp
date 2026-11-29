@@ -52,13 +52,15 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 /// <summary>Green threads: functions that take turns on one system thread, each on its own stack.</summary>
-public static class Fiber
+public static partial class Fiber
 {
+#if !ZERO_DOTNET // real .NET: threads that take turns (dotnet/ZeroCompat/Fibers.cs)
     [DllImport("*"), SuppressGCTransition]
     static unsafe extern void ZeroFiberSwitch(void** save, void* resume);
 
     [DllImport("*"), SuppressGCTransition]
     static unsafe extern void* ZeroFiberInit(void* top, void* bottom, delegate*<void*, void> entry, void* argument);
+#endif
 
     [DllImport("libc")] static unsafe extern void* malloc(nuint size);
     [DllImport("libc")] static unsafe extern void free(void* memory);
@@ -120,12 +122,21 @@ public static class Fiber
         public Record* Next;        // in the run queue, the sleepers or a channel's waiters
         public long WakeAt;         // Clock.Monotonic, while sleeping; while waiting on input or
                                     // output, when that times out (0: never)
+#if ZERO_DOTNET
+        // This record is in malloc'd memory, where real .NET's GC neither
+        // sees a reference nor updates it when the object moves: GC handles.
+        nint _run, _body;
+        public Runner Run { get => (Runner)Held(_run); set => Hold(ref _run, value); }
+        public object Body { get => Held(_body); set => Hold(ref _body, value); }
+#else
         public Runner Run;          // Runner<TState>.Instance
         public object Body;         // the Action<TState>
+#endif
         public void* State;         // where the TState is
         public delegate*<void*, nuint, void*> Allocate; // its ObjectAllocator setting
         public void* AllocateContext;
         public void* Scratch;       // its Arena.Scratch state, while switched out
+        public void* Catch;         // its innermost Catch.Run, while switched out
         public int Id;
         public bool Done;
         public bool Woken;          // by a channel, as opposed to closed
@@ -188,6 +199,12 @@ public static class Fiber
     // dispatcher itself, so programs without async methods link none of it.
     internal static delegate*<void> s_dispatcherLeft;
 
+    // Yield, set by Spawn: code that may run in a fiber, or not (lock, in
+    // lib/Monitor.cs), yields through this, so a program that never spawns
+    // a fiber, and so is never in one, doesn't link the stack switch
+    // (WebAssembly has none).
+    internal static delegate*<void> s_yield;
+
     static void LeaveDispatcher(Record* current)
     {
         if (current != t_dispatcher)
@@ -235,6 +252,7 @@ public static class Fiber
         Scheduler* s = This;
         unsafe
         {
+            s_yield = &Yield;
             // SAFETY: the memory holds the record and the state at its top and
             // the stack below them; it's freed only once the fiber has ended
             // and the scheduler is back on its own stack.
@@ -263,8 +281,13 @@ public static class Fiber
             f->Guard = guard;
             f->GuardSize = page;
             f->State = top + recordSize;
+#if ZERO_DOTNET
+            // The state may hold references too: kept in an object, with the body.
+            f->Body = new Start<TState>(body, state);
+#else
             *(TState*)f->State = state;
             f->Body = body;
+#endif
             f->Run = Runner<TState>.Instance;
             f->Id = ++s->NextId;
             f->Bottom = (ulong*)(guard + page);
@@ -317,8 +340,19 @@ public static class Fiber
                 Environment.FailFast("Fiber.Run: called from a fiber");
             // SAFETY: every record in the queues is a live fiber's; a fiber's
             // memory is freed here, on Run's own stack, after it has ended.
+#if ZERO_DOTNET_BCL
+            // Real .NET's tasks: async methods' continuations run here, between
+            // fibers, and Run goes on while timers and tasks are still out
+            // (dotnet/ZeroCompat/Async.cs).
+            while ((s->Live > 0 || WorkOutside()) && (until == null || !until.IsCompleted))
+#else
             while (s->Live > 0 && (until == null || !until.IsCompleted))
+#endif
             {
+#if ZERO_DOTNET_BCL
+                if (!BeforeRound(s, until))
+                    break;
+#endif
                 Record* f = Dequeue(s);
                 if (f == null)
                 {
@@ -343,6 +377,9 @@ public static class Fiber
                 if (f->Allocate != mainAllocate || f->AllocateContext != mainContext)
                     System.Runtime.ObjectAllocator.Set(f->Allocate, f->AllocateContext);
                 void* mainScratch = Arena.SwapScratch(f->Scratch);
+                // Null in a program that never calls Catch.Run (Catch.cs).
+                delegate*<void*, void*> swapCatch = System.Runtime.CatchFrames.s_swap;
+                void* mainCatch = swapCatch != null ? swapCatch(f->Catch) : null;
                 s->Current = f;
                 s->Switches++;
                 ZeroFiberSwitch(&s->MainStack, f->StackPointer);
@@ -351,6 +388,11 @@ public static class Fiber
                     if (f->Bottom[i] != Canary)
                         StackOverflowed(f);
                 f->Scratch = Arena.SwapScratch(mainScratch);
+                // The fiber may have been the first to call Catch.Run.
+                if (swapCatch == null && (swapCatch = System.Runtime.CatchFrames.s_swap) != null)
+                    mainCatch = null;
+                if (swapCatch != null)
+                    f->Catch = swapCatch(mainCatch);
                 System.Runtime.ObjectAllocator.Get(out f->Allocate, out f->AllocateContext);
                 if (f->Allocate != mainAllocate || f->AllocateContext != mainContext)
                     System.Runtime.ObjectAllocator.Set(mainAllocate, mainContext);
@@ -468,6 +510,9 @@ public static class Fiber
             if (*link == null)
                 return false;
             RemoveIoWaiter(s, link);
+#if ZERO_DOTNET
+            r->Body = null; // its GC handle, as in PollIO
+#endif
             return true;
         }
     }
@@ -512,7 +557,16 @@ public static class Fiber
                 Record* r = reversed;
                 reversed = r->Next;
                 r->Next = null;
+#if ZERO_DOTNET
+                // Real .NET: Body is a GC handle that keeps the operation
+                // alive while it waits; freed now (it sets Body again if
+                // it waits again).
+                IoWaiter waiter = (IoWaiter)r->Body;
+                r->Body = null;
+                waiter.Ready(r->Revents);
+#else
                 ((IoWaiter)r->Body).Ready(r->Revents);
+#endif
             }
         }
     }
@@ -839,7 +893,12 @@ public static class Fiber
             f->Body = null;
             Scheduler* s = This;
             s->Live--;
+#if ZERO_DOTNET
+            f->Run = null; // frees its GC handle, as Body = null did
+            ZeroFiberEnd(s->MainStack); // and this returns: the fiber's thread ends
+#else
             ZeroFiberSwitch(&f->StackPointer, s->MainStack);
+#endif
         }
     }
 
@@ -859,6 +918,11 @@ public static class Fiber
 
         public override void Run(Record* f)
         {
+#if ZERO_DOTNET
+            Start<TState> start;
+            unsafe { start = (Start<TState>)f->Body; } // SAFETY: Spawn stored it
+            start.Body(start.State);
+#else
             Action<TState> body;
             TState state;
             unsafe
@@ -868,6 +932,7 @@ public static class Fiber
                 state = *(TState*)f->State;
             }
             body(state);
+#endif
         }
     }
 }
@@ -995,10 +1060,23 @@ public sealed partial class Channel<T>
             if (_closed)
                 return false;
             Fiber.Record* current = Fiber.CurrentRecord;
+#if ZERO_DOTNET
+            // Real .NET: `value` may be a field of an object (a variable an
+            // async method or a lambda keeps), which the GC can move while
+            // this fiber waits. A local of this method doesn't move.
+            T slot = default!;
+            if (current != null)
+                current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref slot);
+            Append(ref _receivers, current);
+            bool got = Fiber.Park("Channel.Receive: the channel is empty, and only a fiber can wait");
+            value = slot;
+            return got;
+#else
             if (current != null)
                 current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
             Append(ref _receivers, current);
             return Fiber.Park("Channel.Receive: the channel is empty, and only a fiber can wait");
+#endif
         }
     }
 
@@ -1027,12 +1105,20 @@ public sealed partial class Channel<T>
             if (current == null)
                 Environment.FailFast("Channel.Receive: the channel is empty, and only a fiber can wait");
             value = default!;
+#if ZERO_DOTNET
+            T slot = default!; // as in Receive(out T)
+            current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref slot);
+#else
             current->Slot = System.Runtime.CompilerServices.Unsafe.AsPointer(ref value);
+#endif
             Append(ref _receivers, current);
             var waiter = new CanceledReceiver(this, current);
             bool received;
             using (cancellationToken.Register(static w => ((CanceledReceiver)w!).Cancel(), waiter))
                 received = Fiber.Park("Channel.Receive: the channel is empty, and only a fiber can wait");
+#if ZERO_DOTNET
+            value = slot;
+#endif
             return received;
         }
     }

@@ -94,7 +94,24 @@ public static class Program
     {
         Span<byte> first = scratch.AllocSpan<byte>(12_000);
         Span<byte> second = scratch.AllocSpan<byte>(12_000);
-        if (Unsafe.AreSame(ref Unsafe.Add(ref first[0], 12_000), ref second[0]))
+        bool adjacent;
+        unsafe { adjacent = Unsafe.AreSame(ref Unsafe.Add(ref first[0], 12_000), ref second[0]); } // SAFETY: one past the end, compared and never read
+        if (adjacent)
+            s.log.Add(s.id);
+    }
+
+    // Fills scratch memory with its id, yields while the other fiber does the
+    // same, and logs its id if the memory still holds it: small enough for a
+    // microcontroller's fiber stack when the memory is on it.
+    static void FillYieldSmall(scoped ScratchScope scratch, (Log log, int id) s)
+    {
+        Span<int> mine = scratch.AllocSpan<int>(64);
+        mine.Fill(s.id);
+        Fiber.Yield();
+        bool ok = true;
+        foreach (int value in mine)
+            ok &= value == s.id;
+        if (ok)
             s.log.Add(s.id);
     }
 
@@ -129,6 +146,17 @@ public static class Program
         {
             Fiber.Spawn(args.Length, static seed => Overflow(seed),
                 stackSize: Fiber.MinStackSize);
+            Fiber.Run();
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "deadlock")
+        {
+            // Taken outside the fibers, then wanted by one: it can never be
+            // left while the fiber waits, so the program must stop.
+            var taken = new object();
+            System.Threading.Monitor.Enter(taken);
+            Fiber.Spawn(taken, static t => { lock (t) { } });
             Fiber.Run();
             return 0;
         }
@@ -398,9 +426,72 @@ public static class Program
         Arena.ScratchSize = 0;
         Fiber.Spawn((together, 3), static s => Arena.Scratch(s, TwoSpans));
         Fiber.Run();
+        // (With Arena.GuardPages on, each Scratch call gets blocks of its own.)
         Check("ScratchSize sets the first block",
-            together.Count == 1 && together.Entries[0] == 2);
+            (together.Count == 1 && together.Entries[0] == 2) || Arena.GuardPages);
+        // Each fiber waits inside a Scratch call in a buffer of its own,
+        // which stands in for its scratch arena until the call returns; then
+        // it does the same in its own arena.
+        var buffered = new Log();
+        for (int id = 1; id <= 2; id++)
+            Fiber.Spawn((buffered, id), static s =>
+            {
+                byte[] buffer = new byte[4096];
+                // SAFETY: nothing else uses buffer.
+                unsafe { Arena.Scratch(buffer, s, FillYieldCheck); }
+                Arena.Scratch(s, FillYieldCheck);
+            });
+        Fiber.Run();
+        Check("a buffer of each fiber's", buffered.Count == 4);
+        var onStack = new Log();
+        for (int id = 1; id <= 2; id++)
+            Fiber.Spawn((onStack, id), static s => Arena.ScratchOnStack(1024, s, FillYieldSmall));
+        Fiber.Run();
+        Check("each fiber's own stack", onStack.Count == 2);
         Section("Scratch");
+
+        // lock between fibers (lib/Monitor.cs): a fiber that holds it and
+        // yields keeps the others out; they yield until it's left.
+        var gate = new object();
+        var order = new Log();
+        for (int id = 1; id <= 3; id++)
+            Fiber.Spawn((gate, order, id), static s =>
+            {
+                lock (s.gate)
+                {
+                    s.order.Add(s.id);
+                    Fiber.Yield(); // the others run, and wait
+                    s.order.Add(s.id);
+                }
+            });
+        Fiber.Run();
+        int[] pairs = [1, 1, 2, 2, 3, 3];
+        bool paired = order.Count == 6;
+        for (int i = 0; paired && i < pairs.Length; i++)
+            paired = order.Entries[i] == pairs[i];
+        Check("each fiber's two entries together", paired);
+        var fiberLock = new System.Threading.Lock();
+        bool reentered = false, othersOut = true;
+        Fiber.Spawn(fiberLock, static l =>
+        {
+            l.Enter();
+            Fiber.Yield();
+            Fiber.Yield();
+            l.Exit();
+        });
+        Fiber.Spawn((fiberLock, 0), static s =>
+        {
+            // Spawned second: finds it taken, and can't get it in time.
+            if (s.fiberLock.TryEnter(0))
+                s.fiberLock.Exit();
+        });
+        Fiber.Run();
+        lock (fiberLock)
+            lock (fiberLock)
+                reentered = fiberLock.IsHeldByCurrentThread;
+        othersOut = !fiberLock.IsHeldByCurrentThread;
+        Check("taken again by its holder, then left", reentered && othersOut);
+        Section("lock");
 
         // How long a switch takes: two fibers yielding to each other.
         int yields = small ? 100_000 : 1_000_000;

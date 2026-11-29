@@ -7,14 +7,23 @@
 // `Tasks canceled` awaits a canceled task plainly, `Tasks throw` calls
 // ThrowIfCancellationRequested on a canceled token, `Tasks closed` awaits
 // ReceiveAsync on a closed channel, and `Tasks twice` awaits a timer's
-// ValueTask after the timer has reused it: each must end the program with
-// a message. test.sh checks them.
+// ValueTask after the timer has reused it, `Tasks void-throw` throws in an
+// async void method and `Tasks main-throw` in async Main after an await:
+// each must end the program with a message. `Tasks unobserved` leaves one
+// faulted task unawaited and awaits another only after it faulted: the
+// first must be reported when Main returns, the second not, and the exit
+// code stays 0; `Tasks unobserved-exit` does the same but ends with
+// Environment.Exit(3), which must report it too. `Tasks full` releases a
+// semaphore past its maximum, and `Tasks crossthread` completes a plain
+// TaskCompletionSource on another thread (where there are threads): each
+// must end the program with a message. test.sh checks them.
 // Build: ./build.sh Tasks
 
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -86,6 +95,17 @@ public static class Program
         return value * 2;
     }
     // docs:end
+
+    // When a delay was over, by the clock.
+    // When a delay started, by the clock (s_started, one slot per call).
+    static long[] s_started = new long[3];
+
+    static async Task<long> DoneAt(int delay, int slot)
+    {
+        s_started[slot] = Clock.Monotonic;
+        await Task.Delay(delay);
+        return Clock.Monotonic;
+    }
 
     static async Task<int> NoWait(int value)
     {
@@ -187,6 +207,98 @@ public static class Program
 
     static async ValueTask Pause() => await Task.Delay(1);
 
+    // docs:run-on-thread
+    // Busy for `ms` milliseconds without waiting: on a fiber this would
+    // stop every other fiber; on another thread it doesn't.
+    static int Spin(int ms)
+    {
+        long end = Clock.Monotonic + ms * 1_000_000L;
+        int turns = 0;
+        while (Clock.Monotonic < end)
+            turns++;
+        return turns;
+    }
+
+    static async Task<int> SpinElsewhere()
+    {
+        int turns = await Task.RunOnThread(() => Spin(50));
+        return turns;
+    }
+    // docs:end
+
+    // Another system thread, as a C library's callback thread would be: it
+    // completes sources made on the fibers' thread.
+    [DllImport("libc")]
+    static unsafe extern int pthread_create(nint* thread, void* attributes, delegate* unmanaged<void*, void*> start, void* argument);
+
+    static ThreadCompletionSource<int>? s_one;
+    static ThreadCompletionSource<int>[]? s_many;
+    static ThreadCompletionSource? s_canceled;
+    static ThreadCompletionSource<int>? s_raced;
+    static int s_wins, s_tried;
+    static TaskCompletionSource<int>? s_plain;
+
+    static void BusyFor(int ms)
+    {
+        long end = Clock.Monotonic + ms * 1_000_000L;
+        while (Clock.Monotonic < end) { }
+    }
+
+    // docs:thread-completion
+    // Runs on another thread: completes the source made on this one.
+    static void CompleteElsewhere()
+    {
+        BusyFor(20);
+        s_one!.SetResult(42);
+    }
+    // docs:end
+
+    static void CompleteMany()
+    {
+        for (int i = 0; i < s_many!.Length; i++)
+            s_many[i].SetResult(i * 2);
+        s_canceled!.SetCanceled();
+    }
+
+    static void Race()
+    {
+        if (s_raced!.TrySetResult(1))
+            Interlocked.Increment(ref s_wins);
+        Interlocked.Increment(ref s_tried);
+    }
+
+    [UnmanagedCallersOnly]
+    static unsafe void* OnThread(void* which)
+    {
+        switch ((int)(nint)which)
+        {
+            case 0: CompleteElsewhere(); break;
+            case 1: CompleteMany(); break;
+            case 3: s_plain!.SetResult(1); break;
+            default: Race(); break;
+        }
+        return null;
+    }
+
+    // Starts `which` on a new thread, or runs it here where there are none.
+    static void StartThread(int which)
+    {
+        unsafe
+        {
+            // SAFETY: the thread gets a number, not a pointer.
+            nint thread = 0;
+            if (pthread_create(&thread, null, &OnThread, (void*)which) == 0)
+                return;
+        }
+        switch (which)
+        {
+            case 0: CompleteElsewhere(); break;
+            case 1: CompleteMany(); break;
+            case 3: s_plain!.SetResult(1); break;
+            default: Race(); break;
+        }
+    }
+
     // docs:channel-async
     // Sends 1..10 and closes; the reader's await foreach ends there.
     static async Task Produce(Channel<int> channel)
@@ -204,6 +316,106 @@ public static class Program
         return sum;
     }
     // docs:end
+
+    // ---- exceptions ----------------------------------------------------------
+
+    // Throws after waiting: on the dispatcher, not on the caller's stack.
+    static async Task FailLate(string message)
+    {
+        await Task.Yield();
+        throw new IOException(message);
+    }
+
+    static async Task<int> FailLateWith(int value)
+    {
+        await Task.Delay(1);
+        if (value > 0)
+            throw new InvalidOperationException("no result for " + value);
+        return value;
+    }
+
+#pragma warning disable CS1998 // no await: throws in the first step, on the caller's stack
+    static async Task<int> FailNow() => throw new InvalidOperationException("now");
+#pragma warning restore CS1998
+
+    // Awaits a method that faults: its own task faults with the same exception.
+    static async Task<int> Outer(int value) => await FailLateWith(value) + 1;
+
+    static async Task CancelLate(CancellationToken token)
+    {
+        await Task.Yield();
+        token.ThrowIfCancellationRequested();
+    }
+
+    static async ValueTask<int> SlowFail()
+    {
+        await Task.Delay(1);
+        throw new FormatException("from a ValueTask");
+    }
+
+    sealed class Holder
+    {
+        public FileStream File;
+    }
+
+    // Opens a file in a step that then throws: the step's Catch.Run closes it.
+    static async Task OpenAndFail(Holder holder)
+    {
+        await Task.Yield();
+        holder.File = new FileStream("TASKSX.TMP", FileMode.Create);
+        throw new IOException("with a file open");
+    }
+
+    static async void FireAndThrow()
+    {
+        await Task.Yield();
+        throw new InvalidOperationException("thrown in an async void method");
+    }
+
+    static async Task ThrowLater(string message)
+    {
+        await Task.Yield();
+        throw new IOException(message);
+    }
+
+    // docs:semaphore
+    // Reads the total, waits, writes it back: without the gate, another
+    // call could run in the wait and its update would be lost.
+    static readonly SemaphoreSlim s_gate = new(1);
+    static int s_total;
+
+    static async Task AddOne()
+    {
+        await s_gate.WaitAsync();
+        try
+        {
+            int seen = s_total;
+            await Task.Yield(); // others run here
+            s_total = seen + 1;
+        }
+        finally
+        {
+            s_gate.Release();
+        }
+    }
+    // docs:end
+
+    // The same, without the gate.
+    static async Task AddOneUnguarded()
+    {
+        int seen = s_total;
+        await Task.Yield();
+        s_total = seen + 1;
+    }
+
+    // Enters, logs its name, leaves after a delay.
+    static async Task Enter(SemaphoreSlim semaphore, string name, int delay)
+    {
+        await semaphore.WaitAsync();
+        s_log += name;
+        await Task.Delay(delay);
+        semaphore.Release();
+    }
 
     static async Task<int> Main(string[] args)
     {
@@ -230,10 +442,44 @@ public static class Program
             await once; // its task has been reused
             return 0;
         }
+        if (args.Length > 0 && args[0] == "full")
+        {
+            new SemaphoreSlim(1, 1).Release();
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "crossthread")
+        {
+            // A plain TaskCompletionSource completed on another thread.
+            s_plain = new TaskCompletionSource<int>();
+            StartThread(3);
+            BusyFor(5000); // the other thread stops the program meanwhile
+            return 0;
+        }
         if (args.Length > 0 && args[0] == "throw")
         {
             new CancellationToken(true).ThrowIfCancellationRequested();
             return 0;
+        }
+        if (args.Length > 0 && args[0] == "void-throw")
+        {
+            FireAndThrow();
+            await Task.Delay(50);
+            return 0;
+        }
+        if (args.Length > 0 && (args[0] == "unobserved" || args[0] == "unobserved-exit"))
+        {
+            _ = ThrowLater("never awaited");
+            Task awaitedLate = ThrowLater("awaited late");
+            await Task.Delay(50);
+            await awaitedLate.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (args[0] == "unobserved-exit")
+                Environment.Exit(3);
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "main-throw")
+        {
+            await Task.Yield();
+            throw new IOException("thrown in async Main");
         }
 
         // Main runs on the program's own stack until its first await that
@@ -245,20 +491,28 @@ public static class Program
         early.Cancel();
         long runStart = Clock.Monotonic;
         Fiber.Run();
-        bool runDidntWait = Milliseconds(runStart) < 1000 && longDelay.IsCanceled;
+        // (Half the delay, not "at once": a busy machine or .NET's GC under
+        // dotnet/test.sh --gc-stress can stop the program for a second.)
+        bool runDidntWait = Milliseconds(runStart) < 2500 && longDelay.IsCanceled;
 
         s_log = "";
+        long orderStart = Clock.Monotonic;
         // docs:await
         // Each call runs until its first await, then returns, and the
         // caller goes on: a and b wait at the same time, on fibers.
         Task<int> a = Twice("a", 1, 30), b = Twice("b", 2, 10);
         s_log += "main ";
         // docs:end
+        // b is surely due first when the two calls took under 20 ms. After
+        // a longer pause (a busy machine, or .NET's GC under --gc-stress)
+        // either may be due first, so either order is right.
+        bool bDueFirst = Milliseconds(orderStart) < 20;
         Check("caller goes on at the first await", s_log == "a1 b1 main ");
         Check("not done yet", !a.IsCompleted && !b.IsCompleted);
         int sum = await a + await b;
         Check("results", sum == 6);
-        Check("b finishes first", s_log == "a1 b1 main b2 a2 ");
+        Check("b finishes first", s_log == "a1 b1 main b2 a2 "
+            || (!bDueFirst && s_log == "a1 b1 main a2 b2 "));
         End("Order");
 
         // A method that doesn't wait completes before it returns, with no fiber.
@@ -280,11 +534,24 @@ public static class Program
         // docs:end
         long ms = Milliseconds(start);
         Check("WhenAll results in order", all.Length == 3 && all[0] == 2 && all[1] == 4 && all[2] == 6);
-        Check($"WhenAll took {ms} ms, under 140", ms >= 49 && ms < 140);
+        Check($"WhenAll took {ms} ms, at least 50", ms >= 49);
+        // Side by side, not one after another: all three have started
+        // before the first is done. (Not "in under 140 ms" or "done within
+        // 40 ms of each other": a busy machine can deliver a timer 100 ms
+        // late, as macOS does to a throttled process, and a pause between
+        // the calls, such as .NET's GC under --gc-stress, spreads them out.
+        // One after another, a delay would start only after the last ended.)
+        long[] done = await Task.WhenAll(DoneAt(50, 0), DoneAt(50, 1), DoneAt(50, 2));
+        long lastStart = Math.Max(s_started[0], Math.Max(s_started[1], s_started[2]));
+        long firstDone = Math.Min(done[0], Math.Min(done[1], done[2]));
+        Check("side by side: all three started before the first was done", lastStart < firstDone);
         Task first = await Task.WhenAny(Task.Delay(200), Task.Delay(20));
         Check("WhenAny", first.IsCompleted);
         Task<int> slow = Twice("s", 1, 200), fast = Twice("f", 5, 10);
         Check("WhenAny<T> gives the first", await await Task.WhenAny(slow, fast) == 10);
+        // The slower one goes on, and writes to the log when it's done: wait
+        // for it, so that doesn't land in the next section's log.
+        Check("the slower one finishes too", await slow == 2);
         await Task.WhenAll(Task.Delay(1), Task.CompletedTask);
         Check("WhenAll()", (await Task.WhenAll(new Task<int>[0])).Length == 0);
         End("WhenAll and WhenAny");
@@ -401,7 +668,9 @@ public static class Program
             await pause.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             Check("delay canceled", pause.IsCanceled && pause.Status == TaskStatus.Canceled && !pause.IsCompletedSuccessfully);
         }
-        Check($"canceled in {Milliseconds(start)} ms, under 1000", Milliseconds(start) < 1000);
+        // Half the 10 s, as for Run above: proves it didn't wait, and
+        // allows for a program stopped for a second.
+        Check($"canceled in {Milliseconds(start)} ms, under 5000", Milliseconds(start) < 5000);
 
         Check("Run doesn't wait for a canceled delay", runDidntWait);
         var tokens = new CancellationTokenSource();
@@ -473,11 +742,24 @@ public static class Program
         End("Fibers and tokens");
 
         // ValueTask: a method that doesn't wait allocates nothing.
-        long allocated = GC.GetTotalAllocatedBytes();
+        // GetTotalAllocatedBytes counts every thread. On .NET, once anything
+        // has used ArrayPool<T>.Shared, every full collection makes the
+        // finalizer thread trim the pool, which allocates 336 bytes; under
+        // dotnet/test.sh --gc-stress (a full collection every 2 ms) one can
+        // land inside the loop. So a few tries: a loop that allocates never
+        // reads 0, and one disturbed from outside reads 0 on the next try.
+        long allocated, valueTaskBytes = 0;
         int quick = 0;
-        for (int i = 0; i < 100; i++)
-            quick += await Quick(i);
-        long valueTaskBytes = GC.GetTotalAllocatedBytes() - allocated;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            allocated = GC.GetTotalAllocatedBytes();
+            quick = 0;
+            for (int i = 0; i < 100; i++)
+                quick += await Quick(i);
+            valueTaskBytes = GC.GetTotalAllocatedBytes() - allocated;
+            if (valueTaskBytes == 0)
+                break;
+        }
         Check($"ValueTask without waiting: {valueTaskBytes} bytes", valueTaskBytes == 0 && quick == 5050);
         Check("ValueTask<T> waiting", await Slow(41) == 42);
         ValueTask paused = Pause();
@@ -623,6 +905,156 @@ public static class Program
         }
         End("No allocation per wait");
 
+        // A throw in an async method faults its task; awaiting throws it again.
+        Task late = FailLate("late");
+        Check("a throw after an await doesn't happen at the call", !late.IsCompleted);
+        // docs:run-async
+        Exception error = await Catch.RunAsync(() => FailLate("late"));
+        // error is the IOException the method threw after its await
+        // docs:end
+        Check("Catch.RunAsync gets a throw from after an await", error is IOException && error.Message == "late");
+        await late.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check("the task is faulted, with the exception",
+            late.IsFaulted && late.Status == TaskStatus.Faulted && late.Exception is IOException && !late.IsCompletedSuccessfully);
+
+        Task<int> now = FailNow();
+        Check("a throw before any await faults the task too, not the caller", now.IsFaulted);
+
+        // Through two awaits: the outer method's task gets the same exception.
+        Task<int> outer = Outer(5);
+        error = await Catch.RunAsync(() => outer);
+        Check("a fault climbs the awaits", error is InvalidOperationException && error.Message == "no result for 5"
+            && outer.IsFaulted && outer.Exception == error);
+        Check("and a method that doesn't fail is untouched", await Outer(0) == 1);
+
+        // Wait() and .Result throw it: Catch.Run around them, in code that isn't async.
+        error = Catch.Run(() => FailLate("waited").Wait());
+        Check("Wait() throws what the task threw", error is IOException && error.Message == "waited");
+        error = Catch.Run(() => Outer(7).Result, out int noResult);
+        Check(".Result throws it too", error is InvalidOperationException && noResult == 0);
+
+        // WhenAll faults with the first exception.
+        Task whenAllFaulted = Task.WhenAll(FailLate("first"), Task.Delay(1));
+        await whenAllFaulted.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check("WhenAll faults with the first exception", whenAllFaulted.IsFaulted && whenAllFaulted.Exception!.Message == "first");
+
+        // Task.Run, a TaskCompletionSource, a ValueTask.
+        Task runFaulted = Task.Run(() => throw new ArgumentException("in Task.Run"));
+        await runFaulted.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check("Task.Run faults its task", runFaulted.IsFaulted && runFaulted.Exception is ArgumentException);
+        var handSet = new TaskCompletionSource<int>();
+        handSet.SetException(new FormatException("set by hand"));
+        Check("TaskCompletionSource.SetException", handSet.Task.IsFaulted && !handSet.TrySetException(new FormatException()));
+        error = await Catch.RunAsync(async () => await SlowFail());
+        Check("an async ValueTask method faults too", error is FormatException && error.Message == "from a ValueTask");
+
+        // An OperationCanceledException cancels the task, not faults it.
+        Task canceledLate = CancelLate(new CancellationToken(true));
+        await canceledLate.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        Check("OperationCanceledException in an async method cancels it", canceledLate.IsCanceled && !canceledLate.IsFaulted);
+        error = await Catch.RunAsync(() => CancelLate(new CancellationToken(true)));
+        Check("and RunAsync gives that exception back", error is OperationCanceledException && error.Message == "The operation was canceled.");
+
+        // A file opened in the step that threw is closed by that step's Catch.Run.
+        var holder = new Holder();
+        error = await Catch.RunAsync(() => OpenAndFail(holder));
+        Check("a file opened in the step that threw is closed", error is IOException && holder.File != null && !holder.File.CanWrite);
+        File.Delete("TASKSX.TMP");
+
+        // An async write that fails (Linux's /dev/full: the disk is full)
+        // leaves its stream usable: it can be disposed after the throw.
+        if (File.Exists("/dev/full"))
+        {
+            var full = new FileStream("/dev/full", FileMode.Open, FileAccess.Write, FileShare.Read, 0);
+            error = await Catch.RunAsync(async () => await full.WriteAsync(new byte[100]));
+            Exception disposing = Catch.Run(() => full.Dispose());
+            Check("a failed async write throws, and the stream can still be disposed",
+                error is IOException && disposing == null && !full.CanWrite);
+        }
+        End("Exceptions");
+        // SemaphoreSlim (lib/SemaphoreSlim.cs).
+        {
+            // The gate keeps updates across an await; without it they're lost.
+            s_total = 0;
+            var adds = new Task[10];
+            for (int i = 0; i < adds.Length; i++)
+                adds[i] = AddOne();
+            await Task.WhenAll(adds);
+            Check($"guarded total {s_total}", s_total == 10);
+            s_total = 0;
+            for (int i = 0; i < adds.Length; i++)
+                adds[i] = AddOneUnguarded();
+            await Task.WhenAll(adds);
+            Check($"unguarded total {s_total}: updates lost", s_total < 10);
+            Check("gate free again", s_gate.CurrentCount == 1);
+
+            // Counts, and the order waiters get in.
+            var two = new SemaphoreSlim(2, 3);
+            Task<bool> entered1 = two.WaitAsync(-1), entered2 = two.WaitAsync(-1);
+            Check("free ones enter at once", entered1.IsCompleted && entered2.IsCompleted && entered1.Result && two.CurrentCount == 0);
+            Task third = two.WaitAsync(), fourth = two.WaitAsync();
+            Check("then they wait", !third.IsCompleted && !fourth.IsCompleted);
+            Check("Release returns the count before", two.Release() == 0);
+            await third;
+            Check("oldest first", !fourth.IsCompleted && two.CurrentCount == 0);
+            Check("Release(2)", two.Release(2) == 0 && two.CurrentCount == 1);
+            await fourth;
+            Check("WaitAsync(0) when free", await two.WaitAsync(0) && two.CurrentCount == 0);
+            Check("WaitAsync(0) when taken", !await two.WaitAsync(0));
+
+            // At most two inside at once, in the order they came.
+            var limit = new SemaphoreSlim(2);
+            s_log = "";
+            await Task.WhenAll(Enter(limit, "a", 30), Enter(limit, "b", 10), Enter(limit, "c", 10), Enter(limit, "d", 10));
+            Check($"two at a time: {s_log}", s_log == "abcd" && limit.CurrentCount == 2);
+
+            // A timeout gives false, and leaves the list: the next Release
+            // goes to the count, not to it.
+            var one = new SemaphoreSlim(0);
+            start = Clock.Monotonic;
+            Task<bool> timing = one.WaitAsync(20);
+            Check("waits for the timeout", !timing.IsCompleted);
+            Check("timed out", !await timing);
+            Check($"after {Milliseconds(start)} ms, 19 or more", Milliseconds(start) >= 19);
+            one.Release();
+            Check("count went up", one.CurrentCount == 1);
+            Check("Wait(TimeSpan)", one.Wait(TimeSpan.FromMilliseconds(5)) && one.CurrentCount == 0);
+
+            // A canceled wait leaves the list too.
+            using (var cts = new CancellationTokenSource())
+            {
+                Task<bool> canceled = one.WaitAsync(-1, cts.Token);
+                Task<bool> after = one.WaitAsync(-1);
+                cts.Cancel();
+                Check("canceled", canceled.IsCanceled);
+                one.Release();
+                Check("the next one gets in", await after && one.CurrentCount == 0);
+                Check("canceled already", one.WaitAsync(new CancellationToken(true)).IsCanceled);
+            }
+
+            // A timeout with a token: whichever comes first.
+            using (var cts = new CancellationTokenSource())
+            {
+                Task<bool> timed = one.WaitAsync(10, cts.Token);
+                Check("timeout before the token", !await timed);
+                cts.Cancel();
+                Check("still timed out, not canceled", !timed.IsCanceled);
+            }
+
+            // Fibers wait with Wait() and are let in by an async method.
+            var forFibers = new SemaphoreSlim(0);
+            s_log = "";
+            Task fiberDone = Task.Run(() => { forFibers.Wait(); s_log += "f"; });
+            await Task.Delay(5);
+            Check("fiber waits", s_log == "" && !fiberDone.IsCompleted);
+            forFibers.Release();
+            await fiberDone;
+            Check("fiber let in", s_log == "f");
+            Task<bool> fiberTimeout = Task.Run(() => forFibers.Wait(10));
+            Check("fiber timeout", !await fiberTimeout);
+        }
+        End("SemaphoreSlim");
+
         // Files: reads and writes run on another thread (lib/FileAsync.cs),
         // or, where there are no threads, at once.
         {
@@ -675,6 +1107,105 @@ public static class Program
             File.Remove(name);
         }
         End("Files");
+
+        // Task.RunOnThread (lib/ThreadTasks.cs): on another system thread,
+        // or, where there are none, at once.
+        {
+            var others = new Ticker();
+            Task ticking = others.RunAsync();
+            int turns = await SpinElsewhere();
+            others.Stop = true;
+            await ticking;
+            Check("result back", turns > 0);
+            if (Parallel.ProcessorCount > 1 && !small)
+                Check($"others ran meanwhile: {others.Ticks} ticks", others.Ticks > 0);
+
+            // Several at once: the pool grows; each makes objects there.
+            int threadCalls = small ? 8 : 100;
+            var made = new Task<string>[threadCalls];
+            for (int i = 0; i < threadCalls; i++)
+            {
+                int k = i;
+                made[i] = Task.RunOnThread(() => "x" + k * 3);
+            }
+            string[] strings = await Task.WhenAll(made);
+            bool allThere = true;
+            for (int i = 0; i < threadCalls; i++)
+                allThere &= strings[i] == "x" + i * 3;
+            Check($"{threadCalls} calls, results in order", allThere);
+
+            // Side by side: four 40 ms spins on four threads.
+            if (Parallel.ProcessorCount >= 4 && !small)
+            {
+                start = Clock.Monotonic;
+                await Task.WhenAll(Task.RunOnThread(() => Spin(40)), Task.RunOnThread(() => Spin(40)),
+                    Task.RunOnThread(() => Spin(40)), Task.RunOnThread(() => Spin(40)));
+                Check($"four 40 ms spins in {Milliseconds(start)} ms, under 120", Milliseconds(start) < 120);
+            }
+
+            int bumped = 0;
+            await Task.RunOnThread(() => { Interlocked.Increment(ref bumped); });
+            Check("Action", bumped == 1);
+            Check("canceled before it starts", Task.RunOnThread(() => 1, new CancellationToken(true)).IsCanceled);
+
+            // Fiber.Run (inside await here) waits for calls still out.
+            Task<int> stillOut = Task.RunOnThread(() => { Spin(20); return 5; });
+            Check("waits for the call", await stillOut == 5);
+        }
+        End("RunOnThread");
+        // ThreadCompletionSource (lib/ThreadCompletion.cs): completed on
+        // another thread, awaited here.
+        {
+            var others = new Ticker();
+            Task ticking = others.RunAsync();
+            // docs:thread-completion-await
+            s_one = new ThreadCompletionSource<int>();
+            StartThread(0); // calls CompleteElsewhere there
+            int answer = await s_one.Task;
+            // docs:end
+            others.Stop = true;
+            await ticking;
+            Check("result from the other thread", answer == 42);
+            if (Parallel.ProcessorCount > 1 && !small)
+                Check($"others ran meanwhile: {others.Ticks} ticks", others.Ticks > 0);
+
+            int count = small ? 10 : 200;
+            s_many = new ThreadCompletionSource<int>[count];
+            var manyTasks = new Task<int>[count];
+            for (int i = 0; i < count; i++)
+            {
+                s_many[i] = new ThreadCompletionSource<int>();
+                manyTasks[i] = s_many[i].Task;
+            }
+            s_canceled = new ThreadCompletionSource();
+            StartThread(1);
+            int[] results = await Task.WhenAll(manyTasks);
+            bool inOrder = true;
+            for (int i = 0; i < count; i++)
+                inOrder &= results[i] == i * 2;
+            Check($"{count} completed by one thread", inOrder);
+            await s_canceled.Task.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Check("canceled from the other thread", s_canceled.Task.IsCanceled);
+            Check("only once", !s_many[0].TrySetResult(7) && !s_canceled.TrySetCanceled());
+
+            // Two threads and this one try: exactly one wins.
+            s_raced = new ThreadCompletionSource<int>();
+            s_wins = s_tried = 0;
+            StartThread(2);
+            StartThread(2);
+            if (s_raced.TrySetResult(1))
+                Interlocked.Increment(ref s_wins);
+            Check("raced value", await s_raced.Task == 1);
+            while (Volatile.Read(ref s_tried) < 2)
+                await Task.Delay(1); // the other two have tried
+            Check($"one winner of three: {Volatile.Read(ref s_wins)}", Volatile.Read(ref s_wins) == 1);
+
+            // Set on this thread: also delivered (by Fiber.Run here).
+            var own = new ThreadCompletionSource<string>();
+            own.SetResult("here");
+            Check("set on its own thread", await own.Task == "here");
+        }
+        End("ThreadCompletionSource");
 
         // Cost: awaits that wait, and ones that don't.
         start = Clock.Monotonic;

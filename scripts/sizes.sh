@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# Program sizes on the Commodore 64 and the Arduino Uno R4, checked against
+# master's after a build.
+#
+# Why: those machines have 50 KB (the C64's whole program, heap and stacks)
+# and 32 KB of RAM (the R4), and several samples sit within a few KB of the
+# limit. A change elsewhere in lib/ or zerocore that adds a few KB to every
+# program goes unnoticed until one stops fitting, long after; this makes
+# the pull request that grows them say so.
+#
+# There is no ledger in the repository: every pull request that touched lib/
+# changed the same lines of one, and each merge made the others conflict.
+# Instead, CI on master saves the sizes it built as the artifact
+# sizes-<target>, and a pull request is checked against the newest one.
+#
+#   bin/c64/sizes.txt  <sample> <bytes of the .prg>
+#   bin/r4/sizes.txt   <sample> <flash bytes> <RAM bytes before the heap>
+#
+# A program more than SIZE_SLACK bytes (default 256) bigger than master's
+# fails the check, unless the pull request (SIZE_PR, or the current branch's)
+# has the label size-ok: growth that is worth it, said why in the PR. The
+# label is read when the check runs, so after adding it, rerun the job.
+# New programs, and any program when master's sizes can't be had (no gh, no
+# network), are only reported.
+#
+# Usage:  scripts/sizes.sh c64|r4    (after ./build.sh --c64 / --r4)
+#   SIZE_BASELINE=<file>  compare with this file instead of master's artifact
+#   SIZE_CHECK=record     only write bin/<target>/sizes.txt (CI on master)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+target=${1:?c64 or r4}
+case "$target" in
+    c64) dir=bin/c64 ext=prg ;;
+    r4) dir=bin/r4 ext=elf ;;
+    *) echo "Error: c64 or r4, not $target" >&2; exit 2 ;;
+esac
+
+# Master's sizes: the newest sizes-<target> artifact from a run on master.
+baseline=${SIZE_BASELINE:-}
+if [ -z "$baseline" ] && [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev/null; then
+    baseline=$dir/sizes-master.txt
+    rm -f "$baseline"
+    url=$(gh api "repos/{owner}/{repo}/actions/artifacts?name=sizes-$target&per_page=50" \
+            --jq '[.artifacts[] | select(.workflow_run.head_branch == "master" and (.expired | not))][0].archive_download_url // empty' \
+            2> /dev/null || true)
+    if [ -n "$url" ]; then
+        gh api "$url" 2> /dev/null | python3 -c '
+import io, sys, zipfile
+z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
+sys.stdout.write(z.read("sizes.txt").decode())' > "$baseline" 2> /dev/null || rm -f "$baseline"
+    fi
+fi
+
+# The label that lets a pull request grow programs, read now, not from the
+# event that started the run.
+allowed=no
+if [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev/null; then
+    labels=$(gh pr view ${SIZE_PR:-} --json labels --jq '.labels[].name' 2> /dev/null || true)
+    grep -qx size-ok <<< "$labels" && allowed=yes
+fi
+
+python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" <<'PY'
+import os, struct, sys
+
+target, folder, ext, baseline, mode, slack, allowed = sys.argv[1:8]
+slack = int(slack)
+
+def elf_sizes(path):
+    # flash and RAM as llvm-size's default (Berkeley) totals give them:
+    # text = allocated, not writable; data = allocated, writable, with
+    # contents; bss = allocated, without (NOBITS). Flash holds text + data,
+    # RAM before the heap is data + bss. 32-bit little-endian ELF.
+    with open(path, "rb") as f:
+        elf = f.read()
+    shoff, = struct.unpack_from("<I", elf, 0x20)
+    shentsize, shnum = struct.unpack_from("<HH", elf, 0x2E)
+    text = data = bss = 0
+    for i in range(shnum):
+        _, kind, flags, _, _, size = struct.unpack_from("<IIIIII", elf, shoff + i * shentsize)
+        if not flags & 2:   # SHF_ALLOC
+            continue
+        if kind == 8:       # SHT_NOBITS
+            bss += size
+        elif flags & 1:     # SHF_WRITE
+            data += size
+        else:
+            text += size
+    return [text + data, data + bss]
+
+def measure(name):
+    path = os.path.join(folder, f"{name}.{ext}")
+    return [os.path.getsize(path)] if target == "c64" else elf_sizes(path)
+
+built = sorted(f[: -len(ext) - 1] for f in os.listdir(folder) if f.endswith("." + ext))
+now = {name: measure(name) for name in built}
+
+mine = os.path.join(folder, "sizes.txt")
+with open(mine, "w") as f:
+    for name in built:
+        f.write(" ".join([name] + [str(n) for n in now[name]]) + "\n")
+if mode == "record":
+    print(f"ok   sizes ({target}): {len(built)} programs written to {mine}")
+    sys.exit(0)
+if not baseline or not os.path.exists(baseline):
+    print(f"note sizes ({target}): master's sizes not found (gh, network, or no run on master yet); not checked")
+    sys.exit(0)
+
+recorded = {}
+for line in open(baseline):
+    parts = line.split()
+    if parts:
+        recorded[parts[0]] = [int(n) for n in parts[1:]]
+
+what = ["bytes"] if target == "c64" else ["flash bytes", "RAM bytes"]
+grew = False
+for name in built:
+    if name not in recorded:
+        print(f"note size of {name} ({target}): new, {' '.join(map(str, now[name]))}")
+        continue
+    for label, was, size in zip(what, recorded[name], now[name]):
+        if size > was + slack:
+            word = "note" if allowed == "yes" else "FAIL"
+            print(f"{word} size of {name} ({target}): {size} {label}, {size - was} more than on master ({was})")
+            grew = True
+        elif size < was - slack:
+            print(f"note size of {name} ({target}): {size} {label}, {was - size} fewer than on master ({was})")
+if grew and allowed == "yes":
+    print(f"ok   sizes ({target}): growth allowed by the pull request's size-ok label")
+elif grew:
+    print(f"       If the growth is worth it, say why in the pull request and give it the label size-ok.")
+    sys.exit(1)
+else:
+    print(f"ok   sizes ({target}): {len(built)} programs within {slack} bytes of master")
+PY

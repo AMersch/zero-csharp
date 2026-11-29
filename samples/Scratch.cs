@@ -7,7 +7,8 @@
 // one program per way, which test.sh checks the compiler rejects. The one way
 // it can't see, an outer scope or list allocating inside a nested call, stops
 // the program (the scratch-outer-* cases in Guards). So unlike
-// Arena.OpenScope, nothing here is unsafe.
+// Arena.OpenScope, nothing here is unsafe, except a call in a buffer of
+// yours: nothing else may use the buffer while the call runs.
 
 using System;
 using System.Runtime.CompilerServices;
@@ -24,7 +25,7 @@ public ref struct Job
 
 public struct Growing
 {
-    public List<int> Items;
+    public ArenaList<int> Items;
 }
 
 // docs:own-collection
@@ -99,6 +100,20 @@ public static class Program
         unsafe { return (nint)Unsafe.AsPointer(ref span[0]); } // SAFETY: the address is only compared.
     }
 
+    static nint Address(Span<byte> span)
+    {
+        unsafe { return (nint)Unsafe.AsPointer(ref span[0]); } // SAFETY: the address is only compared.
+    }
+
+    // Whether a span of the scope, and one of a Scratch call nested in it,
+    // both lie in [range.Start, range.End).
+    static bool BothInBuffer(scoped ScratchScope scratch, (nint Start, nint End) range)
+    {
+        nint mine = Address(scratch.AllocSpan<int>(16));
+        nint nested = Arena.Scratch(static (scoped ScratchScope inner) => Address(inner.AllocSpan<int>(16)));
+        return mine >= range.Start && mine < range.End && nested >= range.Start && nested < range.End;
+    }
+
     // docs:spawn
     // Scratch memory isn't on the stack: a helper can allocate it and hand it
     // back, and it lives until the callback that called the helper returns.
@@ -151,7 +166,8 @@ public static class Program
 
         nint firstAddress = Arena.Scratch(static (scoped ScratchScope scratch) => Address(scratch.AllocSpan<int>(64)));
         nint secondAddress = Arena.Scratch(static (scoped ScratchScope scratch) => Address(scratch.AllocSpan<int>(64)));
-        Check("the memory is reused", firstAddress == secondAddress);
+        // (Not with Arena.GuardPages on, which never hands an address out twice.)
+        Check("the memory is reused", firstAddress == secondAddress || Arena.GuardPages);
         int outer = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
             Span<int> mine = scratch.AllocSpan<int>(4);
@@ -174,7 +190,7 @@ public static class Program
         // arena, so the scratch memory going away doesn't touch it.
         Arena arena = Arena.Create(4096);
         Arena.DebugChecks = true;
-        var growing = new Growing { Items = List<int>.Create(arena, 4) };
+        var growing = new Growing { Items = ArenaList<int>.Create(arena, 4) };
         Arena.Scratch(ref growing,
             static (scoped ScratchScope scratch, scoped ref Growing state) =>
             {
@@ -187,6 +203,84 @@ public static class Program
         // docs:end
         Arena.DebugChecks = false;
         Section("your arenas");
+
+        // docs:buffer
+        // Memory of yours instead of the thread's scratch arena, for one
+        // call and the Scratch calls nested in it: no malloc, and a fixed
+        // size (needing more than the buffer holds stops the program).
+        Span<byte> memory = stackalloc byte[2048];
+        int total;
+        // SAFETY: nothing else uses memory until the call returns.
+        unsafe
+        {
+            total = Arena.Scratch(memory,
+                static (scoped ScratchScope scratch) =>
+                {
+                    Span<int> numbers = scratch.AllocSpan<int>(100);
+                    for (int i = 0; i < numbers.Length; i++)
+                        numbers[i] = i;
+                    int sum = 0;
+                    foreach (int n in numbers)
+                        sum += n;
+                    return sum;
+                });
+        }
+        // docs:end
+        Check("a buffer of yours", total == 4950);
+        nint start = Address(memory);
+        bool inBuffer;
+        // SAFETY: nothing else uses memory until the call returns.
+        unsafe { inBuffer = Arena.Scratch(memory, (start, start + memory.Length), BothInBuffer); }
+        Check("its memory, nested calls included", inBuffer);
+        nint after = Arena.Scratch(static (scoped ScratchScope scratch) => Address(scratch.AllocSpan<int>(16)));
+        Check("the thread's own afterwards", after < start || after >= start + memory.Length);
+        // A scope from outside the call allocates in its own arena, which
+        // the call doesn't free: allowed, unlike in a nested ordinary call.
+        int outerAdded = Arena.Scratch(static (scoped ScratchScope scratch) =>
+        {
+            var outer = new Outer { Items = scratch.List<int>() };
+            Span<byte> mine = stackalloc byte[1024];
+            // SAFETY: nothing else uses mine until the call returns.
+            unsafe
+            {
+                Arena.Scratch(mine, ref outer, static (scoped ScratchScope inner, scoped ref Outer state) =>
+                {
+                    for (int i = 0; i < 100; i++)
+                        state.Items.Add(i);
+                });
+            }
+            return outer.Items.Count + outer.Items[99];
+        });
+        Check("an outer list grows inside it", outerAdded == 199);
+        // docs:on-stack
+        // The same in memory on ScratchOnStack's own stack frame: safe,
+        // since nothing but the scope sees it.
+        int sumOfSquares = Arena.ScratchOnStack(1024,
+            static (scoped ScratchScope scratch) =>
+            {
+                ScratchList<int> items = scratch.List<int>(8);
+                for (int i = 1; i <= 10; i++)
+                    items.Add(i * i);
+                int sum = 0;
+                foreach (int item in items)
+                    sum += item;
+                return sum;
+            });
+        // docs:end
+        Check("on the stack", sumOfSquares == 385);
+        int nestedOnStack = Arena.ScratchOnStack(1024, static (scoped ScratchScope scratch) =>
+        {
+            Span<int> mine = scratch.AllocSpan<int>(4);
+            mine[0] = 7;
+            int inner = Arena.Scratch(static (scoped ScratchScope s) => s.AllocSpan<int>(32).Length);
+            return mine[0] + inner;
+        });
+        Check("a call nested on the stack", nestedOnStack == 39);
+        int loops = 0;
+        for (int i = 0; i < 10_000; i++)
+            loops += Arena.ScratchOnStack(4096, static (scoped ScratchScope scratch) => scratch.AllocSpan<byte>(100).Length);
+        Check("its stack is freed each call", loops == 1_000_000);
+        Section("a buffer of yours");
 
         // docs:lists
         // Lists and text from the scope grow as needed and go away with the
@@ -233,7 +327,8 @@ public static class Program
                 items.Add(i);
             return Address(items.AsSpan());
         });
-        Check("their memory is reused", firstList == secondList);
+        // (Not with Arena.GuardPages on, which never hands an address out twice.)
+        Check("their memory is reused", firstList == secondList || Arena.GuardPages);
         // An outer list can be read and changed in a nested call, though not
         // added to there.
         int nested = Arena.Scratch(static (scoped ScratchScope scratch) =>
@@ -304,26 +399,30 @@ public static class Program
         Section("types of your own");
 
         // docs:dict
-        // Count each roll and keep only the counts: the dictionary and the set
-        // go with the scratch memory, the copy stays in an arena of yours.
+        // Count each roll in a dictionary that goes away with the scratch
+        // memory; only the most common roll comes out.
         int[] rolls = { 3, 6, 3, 1, 6, 3 };
         var dice = new Job { Input = rolls };
-        Arena results = Arena.Create(4096);
-        int distinct = Arena.Scratch(ref dice,
+        int mostCommon = Arena.Scratch(ref dice,
             static (scoped ScratchScope scratch, scoped ref Job state) =>
             {
                 ScratchDict<int, int> counts = scratch.Dict<int, int>();
-                ScratchHashSet<int> seen = scratch.HashSet<int>();
+                int best = 0, bestCount = 0;
                 foreach (int roll in state.Input)
                 {
                     counts.TryGet(roll, out int count);
-                    counts.Set(roll, count + 1);
-                    seen.Add(roll);
+                    counts.Set(roll, ++count);
+                    if (count > bestCount)
+                        (best, bestCount) = (roll, count);
                 }
-                return seen.Count;
+                return best;
             });
         // docs:end
-        Check("counted", distinct == 3);
+        Check("counted", mostCommon == 3);
+        // docs:dict-clone
+        // Clone copies a scratch dictionary into an arena of yours, to keep
+        // after the callback.
+        Arena results = Arena.Create(4096);
         Dict<int, int> kept = Arena.Scratch(ref results,
             static (scoped ScratchScope scratch, scoped ref Arena target) =>
             {
@@ -333,6 +432,7 @@ public static class Program
                 squares.Remove(50);
                 return squares.Clone(target);
             });
+        // docs:end
         Check("Clone keeps a copy", kept.Count == 99 && kept.TryGet(9, out int nine) && nine == 81 && !kept.ContainsKey(50));
         int changed = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {

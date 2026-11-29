@@ -16,6 +16,8 @@ Usage: Guards <case>, where the case is one of:
   destroy-in-scope     an arena destroyed inside its own object scope
   throw                a throw, inside a try with a matching catch
   throw-null           throw null
+  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run
+  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run
   union-no-case        a switch on a union that holds none of its cases
   debug-assert         a Debug.Assert whose condition is false
   debug-fail           a Debug.Fail
@@ -38,8 +40,21 @@ Usage: Guards <case>, where the case is one of:
   builder-replace-empty  a StrBuilder Replace of an empty string
   scratch-outer-edit   a ScratchText inserted into inside a nested Arena.Scratch
   scratch-limit        an Arena.Scratch callback allocating past Arena.ScratchMaxCapacity
+  scratch-buffer-full  an Arena.Scratch callback allocating past the end of its buffer
+  scratch-stack-full   an Arena.ScratchOnStack callback allocating more than it asked for
+  scratch-stack-size   Arena.ScratchOnStack with a size that isn't positive
   native-overflow      NativeMemory.Alloc with a count times size past the address space
   native-zeroed-overflow  the same for NativeMemory.AllocZeroed
   native-out-of-memory NativeMemory.Alloc of more than the system can give
   native-bad-alignment NativeMemory.AlignedAlloc with an alignment that isn't a power of two
   native-aligned-overflow  NativeMemory.AlignedAlloc of a size that overflows with the alignment
+  pages-pointer-after-reset  a pointer used after its arena was reset (GuardPages)
+  pages-object-after-scope   an object made in an object scope, used after it (GuardPages)
+  pages-field-after-scope    the same, kept in a field of an older object (GuardPages)
+  pages-span-after-scope     a span allocated in a scope, read after it (GuardPages)
+  pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)
+  pages-after-destroy        memory used after its arena was destroyed (GuardPages)
+  pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)
+  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)
+  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)
+  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)

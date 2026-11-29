@@ -1,7 +1,9 @@
 // Exceptions in zero mode are panics, like Rust's panic = "abort": `throw`
-// prints the exception's message to stderr and ends the program. Nothing
-// unwinds, so on that path no `catch` block runs and neither do `finally`
-// blocks or `using` disposals. RhpThrowEx (Runtime/RuntimeExports.cs) does it.
+// prints the exception's message to stderr and ends the program, unless a
+// Catch.Run (lib/Catch.cs) is running on the thread, in which case it returns
+// there with the exception. Nothing unwinds, so on either path no `catch`
+// block runs and neither do `finally` blocks or `using` disposals.
+// RhpThrowEx (Runtime/RuntimeExports.cs) does it, with Runtime/Catch.cs.
 //
 // The C# compiler also needs these types for code it generates:
 // - each C# 14 `extension(...)` block gets a hidden type whose method bodies
@@ -40,6 +42,18 @@ namespace System
         public NotSupportedException(string message) : base(message) { }
     }
 
+    public class PlatformNotSupportedException : NotSupportedException
+    {
+        public PlatformNotSupportedException() : base("Operation is not supported on this platform.") { }
+        public PlatformNotSupportedException(string message) : base(message) { }
+    }
+
+    public class TimeoutException : Exception
+    {
+        public TimeoutException() : base("The operation has timed out.") { }
+        public TimeoutException(string message) : base(message) { }
+    }
+
     public class NotImplementedException : Exception
     {
         public NotImplementedException() : base("NotImplementedException") { }
@@ -54,53 +68,74 @@ namespace System
 
     public class ArgumentException : Exception
     {
-        public ArgumentException() : base("ArgumentException") { }
+        public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string message) : base(message) { }
         public ArgumentException(string message, string paramName) : base(paramName == null ? message : message + " (Parameter '" + paramName + "')") { }
     }
 
     public class ArgumentNullException : ArgumentException
     {
-        public ArgumentNullException() : base("ArgumentNullException") { }
-        public ArgumentNullException(string paramName) : base("ArgumentNullException: " + paramName) { }
+        public ArgumentNullException() : base("Value cannot be null.") { }
+        public ArgumentNullException(string paramName) : base("Value cannot be null.", paramName) { }
+        public ArgumentNullException(string paramName, string message) : base(message, paramName) { }
+
+        public static void ThrowIfNull(object argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
+        {
+            if (argument == null)
+                throw new ArgumentNullException(paramName);
+        }
     }
 
     public class ArgumentOutOfRangeException : ArgumentException
     {
-        public ArgumentOutOfRangeException() : base("ArgumentOutOfRangeException") { }
-        public ArgumentOutOfRangeException(string paramName) : base("ArgumentOutOfRangeException: " + paramName) { }
+        public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }
+        public ArgumentOutOfRangeException(string paramName) : base("Specified argument was out of the range of valid values.", paramName) { }
         public ArgumentOutOfRangeException(string paramName, string message) : base(message, paramName) { }
+
+        // .NET's message with the value that was out of range on a line of its own.
+        public ArgumentOutOfRangeException(string paramName, object actualValue, string message)
+            : base((paramName == null ? message : message + " (Parameter '" + paramName + "')")
+                + (actualValue == null ? "" : "\nActual value was " + actualValue.ToString() + "."))
+        {
+        }
 
         // .NET's checks (generic over INumberBase there), for the integer types.
         public static void ThrowIfNegative(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
-            if (value < 0) throw new ArgumentOutOfRangeException(paramName, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
+            if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
         }
 
         public static void ThrowIfNegative(nint value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
-            if (value < 0) throw new ArgumentOutOfRangeException(paramName, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
+            if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
         }
 
         public static void ThrowIfNegativeOrZero(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
-            if (value <= 0) throw new ArgumentOutOfRangeException(paramName, paramName + " ('" + value.ToString() + "') must be a non-negative and non-zero value.");
+            if (value <= 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative and non-zero value.");
         }
 
         public static void ThrowIfNotEqual(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
-            if (value != other) throw new ArgumentOutOfRangeException(paramName, paramName + " ('" + value.ToString() + "') must be equal to '" + other.ToString() + "'.");
+            if (value != other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be equal to '" + other.ToString() + "'.");
         }
 
         public static void ThrowIfLessThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
-            if (value < other) throw new ArgumentOutOfRangeException(paramName, paramName + " ('" + value.ToString() + "') must be greater than or equal to '" + other.ToString() + "'.");
+            if (value < other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be greater than or equal to '" + other.ToString() + "'.");
         }
 
         public static void ThrowIfLessThan(nint value, nint other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
-            if (value < other) throw new ArgumentOutOfRangeException(paramName, paramName + " ('" + value.ToString() + "') must be greater than or equal to '" + other.ToString() + "'.");
+            if (value < other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be greater than or equal to '" + other.ToString() + "'.");
         }
+    }
+
+    // What `throw null` throws. A null dereference itself is still a crash.
+    public class NullReferenceException : Exception
+    {
+        public NullReferenceException() : base("NullReferenceException") { }
+        public NullReferenceException(string message) : base(message) { }
     }
 
     public class IndexOutOfRangeException : Exception
@@ -138,5 +173,14 @@ namespace System
     {
         public FormatException() : base("FormatException") { }
         public FormatException(string message) : base(message) { }
+    }
+}
+
+namespace System.Collections.Generic
+{
+    public class KeyNotFoundException : Exception
+    {
+        public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
+        public KeyNotFoundException(string message) : base(message) { }
     }
 }

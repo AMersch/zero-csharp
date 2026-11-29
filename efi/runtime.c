@@ -594,6 +594,77 @@ int clock_gettime(int clock, i64 *timespec)
     return 0;
 }
 
+// struct tm's first nine fields: all zerocore's TimeZoneInfo reads.
+typedef struct { int sec, min, hour, mday, mon, year, wday, yday, isdst; } zero_tm;
+
+// A Unix time broken down as UTC, for any year (Howard Hinnant's
+// civil_from_days).
+static void civil_tm(i64 t, zero_tm *tm)
+{
+    i64 days = t / 86400, rest = t % 86400;
+    if (rest < 0) {
+        rest += 86400;
+        days--;
+    }
+    tm->hour = (int)(rest / 3600);
+    tm->min = (int)(rest / 60 % 60);
+    tm->sec = (int)(rest % 60);
+    tm->wday = (int)(((days % 7) + 11) % 7); // 1970-01-01 was a Thursday
+    i64 z = days + 719468;
+    i64 era = (z >= 0 ? z : z - 146096) / 146097;
+    i64 day_of_era = z - era * 146097;
+    i64 year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36524 - day_of_era / 146096) / 365;
+    i64 day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    i64 shifted = (5 * day_of_year + 2) / 153; // 0 is March
+    i64 month = shifted < 10 ? shifted + 3 : shifted - 9;
+    tm->mday = (int)(day_of_year - (153 * shifted + 2) / 5 + 1);
+    tm->mon = (int)(month - 1);
+    tm->year = (int)(year_of_era + era * 400 + (month <= 2) - 1900);
+    tm->yday = 0;
+    tm->isdst = 0;
+}
+
+// The firmware's clock has no time zone (see clock_gettime): local time is the
+// clock's, so zerocore's TimeZoneInfo.Local finds no offset.
+zero_tm *localtime_r(const i64 *time, zero_tm *result)
+{
+    civil_tm(*time, result);
+    return result;
+}
+
+i64 readlink(const char *path, char *buffer, u64 size) { return -1; }
+
+// ---- random bytes, for lib/CryptoRandom.cs ----------------------------------
+//
+// From the firmware's EFI_RNG_PROTOCOL, with its default algorithm. Firmware
+// without one (OVMF has it only when the CPU has RDRAND or QEMU gives the
+// machine a virtio-rng device) gets -1, and RandomNumberGenerator throws.
+
+int getentropy(void *buffer, usize length)
+{
+    static const Guid rng_guid = RNG_GUID;
+    static Rng *rng;
+    if (length > 256)
+        return -1;
+    if (!rng && EFI_ERROR(efi_system->boot_services->locate_protocol(&rng_guid, 0, (void **)&rng)))
+        return rng = 0, -1;
+    return EFI_ERROR(rng->get_rng(rng, 0, length, buffer)) ? -1 : 0;
+}
+
+// Root certificates: none here, as for directories below.
+const void *ZeroRootCertificate(const void *previous, const unsigned char **data, int *length)
+{
+    (void)previous; (void)data; (void)length;
+    return 0;
+}
+
+// Directories, for lib/Directory.cs: there are none to list here, so opendir
+// finds nothing. (X509Chain's search for the system's root certificates looks
+// for Android's directory of them and links these in.)
+void *opendir(const char *path) { (void)path; return 0; }
+void *readdir64(void *dir) { (void)dir; return 0; }
+int closedir(void *dir) { (void)dir; return -1; }
+
 // ---- threads ----------------------------------------------------------------
 //
 // One processor, no scheduler: as on DOS, a thread runs to its end when it is
@@ -664,6 +735,21 @@ int mprotect(void *address, usize length, int protection)
     (void)length;
     (void)protection;
     return 0;
+}
+
+// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// faults with sigaction. No page can be protected here, so mmap fails,
+// and GuardPages stays off.
+void *mmap(void *address, usize length, int protection, int flags, int file, i64 offset)
+{
+    (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
+    return (void *)-1;
+}
+
+int sigaction(int signal, const void *action, void *previous)
+{
+    (void)signal; (void)action; (void)previous;
+    return -1;
 }
 
 int usleep(u32 microseconds)

@@ -13,8 +13,14 @@ namespace System.Runtime.CompilerServices
             where TTo : allows ref struct
             => ref As<TFrom, TTo>(ref source);
 
-        [Intrinsic]
-        public static ref T Add<T>(ref T source, int elementOffset) => ref Add(ref source, elementOffset);
+        // Not an intrinsic, unlike the rest: ILC's own IL for it multiplies the
+        // int offset by a native int, which its interpreter refuses, so no
+        // static constructor that indexes an [InlineArray], a span or a string
+        // could be run while compiling (see lib/Comptime.cs). This is the same
+        // operation, offset widened first, and inlined.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ref T Add<T>(ref T source, int elementOffset)
+            => ref AddByteOffset(ref source, (nint)elementOffset * (nint)sizeof(T));
 
         [Intrinsic]
         public static ref T Add<T>(ref T source, nint elementOffset) => ref Add(ref source, elementOffset);
@@ -23,18 +29,21 @@ namespace System.Runtime.CompilerServices
         public static ref T AddByteOffset<T>(ref T source, nint byteOffset) => ref AddByteOffset(ref source, byteOffset);
 
         [Intrinsic]
-        public static void* AsPointer<T>(ref T value) => AsPointer(ref value);
+        public static void* AsPointer<T>(ref T value) where T : allows ref struct => AsPointer(ref value);
 
         [Intrinsic]
-        public static ref T AsRef<T>(void* source) => ref AsRef<T>(source);
+        public static ref T AsRef<T>(void* source) where T : allows ref struct => ref AsRef<T>(source);
 
         [Intrinsic]
         public static ref T AsRef<T>(scoped ref readonly T source)
             where T : allows ref struct
             => ref AsRef(in source);
 
+        // A real body, unlike the others: ILC has no IL of its own for SizeOf,
+        // and its interpreter (static constructors run while compiling)
+        // would see this calling itself.
         [Intrinsic]
-        public static int SizeOf<T>() => SizeOf<T>();
+        public static int SizeOf<T>() => sizeof(T);
 
         [Intrinsic]
         public static bool AreSame<T>(ref T left, ref T right) => AreSame(ref left, ref right);
@@ -105,6 +114,10 @@ namespace System.Runtime.InteropServices
     {
         // The first element of an array; its data starts two pointers into the
         // object (method table, then the length padded to pointer size).
+        // [Intrinsic]: the JIT computes it itself, and ILC's interpreter can
+        // then follow it in a static constructor run while compiling (it
+        // can't follow this body's RawData field).
+        [Intrinsic]
         public static ref T GetArrayDataReference<T>(T[] array)
             => ref Unsafe.As<byte, T>(ref Unsafe.AddByteOffset(ref Unsafe.As<System.Runtime.CompilerServices.RawData>(array).Data, (nint)sizeof(nint)));
 

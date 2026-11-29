@@ -30,6 +30,17 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   buffers of a size you choose, from an arena.
 - [Use the network](use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
   `Dns`, as in .NET, with a fiber per connection.
+- [Start programs](start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in
+  .NET 11: arguments, standard streams, timeouts, signals and pipes between programs.
+- [Use cryptography](use-cryptography.html): SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM and
+  X25519 with .NET's names, random bytes from the system, an encrypted stream over a connection, and
+  checking signatures and certificate chains.
+- [Connect with TLS (HTTPS)](use-https.html): `SslStream` over a connection, as in .NET: a TLS 1.3
+  handshake that checks the server's certificate, then encrypted reads and writes.
+- [Recover from errors](recover-from-errors.html): `Catch.Run` gets back what a `throw` threw, and
+  closes the files and sockets left open, instead of the program ending.
+- [Work with dates and times](work-with-dates-and-times.html): `DateTime`, `DateTimeOffset`,
+  `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET, with local time from the system.
 - [Use the clock and random numbers](use-the-clock-and-random-numbers.html): measure a duration, tell
   the date and time, and roll dice with numbers that are the same on every target.
 - [Read environment variables and exit](use-the-environment.html): `Environment.GetEnvironmentVariable`,
@@ -37,7 +48,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 
 ## Memory and collections
 
-- [Choose a collection](choose-a-collection.html): `List`, `Dict`, `RefList`, `StrDict` or `RefDict`,
+- [Choose a collection](choose-a-collection.html): `ArenaList`, `Dict`, `RefList`, `StrDict` or `RefDict`,
   keys for objects, and copying a collection into another arena.
 - [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax over
   spans with `lib/Seq.cs`, tuples instead of anonymous types, and checking that a loop allocates
@@ -67,6 +78,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   them in QEMU, and booting a real PC from a USB stick.
 - [Build for microcontrollers](build-for-microcontrollers.html): the Raspberry Pi Pico 2 and the
   Arduino Uno R4, in QEMU; what fits in their RAM and flash, and why `float` beats `double` there.
+- [Build for .NET](build-for-dotnet.html): the same project as an ordinary .NET program, for .NET's
+  debugger and profilers, two modes for whose `Task` it gets, libraries any .NET project can use,
+  and what differs.
 
 ## Windows and games
 

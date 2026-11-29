@@ -36,15 +36,53 @@ namespace System
             }
         }
 
-        // Set by lib/'s Out once it holds output that isn't written yet, so Exit,
-        // and returning from Main (StartupCodeHelpers.Shutdown), write it first.
-        internal static delegate*<void> s_beforeExit;
+        // Set by lib/'s Out to its buffer and to its count of bytes not written
+        // yet, so Exit, returning from Main (StartupCodeHelpers.Shutdown) and
+        // FailFast write them first. Data rather than a function to call: a
+        // managed call through a pointer makes FailFast take the shadow stack
+        // compiled C# passes as a hidden argument, and then every call to it
+        // and to the throw helpers passes one too (1.3 KB on a Commodore 64).
+        internal static byte* s_outBuffer;
+        internal static int* s_outLength;
+
+        // Writes what Out holds, once.
+        internal static void WritePendingOutput()
+        {
+            int* length = s_outLength;
+            if (length == null || *length <= 0)
+                return;
+            int count = *length;
+            *length = 0;
+            Platform.write(1, s_outBuffer, (nuint)count);
+        }
 
         // Set by lib/ to check, once Main has returned, for work a program
         // started and never let run (lib/Timers.cs: a timer started without
-        // Fiber.Run). Called after s_beforeExit, so output comes first, and
-        // not by Exit, which ends the program on purpose.
+        // Fiber.Run) or failures nobody looked at (lib/Tasks.cs: a faulted
+        // task nothing awaited). Called after WritePendingOutput, so output
+        // comes first, and not by Exit, which ends the program on purpose.
         internal static delegate*<void> s_atMainReturn;
+
+        // Makes check the one called when Main returns and gives back the one
+        // it replaces, which check must call: so each check is added once and
+        // all of them run.
+        internal static delegate*<void> AddAtMainReturn(delegate*<void> check)
+        {
+            fixed (delegate*<void>* slot = &s_atMainReturn)
+                return (delegate*<void>)System.Threading.Interlocked.Exchange(ref *(nint*)slot, (nint)check);
+        }
+
+        // Set by lib/ to report, when Exit ends the program, what it would
+        // otherwise lose without a word (lib/Tasks.cs: a faulted task nothing
+        // awaited). Not for work left undone: Exit means to leave it.
+        internal static delegate*<void> s_atExit;
+
+        // As AddAtMainReturn, for Exit.
+        internal static delegate*<void> AddAtExit(delegate*<void> report)
+        {
+            fixed (delegate*<void>* slot = &s_atExit)
+                return (delegate*<void>)System.Threading.Interlocked.Exchange(ref *(nint*)slot, (nint)report);
+        }
 
         /// <summary>
         /// Ends the program with <paramref name="exitCode"/>, as returning it from Main
@@ -53,9 +91,10 @@ namespace System
         [DoesNotReturn]
         public static void Exit(int exitCode)
         {
-            delegate*<void> beforeExit = s_beforeExit;
-            if (beforeExit != null)
-                beforeExit();
+            WritePendingOutput();
+            delegate*<void> atExit = s_atExit;
+            if (atExit != null)
+                atExit();
             Platform.exit(exitCode);
             while (true) { }
         }
@@ -113,7 +152,34 @@ namespace System
             byte* value = Platform.getenv(name);
             if (value == null)
                 return null;
+            return FromCString(value);
+        }
 
+        /// <summary>
+        /// The full path of this program's executable, or null if the system won't
+        /// say. Linux and Android read /proc/self/exe; macOS's and Windows'
+        /// runtime.c answer readlink for that name with the system's own call.
+        /// </summary>
+        public static string ProcessPath
+        {
+            get
+            {
+                const int Room = 4096;
+                byte* link = stackalloc byte[] { (byte)'/', (byte)'p', (byte)'r', (byte)'o', (byte)'c', (byte)'/', (byte)'s', (byte)'e', (byte)'l', (byte)'f', (byte)'/', (byte)'e', (byte)'x', (byte)'e', 0 };
+                byte* buffer = (byte*)Platform.calloc(Room, 1);
+                if (buffer == null)
+                    return null;
+                nint length = Platform.readlink(link, buffer, Room - 1);
+                // Room - 1 bytes may be a path cut short: no answer then.
+                string result = length > 0 && length < Room - 1 ? FromCString(buffer) : null;
+                Platform.free(buffer);
+                return result;
+            }
+        }
+
+        // A string of a null-terminated UTF-8 string.
+        static string FromCString(byte* value)
+        {
             // Two passes over the value: count the chars, then store them.
             int count = 0;
             for (byte* p = value; *p != 0;)
@@ -161,22 +227,28 @@ namespace System
         }
 
         // Zero mode has no exceptions: anything that would throw ends the
-        // process here, after printing the reason to stderr.
+        // process here, after printing the reason to stderr. What the program
+        // printed before it (Out.Write without a newline holds it back)
+        // comes first: that is often where it got to. The message is encoded
+        // before that call, so no object reference is live across it, which
+        // would also make FailFast take the shadow stack (see s_outBuffer).
         [DoesNotReturn]
         public static void FailFast(string message)
         {
+            byte* buffer = stackalloc byte[256];
+            int length = 0;
             if (message != null)
             {
-                byte* buffer = stackalloc byte[256];
-                int length = 0;
                 for (int i = 0; i < message.Length && length < 255; i++)
                 {
                     char c = message[i];
                     buffer[length++] = c < 0x80 ? (byte)c : (byte)'?';
                 }
                 buffer[length++] = (byte)'\n';
-                Platform.write(2, buffer, (nuint)length);
             }
+            WritePendingOutput();
+            if (length > 0)
+                Platform.write(2, buffer, (nuint)length);
             Platform.abort();
             while (true) { }
         }

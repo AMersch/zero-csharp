@@ -5,7 +5,7 @@ list-after-reset|Arena.DebugChecks: collection used after its arena was reset or
 list-grew-in-scope|Arena "lists":|Arena.DebugChecks: collection's buffer was freed
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
-list-index|List: index out of range
+list-index|ArenaList: index out of range
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
@@ -15,6 +15,8 @@ scope-not-created|Arena.AllocateObjectsHere: the arena was not created
 destroy-in-scope|Arena "frame":|Arena.Destroy: the arena is in use by an object scope that is still open on this thread
 throw|Unhandled exception: the queue is empty
 throw-null|Unhandled exception: NullReferenceException
+throw-in-static-constructor|Unhandled exception: the settings are missing
+throw-in-parallel-for|Unhandled exception: thrown in a Parallel.For
 union-no-case|Unhandled exception: InvalidOperationException
 debug-assert|Debug.Assert failed: count > 0: the queue is empty|  in DebugAssert at Guards.cs:
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
@@ -39,8 +41,21 @@ builder-index|StrBuilder: index out of range
 builder-replace-empty|StrBuilder: Replace of an empty string
 scratch-outer-edit|Arena.Scratch: a ScratchText changed by Insert or Replace inside a nested Arena.Scratch
 scratch-limit|Arena "scratch":|Arena: out of memory (it reached its maxCapacity)
+scratch-buffer-full|Arena "scratch buffer":|Arena: out of memory (its buffer is full)
+scratch-stack-full|Arena "scratch buffer":|Arena: out of memory (its buffer is full)
+scratch-stack-size|Arena.ScratchOnStack: the size must be positive
 native-overflow|NativeMemory: the size overflows
 native-zeroed-overflow|NativeMemory: the size overflows
 native-out-of-memory|NativeMemory: out of memory
 native-bad-alignment|NativeMemory: the alignment isn't a power of two
 native-aligned-overflow|NativeMemory: the size overflows
+pages-pointer-after-reset|Arena "frame":|Arena.GuardPages: memory was used after Arena.Reset freed it
+pages-object-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-field-after-scope|Arena "frame":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-span-after-scope|Arena "spans":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-scratch-pointer|Arena "scratch":|Arena.GuardPages: memory was used after Arena.Restore, or the end of a scope, freed it
+pages-after-destroy|Arena "short-lived":|Arena.GuardPages: memory was used after Arena.Destroy freed it
+pages-arena-after-destroy|Arena "short-lived":|Arena.GuardPages: an arena was used after Arena.Destroy
+pages-overrun-pointer|Arena "frame":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+pages-overrun-span|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)

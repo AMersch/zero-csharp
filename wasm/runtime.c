@@ -77,6 +77,18 @@ void *ZeroGetModuleHeader(void *shadowStack)
     return __ReadyToRunHeader;
 }
 
+// Catch.Run (zerocore/Runtime/Catch.cs). WebAssembly can't jump back up
+// the stack without exception handling or JavaScript's help, so here the
+// callback just runs, and ZeroCatchJump returns: RhpThrowEx goes on to print
+// the exception and end the program, as with no Catch.Run at all.
+void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
+{
+    (void)saved;
+    body(shadowStack, argument);
+}
+
+void ZeroCatchJump(void *shadowStack, void *saved) { (void)shadowStack; (void)saved; }
+
 // ---- transitions between native and managed code --------------------------
 
 static char shadow_stack[1 << 20] __attribute__((aligned(16)));
@@ -147,6 +159,31 @@ void RhpInitialDynamicInterfaceDispatch(void) { abort(); }
 
 // Which system this is, for lib/FileSystem.cs: 6, WebAssembly.
 int ZeroSystem(void) { return 6; }
+
+// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// faults with sigaction. WebAssembly's memory is one block without
+// protection, so mmap fails, and GuardPages stays off.
+void *mmap(void *address, size_t length, int protection, int flags, int file, long long offset)
+{
+    (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
+    return (void *)-1;
+}
+
+int sigaction(int signal, const void *action, void *previous)
+{
+    (void)signal; (void)action; (void)previous;
+    return -1;
+}
+
+// ZeroRootCertificate, for lib/CryptoX509Chain.cs: the system's trusted root
+// certificates one at a time. Only Windows keeps them where this can ask
+// (win/runtime.c); elsewhere there are none here, and X509Chain reads a PEM
+// bundle instead.
+const void *ZeroRootCertificate(const void *previous, const unsigned char **data, int *length)
+{
+    (void)previous; (void)data; (void)length;
+    return 0;
+}
 
 // lib/FileSystem.cs calls glibc's names, with glibc's layouts: these give
 // WASI's answers in them. glibc's struct stat as on arm64: the mode at 16,

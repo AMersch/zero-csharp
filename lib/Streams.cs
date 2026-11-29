@@ -8,10 +8,12 @@
 //   file.CopyTo(memory);
 //
 // What differs from .NET:
-// - A throw ends the program (as everywhere in zero mode), so what .NET would
-//   throw for (reading a stream that can't read, a failed write, a file that
-//   won't open) stops the program with the message. To open a file that may
-//   not be there, use FileStream.TryOpen, which returns a FileError instead.
+// - A throw ends the program (as everywhere in zero mode) unless a Catch.Run
+//   is waiting for it (Catch.cs), so what .NET would throw for (reading a
+//   stream that can't read, a failed write, a file that won't open) stops
+//   the program with the message, or comes back to that Catch.Run. To open
+//   a file that may not be there, FileStream.TryOpen returns a FileError
+//   instead.
 // - The async methods (ReadAsync, WriteAsync, CopyToAsync...) of Stream
 //   itself call the blocking ones, so a MemoryStream's finish at once, and in
 //   a fiber Pipe.AsStream's (lib/Fibers.cs) let the other fibers run while
@@ -90,7 +92,7 @@ public enum FileShare
     Delete = 4,
 }
 
-/// <summary>An input or output failure. Thrown, it ends the program with its message.</summary>
+/// <summary>An input or output failure. Thrown, it ends the program with its message, unless a Catch.Run is waiting for it.</summary>
 public class IOException : Exception
 {
     /// <summary>An IOException with the default message.</summary>
@@ -115,11 +117,13 @@ public class EndOfStreamException : IOException
 /// </summary>
 public abstract class Stream : IDisposable, IAsyncDisposable
 {
-    static Stream s_null;
     byte[] _chunk; // for the span Read and Write of a subclass that has only the byte[] ones
 
     /// <summary>A stream that reads nothing and throws writes away.</summary>
-    public static Stream Null => s_null ??= new NullStream();
+    public static Stream Null => NullHolder.Value;
+
+    // Made by a static constructor, so it's allocated outside any object scope (lib/Arena.cs).
+    static class NullHolder { internal static readonly Stream Value = new NullStream(); }
 
     /// <summary>Whether Read works.</summary>
     public abstract bool CanRead { get; }
@@ -662,31 +666,35 @@ public class MemoryStream : Stream
 /// <summary>
 /// A stream over a file, with a buffer of a size you choose (4096 bytes by
 /// default; 0 or 1 for none). Dispose it: what's still in the buffer is
-/// written out then, and not otherwise.
+/// written out then, and not otherwise (nor when a Catch.Run closes the
+/// file after a throw).
 /// </summary>
 // The buffer is this stream's own, and the C library's buffering is turned
 // off: no C code ever points into memory that may be an arena's, so freeing
 // the arena before disposing the stream loses the unwritten bytes but
 // corrupts nothing (the C library flushes open files at exit, and would
-// otherwise write from freed memory).
+// otherwise write from freed memory). Catch.Run keeps to that too: after a
+// throw it closes the file, not this object (see Catch.cs), and the File
+// handle in here, and so IsOpen below, finds out.
 public partial class FileStream : Stream
 {
-    File _file;
+    global::File _file;
     readonly byte[] _buffer; // null: unbuffered
     int _readPos, _readLen;  // bytes read ahead into _buffer, and how many are used
     int _writeLen;           // bytes in _buffer waiting to be written
     bool _read;              // the file was last read, so a write must seek first (C's rule)
     bool _busy;              // an async operation is running (lib/FileAsync.cs)
-    readonly bool _canRead, _canWrite, _canSeek;
+    readonly bool _canRead, _canWrite;
+    readonly long _appendStart = -1; // FileMode.Append: where the file ended when opened
 
     /// <summary>The path the file was opened with.</summary>
     public virtual string Name { get; }
 
-    /// <summary>Opens the file; read and write, or write only with FileMode.Append. A failure ends the program.</summary>
+    /// <summary>Opens the file; read and write, or write only with FileMode.Append. A failure throws an IOException.</summary>
     public FileStream(string path, FileMode mode)
         : this(path, mode, mode == FileMode.Append ? FileAccess.Write : FileAccess.ReadWrite) { }
 
-    /// <summary>Opens the file. A failure ends the program; TryOpen returns it instead.</summary>
+    /// <summary>Opens the file. A failure throws an IOException; TryOpen returns it instead.</summary>
     public FileStream(string path, FileMode mode, FileAccess access) : this(path, mode, access, FileShare.Read, 4096) { }
 
     /// <summary>Opens the file. <paramref name="share"/> isn't enforced.</summary>
@@ -694,7 +702,7 @@ public partial class FileStream : Stream
 
     /// <summary>
     /// Opens the file with a buffer of <paramref name="bufferSize"/> bytes
-    /// (0 or 1 for none). A failure ends the program.
+    /// (0 or 1 for none). A failure throws an IOException.
     /// </summary>
     public FileStream(string path, FileMode mode, FileAccess access, FileShare share, int bufferSize)
         : this(path, mode, access, bufferSize, out FileError error)
@@ -719,10 +727,23 @@ public partial class FileStream : Stream
         Name = path;
         _canRead = (access & FileAccess.Read) != 0;
         _canWrite = write;
-        _canSeek = mode != FileMode.Append;
         _file = OpenFile(path, mode, write, out error);
         if (error != FileError.None)
             return;
+        if (mode == FileMode.Append)
+        {
+            // As .NET: the stream starts at the end and can seek, though not
+            // back over what the file held. The file is still opened with
+            // fopen's "a", so every write goes to the end wherever Seek
+            // went (two programs can append to one log), where .NET's would
+            // overwrite what this stream itself appended.
+            _appendStart = _file.Length;
+            if (!_file.Seek(_appendStart))
+            {
+                unsafe { _file.Close(); } // SAFETY: not used after this
+                error = FileError.Other;
+            }
+        }
         _file.Unbuffer();
         if (bufferSize > 1)
             _buffer = new byte[bufferSize];
@@ -742,37 +763,37 @@ public partial class FileStream : Stream
 
     // fopen's mode for each FileMode: r, w or a; + to read and write both;
     // x to fail if the file exists.
-    static File OpenFile(string path, FileMode mode, bool write, out FileError error)
+    static global::File OpenFile(string path, FileMode mode, bool write, out FileError error)
     {
         switch (mode)
         {
             case FileMode.Open:
-                return File.Open(path, 'r', false, out error, plus: write);
+                return global::File.Open(path, 'r', false, out error, plus: write);
             case FileMode.Create:
-                return File.Open(path, 'w', false, out error, plus: true);
+                return global::File.Open(path, 'w', false, out error, plus: true);
             case FileMode.CreateNew:
-                return File.Open(path, 'w', true, out error, plus: true);
+                return global::File.Open(path, 'w', true, out error, plus: true);
             case FileMode.Truncate:
-                if (!File.Exists(path))
+                if (!global::File.Exists(path))
                 {
                     error = FileError.NotFound;
                     return default;
                 }
-                return File.Open(path, 'w', false, out error, plus: true);
+                return global::File.Open(path, 'w', false, out error, plus: true);
             case FileMode.Append:
-                return File.Open(path, 'a', false, out error);
+                return global::File.Open(path, 'a', false, out error);
             case FileMode.OpenOrCreate:
             {
-                File file = File.Open(path, 'r', false, out error, plus: write);
+                global::File file = global::File.Open(path, 'r', false, out error, plus: write);
                 if (file.IsOpen)
                     return file;
-                if (error != FileError.NotFound && File.Exists(path))
+                if (error != FileError.NotFound && global::File.Exists(path))
                     return file;
                 // Not there: create it, unless another program just did.
-                file = File.Open(path, 'w', true, out error, plus: true);
+                file = global::File.Open(path, 'w', true, out error, plus: true);
                 if (error != FileError.AlreadyExists)
                     return file;
-                return File.Open(path, 'r', false, out error, plus: write);
+                return global::File.Open(path, 'r', false, out error, plus: write);
             }
             default:
                 throw new ArgumentOutOfRangeException(nameof(mode));
@@ -780,11 +801,11 @@ public partial class FileStream : Stream
     }
 
     /// <inheritdoc/>
-    public override bool CanRead => _canRead && _file.IsOpen;
+    public override bool CanRead => _canRead && IsOpen;
     /// <inheritdoc/>
-    public override bool CanWrite => _canWrite && _file.IsOpen;
+    public override bool CanWrite => _canWrite && IsOpen;
     /// <inheritdoc/>
-    public override bool CanSeek => _canSeek && _file.IsOpen;
+    public override bool CanSeek => IsOpen;
 
     /// <inheritdoc/>
     public override long Length
@@ -855,14 +876,17 @@ public partial class FileStream : Stream
         long position = _file.Position - (_readLen - _readPos);
         _readPos = _readLen = 0;
         _read = false;
-        if (_canSeek && !_file.Seek(position))
+        if (!_file.Seek(position))
+        {
+            _busy = false; // an async write ends here (see FileAsync.cs's WriteOutAsync)
             throw new IOException(string.Concat("FileStream: couldn't seek in '", Name, "'"));
+        }
     }
 
     /// <inheritdoc/>
     public override int ReadByte()
     {
-        if (_readPos < _readLen && _file.IsOpen && !_busy)
+        if (_readPos < _readLen && IsOpen && !_busy)
             return _buffer[_readPos++];
         return base.ReadByte();
     }
@@ -901,7 +925,7 @@ public partial class FileStream : Stream
     /// <inheritdoc/>
     public override void WriteByte(byte value)
     {
-        if (_buffer != null && !_read && _writeLen < _buffer.Length && _canWrite && _file.IsOpen && !_busy)
+        if (_buffer != null && !_read && _writeLen < _buffer.Length && _canWrite && IsOpen && !_busy)
         {
             _buffer[_writeLen++] = value;
             return;
@@ -913,8 +937,6 @@ public partial class FileStream : Stream
     public override long Seek(long offset, SeekOrigin origin)
     {
         EnsureOpen();
-        if (!_canSeek)
-            throw new NotSupportedException("FileStream: this stream can't seek");
         long from = origin switch
         {
             SeekOrigin.Begin => 0,
@@ -923,6 +945,8 @@ public partial class FileStream : Stream
             _ => throw new ArgumentException(nameof(origin)),
         };
         long target = from + offset;
+        if (target < _appendStart)
+            throw new IOException("FileStream: FileMode.Append can't seek back over what the file held when opened");
         FlushWrites();
         _readPos = _readLen = 0;
         _read = false;
@@ -945,12 +969,18 @@ public partial class FileStream : Stream
     /// <inheritdoc/>
     protected override void Dispose(bool disposing)
     {
-        if (!_file.IsOpen)
+        if (!IsOpen)
             return;
         EnsureOpen(); // not while an async operation runs on the file
-        FlushWrites();
+        // Closed even if the write fails: the exception may come back to
+        // a Catch.Run, and the program go on.
+        int length = _writeLen;
+        _writeLen = 0;
+        bool written = length == 0 || _file.Write(new ReadOnlySpan<byte>(_buffer, 0, length)) == length;
         unsafe { _file.Close(); } // SAFETY: _file is this stream's only handle, and is forgotten here
         _file = default;
+        if (!written)
+            throw new IOException(string.Concat("FileStream: couldn't write to '", Name, "'"));
     }
 
     void FlushWrites()
@@ -968,9 +998,27 @@ public partial class FileStream : Stream
             throw new IOException(string.Concat("FileStream: couldn't write to '", Name, "'"));
     }
 
+    // Whether the file is open: not disposed, and not closed by a Catch.Run
+    // after a throw, which the File handle keeps track of (File.cs) and the
+    // stream learns here, at its next use. What it had buffered went with
+    // the file.
+    bool IsOpen
+    {
+        get
+        {
+            if (_file.IsOpen)
+                return true;
+            _writeLen = _readPos = _readLen = 0;
+            return false;
+        }
+    }
+
+    // Catch.Keep: no Catch.Run closes the file from here on.
+    internal void KeepOpen() => Catch.Kept(_file.Ticket);
+
     void EnsureOpen()
     {
-        if (!_file.IsOpen)
+        if (!IsOpen)
             throw new ObjectDisposedException("FileStream");
         if (_busy)
             throw new InvalidOperationException("FileStream: an async operation on it is still running (await it first)");

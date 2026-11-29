@@ -32,8 +32,7 @@
 // - A handler that takes longer than the period delays the next tick
 //   instead of overlapping it; after it, the timer fires once at once and
 //   keeps its rhythm from there, rather than making up every tick it missed.
-// - System.Timers: SignalTime is a CalendarTime (lib/Clock.cs) in UTC, not a
-//   local DateTime. Each timer reuses one ElapsedEventArgs, so a tick
+// - System.Timers: each timer reuses one ElapsedEventArgs, so a tick
 //   allocates nothing: a handler that keeps e finds it changed by the next
 //   tick. Elapsed is a list of handlers kept by the timer (delegates here
 //   can't be combined); -= removes the same delegate object that += added.
@@ -112,14 +111,23 @@ internal abstract class TimerFiber
             s_running--;
             return;
         }
-        if (s_running++ == 0)
-            unsafe { Environment.s_atMainReturn = &CheckAtMainReturn; } // SAFETY: a static method
+        if (s_running++ == 0 && s_installed == 0 && System.Threading.Interlocked.CompareExchange(ref s_installed, 1, 0) == 0)
+            unsafe { s_next = Environment.AddAtMainReturn(&CheckAtMainReturn); } // SAFETY: a static method
     }
+
+    static int s_installed;
+    static unsafe delegate*<void> s_next;
 
     // Main returned with a timer running: it would never have fired again
     // (or at all), which in .NET it would have, on its own thread.
     static void CheckAtMainReturn()
     {
+        unsafe
+        {
+            // SAFETY: the check this one replaced, a static method.
+            if (s_next != null)
+                s_next();
+        }
         if (s_running > 0)
             Environment.FailFast("Timer: Main returned with a timer still running. Timers fire only inside Fiber.Run(): call it after starting them, instead of waiting in Console.ReadLine. Stop timers that shouldn't fire.");
     }
@@ -182,12 +190,12 @@ namespace System.Timers
     {
         internal long _unixMilliseconds;
 
-        public ElapsedEventArgs(CalendarTime signalTime) => _unixMilliseconds = signalTime.ToUnixMilliseconds();
+        public ElapsedEventArgs(DateTime signalTime) => _unixMilliseconds = new DateTimeOffset(signalTime.ToUniversalTime()).ToUnixTimeMilliseconds();
 
         internal ElapsedEventArgs() { }
 
-        /// <summary>When the timer fired, in UTC (.NET gives a local DateTime).</summary>
-        public CalendarTime SignalTime => CalendarTime.FromUnixMilliseconds(_unixMilliseconds);
+        /// <summary>When the timer fired, in local time.</summary>
+        public DateTime SignalTime => DateTimeOffset.FromUnixTimeMilliseconds(_unixMilliseconds).LocalDateTime;
     }
 
     /// <summary>

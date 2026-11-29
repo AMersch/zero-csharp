@@ -448,6 +448,28 @@ u32 dos_ticks(void)
     return now;
 }
 
+// getentropy for lib/CryptoRandom.cs: a PC under DOS has nothing a key could
+// safely come from (the timer and the clock are guessable), so there are no
+// random bytes, and RandomNumberGenerator throws.
+int getentropy(void *buffer, size_t length) { (void)buffer; (void)length; return -1; }
+
+// ZeroRootCertificate, for lib/CryptoX509Chain.cs: the system's trusted root
+// certificates one at a time. Only Windows keeps them where this can ask
+// (win/runtime.c); elsewhere there are none here, and X509Chain reads a PEM
+// bundle instead.
+const void *ZeroRootCertificate(const void *previous, const unsigned char **data, int *length)
+{
+    (void)previous; (void)data; (void)length;
+    return 0;
+}
+
+// Directories, for lib/Directory.cs: there are none to list here, so opendir
+// finds nothing. (X509Chain's search for the system's root certificates looks
+// for Android's directory of them and links these in.)
+void *opendir(const char *path) { (void)path; return 0; }
+void *readdir64(void *dir) { (void)dir; return 0; }
+int closedir(void *dir) { (void)dir; return -1; }
+
 // clock_gettime, with Linux's clock numbers as lib/Clock.cs passes them. 0 is
 // the wall clock: DOS's date and time, which is usually local time. Anything
 // else is the monotonic clock: dos_ticks, to the millisecond, carried past its
@@ -598,10 +620,46 @@ int mprotect(void *address, size_t length, int protection)
     return 0;
 }
 
+// lib/ArenaGuard.cs (Arena.GuardPages) asks for pages with mmap and for
+// faults with sigaction. No page can be protected here, so mmap fails,
+// and GuardPages stays off.
+void *mmap(void *address, size_t length, int protection, int flags, int file, i64 offset)
+{
+    (void)address; (void)length; (void)protection; (void)flags; (void)file; (void)offset;
+    return (void *)-1;
+}
+
+int sigaction(int signal, const void *action, void *previous)
+{
+    (void)signal; (void)action; (void)previous;
+    return -1;
+}
+
 int usleep(u32 microseconds)
 {
     dos_sleep((microseconds + 999) / 1000);
     return 0;
+}
+
+// Catch.Run (zerocore/Runtime/Catch.cs): a throw inside body jumps back
+// here through ZeroCatchJump, and ZeroCatchCall returns as if body had.
+// There's no C library, so it's the compiler's own setjmp, which saves only
+// the frame and stack pointers and the place to come back to; the compiler
+// makes the function that calls it save every other register itself. Managed
+// code passes its shadow stack first (see wasm/runtime.c); body gets the
+// caller's.
+void ZeroCatchCall(void *shadowStack, void **saved, void (*body)(void *, void *), void *argument)
+{
+    void *buffer[5];
+    *saved = buffer;
+    if (__builtin_setjmp(buffer) == 0)
+        body(shadowStack, argument);
+}
+
+void ZeroCatchJump(void *shadowStack, void *saved)
+{
+    (void)shadowStack;
+    __builtin_longjmp((void **)saved, 1);
 }
 
 // [esp+4]: where to store this stack's pointer; [esp+8]: the one to resume.

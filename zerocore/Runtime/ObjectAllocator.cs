@@ -47,6 +47,15 @@ namespace System.Runtime
         internal static bool HasAllocate(void* setting)
             => setting != null && ((Setting*)setting)->Allocate != null;
 
+        // Gives back an object that came from calloc (made with no allocator
+        // set). Nothing may use it afterwards: the collections free the arrays
+        // they outgrow with it (System/Collections/Generic/CollectionMemory.cs).
+        internal static void FreeFromHeap(object obj)
+        {
+            if (obj != null)
+                Platform.free((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+        }
+
         private static void CreateKey()
         {
             if (System.Threading.Interlocked.CompareExchange(ref s_keyState, Creating, NoKey) == NoKey)
@@ -95,24 +104,71 @@ namespace System.Runtime
                 System.Threading.Interlocked.Decrement(ref s_threadsWithSetting);
         }
 
+        // For the caches zerocore fills on first use (the invariant culture, a
+        // culture GetCultureInfo looked up, the collation tables): a static keeps
+        // what is made there for the rest of the program, so it mustn't land in
+        // an arena an object scope will free (lib/Arena.cs), which would leave
+        // the static pointing at freed memory. Between Lasting() and Dispose,
+        // this thread allocates with calloc, as a static constructor does:
+        //
+        //   if (s_cache == null)
+        //       using (ObjectAllocator.Lasting())
+        //           s_cache = new Thing();
+        internal static LastingScope Lasting()
+        {
+            LastingScope scope = default;
+            Setting* setting = (Setting*)CurrentSetting();
+            if (setting != null && setting->Allocate != null)
+            {
+                scope.Allocate = setting->Allocate;
+                scope.Context = setting->Context;
+                Set(null, null);
+            }
+            return scope;
+        }
+
+        internal ref struct LastingScope
+        {
+            internal delegate*<void*, nuint, void*> Allocate;
+            internal void* Context;
+
+            // Puts back the allocator that was in effect (an object scope's, if any).
+            public void Dispose()
+            {
+                if (Allocate != null)
+                    Set(Allocate, Context);
+            }
+        }
+
         // Runs a static constructor with this thread's allocations going to
         // calloc. What a static constructor creates is kept in static fields,
         // for the rest of the program, so it mustn't land in an arena an
         // AllocateObjectsHere scope will free: F# caches every lambda that
         // captures nothing, and each union case without fields, this way.
+        //
+        // And with no Catch.Run to come back to (Runtime/Catch.cs): a throw
+        // out of a static constructor ends the program, wherever it runs. A
+        // jump out of one would leave its type half made for good, and other
+        // threads waiting for it for ever.
         internal static void RunStaticConstructor(nint constructor)
         {
+            delegate*<void*, void*> swapMarks = CatchFrames.s_swap;
+            void* marks = swapMarks != null ? swapMarks(null) : null;
             Setting* setting = (Setting*)CurrentSetting();
             if (setting == null || setting->Allocate == null)
             {
                 ((delegate*<void>)constructor)();
-                return;
             }
-            delegate*<void*, nuint, void*> allocate = setting->Allocate;
-            void* context = setting->Context;
-            Set(null, null);
-            ((delegate*<void>)constructor)();
-            Set(allocate, context);
+            else
+            {
+                delegate*<void*, nuint, void*> allocate = setting->Allocate;
+                void* context = setting->Context;
+                Set(null, null);
+                ((delegate*<void>)constructor)();
+                Set(allocate, context);
+            }
+            if (swapMarks != null)
+                swapMarks(marks);
         }
 
         /// <summary>

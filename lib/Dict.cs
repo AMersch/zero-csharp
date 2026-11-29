@@ -1,6 +1,6 @@
 // Dict<TKey, TValue>: open-addressing hash map backed by an Arena.
 //
-// Like List<T>, Dict is a handle to an arena header, so copies share contents,
+// Like ArenaList<T>, Dict is a handle to an arena header, so copies share contents,
 // and default(Dict) is "not created" (lookups miss, Set fails).
 //
 // Keys are compared as .NET's Dictionary compares them, by
@@ -43,6 +43,12 @@ public struct Dict<TKey, TValue, TComparer>
     }
 
     Header* _header;
+
+#if ZERO_DOTNET
+    // The arena the map lives in (RefDict's GC handles last as long as it holds them).
+    internal Arena HomeArena { get { unsafe { return _header == null ? default : _header->Arena; } } } // SAFETY: a created map's header
+    internal int SlotCapacity { get { unsafe { return _header == null ? 0 : _header->Capacity; } } } // SAFETY: as above
+#endif
 
     /// <summary>Returns a new map in <paramref name="arena"/>, or a not-created map if it is out of memory.</summary>
     public static Dict<TKey, TValue, TComparer> Create(Arena arena, int capacity = 32, TComparer comparer = default)
@@ -88,7 +94,7 @@ public struct Dict<TKey, TValue, TComparer>
 
         unsafe
         {
-            // SAFETY: _header points at a live header (see List<T>.Add).
+            // SAFETY: _header points at a live header (see ArenaList<T>.Add).
             // Keep the load factor at or below 3/4.
             if ((_header->Count + 1) * 4 > _header->Capacity * 3 && !Grow())
                 return false;
@@ -519,6 +525,11 @@ public struct Dict<TKey, TValue>
     /// it led.
     /// </remarks>
     public Dict<TKey, TValue> Clone(Arena target) => new Dict<TKey, TValue> { _map = _map.Clone(target) };
+
+#if ZERO_DOTNET
+    internal Arena HomeArena => _map.HomeArena;
+    internal int SlotCapacity => _map.SlotCapacity;
+#endif
 }
 
 // Compares keys by their raw bytes, and hashes them with FNV-1a. Exact for
@@ -557,7 +568,7 @@ public struct ByteEqualityComparer<T> : IEqualityComparer<T> where T : unmanaged
 }
 
 // Compares keys by EqualityComparer<T>.Default, as .NET's Dictionary and
-// HashSet do: what Dict<TKey, TValue> and HashSet<T> use.
+// ArenaHashSet do: what Dict<TKey, TValue> and ArenaHashSet<T> use.
 public struct DefaultEqualityComparer<T> : IEqualityComparer<T>
 {
     public bool Equals(T x, T y) => EqualityComparer<T>.Default.Equals(x, y);

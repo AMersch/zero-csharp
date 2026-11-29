@@ -23,6 +23,7 @@ SmallFormats 46953
 SmallIntegers 35129
 SmallKeys 20609
 SmallLists 40837
+SmallMath 47553
 SmallNative 18433
 SmallObjects 36137
 SmallParsing 32001
@@ -31,6 +32,7 @@ SmallScratchBuffer 33061
 SmallStrDicts 33553
 SmallStrings 27133
 SmallText 35625
+SmallTrig 45441
 SmallUnicode 36453
 Tiny 5989
 VirtualTest 14161

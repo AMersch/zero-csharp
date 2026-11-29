@@ -836,8 +836,10 @@ build_arm_programs() {
     shift
     arm_board "$board"
     mkdir -p "bin/$board/obj"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/runtime.c -o "bin/$board/obj/runtime.o"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
+    # A section per function: --gc-sections then drops what a program never
+    # calls, so a stub (mkdir, readlink...) costs only the programs using it.
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/runtime.c -o "bin/$board/obj/runtime.o"
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
     # picolibc's linker script places everything; the board's says where its
     # flash and RAM are.
     "$clang" -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld "$ARM_LAYOUT" -o "bin/$board/obj/layout.ld"

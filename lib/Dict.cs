@@ -37,7 +37,7 @@ public struct Dict<TKey, TValue, TComparer>
     {
         public Arena Arena; // where the map lives and grows
         public Entry* Entries;
-        public nint Busy; // under Arena.DebugChecks: the thread adding or removing (see List<T>)
+        public nint Busy; // under Arena.DebugChecks: the thread adding or removing (see ArenaList<T>)
         public int Capacity; // always a power of two
         public int Count;
         public TComparer Comparer;
@@ -47,7 +47,7 @@ public struct Dict<TKey, TValue, TComparer>
 
     const string TwoThreads = "Arena.DebugChecks: a Dict was used by two threads at once. Give each thread its own, or take a lock around it.";
 
-    // As in List<T>: under Arena.DebugChecks, on targets with threads, stops
+    // As in ArenaList<T>: under Arena.DebugChecks, on targets with threads, stops
     // the program if another thread is changing this map right now.
     bool Claim()
     {

@@ -50,7 +50,7 @@ While it is on:
 ```csharp
 Arena.DebugChecks = true;
 Arena shared = Arena.Create(4096, "shared");
-List<int> results = List<int>.Create(shared);
+ArenaList<int> results = ArenaList<int>.Create(shared);
 Parallel.For(0, 1_000_000, results, static (list, i) => list.Add(i));
 ```
 

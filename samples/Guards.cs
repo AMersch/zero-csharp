@@ -410,7 +410,7 @@ public static class Program
         // docs:threads-list
         Arena.DebugChecks = true;
         Arena shared = Arena.Create(4096, "shared");
-        List<int> results = List<int>.Create(shared);
+        ArenaList<int> results = ArenaList<int>.Create(shared);
         Parallel.For(0, 1_000_000, results, static (list, i) => list.Add(i));
         // docs:end
         Console.WriteLine($"not caught: {results.Count} items");

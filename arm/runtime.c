@@ -257,6 +257,10 @@ void zero_start(int *argc, char ***argv);
 extern char __interrupt_vector[];
 #define SCB_VTOR (*(volatile uint32_t *)0xE000ED08)
 
+#ifdef ZERO_STACK_CHECK
+static void stack_check_start(void);
+#endif
+
 int main(int argc, char **argv)
 {
     // The processor looks for interrupt handlers where VTOR points, which
@@ -266,6 +270,9 @@ int main(int argc, char **argv)
     __asm__ volatile("dsb\n\tisb" ::: "memory");
     zero_start(&argc, &argv);
     protect_flash();
+#ifdef ZERO_STACK_CHECK
+    stack_check_start();
+#endif
     return __managed__Main(argc, argv);
 }
 
@@ -320,6 +327,42 @@ void *RhpReversePInvoke(int32_t unused)
 }
 
 void RhpReversePInvokeReturn(void *frame) { (void)frame; }
+
+#ifdef ZERO_STACK_CHECK
+// ZERO_STACK_CHECK (zerocore/native/stack-check.h): the machine stack is
+// picolibc's, [__stack_bottom, __stack) at the top of RAM (__stack_size in
+// the board's linker script); the shadow stacks are the two above.
+#define ZERO_STACK_WRITE(text, length) write(2, text, length)
+#include "stack-check.h"
+extern unsigned char __stack_bottom[], __stack[];
+
+// exit, instead of picolibc's (crt0 calls it with Main's result, and so does
+// Environment.Exit): picolibc's atexit would bring a writable section that
+// lands in .text. Nothing here needs what its exit does besides.
+void exit(int code)
+{
+    int close = zero_stack_check("machine stack",
+        zero_stack_used_down(__stack_bottom, __stack), (unsigned long)(__stack - __stack_bottom));
+    close |= zero_stack_check("shadow stack",
+        zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack),
+        sizeof shadow_stack);
+    close |= zero_stack_check("interrupt shadow stack",
+        zero_stack_used_up((unsigned char *)interrupt_shadow_stack,
+            (unsigned char *)interrupt_shadow_stack + sizeof interrupt_shadow_stack),
+        sizeof interrupt_shadow_stack);
+    _exit(close ? 134 : code);
+}
+
+// Before Main: the machine stack below this function's frame (less a
+// margin for the frames filling it), and all of both shadow stacks.
+static void stack_check_start(void)
+{
+    zero_stack_fill(__stack_bottom, (unsigned char *)__builtin_frame_address(0) - 64);
+    zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack);
+    zero_stack_fill((unsigned char *)interrupt_shadow_stack,
+        (unsigned char *)interrupt_shadow_stack + sizeof interrupt_shadow_stack);
+}
+#endif
 
 void RhpPushSparseVirtualUnwindFrame(void *frame, void *table, unsigned index)
 {

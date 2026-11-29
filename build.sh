@@ -791,6 +791,16 @@ build_c64_bitcode() {
     done
 }
 
+# The shadow stack each C64 program gets (C# keeps object references on it).
+# 2048 bytes by default; a program that needs the memory for its heap or its
+# soft stack, and uses little of this, gets less.
+c64_shadow_stack() {
+    case "$1" in
+        SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
+        *) echo 2048 ;;
+    esac
+}
+
 build_c64_programs() {
     local name
     for name in "$@"; do
@@ -800,7 +810,8 @@ build_c64_programs() {
         # c64/runtime.c, retrying a method that runs out of the 6502's
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
-        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm
+        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
+            --shadow-stack "$(c64_shadow_stack "$name")"
     done
 }
 

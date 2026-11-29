@@ -236,6 +236,19 @@ static class C64
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
         string saveBasic = Path.Combine(llvmMos, "mos-platform", "commodore", "lib", "save-basic.o");
+        // The soft stack's room: llvm-mos's malloc (and c64/runtime.c's) ends
+        // the heap __stack_reserve_size below the stack pointer, but the
+        // linker only checks that the program fits. A program whose
+        // statics end closer to the stack (at $D000 on the C64) than that has
+        // its soft stack run over them: SmallDoubles had 482 bytes and used
+        // 672, passing because what it overwrote was the unused top of its
+        // shadow stack. Read as one of the inputs, this makes it a link error.
+        string[] room = [];
+        if (target.ChecksSoftStackRoom)
+        {
+            room = [Path.Combine(outDir, "room.ld")];
+            File.WriteAllText(room[0], "ASSERT(__heap_start + __stack_reserve_size <= __stack, \"ZERO_SOFT_STACK_ROOM\")\n");
+        }
 
         // The target's own compiler options, and what it needs to link again.
         var options = new List<string>();
@@ -244,7 +257,7 @@ static class C64
 
         while (true)
         {
-            var (code, log) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output]);
+            var (code, log) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, .. room, "-o", output]);
             File.WriteAllText(Path.Combine(outDir, "link.log"), log);
             if (code == 0)
             {
@@ -265,7 +278,7 @@ static class C64
                 method = crash.Groups[1].Value.Trim('"');
             if (method == null && log.Contains("LLVM ERROR", StringComparison.Ordinal))
             {
-                var (_, trace) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output,
+                var (_, trace) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, .. room, "-o", output,
                     "-Wl,-mllvm,-debug-pass=Executions"]);
                 MatchCollection steps = Regex.Matches(trace, @"Executing Pass '.*?' on Function '(.*?)'");
                 if (steps.Count > 0)
@@ -290,6 +303,9 @@ static class C64
                 continue;
             }
 
+            if (log.Contains("ZERO_SOFT_STACK_ROOM", StringComparison.Ordinal))
+                throw Fail($"{name} doesn't fit in {target.Memory} memory with room for its soft stack:\n"
+                    + "  its code and statics end less than the stack reserve (1024 bytes, or --stack-reserve) below the stack");
             Match tooBig = Regex.Match(log, @"will not fit in region.*?overflowed by (.*)");
             if (tooBig.Success)
             {

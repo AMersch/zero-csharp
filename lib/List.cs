@@ -319,7 +319,7 @@ public struct ArenaList<T> where T : unmanaged
     void DebugCheck()
     {
         if (Arena.DebugChecks)
-            unsafe { Arena.CheckLive(_header->Arena, _header->Data, (nuint)_header->Capacity * (nuint)sizeof(T)); } // SAFETY: callers checked _header != null.
+            unsafe { Arena.CheckLive(_header->Arena, _header->Data, (nuint)_header->Capacity * (nuint)sizeof(T), &_header->Busy, (void**)&_header->Data, TwoThreads); } // SAFETY: callers checked _header != null.
     }
 
     unsafe void CheckIndex(int index)

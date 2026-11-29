@@ -91,7 +91,7 @@ float expm1f(float x)
 			return -2.0f*(e-(x+0.5f));
 		return 1.0f + 2.0f*(x-e);
 	}
-	u.i = (0x7f+k)<<23;  /* 2^k */
+	u.i = (uint32_t)(0x7f+k)<<23;  /* 2^k; uint32_t: llvm-mos has a 16-bit int */
 	twopk = u.f;
 	if (k < 0 || k > 56) {   /* suffice to return exp(x)-1 */
 		y = x - e + 1.0f;
@@ -101,7 +101,7 @@ float expm1f(float x)
 			y = y*twopk;
 		return y - 1.0f;
 	}
-	u.i = (0x7f-k)<<23;  /* 2^-k */
+	u.i = (uint32_t)(0x7f-k)<<23;  /* 2^-k; uint32_t: llvm-mos has a 16-bit int */
 	if (k < 23)
 		y = (x-e+(1-u.f))*twopk;
 	else

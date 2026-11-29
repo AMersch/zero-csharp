@@ -181,7 +181,9 @@ checks off a stale one goes unnoticed.
 `Arena.GuardPages` catches those too, on Linux, macOS and Windows: arenas created after it is set take
 their blocks as pages from the system, and freed pages lose all access for good, so the first use of
 freed memory through any pointer, span or object stops the program with a message naming the arena.
-`ZERO_GUARD_PAGES=1 ./test.sh` runs every sample with it on.
+`ZERO_GUARD_PAGES=1 ./test.sh` runs every sample with it on. `Arena.GuardOverruns` adds a page without
+access after every allocation, so reading or writing past the end of one stops the program too
+(`ZERO_GUARD_OVERRUNS=1 ./test.sh`).
 
 See [Memory without a GC](https://onurgumus.github.io/zero-csharp/concepts/memory.html) and
 [Strings without a GC](https://onurgumus.github.io/zero-csharp/concepts/strings.html).

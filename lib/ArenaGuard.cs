@@ -69,6 +69,52 @@ public partial struct Arena
     /// It goes well with DebugChecks, which reports a stale collection with a
     /// message of its own before the collection touches the freed memory.
     /// </summary>
+    /// <summary>
+    /// GuardPages, and more: arenas created from then on give every allocation
+    /// pages of its own, placed so that it ends where a page without access
+    /// begins. Reading or writing past the end of an allocation, through a
+    /// pointer, a span made from one or C code given one, then stops the
+    /// program at that access:
+    /// <code>
+    /// Arena "frame":
+    /// Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+    /// </code>
+    /// What GuardPages catches, it catches too. An allocation of T ends
+    /// exactly at the guard page when T's size is a multiple of its
+    /// alignment, which holds for every type: Alloc&lt;T&gt;, AllocArray and
+    /// AllocSpan use T's own alignment instead of 16 when it is on, unless
+    /// given one. Alloc with a size that isn't a multiple of the alignment
+    /// asked for leaves up to align - 1 bytes unguarded after it.
+    /// - Much slower and more wasteful than GuardPages: system calls and at
+    ///   least two pages for every allocation, objects made in an object
+    ///   scope included. On Linux every allocation still in use takes two
+    ///   of the 65,530 mappings a process may have (vm.max_map_count).
+    /// - Only past the end: writing before the start of an allocation
+    ///   overwrites the arena's own bookkeeping for it, unnoticed.
+    /// - Where GuardPages doesn't work, neither does this: setting it does
+    ///   nothing, and it reads back false.
+    /// For testing a program on a PC: set it first thing in Main, or build
+    /// the repository's samples with ZERO_GUARD_OVERRUNS=1 (build.sh).
+    /// </summary>
+    public static bool GuardOverruns
+    {
+        get => s_guardOverruns && GuardPages;
+        set
+        {
+#if !ZERO_GUARD_OVERRUNS   // built to have it on throughout (build.sh)
+            if (!value)
+            {
+                s_guardOverruns = false;
+                return;
+            }
+#endif
+            if (!value)
+                return;
+            GuardPages = true;
+            s_guardOverruns = GuardPages;
+        }
+    }
+
     public static bool GuardPages
     {
         get
@@ -346,6 +392,7 @@ public partial struct Arena
             FreedByReset => "Arena.GuardPages: memory was used after Arena.Reset freed it",
             FreedByDestroy => "Arena.GuardPages: memory was used after Arena.Destroy freed it",
             NeverHandedOut => "Arena.GuardPages: memory past the end of an arena's block was used",
+            PastTheEnd => "Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)",
             _ => "Arena.GuardPages: an arena was used after Arena.Destroy",
         });
     }

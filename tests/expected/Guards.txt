@@ -55,3 +55,6 @@ Usage: Guards <case>, where the case is one of:
   pages-scratch-pointer      a pointer into Arena.Scratch's memory, used after the callback (GuardPages)
   pages-after-destroy        memory used after its arena was destroyed (GuardPages)
   pages-arena-after-destroy  a copy of an arena's handle used after Destroy (GuardPages)
+  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)
+  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)
+  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)

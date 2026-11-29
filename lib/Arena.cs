@@ -1691,7 +1691,7 @@ public partial struct Arena
             // reports run into each other ("Arena "ssharedred":"). The
             // others wait for it to end the program.
             int stopping;
-            unsafe { stopping = System.Threading.Interlocked.CompareExchange(ref s_twoThreadsStop, 1, 0); } // SAFETY: a static field
+            unsafe { stopping = System.Threading.Interlocked.CompareExchange(ref TwoThreadsStop.s_set, 1, 0); } // SAFETY: a static field
             if (stopping != 0)
                 while (true) { }
             if (state == null || (nuint)state == PoisonPointer)
@@ -1701,8 +1701,15 @@ public partial struct Arena
         return false;
     }
 
-    // Set by the first thread that finds two threads at once (Claim).
-    static int s_twoThreadsStop;
+    // Set by the first thread that finds two threads at once (Claim). In a
+    // class of its own: a static of Arena would be laid out in every program
+    // that uses Arena, and on the C64 statics sit in front of the heap, where
+    // 4 bytes were enough to run SmallScratch out of memory. Here it is only
+    // in programs that can reach the 64-bit branch above.
+    static class TwoThreadsStop
+    {
+        internal static int s_set;
+    }
 
     // Whether DebugChecks looks for two threads at once: only on 64-bit
     // targets, which are the ones with threads (Linux, macOS, Windows,

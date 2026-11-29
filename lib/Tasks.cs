@@ -960,7 +960,14 @@ namespace System.Threading.Tasks
         internal virtual void Due() => Complete();
 
         // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
-        static readonly Action<int> s_run = static _ => Run();
+        // In a class of its own: a static constructor on a type with
+        // [ThreadStatic] fields makes every read of them, on Windows, go through
+        // the thread-static helper for types whose constructor hasn't run, which
+        // zerocore doesn't have (ILC: "Failed to load type TypeManagerSlot").
+        static class Lambdas
+        {
+            internal static readonly Action<int> Run = static _ => DelayTimer.Run();
+        }
 
         // For Arena.DebugChecks: whether a delay on this thread's list is in
         // [start, end).
@@ -975,7 +982,7 @@ namespace System.Threading.Tasks
         // Puts this delay on the list, due in `milliseconds`. Not while it's on it.
         internal void Schedule(int milliseconds)
         {
-            unsafe { Arena.s_queuedWorkInto = &AsyncMethods.QueuedWorkInto; } // SAFETY: a function of lib/
+            unsafe { Arena.QueuedWork.s_into = &AsyncMethods.QueuedWorkInto; } // SAFETY: a function of lib/
             DelayTimer task = this;
             task._due = Clock.Monotonic + milliseconds * 1_000_000L;
             task._queued = true;
@@ -1009,7 +1016,7 @@ namespace System.Threading.Tasks
                 if (!t_fiber)
                 {
                     t_fiber = true;
-                    Fiber.Spawn(0, s_run, Fiber.MinStackSize);
+                    Fiber.Spawn(0, Lambdas.Run, Fiber.MinStackSize);
                 }
                 else
                 {
@@ -1702,7 +1709,7 @@ namespace System.Runtime.CompilerServices
             }
         }
 
-        // Arena.s_queuedWorkInto: what of this thread's queued work lies in
+        // Arena.QueuedWork.s_into: what of this thread's queued work lies in
         // [start, end), memory an object scope's arena is about to free.
         internal static string QueuedWorkInto(byte* start, byte* end)
         {
@@ -1731,7 +1738,7 @@ namespace System.Runtime.CompilerServices
 
         static void Append(ref Continuation? head, ref Continuation? tail, Continuation box)
         {
-            unsafe { Arena.s_queuedWorkInto = &QueuedWorkInto; } // SAFETY: a function of this class
+            unsafe { Arena.QueuedWork.s_into = &QueuedWorkInto; } // SAFETY: a function of this class
 
             box.NextReady = null;
             if (tail == null)
@@ -1750,7 +1757,14 @@ namespace System.Runtime.CompilerServices
         static int DispatcherStackSize => Fiber.DefaultStackSize == 4 * 1024 ? 8 * 1024 : 0;
 
         // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
-        static readonly Action<int> s_dispatch = static _ => Dispatch();
+        // In a class of its own: a static constructor on a type with
+        // [ThreadStatic] fields makes every read of them, on Windows, go through
+        // the thread-static helper for types whose constructor hasn't run, which
+        // zerocore doesn't have (ILC: "Failed to load type TypeManagerSlot").
+        static class Lambdas
+        {
+            internal static readonly Action<int> Dispatch = static _ => AsyncMethods.Dispatch();
+        }
 
         static void EnsureDispatcher()
         {
@@ -1759,7 +1773,7 @@ namespace System.Runtime.CompilerServices
             if (running || t_starting)
                 return;
             t_starting = true;
-            Fiber.Spawn(0, s_dispatch, DispatcherStackSize);
+            Fiber.Spawn(0, Lambdas.Dispatch, DispatcherStackSize);
         }
 
         // The dispatcher gave its role up to wait in a blocking call: the

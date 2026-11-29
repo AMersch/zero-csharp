@@ -806,7 +806,14 @@ public static partial class Fiber
     }
 
     // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
-    static readonly Action<object?> s_wakeEarly = static w => ((Waker)w!).WakeEarly();
+    // In a class of its own: a static constructor on a type with
+    // [ThreadStatic] fields makes every read of them, on Windows, go through
+    // the thread-static helper for types whose constructor hasn't run, which
+    // zerocore doesn't have (ILC: "Failed to load type TypeManagerSlot").
+    static class Lambdas
+    {
+        internal static readonly Action<object?> WakeEarly = static w => ((Waker)w!).WakeEarly();
+    }
 
     /// <summary>
     /// Sleep, ending early if <paramref name="cancellationToken"/> is canceled:
@@ -826,7 +833,7 @@ public static partial class Fiber
             return true;
         }
         var waker = new Waker(current);
-        using (cancellationToken.Register(s_wakeEarly, waker))
+        using (cancellationToken.Register(Lambdas.WakeEarly, waker))
             Sleep(milliseconds);
         return !cancellationToken.IsCancellationRequested;
     }

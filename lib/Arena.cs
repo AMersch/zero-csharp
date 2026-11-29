@@ -1192,8 +1192,14 @@ public partial struct Arena
     // Set by lib/Tasks.cs the first time it queues work, so programs without
     // async code don't link the check: what of this thread's queued async
     // work (a resumed or yielded async method, a pending Task.Delay) lies in
-    // [start, end), or null.
-    internal static delegate*<byte*, byte*, string> s_queuedWorkInto;
+    // [start, end), or null. In a class of its own: a static of Arena is laid
+    // out in every program that uses Arena, and on the C64 statics sit in
+    // front of the heap (SmallScratch has almost none to spare, #216). Where
+    // nothing sets it, the reads fold to null and the class drops out.
+    internal static class QueuedWork
+    {
+        internal static delegate*<byte*, byte*, string> s_into;
+    }
 
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
@@ -1226,7 +1232,7 @@ public partial struct Arena
                 if (start < end && System.Runtime.ObjectAllocator.StaticsReferInto(start, end))
                     Fail(state, name + ": a static field points at an object it is about to free. "
                         + "A C# lambda that captures nothing probably ran for the first time inside an object scope; run it once before.");
-                string work = start < end && s_queuedWorkInto != null ? s_queuedWorkInto(start, end) : null;
+                string work = start < end && QueuedWork.s_into != null ? QueuedWork.s_into(start, end) : null;
                 if (work != null)
                     Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");
             }

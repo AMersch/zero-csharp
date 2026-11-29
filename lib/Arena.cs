@@ -202,7 +202,9 @@ public partial struct Arena
     // its size. A byte buffer then ends exactly at the guard page.
     nuint OwnAlign<T>(nuint align) where T : unmanaged
     {
-        if (align != DefaultAlign || _state == null)
+        // Never on a 32-bit or smaller machine (Overruns): there the call
+        // folds to align, instead of a function per T.
+        if (sizeof(nuint) != 8 || align != DefaultAlign || _state == null)
             return align;
         unsafe
         {

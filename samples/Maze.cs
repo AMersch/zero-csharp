@@ -177,6 +177,9 @@ public static class Program
         short[] cos = s_cos;
         ushort[] delta = s_delta;
         int a = (s_angle - Rays / 2) & 1023;
+        // Looking along the grid, the color that walls seen head on have; none while turning.
+        byte facing = (s_angle & 255) != 0 ? (byte)0 : (s_angle & 256) == 0 ? (byte)WallAcross : (byte)WallAlong;
+        ushort eyeX = (ushort)x, eyeY = (ushort)y;
         for (int column = 0; column < Rays; column++)
         {
             int b = (a - 256) & 1023;               // the sine is the cosine a quarter turn on
@@ -225,7 +228,19 @@ public static class Program
                 }
             }
             // The distance straight ahead, not along the ray: or walls would bulge.
-            int ahead = CX16.Multiply((short)distance, cos[(column - Rays / 2) & 1023]) >> 11;
+            // For a wall seen head on it is just how far its grid line is: exact, so
+            // that the wall is level, where rounded numbers would step.
+            int ahead;
+            if (color == facing)
+            {
+                // The near side of the square that was hit.
+                short line = color == WallAcross
+                    ? (short)((ushort)(((cell & 15) + (stepX == 1 ? 0 : 1)) << 8) - eyeX)
+                    : (short)((ushort)(((cell >> 4) + (stepY == 16 ? 0 : 1)) << 8) - eyeY);
+                ahead = (ushort)(line < 0 ? -line : line) >> 3;
+            }
+            else
+                ahead = CX16.Multiply((short)distance, cos[(column - Rays / 2) & 1023]) >> 11;
             byte height = s_height[ahead < 767 ? ahead : 767];
             byte top = (byte)((ViewHeight - height) >> 1);
             s_top[column] = top;
@@ -355,6 +370,13 @@ public static class Program
         Check("as tall as its distance says", top >= 47 && top <= 49);
         Check("a wall ahead is level", Bitmap.Get(74, top) == WallAcross && Bitmap.Get(86, top) == WallAcross
             && Bitmap.Get(74, top - 1) == Ceiling && Bitmap.Get(86, top - 1) == Ceiling);
+        // Half a square nearer, where rounded distances would step: level to its ends.
+        s_progress = 128;
+        Render();
+        bool level = true;
+        for (int column = 62; column < 98; column++)
+            level &= s_top[column] == s_top[80];
+        Check("and so to its ends", level);
         // Turned south, where a wall is half a square away: it fills the view.
         s_angle = 256;
         Render();
@@ -390,7 +412,6 @@ public static class Program
         CX16.Poke(0x9F29, s_video);
         Check("the screen is as it was", CX16.Peek(0x9F2A) == 128 && CX16.Peek(0x9F2B) == 128
             && (CX16.Peek(0x9F29) & 0x20) != 0);
-        CX16.Clear(CX16.Blue);
         // (Not in the headless test, which ends at once.)
         if (pictures >= 10 && jiffies > 0)
         {

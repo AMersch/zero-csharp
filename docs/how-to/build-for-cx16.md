@@ -251,7 +251,13 @@ Bitmap.Columns(0, 120, top, bottom, wall, ceilingColor, floorColor);
 ```
 
 Each pixel is written once, so nothing flickers, and a call for each column would cost more than the
-drawing itself. As many columns are drawn as the shortest of the three spans has.
+drawing itself. As many columns are drawn as the shortest of the three spans has. `Affine.Columns` (see
+below) does the same with a texture in the middle.
+
+`Bitmap.Show(row)` starts the screen's picture at another row of the video memory, a multiple of 32. With
+the picture scaled so that 120 rows fill the screen, the next one can be drawn from row 128 on while the
+last is shown. The rows from 240 on are past the 320 by 240 picture; from row 243 they reach into the
+sprites' shapes.
 
 **Where things are in the video memory** (the KERNAL's own layout, which the VERA leaves to the program:
 anything from $00000 to $1F9BF is free):
@@ -348,6 +354,15 @@ Affine.Draw(128, 88, 64, 64,        // where, and how big
 - The map is 2, 8, 32 or 128 tiles each way, with up to 256 tiles of 8 bits a pixel. Outside it the picture repeats,
   or shows tile 0 (`clip: true`). `transparent: true` leaves the bitmap as it was where the source has color 0.
 - Positions and steps are in 256ths of a source pixel.
+- `Affine.Columns` draws a raycaster's picture with textured walls: for each column the rows where the wall
+  starts and ends, which column of the source it shows, where in it to start and how far each row goes on.
+  The 80 columns of 120 rows of `samples/MazeFx.cs` take about 190,000 cycles with FX:
+
+```csharp no-sample
+// ceiling to first[i], the source's column across[i] to second[i], then floor
+Affine.Columns(0, 0, 120, first, second, across, start, step, ceiling, floor);
+```
+
 - A map of 128 is 16 KB and doesn't fit at the usual place: `Affine.Source(128, tileAddress: 0x19000,
   mapAddress: 0x15000)`, which leaves room for 128 tiles.
 - A large picture is slow even with the helper (a full screen is about 9 frames). The interrupts get in between
@@ -362,20 +377,58 @@ second: `./run.sh --cx16 --window Jameson`. With no room for a second picture, i
 
 ### A walk through a maze
 
-`samples/Maze.cs` is a raycaster: a walk through a maze of 16 by 16 squares, seen in 3D, that finds its
-own way (at random at each junction, round in a dead end) until a key is pressed:
-`./run.sh --cx16 --window Maze`.
+Three samples walk through a maze of 16 by 16 squares seen in 3D, finding their own way (at random at
+each junction, round in a dead end) until a key is pressed. All cast rays in C# the same way and differ
+in how they draw:
 
-- **The picture** is 160 by 120 pixels of the bitmap, which the video chip shows over the whole screen:
-  its scale registers ($9F2A, $9F2B) are set to 32, and the text's layer is switched off. A mode change
-  puts the scale back but not the layer, so the sample restores that itself.
-- **Speed:** about 8.5 pictures a second at 8 MHz in the emulator, while walking. Of a picture's time a
-  good part is `Columns`, the rest one ray a column in C#.
-- **What makes the C# fast enough:** the ray's loop counts in `byte` and `ushort` (`int` is 32 bits, slow
-  on this processor), the map is 16 wide so that a square is one byte, the tables are made once, and the
-  multiplications are the video chip's (`CX16.Multiply`).
-- **One buffer:** the picture on show is drawn over, left to right, so that during a turn its left part
-  can be newer than its right.
+| Sample | Walls | Drawn with | Pictures a second |
+|--------|-------|------------|-------------------|
+| `Maze` | flat colors, 160 by 120 pixels | `Bitmap.Columns` | 8.4 |
+| `MazeFx` | textured bricks, 80 by 120 pixels | `Affine.Columns` (VERA FX) | 12 |
+| `MazePetscii` | bricks out of PETSCII lines, 80 columns | `CX16.TextColumns` | 9.7 |
+
+`./run.sh --cx16 --window MazeFx` (and likewise the others). The speeds are x16emu's at 8 MHz while
+walking.
+
+- **The picture fills the screen** by the video chip's scale registers ($9F2A and $9F2B), with the text's
+  layer switched off in the bitmap ones. Setting a mode puts the scale back, but neither the layer, the
+  bitmap's first row nor the text's page: the samples restore those themselves.
+- **Two pictures** in `MazeFx` and `MazePetscii`: one is drawn while the other is shown (`Bitmap.Show`,
+  `CX16.ShowText`). The switch doesn't wait for the frame's end, so a single seam can still show. `Maze`
+  draws over the picture on show, so that during a turn its left part can be newer than its right.
+- **What makes the C# fast enough:** loops count in `byte` and `ushort` (`int` is 32 bits, slow on this
+  processor), the map is 16 wide so that a square is one byte, tables are made once, and the video chip
+  multiplies (`CX16.Multiply`). `MazePetscii` writes its runs through a pointer: with `int` and array
+  indexes, composing them took three times as long.
+- **Level walls:** for a wall seen head on, the distance is how far its grid line is. Taken from the ray,
+  rounding would make such a wall step up and down.
+- **Memory:** their tables want more heap than a build leaves by itself, so `build.sh` asks for it (see
+  [More heap](#more-heap)). Nothing frees a string either: `MazeFx` puts a check's name together only
+  when the check fails.
+
+### Columns of text
+
+`CX16.TextColumns` fills columns of the text screen from runs of equal cells, three bytes a run: how many,
+the screen code and the color. A column takes runs until they make up its rows, then the next begins:
+
+```csharp no-sample
+CX16.SetCharset(CX16.CharsetGraphics);        // PETSCII's lines and blocks
+// 20 blanks on blue, 20 half blocks, 20 blanks on gray: one column of 60
+byte[] runs = new byte[] { 20, 0x20, 0x60, 20, 0x62, 0x68, 20, 0x20, 0xB0 };
+CX16.TextColumns(1, 40, 60, runs);            // page 1, column 40, 60 rows
+CX16.ShowText(1);
+// ... and before the program ends
+CX16.ShowText(0);
+CX16.SetCharset(CX16.CharsetIso);
+```
+
+- **Pages:** page 0 is the screen `Print` and `Out` write to; page 1 lies at the start of the video memory,
+  where the bitmap would be, so it is for the text modes. Draw into the hidden one, then `ShowText` it.
+- **Codes** are screen codes, not characters: what is in the video memory.
+- **Character sets:** `SetCharset` loads ISO (the one at startup), PETSCII with graphics characters or
+  PETSCII with small letters. Go back to `CharsetIso` before printing.
+- A full screen of runs, as `MazePetscii` draws it (80 columns of up to 11 runs), takes about 170,000
+  cycles.
 
 ## Tiles
 

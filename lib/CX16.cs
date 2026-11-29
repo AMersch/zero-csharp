@@ -84,6 +84,9 @@ public static class CX16
     [DllImport("libc")] static safe extern int cx16_use_fx(int on);
     [DllImport("libc")] static safe extern void cx16_set_color(int index, int red, int green, int blue);
     [DllImport("libc")] static safe extern int cx16_get_color(int index);
+    [DllImport("libc")] static safe extern int cx16_set_charset(int charset);
+    [DllImport("libc")] static safe extern int cx16_show_text(int page);
+    [DllImport("libc")] static unsafe extern void cx16_text_columns(int page, int column, int rows, byte* runs, int count);
     [DllImport("libc")] static safe extern void cx16_voice(int voice, int frequency, int volume, int waveform);
 
     // ---- memory ------------------------------------------------------------------
@@ -130,6 +133,41 @@ public static class CX16
 
     /// <summary>Sets the color of the frame around the screen.</summary>
     public static void Border(int color) => cx16_poke(BorderRegister, color);
+
+    /// <summary>The character sets for SetCharset: ISO (the one at startup), PETSCII with the graphics characters, PETSCII with small letters.</summary>
+    public const int CharsetIso = 1, CharsetGraphics = 2, CharsetLowercase = 3;
+
+    /// <summary>
+    /// Loads a character set's pictures: CharsetIso, CharsetGraphics or CharsetLowercase. What is on the screen
+    /// stays and only looks different; Out writes ISO, so go back to CharsetIso before printing. Returns false,
+    /// and changes nothing, for another number.
+    /// </summary>
+    public static bool SetCharset(int charset) => cx16_set_charset(charset) != 0;
+
+    /// <summary>
+    /// Shows one of two text pages: 0, the screen that Out and Print write to, or 1, a second one of
+    /// TextColumns', which lies where the bitmap would (video memory 0 to 16 KB). Draw into the hidden page and
+    /// show it, and no half-drawn picture is seen. Show page 0 again before the program ends: setting a mode
+    /// doesn't. Returns false outside the text modes or for another page.
+    /// </summary>
+    public static bool ShowText(int page) => cx16_show_text(page) != 0;
+
+    /// <summary>
+    /// Fills columns of a text page (see ShowText) from the top: the column `column` and those after it, `rows`
+    /// cells of each. `runs` holds three bytes a run: how many cells, the screen code (not the character's code:
+    /// with CharsetGraphics 0x20 is a blank, 0x62 the lower half block) and the color (the text's, plus 16 for
+    /// each step of the background). A column takes runs until they make up `rows`; the next column starts
+    /// with the next run. Far faster than writing cell by cell. Does nothing outside the text modes.
+    /// </summary>
+    public static void TextColumns(int page, int column, int rows, ReadOnlySpan<byte> runs)
+    {
+        unsafe
+        {
+            // SAFETY: the runtime reads only whole runs within the span's length.
+            fixed (byte* r = runs)
+                cx16_text_columns(page, column, rows, r, runs.Length);
+        }
+    }
 
     /// <summary>Writes text at a column and row, without moving Out's cursor. Returns the column after it. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
     public static int Print(int column, int row, string text, int color = White)

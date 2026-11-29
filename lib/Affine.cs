@@ -33,6 +33,7 @@ public static class Affine
 
     [DllImport("libc")] static safe extern int cx16_texture(int tiles, int map, int size, int clip);
     [DllImport("libc")] static safe extern void cx16_affine(int x, int y, int width, int height, int u, int v, int du, int dv, int uRow, int vRow, int transparent);
+    [DllImport("libc")] static unsafe extern void cx16_affine_columns(int x, int y, int height, byte* first, byte* second, ushort* across, ushort* start, ushort* step, int count, int above, int below);
     [DllImport("libc")] static safe extern void cx16_vpoke(int address, int value);
     [DllImport("libc")] static unsafe extern void cx16_vcopy(int address, byte* source, int count);
 
@@ -88,4 +89,29 @@ public static class Affine
     /// </summary>
     public static void Draw(int x, int y, int width, int height, int u, int v, int du, int dv, int uRow, int vRow, bool transparent = false)
         => cx16_affine(x, y, width, height, u, v, du, dv, uRow, vRow, transparent ? 1 : 0);
+
+    /// <summary>
+    /// Draws a picture of columns with textured middles, as a raycaster does: column x + i, from row y on, is
+    /// the color `above` down to row first[i], then the source's column across[i] (in pixels) from the place
+    /// start[i] in it, step[i] further each row (both in 256ths of a pixel, step up to 16383), to row second[i],
+    /// and `below` from there to `height` rows; first and second count from y. As many columns as the shortest
+    /// span has. Rows may reach past the picture's 240, up to 256, for a second picture further down (see
+    /// Bitmap.Show). The source is the one Source set, as for Draw. One call for the whole picture is far
+    /// faster than one a column. What is outside the screen's width is cut off.
+    /// </summary>
+    public static void Columns(int x, int y, int height, ReadOnlySpan<byte> first, ReadOnlySpan<byte> second,
+        ReadOnlySpan<ushort> across, ReadOnlySpan<ushort> start, ReadOnlySpan<ushort> step, int above, int below)
+    {
+        int count = Math.Min(Math.Min(first.Length, second.Length), Math.Min(across.Length, Math.Min(start.Length, step.Length)));
+        unsafe
+        {
+            // SAFETY: the runtime reads count elements of each span, none of which is shorter.
+            fixed (byte* f = first)
+            fixed (byte* s = second)
+            fixed (ushort* a = across)
+            fixed (ushort* b = start)
+            fixed (ushort* c = step)
+                cx16_affine_columns(x, y, height, f, s, a, b, c, count, above, below);
+        }
+    }
 }

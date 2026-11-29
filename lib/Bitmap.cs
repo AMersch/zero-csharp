@@ -41,6 +41,7 @@ public static class Bitmap
     [DllImport("libc")] static safe extern int cx16_bitmap_get(int x, int y);
     [DllImport("libc")] static safe extern void cx16_bitmap_fill(int x, int y, int width, int height, int color);
     [DllImport("libc")] static unsafe extern void cx16_bitmap_columns(int x, int height, byte* first, byte* second, byte* middle, int count, int above, int below);
+    [DllImport("libc")] static safe extern int cx16_bitmap_show(int row);
     [DllImport("libc")] static safe extern void cx16_bitmap_triangle(int x0, int y0, int x1, int y1, int x2, int y2, int color);
     [DllImport("libc")] static safe extern void cx16_bitmap_circle(int centerX, int centerY, int radius, int color);
     [DllImport("libc")] static safe extern void cx16_bitmap_line(int x0, int y0, int x1, int y1, int color);
@@ -48,6 +49,15 @@ public static class Bitmap
 
     /// <summary>Switches to the screen mode with the bitmap (CX16.Graphics320x240): 40 by 30 text over a 320 by 240 picture. Returns whether it worked.</summary>
     public static bool Enable() => CX16.SetMode(CX16.Graphics320x240);
+
+    /// <summary>
+    /// Starts the screen's picture at a row of the video memory: 0 at startup, or a multiple of 32 up to 224.
+    /// With the picture scaled up so that fewer rows fill the screen, the next one can be drawn further down
+    /// while the last is shown. Rows 240 and beyond are memory past the 320x240 picture; from row 243 on it
+    /// is where the sprites' shapes are kept. Show row 0 again before the program ends: setting the mode doesn't.
+    /// Returns false for another row or outside the bitmap's mode.
+    /// </summary>
+    public static bool Show(int row) => cx16_bitmap_show(row) != 0;
 
     /// <summary>Whether the bitmap is on, that is, whether the screen is in its mode.</summary>
     public static bool IsEnabled => CX16.Mode == CX16.Graphics320x240;

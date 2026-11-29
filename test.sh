@@ -237,6 +237,8 @@ CX16_SAMPLES=(
     VeraFxDemo
     Jameson
     Maze
+    MazeFx
+    MazePetscii
     PcmDemo
     DiskList
     DiskFolders

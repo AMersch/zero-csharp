@@ -3904,6 +3904,84 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
         fx_end();
 }
 
+// ---- pictures in two places -----------------------------------------------------------------
+//
+// A program that draws the next picture while the last is shown points the video chip at one
+// or the other. For the text that is layer 1's map: the KERNAL's screen at $1B000, or a second
+// one at $00000, where the bitmap would be. For the bitmap, the row it starts to show from.
+
+#define L1_CONFIG (*(volatile unsigned char *)0x9F34)
+#define L1_MAPBASE (*(volatile unsigned char *)0x9F35)
+#define L0_TILEBASE (*(volatile unsigned char *)0x9F2F)
+
+// The character set's pictures: 1 ISO (the one at startup), 2 PETSCII with the graphics
+// characters, 3 PETSCII with small letters. What is on the screen stays: only its looks change.
+i32 cs_cx16_set_charset(i32 charset)
+{
+    if (charset < 1 || charset > 3)
+        return 0;
+    cx16_k_screen_set_charset((unsigned char)charset, 0);
+    return 1;
+}
+
+// Whether the screen is in a text mode with a map of 128 characters a row, as the KERNAL's are.
+static char text_screen(void)
+{
+    return cs_cx16_mode_number() != 0x80 && (L1_CONFIG & 0x30) == 0x20;
+}
+
+i32 cs_cx16_show_text(i32 page)
+{
+    if (page < 0 || page > 1 || !text_screen())
+        return 0;
+    L1_MAPBASE = page ? 0x00 : 0x1B000ul >> 9;
+    return 1;
+}
+
+// Columns of text cells, from `column` on, `rows` of each from the top. `runs` holds three
+// bytes a run: how many cells, the screen code and the color; a column takes runs until they
+// make up `rows`, and the next column begins with the next run.
+void cs_cx16_text_columns(i32 page, i32 column, i32 rows, const unsigned char *runs, i32 count)
+{
+    if (page < 0 || page > 1 || column < 0 || column >= 128 || rows <= 0 || rows > 64 || count < 3 || !text_screen())
+        return;
+    unsigned base = page ? 0 : 0xB000;
+    unsigned char high = page ? 0 : 1;
+    const unsigned char *end = runs + (unsigned)count / 3 * 3;
+    unsigned char tall = (unsigned char)rows;
+    for (unsigned char at = (unsigned char)column; at < 128 && runs < end; at++) {
+        // Port 0 writes the characters, port 1 the colors, both a row (256 bytes) down each time.
+        unsigned address = base + at * 2u;
+        VERA.control = 1;
+        VERA.address = address + 1;
+        VERA.address_hi = (unsigned char)(9 << 4) | high;
+        VERA.control = 0;
+        VERA.address = address;
+        VERA.address_hi = (unsigned char)(9 << 4) | high;
+        unsigned char left = tall;
+        while (left && runs < end) {
+            unsigned char n = runs[0], code = runs[1], color = runs[2];
+            runs += 3;
+            if (n > left)
+                n = left;
+            left -= n;
+            while (n--) {
+                VERA.data0 = code;
+                VERA.data1 = color;
+            }
+        }
+    }
+}
+
+i32 cs_cx16_bitmap_show(i32 row)
+{
+    // The video chip takes an address that is a multiple of 2048: every 32nd row.
+    if (row < 0 || row > 224 || (row & 31) != 0 || cs_cx16_mode_number() != 0x80)
+        return 0;
+    L0_TILEBASE = (unsigned char)((((u32)row * 320) >> 11) << 2) | (L0_TILEBASE & 3);
+    return 1;
+}
+
 // ---- the multiplier (VERA FX) --------------------------------------------------------------
 //
 // The chip multiplies the two 16-bit numbers held in the first and second half of its cache,
@@ -4094,6 +4172,121 @@ void cs_cx16_affine(i32 x, i32 y, i32 width, i32 height, i32 u, i32 v, i32 du, i
     VERA.display.fxctrl = 0;
     VERA.control = 0;
     __asm__ volatile("cli" ::: "memory");
+}
+
+// A picture of columns with a textured middle, a raycaster's: column x + i, from the row y
+// on, is `above` down to the row first[i], then the source's column across[i] from start[i]
+// on, step[i] further each row (256ths of a source pixel), to the row second[i], and
+// `below` from there to `height`. With the helper a read of data port 1 gives the next
+// pixel, so each is a read and a write. The rows may go on past the picture's 240, up to
+// 256: a program that shows a second picture further down (cs_cx16_bitmap_show) uses them.
+#define COLUMN_ROWS 256
+
+void cs_cx16_affine_columns(i32 x, i32 y, i32 height, const unsigned char *first, const unsigned char *second,
+    const unsigned short *across, const unsigned short *start, const unsigned short *step, i32 count, i32 above, i32 below)
+{
+    if (!in_bitmap() || texture_pixels == 0 || count <= 0 || height <= 0 || y < 0 || y >= COLUMN_ROWS
+        || x >= BITMAP_WIDTH || x <= -count)
+        return;
+    if (x < 0) {
+        first -= x;
+        second -= x;
+        across -= x;
+        start -= x;
+        step -= x;
+        count += x;
+        x = 0;
+    }
+    unsigned left = count > BITMAP_WIDTH - x ? (unsigned)(BITMAP_WIDTH - x) : (unsigned)count;
+    unsigned end = height > COLUMN_ROWS - y ? (unsigned)(COLUMN_ROWS - y) : (unsigned)height;
+    unsigned char color_above = (unsigned char)above, color_below = (unsigned char)below;
+    char fx = has_fx();
+    unsigned char mode = 3;                             // address 1: affine
+    if (fx) {
+        __asm__ volatile("sei" ::: "memory");
+        VERA.control = 2 << 1;
+        VERA.display.fxctrl = mode;
+        VERA.display.fxtilebase = (unsigned char)(((unsigned)(texture_tiles >> 11) << 2) | (texture_clip ? 2 : 0));
+        VERA.display.fxmapbase = (unsigned char)(((unsigned)(texture_map >> 11) << 2) | texture_size_code);
+    }
+    // Rows of the picture are counted in bytes, which is far faster; only what is below the
+    // last column's wall can be 256. The first column's address, its bit 16 apart.
+    unsigned char last = end > 255 ? 255 : (unsigned char)end;
+    unsigned row_start = (unsigned)y * 320u + (unsigned)x;
+    unsigned char row_high = (unsigned char)((((u32)y * 320u + (u32)x) >> 16) & 1);
+    for (unsigned column = 0; column < left; column++) {
+        unsigned char top = first[column], bottom = second[column];
+        if (top > last)
+            top = last;
+        if (bottom > last)
+            bottom = last;
+        if (bottom < top)
+            bottom = top;
+        unsigned address = row_start + column;
+        unsigned char address_hi = (unsigned char)((14 << 4) | (row_high + (address < row_start)));
+        unsigned u = across[column], v = start[column];
+        unsigned move = step[column] > 16383 ? 16383 : step[column];     // what the helper holds
+        unsigned char n;
+        if (fx) {
+            unsigned increment = move * 2;              // 9 bits after the point
+            VERA.control = 3 << 1;
+            VERA.display.fxxincrl = 0;
+            VERA.display.fxxincrh = 0;
+            VERA.display.fxyincrl = (unsigned char)increment;
+            VERA.display.fxyincrh = (unsigned char)(increment >> 8);
+            VERA.control = 4 << 1;                      // the position's whole part ...
+            VERA.display.fxxposl = (unsigned char)u;
+            VERA.display.fxxposh = (unsigned char)((u >> 8) & 7);
+            VERA.display.fxyposl = (unsigned char)(v >> 8);
+            VERA.display.fxyposh = 0;
+            VERA.control = 5 << 1;                      // ... and what is after the point
+            VERA.display.fxxposs = 0;
+            VERA.display.fxyposs = (unsigned char)v;
+        }
+        VERA.control = 0;
+        VERA.address = address;
+        VERA.address_hi = address_hi;                   // 14: down a row
+        for (n = top; n; n--)
+            VERA.data0 = color_above;
+        n = bottom - top;
+        if (fx) {
+            for (; n >= 4; n -= 4) {
+                VERA.data0 = VERA.data1; VERA.data0 = VERA.data1;
+                VERA.data0 = VERA.data1; VERA.data0 = VERA.data1;
+            }
+            while (n--)
+                VERA.data0 = VERA.data1;
+        } else {
+            long pu = (long)u << 8, pv = v;
+            for (unsigned row = (unsigned)y + top; n; n--, row++, pv += move) {
+                unsigned char color = texel(pu, pv);    // moves port 0
+                vera_at_pixel((unsigned)x + column, row, 0);
+                VERA.data0 = color;
+            }
+            vera_at_pixel((unsigned)x + column, (unsigned)y + bottom, 14);
+        }
+        for (unsigned rest = end - bottom; rest; ) {
+            n = rest > 255 ? 255 : (unsigned char)rest;
+            rest -= n;
+            while (n--)
+                VERA.data0 = color_below;
+        }
+
+        if (fx && (column & 7) == 7) {                  // let the interrupts in, as in cs_cx16_affine
+            VERA.control = 2 << 1;
+            VERA.display.fxctrl = 0;
+            VERA.control = 0;
+            __asm__ volatile("cli\n\tnop\n\tsei" ::: "memory");
+            VERA.control = 2 << 1;
+            VERA.display.fxctrl = mode;
+        }
+    }
+    if (fx) {
+        VERA.control = 2 << 1;
+        VERA.display.fxctrl = 0;
+        VERA.control = 0;
+        __asm__ volatile("cli" ::: "memory");
+    }
 }
 
 // Text: the glyphs of the character set in the video memory (8 bytes a character, from

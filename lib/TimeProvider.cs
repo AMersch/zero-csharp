@@ -20,9 +20,8 @@
 //
 // What differs from .NET:
 // - No LocalTimeZone or GetLocalNow.
-// - No Task.WaitAsync(TimeSpan, TimeProvider): a timed-out wait would fault
-//   its task with a TimeoutException, and tasks here can't fault. Use
-//   Task.WhenAny with Task.Delay(timeout, provider) instead.
+// - No Task.WaitAsync(TimeSpan, TimeProvider) yet. Use Task.WhenAny with
+//   Task.Delay(timeout, provider) instead.
 // - Not on WebAssembly, which has no fibers (timestamps work there).
 
 using System.Threading;

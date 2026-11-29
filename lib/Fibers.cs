@@ -50,6 +50,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Mos;
 
 /// <summary>Green threads: functions that take turns on one system thread, each on its own stack.</summary>
 public static partial class Fiber
@@ -93,23 +94,41 @@ public static partial class Fiber
     /// that isn't async, or a long computation) makes every other fiber,
     /// timer and socket on its thread wait. An async method counts from one
     /// await to the next. It catches a turn that ends: a fiber that never
-    /// yields at all keeps its thread for good, and the check with it.
+    /// yields at all keeps its thread for good, and the check with it. Not on
+    /// the Commodore 64, where it stays 0: there the 8 bytes of the setting
+    /// alone would come out of every fiber program's heap.
     /// <code>
     /// Fiber.WatchdogMilliseconds = 100; // first thing in Main, while testing
     /// </code>
     /// </summary>
     public static int WatchdogMilliseconds
     {
-        get => (int)(s_watchdogNanos / 1_000_000);
-        set => s_watchdogNanos = value <= 0 ? 0 : value * 1_000_000L;
+        get => Watching ? (int)(Watchdog.s_nanos / 1_000_000) : 0;
+        set
+        {
+            if (!Mos6502.IsSupported)
+                Watchdog.s_nanos = value <= 0 ? 0 : value * 1_000_000L;
+        }
     }
 
+    // Whether turns are timed. Mos6502.IsSupported is a constant, so on the
+    // C64 the checks and the setting leave the program: a static is data
+    // before the heap, and SmallScratch's heap there has no 8 bytes to
+    // spare. (Not sizeof(nuint): the C64 build compiles for wasm32, where it
+    // is 4, and becomes 16-bit only after.)
+    internal static bool Watching => !Mos6502.IsSupported && Watchdog.s_nanos != 0;
+
+    // A class of its own: ILC lays out all of a type's statics once any is
+    // used, so in Fiber this would stay even where nothing reads it.
+    static class Watchdog
+    {
 #if ZERO_FIBER_WATCHDOG
-    // Built with ZERO_FIBER_WATCHDOG=1 (build.sh): 200 ms from the start.
-    internal static long s_watchdogNanos = 200 * 1_000_000L;
+        // Built with ZERO_FIBER_WATCHDOG=1 (build.sh): 200 ms from the start.
+        internal static long s_nanos = 200 * 1_000_000L;
 #else
-    internal static long s_watchdogNanos;
+        internal static long s_nanos;
 #endif
+    }
 
     // After a turn that began at `start` (Clock.Monotonic): stops the
     // program if it was longer than WatchdogMilliseconds. id: the fiber's,
@@ -117,7 +136,7 @@ public static partial class Fiber
     internal static void CheckTurn(long start, int id)
     {
         long took = Clock.Monotonic - start;
-        if (took <= s_watchdogNanos)
+        if (took <= Watchdog.s_nanos)
             return;
         if (id < 0)
             Out.Write("An async method");
@@ -129,7 +148,7 @@ public static partial class Fiber
         Out.Write(" ran for ");
         Out.Write(took / 1_000_000);
         Out.Write(" ms without yielding (Fiber.WatchdogMilliseconds is ");
-        Out.Write(s_watchdogNanos / 1_000_000);
+        Out.Write(Watchdog.s_nanos / 1_000_000);
         Out.Line(")");
         Environment.FailFast("Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (Thread.Sleep, a read that isn't async) or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.");
     }
@@ -431,7 +450,7 @@ public static partial class Fiber
                 void* mainCatch = swapCatch != null ? swapCatch(f->Catch) : null;
                 s->Current = f;
                 s->Switches++;
-                long turnStart = s_watchdogNanos != 0 ? Clock.Monotonic : 0;
+                long turnStart = Watching ? Clock.Monotonic : 0;
                 ZeroFiberSwitch(&s->MainStack, f->StackPointer);
                 s->Current = null;
                 // The async dispatcher's turn holds many steps: Dispatch

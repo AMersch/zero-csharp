@@ -52,7 +52,7 @@
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_GUARD_PAGES (see CSHARP_FLAGS)
+#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -341,6 +341,10 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # not a variable the programs read: reading one would put the guard-page code
 # in every program.
 [ -z "${ZERO_GUARD_PAGES:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES)
+# ZERO_GUARD_OVERRUNS=1: Arena.GuardOverruns too, so every arena allocation
+# ends at a page without access, and an overrun stops the program
+# (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
+[ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -1545,7 +1549,8 @@ in_container() {
         -v "$PWD:/w" -v "$(cd "$BFLAT_DIR" && pwd):/bflat:ro" -w /w \
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
-        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
+        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 

@@ -32,6 +32,9 @@
 #         ./test.sh --update   native, and rewrite tests/expected from the output
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS (see env.sh)
 set -euo pipefail
+# ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
+# ZERO_GUARD_PAGES apply to it too.
+[ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
 cd "$(dirname "$0")"
 source ./env.sh
 
@@ -391,6 +394,14 @@ run_all() {
         # The C library's puts ends lines with "\r\n" on Windows, as it should.
         [ "$target" = win ] && out=${out//$'\r'/}
         expected=$EXPECTED/$name.txt
+        # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
+        # nothing grows in place, so the bytes an arena used differ: those
+        # lines (Collections prints one) are left out of the comparison.
+        if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
+            out=$(echo "$out" | grep -v '^Arena used:' || true)
+            expected=$(mktemp)
+            grep -v '^Arena used:' "$EXPECTED/$name.txt" > "$expected" || true
+        fi
 
         if [ "$status" = 142 ]; then
             echo "FAIL $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"

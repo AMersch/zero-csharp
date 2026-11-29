@@ -74,6 +74,11 @@ let dot (a: nativeptr<sbyte>) (b: nativeptr<sbyte>) (n: int) = Kernels.DotI8(a, 
 /// with the ROM out the KERNAL's interrupt goes on counting them).
 let clock () = int (C64.Ticks / 6u)
 
+/// A number that is hard to predict: the sixtieths of a second since the
+/// machine started, which depend on when the user pressed RETURN, and the
+/// line the screen is drawing ($D012).
+let entropy () = int C64.Ticks ^^^ (C64.Peek 0xD012 <<< 8)
+
 /// Switches the KERNAL ROM out for the rest of the run, so that the RAM
 /// under it, where the buffers are, reads as itself. Printing and reading
 /// the keyboard go on working (C64.KernalRom says how).
@@ -100,6 +105,9 @@ let dot (a: nativeptr<sbyte>) (b: nativeptr<sbyte>) (n: int) =
 
 /// No clock on the host.
 let clock () = 0
+
+/// The host tool always gives a seed.
+let entropy () = 1
 
 /// Nothing to switch on the host.
 let init () = ()
@@ -146,6 +154,9 @@ module Map =
     let Number = 956
     [<Literal>]
     let Space = 958
+    /// The random number generator's state (uint32).
+    [<Literal>]
+    let Random = 960
     [<Literal>]
     let End = 1024
 
@@ -193,13 +204,47 @@ let matVecRows (at: int<reu>) (rows: int) (cols: int) (xq: nativeptr<sbyte>) (e:
     for r in 0 .. rows - 1 do
         set out r (rowTimes (at +. r * (cols + RowHeader)) cols xq e)
 
+/// Starts the random numbers from seed.
+let seed (seed: int) = set (high<uint32> Map.Random) 0 (uint32 seed)
+
+/// The next random number, from a linear congruential generator (Numerical
+/// Recipes' constants): one multiplication and an addition. Use its top
+/// bits: the low bits of one repeat soon.
+let random () =
+    let state = high<uint32> Map.Random
+    let s = get state 0 * 1664525u + 1013904223u
+    set state 0 s
+    s
+
+/// How adventurous the model is when it draws a token: the temperature, in
+/// tenths. Below 1.0 the likelier tokens are likelier still than the model
+/// says; at 0.8 and more this model now and then picks a word that derails
+/// the story. A constant: a number read at run time multiplies with a call.
+[<Literal>]
+let Temperature = 6
+
 /// The row whose product with xq is largest (the first if several are):
-/// the classifier, without keeping its results.
-let classify (at: int<reu>) (rows: int) (cols: int) (xq: nativeptr<sbyte>) (e: int) =
+/// the classifier, without keeping its results. Drawing (draw true), each
+/// product first gets noise: Temperature times an entry of the table at
+/// noise, -ln(-ln u) / 10 for a random u.
+///
+/// The largest of score / t - ln(-ln u) is a token drawn with probability
+/// softmax(score / t), as from the model's probabilities at temperature t
+/// (the "Gumbel-max" trick); times t, the largest of score - t ln(-ln u).
+/// One pass, nothing kept: drawing the usual way needs every score, their
+/// exponentials and their sum. (The 1,024 entries, for u = (i + 0.5) /
+/// 1024, keep the noise within -2.0 .. 7.6, so a token more than 9.6 t
+/// below the likeliest is never drawn: one in 15,000 at most.)
+let classify (at: int<reu>) (rows: int) (cols: int) (xq: nativeptr<sbyte>) (e: int) (noise: int<reu>) (draw: bool) =
+    let entry = high<byte> Map.Entries
     let mutable best = 0
     let mutable largest = 0
     for r in 0 .. rows - 1 do
-        let value = rowTimes (at +. r * (cols + RowHeader)) cols xq e
+        let mutable value = rowTimes (at +. r * (cols + RowHeader)) cols xq e
+        if draw then
+            // The top 10 bits pick an entry, 4 bytes each.
+            fetch (noise +. int ((random () >>> 20) &&& 0xFFCu)) entry 4
+            value <- value + getInt entry 0 * Temperature
         if r = 0 || value > largest then
             largest <- value
             best <- r

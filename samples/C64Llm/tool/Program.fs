@@ -2,9 +2,11 @@
 //
 //   pack    <model.bin> <tokenizer.bin> <out.reu>
 //           the REU image
-//   run     <image.reu> <prompt> [steps]
+//   run     <image.reu> <prompt> [steps [seed]]
 //           runs the integer model as the C64 will (Model.fs, with
-//           Machine.fs's F# kernels), printing its story and token ids
+//           Machine.fs's F# kernels), printing its story and token ids;
+//           with a seed (as the C64 printed it) the tokens are drawn as
+//           the C64 draws them, without one the likeliest each time
 //   compare <model.bin> <tokenizer.bin> <image.reu> [steps]
 //           measures the integer model against the float one
 module Llm64.Tool
@@ -44,22 +46,29 @@ let encode (prompt: string) =
     let count = Tokenizer.encode text bytes.Length ids
     Array.init count (fun i -> get ids i)
 
-/// Greedy generation with the integer model: ids after BOS, prompt included.
-let generate (prompt: string) (steps: int) =
+/// Generation with the integer model, as the C64 program does it: ids after
+/// BOS, prompt included. A token is drawn (and a random number used) only
+/// once the prompt is read.
+let generateWith (prompt: string) (steps: int) (draw: bool) (seed: int) =
+    Machine.seed seed
     let ids = encode prompt
     let out = ResizeArray<int>()
     let mutable token = 1
     let mutable pos = 0
     let mutable stop = false
     while not stop && pos + 1 < steps do
-        let likeliest = Llm.next token pos
-        let next = if pos + 1 < ids.Length then ids.[pos + 1] else likeliest
+        let reading = pos + 1 < ids.Length
+        let chosen = Llm.next token pos (draw && not reading)
+        let next = if reading then ids.[pos + 1] else chosen
         if next = 1 then stop <- true
         else
             out.Add next
             token <- next
             pos <- pos + 1
     out
+
+/// Greedy generation: the likeliest token each time.
+let generate (prompt: string) (steps: int) = generateWith prompt steps false 1
 
 let decode (ids: seq<int>) =
     let bytes = ResizeArray<byte>()
@@ -93,7 +102,10 @@ let main argv =
     | "run" :: path :: prompt :: rest ->
         let steps = match rest with s :: _ -> int s | [] -> 64
         loadImage path
-        let ids = generate prompt steps
+        let ids =
+            match List.tryItem 1 rest with
+            | Some seed -> generateWith prompt steps true (int seed)
+            | None -> generate prompt steps
         printfn "%s" (decode ids)
         printfn "%s" (String.Join(" ", ids))
         0
@@ -114,7 +126,7 @@ let main argv =
             let mutable pos = 0
             while pos + 1 < steps do
                 let f = floatArgmax (fl.Forward(token, pos))
-                let i = Llm.next token pos
+                let i = Llm.next token pos false
                 let next = if pos + 1 < ids.Length then ids.[pos + 1] else f
                 if pos + 1 >= ids.Length then
                     total <- total + 1
@@ -130,5 +142,5 @@ let main argv =
         printfn "same next token: %d of %d (%.1f%%)" agree total (100.0 * float agree / float total)
         0
     | _ ->
-        eprintfn "usage: pack <model> <tokenizer> <out.reu> | run <image> <prompt> [steps] | compare <model> <tokenizer> <image> [steps]"
+        eprintfn "usage: pack <model> <tokenizer> <out.reu> | run <image> <prompt> [steps [seed]] | compare <model> <tokenizer> <image> [steps]"
         2

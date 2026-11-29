@@ -29,11 +29,11 @@ open Llm64.Machine
 
 /// The REU image: a header of int32 fields at REU address 0.
 module Image =
-    /// "LL66". (Older images, which this program would misread: "LL65",
-    /// with a scale m / 2^k per row, and "LL64", with each weight stored
-    /// plus 128.)
+    /// "LL67". (Older images, which this program would misread: "LL66",
+    /// without the noise table, "LL65", with a scale m / 2^k per row, and
+    /// "LL64", with each weight stored plus 128.)
     [<Literal>]
-    let Magic = 0x36364C4C
+    let Magic = 0x37364C4C
 
     // Field numbers in the header.
     [<Literal>]
@@ -83,11 +83,13 @@ module Image =
     [<Literal>]
     let TokenizerLength = 23
     [<Literal>]
-    let KvCache = 24
+    let Noise = 24
     [<Literal>]
-    let End = 25
+    let KvCache = 25
     [<Literal>]
-    let Fields = 26
+    let End = 26
+    [<Literal>]
+    let Fields = 27
 
     /// A weight row: k (the row's scale is 2^-k), then the int8 weights.
     [<Literal>]
@@ -99,6 +101,10 @@ module Image =
     /// sigmoid((i - 128) / 16) for i in 0..256, as Q1.15.
     [<Literal>]
     let SigmoidEntries = 257
+    /// Gumbel noise for drawing tokens: -ln(-ln u) / 10 for u = (i + 0.5)
+    /// / 1024, i in 0..1023, as Q16.16 (int32). Machine.classify says why.
+    [<Literal>]
+    let NoiseEntries = 1024
 
     /// The tokenizer's lookup table: piece bytes -> id + 1 (0: empty).
     [<Literal>]
@@ -272,8 +278,10 @@ module Llm =
         add x xb Dim
 
     /// Runs the model on token at position (0, 1, 2, ... in order, below
-    /// SeqLen) and returns the likeliest next token.
-    let next (token: int) (position: int) =
+    /// SeqLen) and returns the next token: one drawn at random by its
+    /// probability (draw true: Machine.classify says how), or the
+    /// likeliest.
+    let next (token: int) (position: int) (draw: bool) =
         embed (address Image.Embedding +. token * (Dim + Image.RowHeader)) x Dim
         // This position's rotations: cos, sin as Q1.14 per pair of channels.
         fetch (address Image.Rope +. position * HeadSize * 2) rope (HeadSize * 2)
@@ -281,8 +289,8 @@ module Llm =
             layer l position
         rmsNorm x x (address Image.RmsFinal) Dim
         // The classifier is the embedding table; only its largest result
-        // is kept.
-        classify (address Image.Embedding) Vocab Dim xq (quantize x Dim xq)
+        // (with the noise, if any) is kept.
+        classify (address Image.Embedding) Vocab Dim xq (quantize x Dim xq) (address Image.Noise) draw
 
 /// The tokenizer: llama2.c's, with its scores turned into ranks. Its block
 /// in the image (Image.Tokenizer):

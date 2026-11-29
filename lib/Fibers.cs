@@ -116,7 +116,15 @@ public static partial class Fiber
     // before the heap, and SmallScratch's heap there has no 8 bytes to
     // spare. (Not sizeof(nuint): the C64 build compiles for wasm32, where it
     // is 4, and becomes 16-bit only after.)
-    internal static bool Watching => !Mos6502.IsSupported && Watchdog.s_nanos != 0;
+    // Inlined, so that where nothing sets WatchdogMilliseconds the test
+    // folds to false in the caller (ILC knows a static nothing writes), and
+    // the checks, CheckTurn and the number printing it needs leave the
+    // program: about 1 KB on a microcontroller. A call would keep them.
+    internal static bool Watching
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => !Mos6502.IsSupported && Watchdog.s_nanos != 0;
+    }
 
     // A class of its own: ILC lays out all of a type's statics once any is
     // used, so in Fiber this would stay even where nothing reads it.

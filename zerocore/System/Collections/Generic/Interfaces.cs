@@ -121,10 +121,5 @@ namespace System.Collections.Generic
         public static KeyValuePair<TKey, TValue> Create<TKey, TValue>(TKey key, TValue value) => new KeyValuePair<TKey, TValue>(key, value);
     }
 
-    /// <summary>A key a dictionary doesn't have, asked for with the indexer.</summary>
-    public class KeyNotFoundException : Exception
-    {
-        public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
-        public KeyNotFoundException(string message) : base(message) { }
-    }
+    // KeyNotFoundException is in Exceptions.cs.
 }

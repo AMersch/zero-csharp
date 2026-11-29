@@ -1,7 +1,5 @@
 // Collection<T>, the growable list .NET's ProcessStartInfo.ArgumentList is:
-// enough of it for that (Add, an indexer, Count, Remove, foreach). Zero mode
-// has no System.Collections.Generic.List<T>; lib's own List<T> (lib/List.cs)
-// holds unmanaged values in an arena, and this holds any, on the heap.
+// enough of it for that (Add, an indexer, Count, Remove, foreach), on the heap.
 
 using System.Collections;
 using System.Collections.Generic;

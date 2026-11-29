@@ -127,6 +127,7 @@ SAMPLES=(
     TensorsAvx
     Avx2Ops
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
 )
 
@@ -199,6 +200,7 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -272,6 +274,7 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    NetCollections
     "${SMALL_SAMPLES[@]}"
     Blink
 )

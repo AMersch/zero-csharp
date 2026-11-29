@@ -51,7 +51,7 @@
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
-#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS),
+#         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_GUARD_PAGES (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -99,6 +99,7 @@ ALL_SAMPLES=(
     Casts
     Core
     Bits
+    Tables
     Files
     Paths
     Streams
@@ -485,6 +486,22 @@ build_lib() {
     done
 }
 
+# ZERO_PREINIT_LOG=<file>: native samples are built with bflat --verbose, where
+# ILC says which static constructors it couldn't run while compiling; the ones
+# of lib/ and zerocore are appended to the file, after the sample's name, for
+# scripts/preinit-check/check.sh. bflat's other output is shown as usual.
+preinit_log() {
+    local name=$1 line
+    while IFS= read -r line; do
+        case "$line" in
+            "ILC: Could not preinitialize '[S.P.CoreLib]"* | "ILC: Could not preinitialize '[BflatLib]"*)
+                echo "$name: ${line#ILC: }" >> "$ZERO_PREINIT_LOG" ;;
+            "ILC: "*) ;;
+            *) echo "$line" ;;
+        esac
+    done
+}
+
 build_native() {
     local name
     check_bflat
@@ -493,9 +510,16 @@ build_native() {
     build_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/$name"
-        # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-            "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
+                | preinit_log "$name"
+        else
+            # shellcheck disable=SC2046
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+        fi
     done
 }
 
@@ -1517,7 +1541,7 @@ in_container() {
         -v "$PWD:/w" -v "$(cd "$BFLAT_DIR" && pwd):/bflat:ro" -w /w \
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
-        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" \
+        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 

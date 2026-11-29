@@ -89,11 +89,11 @@ double atan2(double y, double x)
 		}
 	}
 	/* |y/x| > 0x1p64 */
-	if (ix+(64<<20) < iy || iy == 0x7ff00000)
+	if (ix+((uint32_t)64<<20) < iy || iy == 0x7ff00000) /* uint32_t: llvm-mos (the C64) has a 16-bit int */
 		return m&1 ? -pi/2 : pi/2;
 
 	/* z = atan(|y/x|) without spurious underflow */
-	if ((m&2) && iy+(64<<20) < ix)  /* |y/x| < 0x1p-64, x<0 */
+	if ((m&2) && iy+((uint32_t)64<<20) < ix)  /* |y/x| < 0x1p-64, x<0; uint32_t: llvm-mos has a 16-bit int */
 		z = 0;
 	else
 		z = atan(fabs(y/x));

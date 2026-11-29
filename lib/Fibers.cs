@@ -86,6 +86,55 @@ public static partial class Fiber
     static bool SmallMachine => getpagesize() < 4096;
 
     /// <summary>
+    /// Debugging aid, 0 (off) by default: a fiber that runs longer than this
+    /// many milliseconds without yielding stops the program, saying which
+    /// fiber and for how long. Fibers take turns on one thread, so a fiber
+    /// that doesn't yield (a blocking call such as Thread.Sleep or a read
+    /// that isn't async, or a long computation) makes every other fiber,
+    /// timer and socket on its thread wait. An async method counts from one
+    /// await to the next. It catches a turn that ends: a fiber that never
+    /// yields at all keeps its thread for good, and the check with it.
+    /// <code>
+    /// Fiber.WatchdogMilliseconds = 100; // first thing in Main, while testing
+    /// </code>
+    /// </summary>
+    public static int WatchdogMilliseconds
+    {
+        get => (int)(s_watchdogNanos / 1_000_000);
+        set => s_watchdogNanos = value <= 0 ? 0 : value * 1_000_000L;
+    }
+
+#if ZERO_FIBER_WATCHDOG
+    // Built with ZERO_FIBER_WATCHDOG=1 (build.sh): 200 ms from the start.
+    internal static long s_watchdogNanos = 200 * 1_000_000L;
+#else
+    internal static long s_watchdogNanos;
+#endif
+
+    // After a turn that began at `start` (Clock.Monotonic): stops the
+    // program if it was longer than WatchdogMilliseconds. id: the fiber's,
+    // or -1 for an async method's step (lib/Tasks.cs, Dispatch).
+    internal static void CheckTurn(long start, int id)
+    {
+        long took = Clock.Monotonic - start;
+        if (took <= s_watchdogNanos)
+            return;
+        if (id < 0)
+            Out.Write("An async method");
+        else
+        {
+            Out.Write("Fiber ");
+            Out.Write(id);
+        }
+        Out.Write(" ran for ");
+        Out.Write(took / 1_000_000);
+        Out.Write(" ms without yielding (Fiber.WatchdogMilliseconds is ");
+        Out.Write(s_watchdogNanos / 1_000_000);
+        Out.Line(")");
+        Environment.FailFast("Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (Thread.Sleep, a read that isn't async) or a long computation in a fiber makes every other fiber, timer and socket on the thread wait.");
+    }
+
+    /// <summary>
     /// The stack size Spawn gives a fiber unless told otherwise: 256 KB, or
     /// 32 KB on DOS, 4 KB on a microcontroller and 2 KB on a C64.
     /// </summary>
@@ -382,8 +431,13 @@ public static partial class Fiber
                 void* mainCatch = swapCatch != null ? swapCatch(f->Catch) : null;
                 s->Current = f;
                 s->Switches++;
+                long turnStart = s_watchdogNanos != 0 ? Clock.Monotonic : 0;
                 ZeroFiberSwitch(&s->MainStack, f->StackPointer);
                 s->Current = null;
+                // The async dispatcher's turn holds many steps: Dispatch
+                // checks each instead.
+                if (turnStart != 0 && f != t_dispatcher)
+                    CheckTurn(turnStart, f->Id);
                 for (int i = 0; i < CanaryWords; i++)
                     if (f->Bottom[i] != Canary)
                         StackOverflowed(f);

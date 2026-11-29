@@ -105,7 +105,14 @@ for fn in sin cos tan atan2 exp log log10 log2 pow rint sinf cosf expf logf powf
     host=("${musl[@]}" efi/libm/floor.c)
     [ "$fn" != pow ] && [[ "$(needs $fn)" == *__rem_pio2* ]] && host+=(efi/libm/__rem_pio2_large.c)
     # -ffp-contract=off: no fused multiply-adds, which the 6502 hasn't.
-    "$cc" -O2 -ffp-contract=off -fno-builtin "${flags[@]}" tests/c64-libm/check.c "${host[@]}" -lm -o "$work/$fn.host"
+    # musl's features.h, math.h and endian.h (efi/libm/include) have the
+    # names of glibc's own: musl's sources are built freestanding so they
+    # never reach glibc's headers, and check.c without them.
+    rm -rf "$work/$fn.obj" && mkdir -p "$work/$fn.obj"
+    (cd "$work/$fn.obj" && "$cc" -O2 -ffp-contract=off -fno-builtin -ffreestanding -std=c99 -w \
+        "-I$OLDPWD/efi/libm/include" -c "${host[@]/#/$OLDPWD/}")
+    "$cc" -O2 -ffp-contract=off -fno-builtin -std=c99 -w -DCOUNT=400 "-DTEST_$fn" \
+        tests/c64-libm/check.c "$work/$fn.obj"/*.o -lm -o "$work/$fn.host"
     "$work/$fn.host" > "$work/$fn.host.txt"
     if [ "$fn" = pow ]; then
         if ! ulp_check "$work/$fn.mos.txt" "$work/$fn.host.txt"; then

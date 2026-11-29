@@ -57,6 +57,19 @@ static void hex64(uint64_t v)
     fputs(s, stdout);
 }
 
+// A NaN's sign and payload mean nothing, and machines differ in them: 0/0
+// on x86's SSE is -NaN (fff8...), on the 6502's soft float and on Arm +NaN
+// (7ff8...). Every NaN result is printed as +NaN; any other bits must match.
+static uint64_t result64(uint64_t b)
+{
+    return (b & 0x7FFFFFFFFFFFFFFFull) > 0x7FF0000000000000ull ? 0x7FF8000000000000ull : b;
+}
+
+static uint64_t result32(uint64_t b)
+{
+    return (b & 0x7FFFFFFFull) > 0x7F800000ull ? 0x7FC00000ull : b;
+}
+
 static void out(char name, uint64_t in, uint64_t result)
 {
     putchar(name);
@@ -97,39 +110,39 @@ int main(void)
         double y = i % 4 == 0 ? (double)((int)(next() % 21) - 10) : any(8);
         float xf = (float)x, yf = (float)y;
 #if defined(TEST_sin)
-        out('s', bits_of(x), bits_of(sin(x)));
+        out('s', bits_of(x), result64(bits_of(sin(x))));
 #elif defined(TEST_cos)
-        out('c', bits_of(x), bits_of(cos(x)));
+        out('c', bits_of(x), result64(bits_of(cos(x))));
 #elif defined(TEST_tan)
-        out('t', bits_of(x), bits_of(tan(x)));
+        out('t', bits_of(x), result64(bits_of(tan(x))));
 #elif defined(TEST_atan2)
-        out('a', bits_of(x) ^ bits_of(y), bits_of(atan2(y, x)));
+        out('a', bits_of(x) ^ bits_of(y), result64(bits_of(atan2(y, x))));
 #elif defined(TEST_exp)
-        out('e', bits_of(x), bits_of(exp(x)));
+        out('e', bits_of(x), result64(bits_of(exp(x))));
 #elif defined(TEST_log)
-        out('l', bits_of(x), bits_of(log(x)));
+        out('l', bits_of(x), result64(bits_of(log(x))));
 #elif defined(TEST_log10)
-        out('L', bits_of(x), bits_of(log10(x)));
+        out('L', bits_of(x), result64(bits_of(log10(x))));
 #elif defined(TEST_log2)
-        out('2', bits_of(x), bits_of(log2(x)));
+        out('2', bits_of(x), result64(bits_of(log2(x))));
 #elif defined(TEST_pow)
-        out('p', bits_of(x) ^ bits_of(y), bits_of(pow(x, y)));
+        out('p', bits_of(x) ^ bits_of(y), result64(bits_of(pow(x, y))));
 #elif defined(TEST_rint)
-        out('r', bits_of(x), bits_of(rint(x)));
+        out('r', bits_of(x), result64(bits_of(rint(x))));
 #elif defined(TEST_sinf)
-        out('S', bits_of_f(xf), bits_of_f(sinf(xf)));
+        out('S', bits_of_f(xf), result32(bits_of_f(sinf(xf))));
 #elif defined(TEST_cosf)
-        out('C', bits_of_f(xf), bits_of_f(cosf(xf)));
+        out('C', bits_of_f(xf), result32(bits_of_f(cosf(xf))));
 #elif defined(TEST_expf)
-        out('E', bits_of_f(xf), bits_of_f(expf(xf)));
+        out('E', bits_of_f(xf), result32(bits_of_f(expf(xf))));
 #elif defined(TEST_logf)
-        out('G', bits_of_f(xf), bits_of_f(logf(xf)));
+        out('G', bits_of_f(xf), result32(bits_of_f(logf(xf))));
 #elif defined(TEST_powf)
-        out('P', bits_of_f(xf) ^ bits_of_f(yf), bits_of_f(powf(xf, yf)));
+        out('P', bits_of_f(xf) ^ bits_of_f(yf), result32(bits_of_f(powf(xf, yf))));
 #elif defined(TEST_rintf)
-        out('R', bits_of_f(xf), bits_of_f(rintf(xf)));
+        out('R', bits_of_f(xf), result32(bits_of_f(rintf(xf))));
 #elif defined(TEST_tanhf)
-        out('T', bits_of_f(xf), bits_of_f(tanhf(xf)));
+        out('T', bits_of_f(xf), result32(bits_of_f(tanhf(xf))));
 #endif
         (void)xf; (void)yf; (void)y;
         count++;

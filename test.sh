@@ -133,6 +133,7 @@ SAMPLES=(
     Keys
     Tensors
     TensorsAvx
+    QueriesAvx
     Avx2Ops
     TensorTypes
     NetCollections

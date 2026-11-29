@@ -50,6 +50,9 @@ public static class Program
             Console.WriteLine("  range-too-long       an array range that ends past the array");
             Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
             Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");
+            Console.WriteLine("  min-of-none          a query Min with no items");
+            Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
+            Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
             Console.WriteLine("  bad-base64           Convert.FromBase64String on text that isn't Base64");
             Console.WriteLine("  string-builder-range a StringBuilder.Remove past the end");
             Console.WriteLine("  bad-pattern          Regex.Create with a pattern that isn't valid");
@@ -119,6 +122,9 @@ public static class Program
             case "range-too-long": RangeTooLong(Opaque(10)); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
+            case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
+            case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
+            case "sum-short": LaneSum(10).AsQuery().Sum(); break;
             case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
             case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;
@@ -853,6 +859,17 @@ public static class Program
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
+
+    // int.MaxValue, 1, 0 ..., -1 at 9: only a running total overflows, which
+    // Sum in vector lanes doesn't see (Queries checks that side).
+    static int[] LaneSum(int length)
+    {
+        int[] items = new int[length];
+        items[0] = int.MaxValue;
+        items[1] = Opaque(1);
+        items[9] = -1;
+        return items;
+    }
 }
 
 public ref struct OuterScratch

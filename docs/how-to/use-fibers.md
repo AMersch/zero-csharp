@@ -996,7 +996,8 @@ Fiber.WatchdogMilliseconds: a fiber kept its thread too long. A blocking call (T
 An async method is checked from one `await` to the next (the message then says "An async method").
 The fix is the one above: `Fiber.Yield` in a long loop, or the slow call moved to another thread
 with `Task.RunOnThread`. It is 0, off, by default, and checks a turn when it ends: a fiber that never
-yields at all keeps the thread, the check included. In the repository, `ZERO_FIBER_WATCHDOG=1
+yields at all keeps the thread, the check included. The Commodore 64 doesn't have it (it stays 0
+there): its 8 bytes would come out of every fiber program's heap. In the repository, `ZERO_FIBER_WATCHDOG=1
 ./test.sh` runs every sample with it at 200 ms.
 
 ## What to watch out for

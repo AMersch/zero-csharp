@@ -25,6 +25,9 @@ the library boundary, and code is generated for its target and its `-m` flags.
 `lib/` is the same assembly for every target. zerocore is built a second time with `-d WASM` for
 WebAssembly, DOS and the Commodore 64, because that build finds static fields differently.
 
+The SDK works the same way: a project that lists several targets in `ZeroTargets` compiles its IL
+once and runs only the last step for each ([Build for several targets](../how-to/build-for-several-targets.html)).
+
 ## Native Linux
 
 The native target is bflat's own: `bflat build` compiles a sample, with `zerocore/` as its core library

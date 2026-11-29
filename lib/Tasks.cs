@@ -1816,7 +1816,10 @@ namespace System.Runtime.CompilerServices
                     if (t_readyHead == null)
                         t_readyTail = null;
                     box.NextReady = null;
+                    long stepStart = Fiber.Watching ? Clock.Monotonic : 0;
                     box.Resume();
+                    if (stepStart != 0)
+                        Fiber.CheckTurn(stepStart, -1);
                 }
                 Fiber.t_dispatcher = null;
             }

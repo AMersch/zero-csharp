@@ -9,8 +9,8 @@ index: 10
 iterator, each lambda that captures a variable allocates a closure, and without a garbage collector
 none of that memory comes back. A query in a loop would make the program grow until it runs out.
 
-`lib/Seq.cs` has the common operators with the same names (`Where`, `Select`, `Count`, `Sum`, `Any`,
-`All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `GroupBy`, `ToList`) built so that a query allocates nothing
+`lib/Seq.cs` has the common operators with the same names (`Where`, `Select`, `Count`, `Sum`, `Min`,
+`Max`, `Any`, `All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `GroupBy`, `ToList`) built so that a query allocates nothing
 while it runs. `samples/Queries.cs` uses all of them and checks the allocation claim.
 
 ## Write a query
@@ -34,6 +34,29 @@ the stack, and `Sum`, `Count` or a `foreach` runs it. Nothing is allocated to bu
 Mark lambdas `static`. The compiler allocates a lambda that captures nothing once, the first time it
 runs, and reuses it after that. `static` makes sure it stays that way: a lambda that captures a local
 by mistake becomes a compile error instead of a leak.
+
+The operators answer as .NET's do, shortcuts included. Over a span, a list or `Seq.Range`, `Count`
+knows the answer without reading the items, `Skip` jumps instead of reading, and `ToList` makes its
+list the right size at once; `Skip` and `Take` keep that. A lambda runs as many times as on .NET:
+`Select`'s selector runs for every item `Count` counts, but not for the items `Skip` jumps over. `Sum`
+of ints or longs throws an `OverflowException` when the total doesn't fit, as on .NET.
+
+Straight over a span or a list, `Sum`, `Min` and `Max` of ints and longs use the processor's vector
+instructions (NEON, SSE2 or AVX2), several items at a time. `Sum` adds in the same lanes as .NET does,
+so it overflows where .NET's does. That isn't always where adding one item at a time would: each lane
+checks its own running total, so a total that overflows and comes back, inside one lane, throws, and
+one that does it across lanes doesn't. .NET adds in lanes only over a span of at least four vectors,
+16 ints with NEON or SSE2, 32 with AVX2; longs only with AVX2. Below that, after `Skip` or `Where`, and
+where there are no vector instructions (WebAssembly, DOS, the C64), items are added one at a time.
+
+```text
+  int.MaxValue, 1, 0, 0, 0, -1, 0, ... (16 items or more)
+
+  one at a time:  MaxValue + 1  overflows            -> OverflowException
+  in 4 lanes:     lane 0: MaxValue + 0 + ...  = MaxValue
+                  lane 1: 1 + -1 + ...        = 0
+                  lanes added: MaxValue + 0   = MaxValue   (as .NET)
+```
 
 ## Use a value from outside the lambda
 
@@ -67,6 +90,50 @@ for (int i = 0; i < 1000; i++)
     checksum += CountAbove(numbers, threshold);
 long captured = GC.GetTotalAllocatedBytes() - before;
 ```
+
+## Make a query as fast as a loop
+
+A lambda is called through a delegate, once per item. The compiler can't see inside it, so it can't
+fold the test into the loop around it, and in a query over many items the calls are most of the time.
+Where speed matters, write the test or the conversion as a struct instead. `Where` and `Select` then
+call its `Invoke` directly, the compiler puts that inside the query's loop, and the query runs as fast
+as the loop you'd write by hand:
+
+```text
+  lambdas:  Sum ── MoveNext ──▶ delegate call ──▶ x > limit     (per item)
+  structs:  Sum { for each x: if (x > Limit) sum += x * x }     (one loop)
+```
+
+<!-- sample: samples/Queries.cs struct-operators -->
+```csharp
+// The test and the conversion as structs: the compiler puts their Invoke
+// inside the query's loop, as if the loop were written by hand. A field
+// holds what a lambda would capture, so nothing is allocated for it.
+public struct Above : ISeqPredicate<int>
+{
+    public int Limit;
+    public bool Invoke(int x) => x > Limit;
+}
+
+public struct Square : ISeqSelector<int, long>
+{
+    public long Invoke(int x) => (long)x * x;
+}
+```
+
+The struct's fields hold what a lambda would capture, so the value from outside needs no state
+argument and nothing is allocated. A `ref struct` works too, and can hold a span.
+
+<!-- sample: samples/Queries.cs struct-query -->
+```csharp
+long squares = numbers.Where(new Above { Limit = threshold })
+                      .Select<Square, long>(new())
+                      .Sum();
+```
+
+C# can't work out what a struct's `Select` returns, so name both types: `Select<Square, long>(new())`.
+A query that starts with it starts from `AsQuery()`: `numbers.AsQuery().Select<Square, long>(new())`.
+Struct and lambda operators mix in one query.
 
 ## Use query syntax
 

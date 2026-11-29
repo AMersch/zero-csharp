@@ -10,8 +10,41 @@
 // unless the call runs in an arena's object scope.
 
 using System;
+using System.Runtime.Intrinsics.Arm;
+using System.Runtime.Intrinsics.X86;
 
 namespace QueriesSample;
+
+// docs:struct-operators
+// The test and the conversion as structs: the compiler puts their Invoke
+// inside the query's loop, as if the loop were written by hand. A field
+// holds what a lambda would capture, so nothing is allocated for it.
+public struct Above : ISeqPredicate<int>
+{
+    public int Limit;
+    public bool Invoke(int x) => x > Limit;
+}
+
+public struct Square : ISeqSelector<int, long>
+{
+    public long Invoke(int x) => (long)x * x;
+}
+// docs:end
+
+// A ref struct can be an operator too, and hold a span.
+public ref struct In : ISeqPredicate<int>
+{
+    public ReadOnlySpan<int> Allowed;
+    public bool Invoke(int x)
+    {
+        foreach (int allowed in Allowed)
+        {
+            if (allowed == x)
+                return true;
+        }
+        return false;
+    }
+}
 
 public struct Order
 {
@@ -47,6 +80,24 @@ public static class Program
     // Keeps the compiler from computing a value at build time.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
+
+    // Counts its calls, so the checks can see which items a query read.
+    static int s_selectorCalls;
+    static readonly Func<int, int> s_times10 = static x =>
+    {
+        s_selectorCalls++;
+        return x * 10;
+    };
+
+    // Whether a query gave `expected` with `calls` selector calls; resets the count.
+    static bool Selected(int result, int expected, int calls)
+    {
+        bool ok = result == expected && s_selectorCalls == calls;
+        if (!ok)
+            Console.WriteLine($"  got {result} with {s_selectorCalls} calls");
+        s_selectorCalls = 0;
+        return ok;
+    }
 
     static readonly Order[] s_orders =
     {
@@ -123,6 +174,12 @@ public static class Program
         }
         // docs:end
 
+        // docs:struct-query
+        long squares = numbers.Where(new Above { Limit = threshold })
+                              .Select<Square, long>(new())
+                              .Sum();
+        // docs:end
+        checksum += (int)squares;
         checksum += Seq.Range(1, 10).Skip(2).Take(3).Sum();
         checksum += Seq.Range(1, 5).Aggregate(1, static (product, x) => product * x);
 
@@ -147,6 +204,98 @@ public static class Program
         Check("Skip, Take", Seq.Range(1, 10).Skip(2).Take(3).Sum() == 3 + 4 + 5);
         Check("Aggregate", Seq.Range(1, 5).Aggregate(1, static (product, x) => product * x) == 120);
         Section("operators");
+
+        // Count, Skip and Take over a span, list or range don't read the
+        // items they don't need. The selector still runs as often as on
+        // .NET 11, whose counts these are.
+        int[] six = { 1, 2, 3, 4, 5, 6 };
+        ArenaList<int> sixList = ArenaList<int>.Create(Arena.Create(256));
+        foreach (int x in six)
+            sixList.Add(x);
+        Check("Select, Count", Selected(six.Select(s_times10).Count(), 6, 6));
+        Check("Select, Skip", Selected(six.Select(s_times10).Skip(2).Sum(), 180, 4));
+        Check("Select, Skip, Take, Count", Selected(six.Select(s_times10).Skip(2).Take(2).Count(), 2, 2));
+        Check("list Select, Skip", Selected(sixList.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 2));
+        Check("Range Select, Skip", Selected(Seq.Range(1, 6).Select(s_times10).Skip(3).Sum(), 150, 3));
+        Check("Where, Select, Skip", Selected(six.Where(static x => x > 1).Select(s_times10).Skip(2).Sum(), 150, 5));
+        Check("Select, Take, Skip", Selected(six.Select(s_times10).Take(2).Skip(1).Sum(), 20, 1));
+        Check("counts", six.AsQuery().Count() == 6 && six.AsQuery().Skip(Opaque(4)).Count() == 2
+            && six.AsQuery().Skip(100).Count() == 0 && six.AsQuery().Skip(-3).Count() == 6
+            && six.AsQuery().Take(-1).Count() == 0 && six.AsQuery().Skip(1).Take(3).Count() == 3
+            && Seq.Range(5, Opaque(7)).Skip(2).Count() == 5);
+        Check("Skip then read", six.AsQuery().Skip(Opaque(4)).TryFirst(out int fifth) && fifth == 5);
+        Check("Range up to int.MaxValue", Seq.Range(int.MaxValue - 1, 2).Skip(1).TryFirst(out int last)
+            && last == int.MaxValue && Seq.Range(int.MaxValue, 1).Count() == 1);
+        Check("Range from int.MinValue", Seq.Range(int.MinValue, 2).TryFirst(out int lowest) && lowest == int.MinValue);
+        ArenaList<int> kept = six.AsQuery().Skip(2).ToList(Arena.Create(256));
+        Check("ToList of a known count", kept.Count == 4 && kept.Get(0) == 3 && kept.Get(3) == 6);
+        Check("long Sum", new long[] { long.MaxValue - 1, 1 }.AsQuery().Sum() == long.MaxValue);
+        Section("shortcuts");
+
+        Check("struct Where, Select", numbers.Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 64 + 81 + 49);
+        Check("struct Where then lambda Select", numbers.Where(new Above { Limit = 7 }).Select(static x => -x).Sum() == -17);
+        Check("lambda Where then struct Select", numbers.Where(static x => x < 3).Select<Square, long>(new()).Sum() == 1 + 4);
+        Check("ref struct operator", numbers.Where(new In { Allowed = [2, 9, 100] }).Count() == 2);
+        Check("struct Select, Skip runs it only for what's read",
+            six.AsQuery().Select<Square, long>(new()).Skip(4).Sum() == 25 + 36);
+        Check("struct operators in query syntax's place", numbers.AsQuery().Where(new Above { Limit = 100 }).TryFirst(out _) == false);
+        Section("struct operators");
+
+        // Sum straight over a span adds in vector lanes where .NET would:
+        // [int.MaxValue, 1, 0 ..., -1 at 9] throws added one by one, not in
+        // 4 or 8 lanes (1 and -1 share lane 1 in both), once the span is 4
+        // vectors long.
+        bool intLanes = AdvSimd.Arm64.IsSupported || Sse2.IsSupported || Avx2.IsSupported;
+        int[] lanes = new int[32];
+        lanes[0] = int.MaxValue;
+        lanes[1] = Opaque(1);
+        lanes[9] = -1;
+        // Where it goes item by item (no vectors, after Skip, or short) it
+        // throws: Guards' sum-one-by-one and sum-short check that.
+        Check("Sum in lanes, as .NET", !intLanes || lanes.AsQuery().Sum() == int.MaxValue);
+        // Longs: in lanes only with AVX2, 4 to a vector (1 and -1 in lane 1).
+        long[] longLanes = new long[16];
+        longLanes[0] = long.MaxValue;
+        longLanes[1] = Opaque(1);
+        longLanes[5] = -1;
+        Check("long Sum in lanes, as .NET", !Avx2.IsSupported || longLanes.AsQuery().Sum() == long.MaxValue);
+        int[] ramp = new int[1000];
+        for (int i = 0; i < ramp.Length; i++)
+            ramp[i] = Opaque(i + 1);
+        Check("Sum of 1 to 1000", ramp.AsQuery().Sum() == 500500 && ramp.AsQuery().Skip(Opaque(0)).Sum() == 500500);
+        bool same = true;
+        for (int n = 0; n <= 40; n++)
+        {
+            int[] ints = new int[n];
+            long[] longs = new long[n];
+            for (int i = 0; i < n; i++)
+            {
+                ints[i] = (i * 7919 % 1000 - 500) * Opaque(1000);
+                longs[i] = ints[i] * 1_000_000_007L;
+            }
+            // Skip(0) goes item by item; straight over the span, in vectors.
+            same &= ints.AsQuery().Sum() == ints.AsQuery().Skip(0).Sum();
+            same &= longs.AsQuery().Sum() == longs.AsQuery().Skip(0).Sum();
+            if (n > 3)
+            {
+                ints[n / 2] = int.MinValue;
+                longs[n - 1] = long.MaxValue;
+            }
+            if (n > 0)
+            {
+                same &= ints.AsQuery().Min() == ints.AsQuery().Skip(0).Min();
+                same &= ints.AsQuery().Max() == ints.AsQuery().Skip(0).Max();
+                same &= longs.AsQuery().Min() == longs.AsQuery().Skip(0).Min();
+                same &= longs.AsQuery().Max() == longs.AsQuery().Skip(0).Max();
+            }
+        }
+        Check("Min, Max and Sum in vectors as one by one", same);
+        Check("Min, Max", numbers.AsQuery().Min() == 1 && numbers.AsQuery().Max() == 9
+            && numbers.Where(static x => x > 4).Min() == 5 && Seq.Range(-3, 5).Max() == 1);
+        double[] withNaN = { 1, double.NaN, -5 };
+        Check("Min with NaN, as .NET", double.IsNaN(withNaN.AsQuery().Min()));
+        Check("Max with NaN, as .NET", withNaN.AsQuery().Max() == 1 && double.IsNaN(new double[] { double.NaN, double.NaN }.AsQuery().Max()));
+        Section("Sum, Min and Max in vectors");
 
         int ids = 0;
         foreach (int id in from order in s_orders where order.Amount > 100 select order.Id)

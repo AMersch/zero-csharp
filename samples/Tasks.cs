@@ -438,6 +438,18 @@ public static class Program
 
     static async Task<int> Main(string[] args)
     {
+        if (args.Length > 0 && args[0] == "hog")
+        {
+            // Busy for 200 ms between two awaits: the dispatcher's watchdog
+            // checks each step of an async method.
+            Fiber.WatchdogMilliseconds = 50;
+            await Task.Yield();
+            long until = Clock.Monotonic + 200 * 1_000_000L;
+            while (Clock.Monotonic < until) { }
+            await Task.Yield();
+            return 0;
+        }
+
         if (args.Length > 0 && args[0] == "canceled")
         {
             await Task.FromCanceled(new CancellationToken(true));

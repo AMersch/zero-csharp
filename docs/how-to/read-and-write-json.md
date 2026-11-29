@@ -1,0 +1,191 @@
+---
+title: Read and write JSON
+index: 34
+---
+
+# Read and write JSON
+
+Configuration files, web APIs and messages between programs are mostly JSON. Building it by gluing
+strings together goes wrong at the first quote or newline inside a value, and taking it apart with
+`IndexOf` breaks on the first document laid out differently. `lib/Json.cs` has .NET's
+`System.Text.Json` reader and writer, `Utf8JsonReader` and `Utf8JsonWriter`, which get both right.
+Code written against them compiles here and on .NET alike, with `using System.Text.Json;`.
+`samples/Json.cs` runs every example below, and `samples/JsonErrors.cs` the errors.
+
+Both work on UTF-8 bytes, one token at a time. Neither builds the document in memory first:
+
+```text
+{"name":"Ada","born":1815,"tags":["math","poetry"]}
+││      │     │      │    │      ││      │       ││
+││      │     │      │    │      ││      │       │└ EndObject, depth 0
+││      │     │      │    │      ││      │       └ EndArray, depth 1
+││      │     │      │    │      ││      └ String "poetry", depth 2
+││      │     │      │    │      │└ String "math", depth 2
+││      │     │      │    │      └ StartArray, depth 1
+││      │     │      │    └ PropertyName "tags", depth 1
+││      │     │      └ Number 1815, depth 1
+││      │     └ PropertyName "born", depth 1
+││      └ String "Ada", depth 1
+│└ PropertyName "name", depth 1
+└ StartObject, depth 0
+```
+
+The writer is called once per token, and the reader returns one per `Read`. `JsonDocument`, `JsonNode`
+and `JsonSerializer`, which do build objects, aren't here yet.
+
+## Write
+
+A `Utf8JsonWriter` writes to an `IBufferWriter<byte>`, such as an `ArrayBufferWriter<byte>`, or to a
+`Stream`:
+
+<!-- sample: samples/Json.cs write -->
+```csharp
+var output = new ArrayBufferWriter<byte>();
+using (var json = new Utf8JsonWriter(output))
+{
+    json.WriteStartObject();
+    json.WriteString("name", "Ada");
+    json.WriteNumber("born", 1815);
+    json.WriteStartArray("tags");
+    json.WriteStringValue("math");
+    json.WriteStringValue("poetry");
+    json.WriteEndArray();
+    json.WriteEndObject();
+} // Dispose hands the text to output
+Console.WriteLine(Encoding.UTF8.GetString(output.WrittenSpan));
+```
+
+```text
+{"name":"Ada","born":1815,"tags":["math","poetry"]}
+```
+
+The text collects in the writer until `Flush`, or `Dispose` at the end of the `using`, hands it to the
+output; before that, `output` is empty. Each call checks that the result stays JSON: a value in an
+object with no property name before it, an end with no start, or a second value at the top level
+throws `InvalidOperationException`, with .NET's message. The writer's buffer and the
+`ArrayBufferWriter`'s array come from wherever objects come from, which can be an arena.
+
+Options set the layout and how strings are escaped:
+
+<!-- sample: samples/Json.cs options -->
+```csharp
+var pretty = new JsonWriterOptions { Indented = true, NewLine = "\n" };
+var relaxed = new JsonWriterOptions
+{
+    Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+};
+foreach (JsonWriterOptions options in new[] { pretty, relaxed })
+{
+    var text = new ArrayBufferWriter<byte>();
+    using (var json = new Utf8JsonWriter(text, options))
+    {
+        json.WriteStartObject();
+        json.WriteString("note", "say \"hi\" <b>");
+        json.WriteNumber("ratio", 0.5);
+        json.WriteEndObject();
+    }
+    Console.WriteLine(Encoding.UTF8.GetString(text.WrittenSpan));
+}
+```
+
+```text
+{
+  "note": "say "hi" <b>",
+  "ratio": 0.5
+}
+{"note":"say \"hi\" <b>","ratio":0.5}
+```
+
+The default encoder escapes everything outside printable ASCII, and the characters HTML gives a
+meaning to, so the text can go into a web page as it is. `UnsafeRelaxedJsonEscaping` escapes only what
+JSON requires (and characters that would be invisible), which is easier to read but not safe to put
+into HTML. Numbers are written as .NET writes them: as few digits as read back to the same value
+(`0.1`, `1E+20`), and a `decimal` with its scale (`1.50`).
+
+## Read
+
+A `Utf8JsonReader` reads a whole document from a span. It is a `ref struct`, so it lives on the stack
+and allocates nothing while it reads; `ValueSpan` points into the text. To pick out properties, read
+until a `PropertyName`, compare it with `ValueTextEquals`, and `Read` once more for its value:
+
+<!-- sample: samples/Json.cs read -->
+```csharp
+byte[] document = Encoding.UTF8.GetBytes(
+    "{\"name\":\"Ada\",\"born\":1815,\"tags\":[\"math\",\"poetry\"]}");
+var reader = new Utf8JsonReader(document);
+while (reader.Read())
+{
+    if (reader.TokenType != JsonTokenType.PropertyName)
+        continue;
+    if (reader.ValueTextEquals("name"))
+    {
+        reader.Read();
+        Console.WriteLine($"name: {reader.GetString()}");
+    }
+    else if (reader.ValueTextEquals("born"))
+    {
+        reader.Read();
+        Console.WriteLine($"born: {reader.GetInt32()}");
+    }
+    else
+    {
+        reader.Skip(); // to the end of the value: here, the array
+    }
+}
+```
+
+```text
+name: Ada
+born: 1815
+```
+
+`Skip` on a property name moves to its value, past everything inside it if it is an object or an
+array, so the loop never looks at what it doesn't want. `GetString` unescapes the text and makes a
+string; `ValueTextEquals` and `CopyString` compare and copy without one.
+
+The number getters follow .NET's rules. `GetInt32`, `GetInt64` and the other integer getters take
+only whole numbers that fit: `1.5`, `1e2` and `99999999999` (as an `int`) are a `FormatException`, and
+`TryGetInt32` returns false for them instead. `GetDouble` takes any number (too large is infinity),
+and `GetDecimal` keeps the scale (`1.50` stays `1.50`).
+
+`JsonReaderOptions` lets the reader take more than strict JSON: comments, skipped or returned as
+`Comment` tokens, a comma after the last item, several values one after another, and a depth limit
+other than 64.
+
+## Text that isn't JSON
+
+Text that isn't JSON throws `JsonException`, whose message says what was wrong and where, as .NET's
+does. Lines and positions count from 0, positions in bytes:
+
+<!-- sample: samples/JsonErrors.cs catch -->
+```csharp
+byte[] broken = Encoding.UTF8.GetBytes("[1,\n 2,\n x]");
+Exception error = Catch.Run(() =>
+{
+    var reader = new Utf8JsonReader(broken);
+    while (reader.Read()) { }
+});
+if (error is JsonException json)
+    Console.WriteLine(json.Message);
+```
+
+```text
+'x' is an invalid start of a value. LineNumber: 2 | BytePositionInLine: 1.
+```
+
+A throw ends the program unless a `Catch.Run` is waiting for it (see
+[Recover from errors](recover-from-errors.html)). WebAssembly can't jump back to a `Catch.Run`, so
+there text that isn't JSON always ends the program.
+
+## What differs from .NET
+
+- The reader takes the whole document as one span, not a `ReadOnlySequence`, and not in pieces.
+- The writer has no `FlushAsync`, `DisposeAsync` or `JsonEncodedText`, and doesn't write `DateTime`
+  or `Guid` values yet.
+- `JavaScriptEncoder` has .NET's two ready-made encoders but no way to make another.
+- On .NET, the reader's exception is a `JsonReaderException`, an internal type derived from
+  `JsonException`, with the same message.
+
+`scripts/json-check` compares the reader and the writer with .NET 11's over millions of random
+documents and writer calls, right and wrong: the bytes written, every token's type, position and text,
+the values read, and the message of every exception.

@@ -35,7 +35,7 @@ Arena "demo": 16 of 8335 bytes used (peak 16016 of 24350), 1 block
 Extend newest allocation in place: True
 Extend after another allocation: False
 
-Second arena: list of 100 ints, 920 bytes used
+Second arena: list of 100 ints, 928 bytes used
 First arena untouched: True
 Arena destroyed.
 

@@ -7,10 +7,12 @@
 //       targets (-d WASM). On a Mac it runs in a Linux container.
 //
 //   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...]
-//                         [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply]
+//                         [--libm DIR] [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply]
 //       llvm-mos: the bitcode in OBJDIR -> OUT.prg, through ll2mos and
 //       wasm2mos, linked with RUNTIME.c (c64/runtime.c, zerocore's native
-//       half) and llvm-mos's C library. --shadow-stack sizes the stack
+//       half), musl's math functions from --libm (efi/libm; by default a
+//       libm folder beside RUNTIME.c, as the SDK ships it) and llvm-mos's C
+//       library. --shadow-stack sizes the stack
 //       compiled C# keeps object references on (2048 by default);
 //       --stack-reserve the room the heap leaves for the 6502's soft stack
 //       (1024 by default); --fast-multiply multiplies 32-bit numbers with a
@@ -137,8 +139,10 @@ static class C64
 
     // ---- llvm-mos -----------------------------------------------------------------
 
-    public static void Link(string[] args)
+    // target: the C64, or another 6502 machine (MosTarget.cs).
+    public static void Link(string[] args, MosTarget? target = null)
     {
+        target ??= new MosTarget();
         string? llvmMos = null;
         var positional = new List<string>();
         // The program's own C or assembly (ZeroC64Source in a project): 6502
@@ -148,10 +152,13 @@ static class C64
         // The memory a program keeps for its two stacks, when it says how
         // much: its heap gets the rest.
         var sizes = new List<string>();
+        string? libm = null;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--llvm-mos" && i + 1 < args.Length)
                 llvmMos = args[++i];
+            else if (args[i] == "--libm" && i + 1 < args.Length)
+                libm = Path.GetFullPath(args[++i]);
             else if (args[i] == "--source" && i + 1 < args.Length)
                 sources.Add(Path.GetFullPath(args[++i]));
             else if (args[i] == "--shadow-stack" && i + 1 < args.Length)
@@ -164,10 +171,11 @@ static class C64
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail("usage: zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
+            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         llvmMos ??= Tools.LlvmMosFolder();
         string clang = Path.Combine(llvmMos, "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
+        libm ??= Path.Combine(Path.GetDirectoryName(Path.GetFullPath(runtime))!, "libm");
 
         string outDir = Path.Combine(obj, "mos");
         if (Directory.Exists(outDir))
@@ -215,6 +223,7 @@ static class C64
         var extra = Directory.GetFiles(outDir, "*.s").Order(StringComparer.Ordinal)
             .Concat(new[] { "data.c", "external.c" }.Select(f => Path.Combine(outDir, f)).Where(File.Exists))
             .Concat(sources)
+            .Concat(MathObjects(clang, libm, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(obj))!, "libm-mos")))
             .ToList();
         //
         // -mlto-zp=0: no zero page for the optimizer's variables and stack
@@ -222,17 +231,28 @@ static class C64
         // so a C# local the 6502 compiler put in the zero page would be null
         // to C# as soon as its address was taken (a NullReferenceException
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
-        string[] mos = ["--config", "mos-c64.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
+        string[] mos = ["--config", $"mos-{target.Name}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
         string saveBasic = Path.Combine(llvmMos, "mos-platform", "commodore", "lib", "save-basic.o");
 
+        // The target's own compiler options, and what it needs to link again.
+        var options = new List<string>();
+        var link = new LinkContext(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos);
+        target.Prepare(link, options);
+
         while (true)
         {
-            var (code, log) = Capture(clang, [.. mos, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output]);
+            var (code, log) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output]);
             File.WriteAllText(Path.Combine(outDir, "link.log"), log);
             if (code == 0)
+            {
+                if (target.Linked(link, options))
+                    continue;
+                return;
+            }
+            if (target.FallBack(link, log))
                 return;
 
             Match registers = Regex.Match(log, @"ran out of registers during register allocation in function '(.*?)'");
@@ -245,7 +265,7 @@ static class C64
                 method = crash.Groups[1].Value.Trim('"');
             if (method == null && log.Contains("LLVM ERROR", StringComparison.Ordinal))
             {
-                var (_, trace) = Capture(clang, [.. mos, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output,
+                var (_, trace) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output,
                     "-Wl,-mllvm,-debug-pass=Executions"]);
                 MatchCollection steps = Regex.Matches(trace, @"Executing Pass '.*?' on Function '(.*?)'");
                 if (steps.Count > 0)
@@ -263,8 +283,8 @@ static class C64
             }
             if (module != null)
             {
-                Console.Error.WriteLine($"[c64]   {name}: {method} is too much for the 6502's registers once optimized with the rest; compiling its module on its own");
-                Tools.Run(clang, [.. mos, "-fno-lto", "-c", module, "-o", module + ".o"], $"compiling {Path.GetFileName(module)}");
+                Console.Error.WriteLine($"[{target.Name}]   {name}: {method} is too much for the 6502's registers once optimized with the rest; compiling its module on its own");
+                Tools.Run(clang, [.. mos, .. options, "-fno-lto", "-c", module, "-o", module + ".o"], $"compiling {Path.GetFileName(module)}");
                 separate.Add(module + ".o");
                 whole.Remove(module);
                 continue;
@@ -272,14 +292,62 @@ static class C64
 
             Match tooBig = Regex.Match(log, @"will not fit in region.*?overflowed by (.*)");
             if (tooBig.Success)
-                throw Fail($"{name} doesn't fit in a C64's memory:\n  too big by {tooBig.Groups[1].Value.Trim()}");
+            {
+                Overflow overflow = target.Overflowed(link, log, options);
+                if (overflow == Overflow.Retry)
+                    continue;
+                if (overflow == Overflow.Done)
+                    return;
+                string hints = string.Concat(target.Hints.Select(line => "\n  " + line));
+                throw Fail($"{name} doesn't fit in {target.Memory} memory:\n  too big by {tooBig.Groups[1].Value.Trim()}{hints}");
+            }
             var missing = Regex.Matches(log, @"undefined symbol: cs_([A-Za-z0-9_]*)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions the C64's runtime (c64/runtime.c) doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}");
             if (method != null)
                 throw Fail($"{method} is too complex for llvm-mos (the 6502 has three registers). Split it into smaller methods.\n{log}");
             throw Fail($"linking {name} failed:\n{log}");
         }
+    }
+
+    // musl's math functions the runtime doesn't have itself (it has floor,
+    // ceil, trunc, fabs, fmod, sqrt, and smaller versions of pow and of
+    // __rem_pio2_large, sin's reduction of huge arguments, than musl's
+    // 6 KB and 2.7 KB of tables): what Math.Sin, Math.Exp and the rest
+    // call through c64/runtime.c's cs_ functions. Each file is compiled on
+    // its own (musl reuses static names from file to file) into an object
+    // the link-time optimizer reads like the rest, so a program keeps only
+    // the functions it calls.
+    static readonly string[] MathFiles =
+    [
+        "sin", "cos", "tan", "__sin", "__cos", "__tan", "__rem_pio2",
+        "sinf", "cosf", "__sindf", "__cosdf", "__rem_pio2f", "atan2", "atan",
+        "exp", "exp_data", "expf", "exp2f_data", "log", "log_data", "log10", "log2", "log2_data",
+        "logf", "logf_data", "powf", "powf_data", "rint", "rintf",
+        "tanhf", "expm1f", "scalbn",
+        "__math_oflow", "__math_uflow", "__math_xflow", "__math_oflowf", "__math_uflowf", "__math_xflowf",
+        "__math_divzero", "__math_divzerof", "__math_invalid", "__math_invalidf",
+    ];
+
+    // dir: beside the program's object folder, shared by the programs built
+    // there; a file is compiled again only when its source is newer.
+    static List<string> MathObjects(string clang, string libm, string dir)
+    {
+        if (!File.Exists(Path.Combine(libm, "sin.c")))
+            throw Fail($"no math functions in {libm} (musl's, efi/libm in the repository): pass --libm");
+        Directory.CreateDirectory(dir);
+        var objects = new List<string>();
+        DateTime headers = Directory.GetFiles(libm, "*.h").Concat(Directory.GetFiles(Path.Combine(libm, "include"), "*.h"))
+            .Select(File.GetLastWriteTimeUtc).DefaultIfEmpty(DateTime.MinValue).Max();
+        foreach (string file in MathFiles)
+        {
+            string c = Path.Combine(libm, file + ".c"), o = Path.Combine(dir, file + ".o");
+            if (!File.Exists(o) || File.GetLastWriteTimeUtc(o) < File.GetLastWriteTimeUtc(c) || File.GetLastWriteTimeUtc(o) < headers)
+                Tools.Run(clang, ["--config", "mos-c64.cfg", "-Os", "-mlto-zp=0", "-std=c99", "-w",
+                    "-I", Path.Combine(libm, "include"), "-c", c, "-o", o], $"compiling libm/{file}.c");
+            objects.Add(o);
+        }
+        return objects;
     }
 
     // A pointer to a generic method over a class (&Method<SomeClass>) is

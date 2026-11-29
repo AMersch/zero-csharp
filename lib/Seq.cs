@@ -14,9 +14,25 @@
 // - A lambda that needs a value from outside takes it as a state argument
 //   instead of capturing it: Where(min, static (min, x) => x > min).
 //
+// - Where speed matters, the test or conversion can be a struct instead of
+//   a lambda (ISeqPredicate, ISeqSelector): its Invoke is called directly,
+//   and with every MoveNext inlined the whole query compiles to one loop, as
+//   fast as one written by hand. Its fields hold what a lambda would capture.
+//
 // Queries start from a span (arrays included), an ArenaList<T> (AsQuery) or
 // Seq.Range. Query syntax works too: `from x in numbers where x > 2 select x`.
 // ToList(arena) is the way to keep results.
+//
+// Like .NET's, the operators take shortcuts where the source allows: Count of
+// a span, list or range (Skip and Take included) is known without reading the
+// items, Skip over them jumps instead of reading, and ToList sizes its list
+// once. A lambda never runs fewer times than on .NET: Select still runs its
+// selector for every item Count counts, and Where runs for every item, but
+// Select doesn't run for items that Skip jumps over, as on .NET. Sum of ints
+// and longs throws an OverflowException when it doesn't fit, as on .NET.
+// Straight over a span or a list, Sum, Min and Max use vector instructions
+// (SeqSimd.cs), Sum in the same lanes as .NET, so it overflows where .NET's
+// does: a running total that overflows inside one lane, not across them.
 //
 // GroupBy has to collect every item before it can answer, so it takes an
 // arena, like ToList, and builds the groups there: a list of (key, items)
@@ -28,6 +44,7 @@
 // ends, and a query can't be stored in a field (it's a ref struct).
 
 using System;
+using System.Runtime.CompilerServices;
 
 /// <summary>A source of items for a <see cref="Query{T, TSource}"/>, read one at a time.</summary>
 public interface ISeqSource<T>
@@ -37,6 +54,49 @@ public interface ISeqSource<T>
 
     /// <summary>The item MoveNext moved to.</summary>
     T Current { get; }
+
+    /// <summary>
+    /// The number of items left, if the source knows it without reading them
+    /// or running a lambda (a span, a list, a range, and Skip or Take on
+    /// those); false if it doesn't.
+    /// </summary>
+    bool TryGetCount(out int count);
+
+    /// <summary>
+    /// Moves past the next <paramref name="count"/> items (or to the end)
+    /// without reading them, if the source can do that without running a
+    /// lambda; false, having moved nowhere, if it can't.
+    /// </summary>
+    bool TrySkip(int count);
+
+    /// <summary>
+    /// The items left, as a span, if the source is one: a span or a list,
+    /// the sources whose Sum .NET adds in vector lanes (see SeqSimd); false
+    /// for any other, Skip and Take included, as on .NET.
+    /// </summary>
+    bool TryGetSpan(out ReadOnlySpan<T> span);
+}
+
+/// <summary>
+/// A test for <see cref="Query{T, TSource}.Where{TPredicate}(TPredicate)"/>,
+/// written as a struct instead of a lambda so the compiler can put it inside
+/// the query's loop. Its fields hold what a lambda would capture.
+/// </summary>
+public interface ISeqPredicate<T>
+{
+    /// <summary>Whether the query keeps <paramref name="item"/>.</summary>
+    bool Invoke(T item);
+}
+
+/// <summary>
+/// A conversion for <see cref="Query{T, TSource}.Select{TSelector, TResult}(TSelector)"/>,
+/// written as a struct instead of a lambda so the compiler can put it inside
+/// the query's loop. Its fields hold what a lambda would capture.
+/// </summary>
+public interface ISeqSelector<T, TResult>
+{
+    /// <summary>What <paramref name="item"/> becomes.</summary>
+    TResult Invoke(T item);
 }
 
 /// <summary>A query: a chain of operators over a source. Build one with <see cref="Seq"/>.</summary>
@@ -65,6 +125,20 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     public Query<TResult, SelectSource<T, TResult, TState, TSource>> Select<TState, TResult>(TState state, Func<TState, T, TResult> selector)
         => new(new SelectSource<T, TResult, TState, TSource>(_source, state, selector));
 
+    /// <summary>The items <paramref name="predicate"/> accepts, with a struct instead of a lambda: see <see cref="ISeqPredicate{T}"/>.</summary>
+    public Query<T, WhereStructSource<T, TPredicate, TSource>> Where<TPredicate>(TPredicate predicate)
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => new(new WhereStructSource<T, TPredicate, TSource>(_source, predicate));
+
+    /// <summary>
+    /// Each item turned into another by <paramref name="selector"/>, a struct
+    /// instead of a lambda: see <see cref="ISeqSelector{T, TResult}"/>. C#
+    /// can't infer TResult from the struct, so name both: Select&lt;Square, long&gt;(new()).
+    /// </summary>
+    public Query<TResult, SelectStructSource<T, TResult, TSelector, TSource>> Select<TSelector, TResult>(TSelector selector)
+        where TSelector : struct, ISeqSelector<T, TResult>, allows ref struct
+        => new(new SelectStructSource<T, TResult, TSelector, TSource>(_source, selector));
+
     /// <summary>The first <paramref name="count"/> items.</summary>
     public Query<T, TakeSource<T, TSource>> Take(int count)
         => new(new TakeSource<T, TSource>(_source, count));
@@ -76,11 +150,20 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     /// <summary>The number of items.</summary>
     public int Count()
     {
-        int count = 0;
+        // A span, list or range answers at once. Select doesn't: .NET runs
+        // its selector for every item even when counting.
+        if (_source.TryGetCount(out int count))
+            return count;
+        count = 0;
         while (_source.MoveNext())
             count++;
         return count;
     }
+
+    /// <summary>The number of items, if it's known without reading them or running a lambda: see <see cref="ISeqSource{T}.TryGetCount"/>.</summary>
+    public bool TryGetCount(out int count) => _source.TryGetCount(out count);
+
+    internal bool TryGetSpan(out ReadOnlySpan<T> span) => _source.TryGetSpan(out span);
 
     /// <summary>Whether there is at least one item.</summary>
     public bool Any() => _source.MoveNext();
@@ -161,31 +244,71 @@ public static class Seq
     public static Query<TResult, SelectSource<T, TResult, TState, SpanSource<T>>> Select<T, TState, TResult>(this ReadOnlySpan<T> span, TState state, Func<TState, T, TResult> selector)
         => span.AsQuery().Select(state, selector);
 
+    /// <summary>The items of <paramref name="span"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<T, WhereStructSource<T, TPredicate, SpanSource<T>>> Where<T, TPredicate>(this ReadOnlySpan<T> span, TPredicate predicate)
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => span.AsQuery().Where(predicate);
+
+    // No Select with a struct here: C# can't infer its TResult, and with T
+    // to name as well it would read span.Select<int, Square, long>(new()).
+    // span.AsQuery().Select<Square, long>(new()) reads better.
+
     /// <summary>A query over the items of <paramref name="list"/>, read with Get, so adding to the list while the query runs is safe.</summary>
     public static Query<T, ListSource<T>> AsQuery<T>(this ArenaList<T> list) where T : unmanaged
         => new(new ListSource<T>(list));
 
     /// <summary>The <paramref name="count"/> numbers from <paramref name="start"/> up.</summary>
     public static Query<int, RangeSource> Range(int start, int count)
-        => new(new RangeSource(start, count));
+    {
+        // As .NET: no negative count, and no numbers past int.MaxValue.
+        if (count < 0 || (long)start + count - 1 > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        return new(new RangeSource(start, count));
+    }
 
-    /// <summary>The sum of the items.</summary>
+    /// <summary>The sum of the items. Throws an OverflowException if it doesn't fit in an int, as .NET's Sum does.</summary>
     public static int Sum<TSource>(this Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
     {
+        // Straight over a span, in vector lanes as on .NET (SeqSimd).
+        if (query.TryGetSpan(out ReadOnlySpan<int> span))
+            return SeqSimd.SumInts(span);
         int sum = 0;
         foreach (int item in query)
-            sum += item;
+        {
+            int next = sum + item;
+            // Overflow: both inputs have the same sign and the result doesn't.
+            if (((sum ^ next) & (item ^ next)) < 0)
+                ThrowOverflow();
+            sum = next;
+        }
         return sum;
     }
 
-    /// <summary>The sum of the items.</summary>
+    /// <summary>The sum of the items. Throws an OverflowException if it doesn't fit in a long, as .NET's Sum does.</summary>
     public static long Sum<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
     {
+        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+            return SeqSimd.SumLongs(span);
         long sum = 0;
         foreach (long item in query)
-            sum += item;
+        {
+            long next = sum + item;
+            if (((sum ^ next) & (item ^ next)) < 0)
+                ThrowOverflow();
+            sum = next;
+        }
         return sum;
     }
+
+    // The items left in a source whose position is `at` (one before the
+    // next item; it starts one before the first) and which ends before `end`.
+    internal static int Left(int end, int at) => at >= end - 1 ? 0 : end - 1 - at;
+
+    // A throw, not `checked`: zerocore ends the program on a checked
+    // overflow, but a throw can be caught by Catch.Run, as on .NET.
+    internal static void ThrowOverflow() => throw new OverflowException("Arithmetic operation resulted in an overflow.");
+
+    internal static void ThrowNoElements() => throw new InvalidOperationException("Sequence contains no elements.");
 
     /// <summary>The sum of the items.</summary>
     public static double Sum<TSource>(this Query<double, TSource> query) where TSource : ISeqSource<double>, allows ref struct
@@ -194,6 +317,104 @@ public static class Seq
         foreach (double item in query)
             sum += item;
         return sum;
+    }
+
+    /// <summary>The smallest item. Throws an InvalidOperationException if there are none, as .NET's Min does.</summary>
+    public static int Min<TSource>(this Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
+    {
+        if (query.TryGetSpan(out ReadOnlySpan<int> span))
+            return SeqSimd.MinInts(span);
+        if (!query.MoveNext())
+            ThrowNoElements();
+        int min = query.Current;
+        while (query.MoveNext())
+            min = Math.Min(min, query.Current);
+        return min;
+    }
+
+    /// <summary>The largest item. Throws an InvalidOperationException if there are none, as .NET's Max does.</summary>
+    public static int Max<TSource>(this Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
+    {
+        if (query.TryGetSpan(out ReadOnlySpan<int> span))
+            return SeqSimd.MaxInts(span);
+        if (!query.MoveNext())
+            ThrowNoElements();
+        int max = query.Current;
+        while (query.MoveNext())
+            max = Math.Max(max, query.Current);
+        return max;
+    }
+
+    /// <summary>The smallest item. Throws an InvalidOperationException if there are none, as .NET's Min does.</summary>
+    public static long Min<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
+    {
+        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+            return SeqSimd.MinLongs(span);
+        if (!query.MoveNext())
+            ThrowNoElements();
+        long min = query.Current;
+        while (query.MoveNext())
+            min = Math.Min(min, query.Current);
+        return min;
+    }
+
+    /// <summary>The largest item. Throws an InvalidOperationException if there are none, as .NET's Max does.</summary>
+    public static long Max<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
+    {
+        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+            return SeqSimd.MaxLongs(span);
+        if (!query.MoveNext())
+            ThrowNoElements();
+        long max = query.Current;
+        while (query.MoveNext())
+            max = Math.Max(max, query.Current);
+        return max;
+    }
+
+    /// <summary>
+    /// The smallest item; NaN if any item is NaN, as on .NET, which orders
+    /// NaN below every number. Throws an InvalidOperationException if there are none.
+    /// </summary>
+    public static double Min<TSource>(this Query<double, TSource> query) where TSource : ISeqSource<double>, allows ref struct
+    {
+        if (!query.MoveNext())
+            ThrowNoElements();
+        double min = query.Current;
+        if (double.IsNaN(min))
+            return min;
+        while (query.MoveNext())
+        {
+            double x = query.Current;
+            if (x < min)
+                min = x;
+            else if (double.IsNaN(x))
+                return x;
+        }
+        return min;
+    }
+
+    /// <summary>
+    /// The largest item, leaving out NaN unless every item is NaN, as on
+    /// .NET. Throws an InvalidOperationException if there are none.
+    /// </summary>
+    public static double Max<TSource>(this Query<double, TSource> query) where TSource : ISeqSource<double>, allows ref struct
+    {
+        if (!query.MoveNext())
+            ThrowNoElements();
+        double max = query.Current;
+        while (double.IsNaN(max))
+        {
+            if (!query.MoveNext())
+                return max;
+            max = query.Current;
+        }
+        while (query.MoveNext())
+        {
+            double x = query.Current;
+            if (x > max)
+                max = x;
+        }
+        return max;
     }
 
     /// <summary>
@@ -231,7 +452,10 @@ public static class Seq
     /// <summary>The items in a new list in <paramref name="arena"/> (a not-created list if it is out of memory).</summary>
     public static ArenaList<T> ToList<T, TSource>(this Query<T, TSource> query, Arena arena) where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
     {
-        ArenaList<T> list = ArenaList<T>.Create(arena);
+        // When the count is known, the list is made the right size at once.
+        ArenaList<T> list = query.TryGetCount(out int count) && count > 0
+            ? ArenaList<T>.Create(arena, count)
+            : ArenaList<T>.Create(arena);
         foreach (T item in query)
         {
             if (!list.Add(item))
@@ -263,8 +487,35 @@ public struct ListSource<T> : ISeqSource<T> where T : unmanaged
         _index = -1;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext() => ++_index < _list.Count;
-    public T Current => _list.Get(_index);
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _list.Get(_index);
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        int left = Seq.Left(_list.Count, _index);
+        // SAFETY: the span is read at once by the operator that asked for
+        // it (Sum, Min or Max), which runs no code of the caller's, so
+        // nothing can add to the list or reset its arena meanwhile.
+        unsafe { span = _list.AsSpan().Slice(_list.Count - left, left); }
+        return true;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = Seq.Left(_list.Count, _index);
+        return true;
+    }
+
+    public bool TrySkip(int count)
+    {
+        _index += Math.Min(count, Seq.Left(_list.Count, _index));
+        return true;
+    }
 }
 
 /// <summary>The items of a span, in order.</summary>
@@ -279,24 +530,83 @@ public ref struct SpanSource<T> : ISeqSource<T>
         _index = -1;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext() => ++_index < _span.Length;
-    public T Current => _span[_index];
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _span[_index];
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        int left = Seq.Left(_span.Length, _index);
+        span = _span.Slice(_span.Length - left, left);
+        return true;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = Seq.Left(_span.Length, _index);
+        return true;
+    }
+
+    public bool TrySkip(int count)
+    {
+        _index += Math.Min(count, Seq.Left(_span.Length, _index));
+        return true;
+    }
 }
 
 /// <summary>Consecutive numbers.</summary>
 public struct RangeSource : ISeqSource<int>
 {
     int _current;
-    readonly int _end;
+    int _left; // numbers not yet moved to
 
+    // Range has checked that start + count - 1 fits in an int; counting
+    // down, not up to an end, works up to int.MaxValue itself.
     internal RangeSource(int start, int count)
     {
-        _current = start - 1;
-        _end = start + (count < 0 ? 0 : count);
+        _current = unchecked(start - 1);
+        _left = count;
     }
 
-    public bool MoveNext() => ++_current < _end;
-    public int Current => _current;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        if (_left <= 0)
+            return false;
+        _left--;
+        _current = unchecked(_current + 1);
+        return true;
+    }
+
+    public int Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<int> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = _left;
+        return true;
+    }
+
+    public bool TrySkip(int count)
+    {
+        int skip = Math.Min(count, _left);
+        _left -= skip;
+        _current = unchecked(_current + skip);
+        return true;
+    }
 }
 
 /// <summary>Where's source.</summary>
@@ -311,6 +621,7 @@ public ref struct WhereSource<T, TSource> : ISeqSource<T> where TSource : ISeqSo
         _predicate = predicate;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         while (_source.MoveNext())
@@ -321,7 +632,26 @@ public ref struct WhereSource<T, TSource> : ISeqSource<T> where TSource : ISeqSo
         return false;
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
+
+    // Which items are left depends on the predicate, which has to run.
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => false;
 }
 
 /// <summary>Where's source, with state.</summary>
@@ -338,6 +668,7 @@ public ref struct WhereSource<T, TState, TSource> : ISeqSource<T> where TSource 
         _predicate = predicate;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         while (_source.MoveNext())
@@ -348,7 +679,26 @@ public ref struct WhereSource<T, TState, TSource> : ISeqSource<T> where TSource 
         return false;
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
+
+    // Which items are left depends on the predicate, which has to run.
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => false;
 }
 
 /// <summary>Select's source.</summary>
@@ -365,6 +715,7 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
         _current = default;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         if (!_source.MoveNext())
@@ -373,7 +724,28 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
         return true;
     }
 
-    public TResult Current => _current;
+    public TResult Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
+
+    // .NET runs the selector for every item even to count them.
+    public bool TryGetSpan(out ReadOnlySpan<TResult> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    // .NET skips over a Select without running the selector for the skipped
+    // items, when what's under it can skip (an array, a list, a range).
+    public bool TrySkip(int count) => _source.TrySkip(count);
 }
 
 /// <summary>Select's source, with state.</summary>
@@ -392,6 +764,7 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
         _current = default;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         if (!_source.MoveNext())
@@ -400,7 +773,122 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
         return true;
     }
 
-    public TResult Current => _current;
+    public TResult Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
+
+    // .NET runs the selector for every item even to count them.
+    public bool TryGetSpan(out ReadOnlySpan<TResult> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    // .NET skips over a Select without running the selector for the skipped
+    // items, when what's under it can skip (an array, a list, a range).
+    public bool TrySkip(int count) => _source.TrySkip(count);
+}
+
+/// <summary>Where's source, with a struct predicate.</summary>
+public ref struct WhereStructSource<T, TPredicate, TSource> : ISeqSource<T>
+    where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+    where TSource : ISeqSource<T>, allows ref struct
+{
+    TSource _source;
+    TPredicate _predicate; // not readonly: a call on a readonly field would copy it each time
+
+    internal WhereStructSource(TSource source, TPredicate predicate)
+    {
+        _source = source;
+        _predicate = predicate;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        while (_source.MoveNext())
+        {
+            if (_predicate.Invoke(_source.Current))
+                return true;
+        }
+        return false;
+    }
+
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => false;
+}
+
+/// <summary>Select's source, with a struct selector.</summary>
+public ref struct SelectStructSource<T, TResult, TSelector, TSource> : ISeqSource<TResult>
+    where TSelector : struct, ISeqSelector<T, TResult>, allows ref struct
+    where TSource : ISeqSource<T>, allows ref struct
+{
+    TSource _source;
+    TSelector _selector; // not readonly, as in WhereStructSource
+    TResult _current;
+
+    internal SelectStructSource(TSource source, TSelector selector)
+    {
+        _source = source;
+        _selector = selector;
+        _current = default;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        if (!_source.MoveNext())
+            return false;
+        _current = _selector.Invoke(_source.Current);
+        return true;
+    }
+
+    public TResult Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
+
+    // As SelectSource: the selector runs for every item counted, not for
+    // the items Skip jumps over.
+    public bool TryGetSpan(out ReadOnlySpan<TResult> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => _source.TrySkip(count);
 }
 
 /// <summary>Take's source.</summary>
@@ -415,6 +903,7 @@ public ref struct TakeSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         _left = count;
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
         if (_left <= 0)
@@ -423,7 +912,36 @@ public ref struct TakeSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         return _source.MoveNext();
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        if (!_source.TryGetCount(out count))
+            return false;
+        if (count > _left)
+            count = _left < 0 ? 0 : _left;
+        return true;
+    }
+
+    public bool TrySkip(int count)
+    {
+        if (_left <= 0)
+            return true;
+        if (!_source.TrySkip(Math.Min(count, _left)))
+            return false;
+        _left = count >= _left ? 0 : _left - count;
+        return true;
+    }
 }
 
 /// <summary>Skip's source.</summary>
@@ -435,11 +953,15 @@ public ref struct SkipSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
     internal SkipSource(TSource source, int count)
     {
         _source = source;
-        _skip = count;
+        _skip = count < 0 ? 0 : count; // as .NET: a negative count skips none
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
+        // Over a span, list or range (Select included), in one step.
+        if (_skip > 0 && _source.TrySkip(_skip))
+            _skip = 0;
         while (_skip > 0)
         {
             _skip--;
@@ -449,5 +971,34 @@ public ref struct SkipSource<T, TSource> : ISeqSource<T> where TSource : ISeqSou
         return _source.MoveNext();
     }
 
-    public T Current => _source.Current;
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _source.Current;
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        if (!_source.TryGetCount(out count))
+            return false;
+        count = count > _skip ? count - _skip : 0;
+        return true;
+    }
+
+    public bool TrySkip(int count)
+    {
+        if (_skip > 0)
+        {
+            if (!_source.TrySkip(_skip))
+                return false;
+            _skip = 0;
+        }
+        return _source.TrySkip(count);
+    }
 }

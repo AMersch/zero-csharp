@@ -16,6 +16,24 @@
     <ZeroSdkRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</ZeroSdkRoot>
   </PropertyGroup>
 
+  <!-- Several targets in one build: ZeroTargets in the project (Sdk.targets),
+       or TargetFrameworks naming zero03 and a .NET framework. .NET builds
+       each framework on its own, with TargetFramework as a global property,
+       which no assignment here changes: a .NET framework there is a
+       ZeroTarget=dotnet build. (A TargetFramework from a repository's
+       Directory.Build.props isn't global; the project stays a zero project.)
+       _ZeroTargetGiven: a ZeroTarget given before the project (the command
+       line, Directory.Build.props), which builds that one target. -->
+  <PropertyGroup>
+    <_ZeroTargetGiven Condition="'$(ZeroTarget)' != ''">true</_ZeroTargetGiven>
+    <_ZeroTfmBefore>$(TargetFramework)</_ZeroTfmBefore>
+    <TargetFramework>_zero_probe_</TargetFramework>
+    <_ZeroTfmGlobal Condition="'$(TargetFramework)' != '_zero_probe_' and '$(_ZeroTfmBefore)' != ''">true</_ZeroTfmGlobal>
+    <TargetFramework>$(_ZeroTfmBefore)</TargetFramework>
+    <_ZeroTfmDotnet Condition="'$(_ZeroTfmGlobal)' == 'true' and '$(TargetFramework)' != '$(ZeroFramework)'">true</_ZeroTfmDotnet>
+    <ZeroDotnetFramework Condition="'$(_ZeroTfmDotnet)' == 'true'">$(TargetFramework)</ZeroDotnetFramework>
+  </PropertyGroup>
+
   <!-- ZeroTarget=dotnet: the same project as an ordinary .NET program, on
        .NET's own runtime (for its debugger, profilers and test tools, or to
        check a program against .NET itself). Not a zero-mode build at all:
@@ -25,7 +43,7 @@
        mode (Sdk.targets). It has to be known here, before the project's own
        properties: pass it on the command line (-p:ZeroTarget=dotnet) or set
        it in Directory.Build.props. -->
-  <PropertyGroup Condition="'$(ZeroTarget)' == 'dotnet'">
+  <PropertyGroup Condition="('$(ZeroTarget)' == 'dotnet' and '$(_ZeroTfmGlobal)' != 'true') or '$(_ZeroTfmDotnet)' == 'true'">
     <_ZeroDotnet>true</_ZeroDotnet>
     <ZeroDotnetFramework Condition="'$(ZeroDotnetFramework)' == ''">net11.0</ZeroDotnetFramework>
     <TargetFramework>$(ZeroDotnetFramework)</TargetFramework>

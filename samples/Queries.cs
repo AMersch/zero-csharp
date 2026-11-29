@@ -302,12 +302,15 @@ public static class Program
 
         // AsParallel: chunks on every processor, combined in order; each
         // answer must be the one-piece query's (these sums don't overflow).
-        int[] many = new int[100_000];
-        long[] manyLongs = new long[many.Length];
-        double[] manyDoubles = new double[many.Length];
+        // A chunk is at least 2048 items: 8 chunks of ints, 3 of longs and
+        // doubles (160 KB in all, so the Pico 2's 520 KB holds them).
+        int[] many = new int[8 * 2048];
+        long[] manyLongs = new long[3 * 2048];
+        double[] manyDoubles = new double[manyLongs.Length];
         for (int i = 0; i < many.Length; i++)
-        {
             many[i] = (i * 7919 % 1000 - 500) * Opaque(1);
+        for (int i = 0; i < manyLongs.Length; i++)
+        {
             manyLongs[i] = many[i] * 3_000_000_000L;
             manyDoubles[i] = many[i];
         }

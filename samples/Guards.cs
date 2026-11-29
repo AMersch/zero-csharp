@@ -120,7 +120,9 @@ public static class Program
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
-            case "parallel-min-of-none": new int[Opaque(10_000)].AsParallel().Where(static x => x > 0).Min(); break;
+            // A chunk per processor (at least 2048 items each), at most 4: the
+            // Uno R4's one processor gets 8 KB of its 32 KB, not 40.
+            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsParallel().Where(static x => x > 0).Min(); break;
             case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
             case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;

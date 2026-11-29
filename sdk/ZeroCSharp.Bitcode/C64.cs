@@ -7,7 +7,7 @@
 //       targets (-d WASM). On a Mac it runs in a Linux container.
 //
 //   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...]
-//                         [--libm DIR] [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply]
+//                         [--libm DIR] [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply] [--stack-check 1|2]
 //       llvm-mos: the bitcode in OBJDIR -> OUT.prg, through ll2mos and
 //       wasm2mos, linked with RUNTIME.c (c64/runtime.c, zerocore's native
 //       half), musl's math functions from --libm (efi/libm; by default a
@@ -16,7 +16,8 @@
 //       compiled C# keeps object references on (2048 by default);
 //       --stack-reserve the room the heap leaves for the 6502's soft stack
 //       (1024 by default); --fast-multiply multiplies 32-bit numbers with a
-//       1 KB table of quarter squares, about twice as fast.
+//       1 KB table of quarter squares, about twice as fast; --stack-check
+//       measures how deep the stacks went (zerocore/native/stack-check.h).
 //
 // Tools come from the cache (Tools.cs) unless given.
 using System.Diagnostics;
@@ -153,6 +154,7 @@ static class C64
         // much: its heap gets the rest.
         var sizes = new List<string>();
         string? libm = null;
+        bool stackCheck = false;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--llvm-mos" && i + 1 < args.Length)
@@ -167,12 +169,27 @@ static class C64
                 sizes.Add($"-Wl,--defsym,__stack_reserve_size={Bytes(args[++i])}");
             else if (args[i] == "--fast-multiply")
                 sizes.Add("-DZERO_FAST_MULTIPLY");
+            // The stack check (zerocore/native/stack-check.h, which must sit
+            // in the runtime's folder or in ../zerocore/native next to it):
+            // 1 stops a program that left less than an eighth of a stack, 2
+            // also says how much of each it used.
+            else if (args[i] == "--stack-check" && i + 1 < args.Length)
+            {
+                sizes.Add($"-DZERO_STACK_CHECK={args[++i]}");
+                stackCheck = true;
+            }
             else
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
             throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
+        if (stackCheck)
+        {
+            string here = Path.GetDirectoryName(Path.GetFullPath(runtime))!;
+            sizes.Add($"-I{here}");
+            sizes.Add($"-I{Path.Combine(here, "..", "zerocore", "native")}");
+        }
         llvmMos ??= Tools.LlvmMosFolder();
         string clang = Path.Combine(llvmMos, "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
         libm ??= Path.Combine(Path.GetDirectoryName(Path.GetFullPath(runtime))!, "libm");
@@ -236,6 +253,19 @@ static class C64
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
         string saveBasic = Path.Combine(llvmMos, "mos-platform", "commodore", "lib", "save-basic.o");
+        // The soft stack's room: llvm-mos's malloc (and c64/runtime.c's) ends
+        // the heap __stack_reserve_size below the stack pointer, but the
+        // linker only checks that the program fits. A program whose
+        // statics end closer to the stack (at $D000 on the C64) than that has
+        // its soft stack run over them: SmallDoubles had 482 bytes and used
+        // 672, passing because what it overwrote was the unused top of its
+        // shadow stack. Read as one of the inputs, this makes it a link error.
+        string[] room = [];
+        if (target.ChecksSoftStackRoom)
+        {
+            room = [Path.Combine(outDir, "room.ld")];
+            File.WriteAllText(room[0], "ASSERT(__heap_start + __stack_reserve_size <= __stack, \"ZERO_SOFT_STACK_ROOM\")\n");
+        }
 
         // The target's own compiler options, and what it needs to link again.
         var options = new List<string>();
@@ -244,7 +274,7 @@ static class C64
 
         while (true)
         {
-            var (code, log) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output]);
+            var (code, log) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, .. room, "-o", output]);
             File.WriteAllText(Path.Combine(outDir, "link.log"), log);
             if (code == 0)
             {
@@ -265,7 +295,7 @@ static class C64
                 method = crash.Groups[1].Value.Trim('"');
             if (method == null && log.Contains("LLVM ERROR", StringComparison.Ordinal))
             {
-                var (_, trace) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output,
+                var (_, trace) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, .. room, "-o", output,
                     "-Wl,-mllvm,-debug-pass=Executions"]);
                 MatchCollection steps = Regex.Matches(trace, @"Executing Pass '.*?' on Function '(.*?)'");
                 if (steps.Count > 0)
@@ -290,6 +320,9 @@ static class C64
                 continue;
             }
 
+            if (log.Contains("ZERO_SOFT_STACK_ROOM", StringComparison.Ordinal))
+                throw Fail($"{name} doesn't fit in {target.Memory} memory with room for its soft stack:\n"
+                    + "  its code and statics end less than the stack reserve (1024 bytes, or --stack-reserve) below the stack");
             Match tooBig = Regex.Match(log, @"will not fit in region.*?overflowed by (.*)");
             if (tooBig.Success)
             {

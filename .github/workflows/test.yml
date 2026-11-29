@@ -532,6 +532,15 @@ jobs:
           path: zero-csharp/bin/c64/sizes.txt
           if-no-files-found: ignore
           retention-days: 90
+      # Every sample again with the stack check (zerocore/native/stack-check.h):
+      # one that leaves less than an eighth of a stack stops. On the C64 a
+      # stack that runs over corrupts memory without a word.
+      - name: Test with the stack check
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          ZERO_STACK_CHECK: 1
+        run: xvfb-run -a ./test.sh --c64
 
   # The samples on .NET's own runtime (dotnet/README.md): built for net11.0
   # with lib/ compiled in, run, and checked against tests/expected as
@@ -619,3 +628,10 @@ jobs:
           path: zero-csharp/bin/r4/sizes.txt
           if-no-files-found: ignore
           retention-days: 90
+      # The Uno R4 again with the stack check: its machine stack is 4 KB.
+      - name: Test the Uno R4 with the stack check
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          ZERO_STACK_CHECK: 1
+        run: ./test.sh --r4

@@ -575,7 +575,12 @@ namespace System
 
         private static void FormatBinaryLarge(ulong mantissa, int exponent, bool unequalMargins, int cutoff, bool significant, int capacity, bool shortest, int roundTripDigits, char format, int precision, ref Digits n, ref Sink s)
         {
+#if C64
+            // Static on the C64, as Dragon4's numbers are (Dragon4Statics).
+            byte* d = (byte*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref LargeDigitsStatics.Digits);
+#else
             byte* d = stackalloc byte[MaxExactDigits];
+#endif
             n.D = d;
             FormatBinaryDigits(mantissa, exponent, unequalMargins, cutoff, significant, capacity, shortest, roundTripDigits, format, precision, ref n, ref s);
         }
@@ -637,21 +642,58 @@ namespace System
             public fixed uint L[BigLimbs];
         }
 
+        // Dragon4's numbers: 820 bytes. On the C64 they are a static, not
+        // locals: there locals are on llvm-mos's soft stack, which has 1 KB
+        // above the heap, and these took most of it (SmallFloats went 1 KB
+        // past it, found by ZERO_STACK_CHECK). The C64 has one thread, and
+        // Dragon4 never lets a fiber or anything else in, so one copy does.
+#if C64
+        private struct Bigs
+        {
+            public Big Value, Scale, High, Low, Sum;
+        }
+
+        // A class of its own: Number's other statics don't bring it along.
+        private static class Dragon4Statics
+        {
+            public static Bigs Bigs;
+        }
+
+        private struct LargeDigits
+        {
+            public fixed byte D[MaxExactDigits];
+        }
+
+        // FormatBinaryLarge's 770 digits, in a class of their own too.
+        private static class LargeDigitsStatics
+        {
+            public static LargeDigits Digits;
+        }
+#endif
+
         private static void Dragon4(ulong mantissa, int exponent, bool unequalMargins, int cutoff, bool significant, int capacity, ref Digits n)
         {
-            Big value, scale, high, lowStorage, sum;
-            Big* low = unequalMargins ? &lowStorage : &high;
+#if C64
+            Bigs* bigs = (Bigs*)System.Runtime.CompilerServices.Unsafe.AsPointer(ref Dragon4Statics.Bigs);
+            Big* value = &bigs->Value, scale = &bigs->Scale, high = &bigs->High, sum = &bigs->Sum;
+            Big* low = unequalMargins ? &bigs->Low : high;
+#else
+            // Five locals, not one Bigs: smaller code (300 bytes on the Uno R4).
+            Big valueStorage, scaleStorage, highStorage, lowStorage, sumStorage;
+            Big* value = &valueStorage, scale = &scaleStorage, high = &highStorage, sum = &sumStorage;
+            Big* low = unequalMargins ? &lowStorage : high;
+#endif
             bool shortest = cutoff < 0;
 
             // value / scale is the number; high / scale and low / scale are
             // half the gaps to its neighbors.
-            Set(&value, mantissa);
+            Set(value, mantissa);
             if (exponent >= 0)
             {
-                ShiftLeft(&value, exponent + (unequalMargins ? 2 : 1));
-                Set(&scale, unequalMargins ? 4UL : 2UL);
-                Set(&high, 1);
-                ShiftLeft(&high, exponent + (unequalMargins ? 1 : 0));
+                ShiftLeft(value, exponent + (unequalMargins ? 2 : 1));
+                Set(scale, unequalMargins ? 4UL : 2UL);
+                Set(high, 1);
+                ShiftLeft(high, exponent + (unequalMargins ? 1 : 0));
                 if (unequalMargins)
                 {
                     Set(low, 1);
@@ -660,10 +702,10 @@ namespace System
             }
             else
             {
-                ShiftLeft(&value, unequalMargins ? 2 : 1);
-                Set(&scale, 1);
-                ShiftLeft(&scale, -exponent + (unequalMargins ? 2 : 1));
-                Set(&high, unequalMargins ? 2UL : 1UL);
+                ShiftLeft(value, unequalMargins ? 2 : 1);
+                Set(scale, 1);
+                ShiftLeft(scale, -exponent + (unequalMargins ? 2 : 1));
+                Set(high, unequalMargins ? 2UL : 1UL);
                 if (unequalMargins)
                     Set(low, 1);
             }
@@ -672,14 +714,14 @@ namespace System
             int k = EstimateScale(mantissa, exponent);
             if (k >= 0)
             {
-                MulPow10(&scale, k);
+                MulPow10(scale, k);
             }
             else
             {
-                MulPow10(&value, -k);
+                MulPow10(value, -k);
                 if (shortest)
                 {
-                    MulPow10(&high, -k);
+                    MulPow10(high, -k);
                     if (unequalMargins)
                         MulPow10(low, -k);
                 }
@@ -687,17 +729,17 @@ namespace System
             bool even = (mantissa & 1) == 0;
             if (shortest)
             {
-                Add(&sum, &value, &high);
-                int c = Compare(&sum, &scale);
+                Add(sum, value, high);
+                int c = Compare(sum, scale);
                 if (even ? c >= 0 : c > 0)
                 {
-                    MulSmall(&scale, 10);
+                    MulSmall(scale, 10);
                     k++;
                 }
             }
-            else if (Compare(&value, &scale) >= 0)
+            else if (Compare(value, scale) >= 0)
             {
-                MulSmall(&scale, 10);
+                MulSmall(scale, 10);
                 k++;
             }
             n.Scale = k;
@@ -707,14 +749,14 @@ namespace System
             {
                 while (true)
                 {
-                    MulSmall(&value, 10);
-                    MulSmall(&high, 10);
+                    MulSmall(value, 10);
+                    MulSmall(high, 10);
                     if (unequalMargins)
                         MulSmall(low, 10);
-                    int digit = DivideStep(&value, &scale);
-                    Add(&sum, &value, &high);
-                    int cLow = Compare(&value, low);
-                    int cHigh = Compare(&sum, &scale);
+                    int digit = DivideStep(value, scale);
+                    Add(sum, value, high);
+                    int cLow = Compare(value, low);
+                    int cHigh = Compare(sum, scale);
                     bool isLow = even ? cLow <= 0 : cLow < 0;
                     bool isHigh = even ? cHigh >= 0 : cHigh > 0;
                     if (!isLow && !isHigh && count < capacity - 1)
@@ -725,8 +767,8 @@ namespace System
                     bool up = isHigh && !isLow;
                     if (isLow == isHigh)
                     {
-                        ShiftLeft(&value, 1);
-                        int c = Compare(&value, &scale);
+                        ShiftLeft(value, 1);
+                        int c = Compare(value, scale);
                         up = c > 0 || (c == 0 && (digit & 1) != 0);
                     }
                     n.D[count++] = (byte)digit;
@@ -744,15 +786,15 @@ namespace System
                 {
                     while (true)
                     {
-                        MulSmall(&value, 10);
-                        int digit = DivideStep(&value, &scale);
+                        MulSmall(value, 10);
+                        int digit = DivideStep(value, scale);
                         n.D[count++] = (byte)digit;
-                        if (value.Length == 0)
+                        if (value->Length == 0)
                             break;
                         if (count == wanted)
                         {
-                            ShiftLeft(&value, 1);
-                            int c = Compare(&value, &scale);
+                            ShiftLeft(value, 1);
+                            int c = Compare(value, scale);
                             if (c > 0 || (c == 0 && (digit & 1) != 0))
                                 RoundUp(ref n, ref count);
                             break;
@@ -763,8 +805,8 @@ namespace System
                 {
                     // Rounds to 0 or to one unit of the last place kept; a tie
                     // goes to 0, the even one.
-                    ShiftLeft(&value, 1);
-                    if (Compare(&value, &scale) > 0)
+                    ShiftLeft(value, 1);
+                    if (Compare(value, scale) > 0)
                     {
                         n.D[count++] = 1;
                         n.Scale++;

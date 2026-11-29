@@ -1,5 +1,6 @@
 PASS operators (8 checks)
 PASS shortcuts (13 checks)
+PASS struct operators (6 checks)
 PASS query syntax (1 checks)
 PASS tuples (3 checks)
 PASS keeping results (1 checks)

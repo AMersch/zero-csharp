@@ -61,7 +61,7 @@ Parallel.For(0, 1_000_000, results, static (list, i) => list.Add(i));
 
 ```text
 Arena "shared":
-Arena.DebugChecks: a List was used by two threads at once. Give each thread its own, or take a lock around it.
+Arena.DebugChecks: an ArenaList was used by two threads at once. Give each thread its own, or take a lock around it.
 ```
 
 Give each thread its own arena and list instead (a `Parallel.For` iteration can use `Arena.Scratch`,

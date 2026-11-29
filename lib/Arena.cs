@@ -166,13 +166,12 @@ public partial struct Arena
     ///   that no async work made in it is still queued: an async method
     ///   waiting to resume, a Task.Delay still pending.
     /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
-    ///   arena, List or Dict used by two threads at once stops the program:
-    ///   allocating, adding, setting, removing or clearing while another
-    ///   thread does the same to the same one. It finds that only when the
-    ///   two overlap, which a loop sharing one between Parallel.For's
-    ///   threads does soon; handing one from a thread to another, one after
-    ///   the other, is fine. (StrBuilder and the other collections aren't
-    ///   checked.)
+    ///   arena, ArenaList or Dict used by two threads at once stops the
+    ///   program: allocating, adding, setting, removing or clearing while
+    ///   another thread does the same to the same one. It finds that only when
+    ///   the two overlap, which a loop sharing one between Parallel.For's
+    ///   threads does soon; handing one from a thread to another, one after the
+    ///   other, is fine. (StrBuilder and the other collections aren't checked.)
     /// It can't catch everything: once freed memory has been handed out again,
     /// a stale pointer into it looks valid. And it costs time: a fill on every
     /// free, a check on every collection operation.

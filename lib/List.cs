@@ -26,7 +26,7 @@ public struct ArenaList<T> where T : unmanaged
 
     Header* _header;
 
-    const string TwoThreads = "Arena.DebugChecks: a List was used by two threads at once. Give each thread its own, or take a lock around it.";
+    const string TwoThreads = "Arena.DebugChecks: an ArenaList was used by two threads at once. Give each thread its own, or take a lock around it.";
 
     // Under Arena.DebugChecks: stops the program if another thread is adding
     // to or changing this list right now. Returns whether to call Unclaim.

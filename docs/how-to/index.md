@@ -50,17 +50,18 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 
 ## Memory and collections
 
-- [Choose a collection](choose-a-collection.html): `ArenaList`, `Dict`, `RefList`, `StrDict` or `RefDict`,
-  keys for objects, and copying a collection into another arena.
+- [Choose a collection](choose-a-collection.html): .NET's `List<T>` and `Dictionary`, or the arena
+  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, keys for objects, and copying a
+  collection into another arena.
 - [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax over
-  spans with `lib/Seq.cs`, tuples instead of anonymous types, and checking that a loop allocates
-  nothing.
+  spans with `lib/Seq.cs`, as fast as a loop or on every processor, tuples instead of anonymous
+  types, and checking that a loop allocates nothing.
 - [Match text with regular expressions](match-patterns.html): compile a pattern into an arena, find
   matches and groups without allocating, and what the subset can't say.
 - [Pass structs by reference](pass-structs-by-ref.html): allocate a struct in an arena, pass it with
   `ref` and `in`, return a ref, and keep the ref from outliving a list's buffer or an arena scope.
-- [Catch arena mistakes](catch-arena-mistakes.html): turn on `Arena.DebugChecks`, name your arenas, and
-  see what the library stops the program for.
+- [Catch arena mistakes](catch-arena-mistakes.html): turn on `Arena.DebugChecks`, `GuardPages` and
+  `GuardOverruns`, name your arenas, and see what the library stops the program for.
 - [Free memory yourself](free-memory-yourself.html): `NativeMemory.Alloc` and `Free` for a block with
   its own lifetime, a struct that frees it with `using`, and what nothing checks.
 
@@ -101,7 +102,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 - [Run green threads](use-fibers.html): many fibers on one thread, each on its own stack, taking
   turns; channels between them, sleeping, and what they share.
 - [Run code on the GPU](run-code-on-the-gpu.html): C# kernels on an Apple Silicon Mac's GPU through
-  Metal, threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
+  Metal (or, newer, an NVIDIA GPU through CUDA), threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
 - [Run a language model](run-a-language-model.html): a small Llama-style model, compiled into the
   program, telling stories on every target, DOS and UEFI included.
 

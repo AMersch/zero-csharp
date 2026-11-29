@@ -12,7 +12,10 @@ VS Code's C/C++ extension. The C# debugger that comes with VS Code's C# extensio
 because there is no .NET runtime in the program for it to talk to.
 
 This guide covers projects made with the .NET SDK
-([Install with dotnet](../get-started/install-with-dotnet.html)).
+([Install with dotnet](../get-started/install-with-dotnet.html)). The same project can also be built
+as an ordinary .NET program, `dotnet build -p:ZeroTarget=dotnet`, and debugged with .NET's own
+debugger, with C# names and every .NET tool; [Build for .NET](build-for-dotnet.html) says how and
+what differs there.
 
 ## Debug builds aren't optimized
 
@@ -38,8 +41,8 @@ measure Release builds.
 
 ## In VS Code
 
-Projects made by `dotnet new zero` and `dotnet new zerollama` come with a `.vscode` folder that sets
-everything up:
+Projects made by `dotnet new zero`, `zero-fs`, `zerollama`, `zerosdl` and `zerogpu` come with a
+`.vscode` folder that sets everything up:
 
 | File | What it does |
 |---|---|

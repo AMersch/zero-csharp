@@ -88,8 +88,8 @@ target arena is out of memory.
 
 ## Collect the strings
 
-`ArenaList<T>` takes only unmanaged types, so strings go in a `RefList<string>`, and `foreach` gives them
-back:
+`ArenaList<T>` takes only unmanaged types, so strings go in a `RefList<string>` (or .NET's
+`List<string>`, see [Choose a collection](choose-a-collection.html)), and `foreach` gives them back:
 
 <!-- sample: samples/Quiz.cs report -->
 ```csharp
@@ -152,11 +152,13 @@ they are.
   null if the arena isn't created or is full. An arena created with `stopOnOutOfMemory: true` ends the
   program instead, so nothing needs checking (see
   [Catch arena mistakes](catch-arena-mistakes.html)).
-- **`a + b` never frees.** `+` on strings allocates with calloc, and nothing is ever freed. That is
-  fine once; in a loop, use `Str.Concat(arena, a, b)`.
+- **`a + b` never frees.** `+` on strings allocates with calloc, and nothing is ever freed (unless
+  it runs inside [`Arena.AllocateObjectsHere`](../concepts/memory.html#ordinary-objects-in-an-arena)).
+  That is fine once; in a loop, use `Str.Concat(arena, a, b)`.
 - **Freeing the arena frees the strings.** `Restore`, `Reset` and `Destroy` free the strings in an
-  arena along with everything else. Nothing reports a stale string afterwards: under
-  `Arena.DebugChecks` its memory reads `0xDD` bytes, but only collections check themselves.
+  arena along with everything else. Under `Arena.DebugChecks` a stale string's memory reads `0xDD`
+  bytes, but only collections check themselves; `Arena.GuardPages` stops the program at the first
+  use of a stale string (see [Catch arena mistakes](catch-arena-mistakes.html#turn-on-arena.guardpages)).
 - **A removed key's copy stays.** `StrDict.Remove` leaves the copied key in the arena until the arena
   is reset.
 

@@ -67,9 +67,9 @@ unsafe
 }
 ```
 
-The dangerous operations are the ones that free memory: `Restore()`, `Reset()`, `Destroy()` and
-`OpenScope()`. Calling one of them is what turns other pointers, spans and collections into dangling
-ones, so they are marked `unsafe`. Nothing else can check that promise: an arena doesn't know who still
+The dangerous operations are the ones that free memory: `Restore()`, `Reset()`, `Destroy()`,
+`OpenScope()` and `OpenObjectScope()`. Calling one of them is what turns other pointers, spans and
+collections into dangling ones, so they are marked `unsafe`. Nothing else can check that promise: an arena doesn't know who still
 holds a pointer into it, and by default a stale pointer still reads memory that looks valid (see
 [Memory without a GC](memory.html)).
 
@@ -116,12 +116,16 @@ F# has no `unsafe` block. An F# function that calls an `unsafe` member is marked
 ## What the rules don't do
 
 The rules mark where memory can go wrong; they don't check it. A `SAFETY` comment is a claim, and a
-wrong claim compiles. Two tools in `lib/` catch some wrong claims at run time:
+wrong claim compiles. Three tools in `lib/` catch some wrong claims at run time:
 
 - `Arena.Restore` ends the program for a mark from another arena or from before a `Reset()`, and for
   most marks restored out of order. `OpenScope()` rules out the ordering mistake altogether.
 - `Arena.DebugChecks` makes freed memory read as `0xDD` bytes and makes collections stop the program
   when used after their memory was freed.
+- `Arena.GuardPages` takes freed pages away for good, so the next use of any stale pointer, span or
+  object stops the program, and `Arena.GuardOverruns` does the same for a write past the end of an
+  allocation. They are slower, and need a system that protects pages (Linux, macOS, Windows,
+  Android, iOS): run tests with them.
 
-[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows both. Neither catches a stale
-pointer into memory that has since been handed out again, so the comment remains the main defense.
+[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows them. They only catch the mistakes
+a run reaches, so the comment remains the main defense.

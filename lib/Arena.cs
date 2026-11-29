@@ -282,7 +282,10 @@ public partial struct Arena
             // SAFETY: state holds sizeof(State) bytes.
             memset(state, 0, (nuint)sizeof(State));
             state->Guard = guard;
-            state->Overruns = guard && s_guardOverruns;
+            // Only where it can be true: on the C64 even storing false (which
+            // memset left) costs 40 bytes, a null check and the store.
+            if (sizeof(nuint) == 8)
+                state->Overruns = guard && s_guardOverruns;
             state->InitialSize = blockSize == 0 ? 4096 : blockSize;
             if (maxCapacity != 0 && state->InitialSize > maxCapacity)
                 state->InitialSize = maxCapacity;
@@ -298,7 +301,7 @@ public partial struct Arena
 
             // With GuardOverruns every allocation gets a block of its own: the
             // first block is empty, so it takes nothing from maxCapacity.
-            if (AddBlock(state, state->Overruns ? 0 : state->InitialSize) == null)
+            if (AddBlock(state, Overruns(state) ? 0 : state->InitialSize) == null)
             {
                 OutOfMemory(state);
                 FreeState(state);

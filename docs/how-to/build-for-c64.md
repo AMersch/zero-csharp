@@ -135,7 +135,9 @@ fails when one grows by more than 256 bytes (`scripts/sizes.sh`). These are the 
 | `SmallBuilders` | 39 KB | 11 KB |
 | `SmallFibers`, `SmallChannels`, `SmallDoubleFormats` | 40 to 41 KB | 9 to 10 KB |
 | `SmallFloats`, `SmallScratch` | 43 KB | 6.6 to 7 KB |
+| `SmallTrig` | 44 KB | 5.8 KB |
 | `SmallDoubles`, `SmallFormats` | 45 KB | 4.6 to 5.4 KB |
+| `SmallMath` | 46 KB | 3.6 KB |
 
 The size includes the 2 KB shadow stack NativeAOT-LLVM's code keeps object references on. The Small
 samples are tests written to fit: each covers a piece of what Strings, Casts, Collections and the
@@ -185,6 +187,11 @@ it (the collections and strings on top of an arena):
 | `char.ToUpper`, `ToLower` above ASCII (their table) | 2 KB |
 | `int.TryParse` (`int.Parse`, with its exceptions) | 6.5 KB (9.5 KB) |
 | `double.Parse` | 42 KB |
+| `Math.Round` (on top of arithmetic on `double`) | 2 KB |
+| `Math.Exp`, `Math.Atan2` | 6.5 KB each |
+| `Math.Log` | 11.5 KB |
+| `Math.Sin`, `Cos` or `Tan`, or `Math.Pow` | 16.5 KB |
+| `MathF.Pow`, `MathF.Sin` (on top of arithmetic on `float`) | 13 KB, 16 KB |
 
 Floating point is the expensive one: the 6502 has none, and the software that stands in for it is far
 larger for `double` than for `float`. Printing either brings the code that prints a value exactly,
@@ -192,6 +199,14 @@ with big-number arithmetic. A program that computes with `double` and prints the
 with `float` it does, with about 8 KB to spare. Reading a `double` from text (`double.Parse`) leaves
 room for little else, as it divides big numbers exactly; `int.TryParse` is cheap. Every kind of
 collection (each set of type arguments) is compiled separately and costs again.
+
+`Math`'s functions come from musl's math library, the one UEFI programs use, and give the same bits
+as on a PC (`tests/c64-libm` checks that on llvm-mos's 6502 simulator), with two exceptions that make
+them fit. `Math.Pow` is fdlibm's, without tables, within 1 unit in the last place of the exact
+answer. And `Math.Sin`, `Cos` and `Tan` of arguments past about 1.6 million are reduced by the double
+nearest 2π instead of exactly: the result is in range, but not the true one. Each function costs its
+own code, and the float versions in `MathF` compute in `double` inside, so a program with several of
+them runs out of room quickly; `SmallMath` and `SmallTrig` show how many fit together.
 
 The `char` methods know every Unicode character, so they bring tables. For text typed on a C64, the
 ASCII ones do the same job for free: `char.IsAsciiDigit`, `IsAsciiLetter`, `IsAsciiLetterUpper` and the

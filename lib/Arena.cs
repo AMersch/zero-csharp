@@ -1686,12 +1686,23 @@ public partial struct Arena
             return true;
         if (seen != me)
         {
+            // More than one thread can find it at once (each that came in
+            // while another was inside): only the first reports, or their
+            // reports run into each other ("Arena "ssharedred":"). The
+            // others wait for it to end the program.
+            int stopping;
+            unsafe { stopping = System.Threading.Interlocked.CompareExchange(ref s_twoThreadsStop, 1, 0); } // SAFETY: a static field
+            if (stopping != 0)
+                while (true) { }
             if (state == null || (nuint)state == PoisonPointer)
                 Environment.FailFast(message);
             unsafe { Fail(state, message); } // SAFETY: a live arena
         }
         return false;
     }
+
+    // Set by the first thread that finds two threads at once (Claim).
+    static int s_twoThreadsStop;
 
     // Whether DebugChecks looks for two threads at once: only on 64-bit
     // targets, which are the ones with threads (Linux, macOS, Windows,

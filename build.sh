@@ -50,9 +50,10 @@
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
+#         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
+#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -75,6 +76,8 @@ SMALL_SAMPLES=(
     SmallStrDicts
     SmallText
     SmallFloats
+    SmallMath
+    SmallTrig
     SmallUnicode
     SmallEncoding
     SmallFormats
@@ -351,6 +354,10 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # ends at a page without access, and an overrun stops the program
 # (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
+# ZERO_FIBER_WATCHDOG=1 builds lib/ with Fiber.WatchdogMilliseconds at 200
+# from the start: a fiber (or an async method) that keeps its thread longer
+# without yielding stops the program (lib/Fibers.cs).
+[ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -793,7 +800,7 @@ build_c64_programs() {
         # c64/runtime.c, retrying a method that runs out of the 6502's
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
-        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS"
+        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm
     done
 }
 
@@ -839,8 +846,10 @@ build_arm_programs() {
     shift
     arm_board "$board"
     mkdir -p "bin/$board/obj"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/runtime.c -o "bin/$board/obj/runtime.o"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
+    # A section per function: --gc-sections then drops what a program never
+    # calls, so a stub (mkdir, readlink...) costs only the programs using it.
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/runtime.c -o "bin/$board/obj/runtime.o"
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
     # picolibc's linker script places everything; the board's says where its
     # flash and RAM are.
     "$clang" -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld "$ARM_LAYOUT" -o "bin/$board/obj/layout.ld"
@@ -1235,6 +1244,12 @@ build_sdk_payload() {
     # native half llvm-mos links in.
     build_core "$dir/native/c64/System.Private.CoreLib.dll" -d WASM -d C64
     cp c64/runtime.c "$dir/native/c64/"
+    # musl's math functions, which the C64 link compiles beside runtime.c
+    # (zero-bitcode c64-link's --libm defaults to this folder), with musl's
+    # copyright notice.
+    mkdir -p "$dir/native/c64/libm/include"
+    cp efi/libm/*.c efi/libm/*.h efi/libm/COPYRIGHT "$dir/native/c64/libm/"
+    cp efi/libm/include/*.h "$dir/native/c64/libm/include/"
     # The microcontrollers (pico2, r4): the same zerocore, and arm/'s runtime,
     # boot block and board layouts, which zero-bitcode arm-link compiles.
     mkdir -p "$dir/native/arm"
@@ -1356,7 +1371,27 @@ build_cuda_link() {
     done
 }
 
+# --il: zerocore as each kind of target compiles it, and lib/, as IL only:
+# what scripts/shim-coverage reads the C functions they call from.
+#   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Windows, Android, UEFI
+#   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
+#   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
+#   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64)
+build_il() {
+    check_bflat
+    build_core "$CORE"
+    build_core "$WASM_CORE" -d WASM -d WASM_SIMD
+    build_core "$DOS_CORE" -d WASM
+    build_core "$C64_CORE" -d WASM -d C64
+    build_lib
+}
+
 # Internal entry points used inside the container.
+if [ "${1:-}" = "--native-il" ]; then
+    shift
+    build_il
+    exit $?
+fi
 if [ "${1:-}" = "--native-must-not-compile" ]; then
     shift
     build_must_not_compile
@@ -1455,6 +1490,7 @@ case "${1:-}" in
     --cuda) TARGET=cuda; shift ;;
     --uefi) TARGET=uefi; shift ;;
     --must-not-compile) TARGET=must-not-compile; shift ;;
+    --il) TARGET=il; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -1556,7 +1592,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 
@@ -1678,6 +1714,9 @@ case "$TARGET" in
         } > "$PAYLOAD_DIR/VERSIONS.txt"
         exit 0
         ;;
+    il)
+        if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
+        exit 0 ;;
     must-not-compile)
         status=0
         if [ "$(uname -s)" = Darwin ]; then in_container --native-must-not-compile || status=$?; else build_must_not_compile || status=$?; fi

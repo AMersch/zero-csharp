@@ -189,6 +189,8 @@ namespace System.Runtime.CompilerServices
         InternalCall = 0x1000,
     }
 
+    // As in .NET: on a property it goes on the getter or setter.
+    [AttributeUsage(AttributeTargets.Constructor | AttributeTargets.Method, Inherited = false)]
     public sealed class MethodImplAttribute : Attribute
     {
         public MethodImplAttribute(MethodImplOptions methodImplOptions) { }

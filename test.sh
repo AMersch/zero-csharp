@@ -427,6 +427,13 @@ run_all() {
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
         [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        # The threads- cases need threads: two of them inside a list at once.
+        # WebAssembly, DOS, UEFI and the microcontrollers run on one.
+        if [[ "$name" == threads-* ]]; then
+            case "$target" in
+                wasm|page|dos|uefi|pico2|r4) continue ;;
+            esac
+        fi
         # The pages- cases need Arena.GuardPages, which is there only where
         # the system can protect pages (lib/ArenaGuard.cs); elsewhere the
         # mistakes they make go unnoticed, as they do without it.

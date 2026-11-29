@@ -38,6 +38,29 @@ While it is on:
   `RefDict` through the collections under them, check on every use that their memory is still
   allocated, and stop the program if it isn't. `List`, `Dict` and `StrBuilder` check their whole
   buffer; `StrDict` checks only that its table's start is still allocated.
+- **Two threads at once are caught.** Arenas, `List` and `Dict` aren't thread-safe: two threads
+  adding at once lose items or hand out the same memory twice, silently. With `DebugChecks` on, an
+  arena, `List` or `Dict` that two threads change at the same moment stops the program, on targets
+  with threads (Linux, macOS, Windows, Android, iOS). It sees only operations that overlap, which a
+  loop sharing one between the threads of a `Parallel.For` does almost at once; handing one from a
+  thread to another, one after the other, is fine. `StrBuilder` and the other collections aren't
+  checked.
+
+<!-- sample: samples/Guards.cs threads-list -->
+```csharp
+Arena.DebugChecks = true;
+Arena shared = Arena.Create(4096, "shared");
+List<int> results = List<int>.Create(shared);
+Parallel.For(0, 1_000_000, results, static (list, i) => list.Add(i));
+```
+
+```text
+Arena "shared":
+Arena.DebugChecks: a List was used by two threads at once. Give each thread its own, or take a lock around it.
+```
+
+Give each thread its own arena and list instead (a `Parallel.For` iteration can use `Arena.Scratch`,
+which is per thread), and gather the results after the loop.
 
 Here a list is used after its arena was reset:
 
@@ -173,6 +196,9 @@ repository:
 | `list-grew-in-scope` | an older list that grew into a new buffer inside a scope, used after it | yes |
 | `list-grew-in-place` | the same, grown in place | yes |
 | `builder-grew-in-place` | the same for a `StrBuilder` | yes |
+| `threads-list` | one `List` added to from every thread of a `Parallel.For` | yes |
+| `threads-arena` | one arena allocated from by every thread of a `Parallel.For` | yes |
+| `threads-dict` | one `Dict` changed from every thread of a `Parallel.For` | yes |
 | `list-index` | a list index out of range | no |
 | `builder-index` | a `StrBuilder` index out of range | no |
 | `out-of-memory` | an allocation the system can't satisfy, in a `stopOnOutOfMemory` arena | no |

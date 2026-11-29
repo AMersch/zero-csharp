@@ -79,7 +79,7 @@ Clones unchanged: snapshot[0] = 10, scoresCopy[2] = 250
 Clone capacity fits its 12 items: 12
 Clone of default(List) is not created: True
 
-Arena used: 163984 bytes
+Arena used: 164056 bytes
 StrDict clone, keys copied: the = 3, dog = 1, Count 6
 After destroying the first arena, clones still work: 13 items, last = 1234, scoresCopy[-42] = 999
 Done!

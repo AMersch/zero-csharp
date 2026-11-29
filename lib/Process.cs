@@ -316,6 +316,19 @@ public readonly struct ProcessOutputLine
 /// <summary>A program this one started.</summary>
 public class Process : IDisposable
 {
+    // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
+    static readonly Func<ProcessStartInfo, CancellationToken, ProcessTextOutput> s_capture = static (info, token) => Capture(info, 0, token);
+    static readonly Func<Process, CancellationToken, (string, string)> s_readAllText = static (p, token) =>
+    {
+        (Bytes output, Bytes errors) = p.ReadAll(0, token);
+        return (output.ToText(), errors.ToText());
+    };
+    static readonly Func<Process, CancellationToken, (byte[], byte[])> s_readAllBytes = static (p, token) =>
+    {
+        (Bytes output, Bytes errors) = p.ReadAll(0, token);
+        return (output.ToArray(), errors.ToArray());
+    };
+
     ProcessStartInfo? _startInfo;
     SafeProcessHandle? _handle;
     StreamWriter? _standardInput;
@@ -720,7 +733,7 @@ public class Process : IDisposable
 
     /// <summary>RunAndCaptureTextAsync with startInfo, which must redirect standard output and error.</summary>
     public static Task<ProcessTextOutput> RunAndCaptureTextAsync(ProcessStartInfo startInfo, CancellationToken cancellationToken = default)
-        => RunOnFiber(startInfo ?? throw new ArgumentNullException(nameof(startInfo)), cancellationToken, static (info, token) => Capture(info, 0, token));
+        => RunOnFiber(startInfo ?? throw new ArgumentNullException(nameof(startInfo)), cancellationToken, s_capture);
 
     static ProcessTextOutput Capture(ProcessStartInfo startInfo, long deadline, CancellationToken token)
     {
@@ -836,19 +849,11 @@ public class Process : IDisposable
 
     /// <summary>ReadAllText, on a fiber of its own.</summary>
     public Task<(string StandardOutput, string StandardError)> ReadAllTextAsync(CancellationToken cancellationToken = default)
-        => RunOnFiber(this, cancellationToken, static (p, token) =>
-        {
-            (Bytes output, Bytes errors) = p.ReadAll(0, token);
-            return (output.ToText(), errors.ToText());
-        });
+        => RunOnFiber<Process, (string StandardOutput, string StandardError)>(this, cancellationToken, s_readAllText);
 
     /// <summary>ReadAllBytes, on a fiber of its own.</summary>
     public Task<(byte[] StandardOutput, byte[] StandardError)> ReadAllBytesAsync(CancellationToken cancellationToken = default)
-        => RunOnFiber(this, cancellationToken, static (p, token) =>
-        {
-            (Bytes output, Bytes errors) = p.ReadAll(0, token);
-            return (output.ToArray(), errors.ToArray());
-        });
+        => RunOnFiber<Process, (byte[] StandardOutput, byte[] StandardError)>(this, cancellationToken, s_readAllBytes);
 
     (Bytes, Bytes) ReadAll(long deadline, CancellationToken token)
     {
@@ -962,6 +967,18 @@ public class Process : IDisposable
 
     sealed class FiberJob<TState, TResult>
     {
+        // Made by the static constructor (scripts/static-stores).
+        public static readonly Action<FiberJob<TState, TResult>> Run = static j =>
+        {
+            Exception? thrown = Catch.Run(() => j.Body(j.State, j.Token), out TResult result);
+            if (thrown is OperationCanceledException)
+                j.Completion.TrySetCanceled(j.Token);
+            else if (thrown != null)
+                j.Completion.TrySetException(thrown);
+            else
+                j.Completion.TrySetResult(result);
+        };
+
         public TState State = default!;
         public Func<TState, CancellationToken, TResult> Body = default!;
         public CancellationToken Token;
@@ -975,16 +992,7 @@ public class Process : IDisposable
         if (token.IsCancellationRequested)
             return Task.FromCanceled<TResult>(token);
         var job = new FiberJob<TState, TResult> { State = state, Body = body, Token = token, Completion = new TaskCompletionSource<TResult>() };
-        Fiber.Spawn(job, static j =>
-        {
-            Exception? thrown = Catch.Run(() => j.Body(j.State, j.Token), out TResult result);
-            if (thrown is OperationCanceledException)
-                j.Completion.TrySetCanceled(j.Token);
-            else if (thrown != null)
-                j.Completion.TrySetException(thrown);
-            else
-                j.Completion.TrySetResult(result);
-        });
+        Fiber.Spawn(job, FiberJob<TState, TResult>.Run);
         return job.Completion.Task;
     }
 

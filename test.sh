@@ -592,7 +592,7 @@ run_all() {
     # method busy past Fiber.WatchdogMilliseconds must end the program with a
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
         # Only where there are threads to complete it from.
         case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
         for case in "${cases[@]}"; do

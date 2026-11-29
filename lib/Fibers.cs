@@ -805,6 +805,16 @@ public static partial class Fiber
         SwitchToScheduler(s, current);
     }
 
+    // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
+    // In a class of its own: a static constructor on a type with
+    // [ThreadStatic] fields makes every read of them, on Windows, go through
+    // the thread-static helper for types whose constructor hasn't run, which
+    // zerocore doesn't have (ILC: "Failed to load type TypeManagerSlot").
+    static class Lambdas
+    {
+        internal static readonly Action<object?> WakeEarly = static w => ((Waker)w!).WakeEarly();
+    }
+
     /// <summary>
     /// Sleep, ending early if <paramref name="cancellationToken"/> is canceled:
     /// true if it slept the whole time, false if canceled (before or during).
@@ -823,7 +833,7 @@ public static partial class Fiber
             return true;
         }
         var waker = new Waker(current);
-        using (cancellationToken.Register(static w => ((Waker)w!).WakeEarly(), waker))
+        using (cancellationToken.Register(Lambdas.WakeEarly, waker))
             Sleep(milliseconds);
         return !cancellationToken.IsCancellationRequested;
     }
@@ -1161,6 +1171,9 @@ public sealed partial class Channel<T>
         }
     }
 
+    // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
+    static readonly Action<object?> s_cancelReceive = static w => ((CanceledReceiver)w!).Cancel();
+
     /// <summary>
     /// Receive, giving up when <paramref name="cancellationToken"/> is
     /// canceled: false, with the default value, if canceled (before or while
@@ -1195,7 +1208,7 @@ public sealed partial class Channel<T>
             Append(ref _receivers, current);
             var waiter = new CanceledReceiver(this, current);
             bool received;
-            using (cancellationToken.Register(static w => ((CanceledReceiver)w!).Cancel(), waiter))
+            using (cancellationToken.Register(s_cancelReceive, waiter))
                 received = Fiber.Park("Channel.Receive: the channel is empty, and only a fiber can wait");
 #if ZERO_DOTNET
             value = slot;

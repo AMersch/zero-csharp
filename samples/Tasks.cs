@@ -742,10 +742,12 @@ public static class Program
         End("Fibers and tokens");
 
         // ValueTask: a method that doesn't wait allocates nothing.
-        // GetTotalAllocatedBytes counts every thread, and on .NET a
-        // collection in between can move it too (dotnet/test.sh --gc-stress
-        // collects every 2 ms), so a few tries: a loop that allocates never
-        // reads 0, one disturbed from outside reads 0 on the next try.
+        // GetTotalAllocatedBytes counts every thread. On .NET, once anything
+        // has used ArrayPool<T>.Shared, every full collection makes the
+        // finalizer thread trim the pool, which allocates 336 bytes; under
+        // dotnet/test.sh --gc-stress (a full collection every 2 ms) one can
+        // land inside the loop. So a few tries: a loop that allocates never
+        // reads 0, and one disturbed from outside reads 0 on the next try.
         long allocated, valueTaskBytes = 0;
         int quick = 0;
         for (int attempt = 0; attempt < 3; attempt++)

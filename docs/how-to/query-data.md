@@ -35,6 +35,12 @@ Mark lambdas `static`. The compiler allocates a lambda that captures nothing onc
 runs, and reuses it after that. `static` makes sure it stays that way: a lambda that captures a local
 by mistake becomes a compile error instead of a leak.
 
+The operators answer as .NET's do, shortcuts included. Over a span, a list or `Seq.Range`, `Count`
+knows the answer without reading the items, `Skip` jumps instead of reading, and `ToList` makes its
+list the right size at once; `Skip` and `Take` keep that. A lambda runs as many times as on .NET:
+`Select`'s selector runs for every item `Count` counts, but not for the items `Skip` jumps over. `Sum`
+of ints or longs throws an `OverflowException` when the total doesn't fit, as on .NET.
+
 ## Use a value from outside the lambda
 
 A lambda that reads a local variable or a parameter captures it. The compiler then allocates a

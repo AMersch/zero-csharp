@@ -22,6 +22,8 @@ Usage: Guards <case>, where the case is one of:
   debug-assert         a Debug.Assert whose condition is false
   debug-fail           a Debug.Fail
   range-too-long       an array range that ends past the array
+  sum-overflow         a query Sum that doesn't fit in an int
+  seq-range-negative   Seq.Range with a negative count
   bad-base64           Convert.FromBase64String on text that isn't Base64
   string-builder-range a StringBuilder.Remove past the end
   bad-pattern          Regex.Create with a pattern that isn't valid

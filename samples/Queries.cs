@@ -48,6 +48,24 @@ public static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
 
+    // Counts its calls, so the checks can see which items a query read.
+    static int s_selectorCalls;
+    static readonly Func<int, int> s_times10 = static x =>
+    {
+        s_selectorCalls++;
+        return x * 10;
+    };
+
+    // Whether a query gave `expected` with `calls` selector calls; resets the count.
+    static bool Selected(int result, int expected, int calls)
+    {
+        bool ok = result == expected && s_selectorCalls == calls;
+        if (!ok)
+            Console.WriteLine($"  got {result} with {s_selectorCalls} calls");
+        s_selectorCalls = 0;
+        return ok;
+    }
+
     static readonly Order[] s_orders =
     {
         new Order { Id = 1, Customer = 7, Amount = 120 },
@@ -147,6 +165,33 @@ public static class Program
         Check("Skip, Take", Seq.Range(1, 10).Skip(2).Take(3).Sum() == 3 + 4 + 5);
         Check("Aggregate", Seq.Range(1, 5).Aggregate(1, static (product, x) => product * x) == 120);
         Section("operators");
+
+        // Count, Skip and Take over a span, list or range don't read the
+        // items they don't need. The selector still runs as often as on
+        // .NET 11, whose counts these are.
+        int[] six = { 1, 2, 3, 4, 5, 6 };
+        ArenaList<int> sixList = ArenaList<int>.Create(Arena.Create(256));
+        foreach (int x in six)
+            sixList.Add(x);
+        Check("Select, Count", Selected(six.Select(s_times10).Count(), 6, 6));
+        Check("Select, Skip", Selected(six.Select(s_times10).Skip(2).Sum(), 180, 4));
+        Check("Select, Skip, Take, Count", Selected(six.Select(s_times10).Skip(2).Take(2).Count(), 2, 2));
+        Check("list Select, Skip", Selected(sixList.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 2));
+        Check("Range Select, Skip", Selected(Seq.Range(1, 6).Select(s_times10).Skip(3).Sum(), 150, 3));
+        Check("Where, Select, Skip", Selected(six.Where(static x => x > 1).Select(s_times10).Skip(2).Sum(), 150, 5));
+        Check("Select, Take, Skip", Selected(six.Select(s_times10).Take(2).Skip(1).Sum(), 20, 1));
+        Check("counts", six.AsQuery().Count() == 6 && six.AsQuery().Skip(Opaque(4)).Count() == 2
+            && six.AsQuery().Skip(100).Count() == 0 && six.AsQuery().Skip(-3).Count() == 6
+            && six.AsQuery().Take(-1).Count() == 0 && six.AsQuery().Skip(1).Take(3).Count() == 3
+            && Seq.Range(5, Opaque(7)).Skip(2).Count() == 5);
+        Check("Skip then read", six.AsQuery().Skip(Opaque(4)).TryFirst(out int fifth) && fifth == 5);
+        Check("Range up to int.MaxValue", Seq.Range(int.MaxValue - 1, 2).Skip(1).TryFirst(out int last)
+            && last == int.MaxValue && Seq.Range(int.MaxValue, 1).Count() == 1);
+        Check("Range from int.MinValue", Seq.Range(int.MinValue, 2).TryFirst(out int lowest) && lowest == int.MinValue);
+        ArenaList<int> kept = six.AsQuery().Skip(2).ToList(Arena.Create(256));
+        Check("ToList of a known count", kept.Count == 4 && kept.Get(0) == 3 && kept.Get(3) == 6);
+        Check("long Sum", new long[] { long.MaxValue - 1, 1 }.AsQuery().Sum() == long.MaxValue);
+        Section("shortcuts");
 
         int ids = 0;
         foreach (int id in from order in s_orders where order.Amount > 100 select order.Id)

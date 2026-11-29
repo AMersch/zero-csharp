@@ -139,8 +139,10 @@ static class C64
 
     // ---- llvm-mos -----------------------------------------------------------------
 
-    public static void Link(string[] args)
+    // target: the C64, or another 6502 machine (MosTarget.cs).
+    public static void Link(string[] args, MosTarget? target = null)
     {
+        target ??= new MosTarget();
         string? llvmMos = null;
         var positional = new List<string>();
         // The program's own C or assembly (ZeroC64Source in a project): 6502
@@ -169,7 +171,7 @@ static class C64
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail("usage: zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
+            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         llvmMos ??= Tools.LlvmMosFolder();
         string clang = Path.Combine(llvmMos, "bin", OperatingSystem.IsWindows() ? "clang.exe" : "clang");
@@ -229,17 +231,28 @@ static class C64
         // so a C# local the 6502 compiler put in the zero page would be null
         // to C# as soon as its address was taken (a NullReferenceException
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
-        string[] mos = ["--config", "mos-c64.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
+        string[] mos = ["--config", $"mos-{target.Name}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
         string saveBasic = Path.Combine(llvmMos, "mos-platform", "commodore", "lib", "save-basic.o");
 
+        // The target's own compiler options, and what it needs to link again.
+        var options = new List<string>();
+        var link = new LinkContext(clang, mos, whole, separate, extra, runtime, saveBasic, output, outDir, name, llvmMos);
+        target.Prepare(link, options);
+
         while (true)
         {
-            var (code, log) = Capture(clang, [.. mos, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output]);
+            var (code, log) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output]);
             File.WriteAllText(Path.Combine(outDir, "link.log"), log);
             if (code == 0)
+            {
+                if (target.Linked(link, options))
+                    continue;
+                return;
+            }
+            if (target.FallBack(link, log))
                 return;
 
             Match registers = Regex.Match(log, @"ran out of registers during register allocation in function '(.*?)'");
@@ -252,7 +265,7 @@ static class C64
                 method = crash.Groups[1].Value.Trim('"');
             if (method == null && log.Contains("LLVM ERROR", StringComparison.Ordinal))
             {
-                var (_, trace) = Capture(clang, [.. mos, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output,
+                var (_, trace) = Capture(clang, [.. mos, .. options, .. whole, .. separate, .. extra, runtime, saveBasic, "-o", output,
                     "-Wl,-mllvm,-debug-pass=Executions"]);
                 MatchCollection steps = Regex.Matches(trace, @"Executing Pass '.*?' on Function '(.*?)'");
                 if (steps.Count > 0)
@@ -270,8 +283,8 @@ static class C64
             }
             if (module != null)
             {
-                Console.Error.WriteLine($"[c64]   {name}: {method} is too much for the 6502's registers once optimized with the rest; compiling its module on its own");
-                Tools.Run(clang, [.. mos, "-fno-lto", "-c", module, "-o", module + ".o"], $"compiling {Path.GetFileName(module)}");
+                Console.Error.WriteLine($"[{target.Name}]   {name}: {method} is too much for the 6502's registers once optimized with the rest; compiling its module on its own");
+                Tools.Run(clang, [.. mos, .. options, "-fno-lto", "-c", module, "-o", module + ".o"], $"compiling {Path.GetFileName(module)}");
                 separate.Add(module + ".o");
                 whole.Remove(module);
                 continue;
@@ -279,10 +292,18 @@ static class C64
 
             Match tooBig = Regex.Match(log, @"will not fit in region.*?overflowed by (.*)");
             if (tooBig.Success)
-                throw Fail($"{name} doesn't fit in a C64's memory:\n  too big by {tooBig.Groups[1].Value.Trim()}");
+            {
+                Overflow overflow = target.Overflowed(link, log, options);
+                if (overflow == Overflow.Retry)
+                    continue;
+                if (overflow == Overflow.Done)
+                    return;
+                string hints = string.Concat(target.Hints.Select(line => "\n  " + line));
+                throw Fail($"{name} doesn't fit in {target.Memory} memory:\n  too big by {tooBig.Groups[1].Value.Trim()}{hints}");
+            }
             var missing = Regex.Matches(log, @"undefined symbol: cs_([A-Za-z0-9_]*)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions the C64's runtime (c64/runtime.c) doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}");
             if (method != null)
                 throw Fail($"{method} is too complex for llvm-mos (the 6502 has three registers). Split it into smaller methods.\n{log}");
             throw Fail($"linking {name} failed:\n{log}");

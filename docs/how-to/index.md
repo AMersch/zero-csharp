@@ -81,6 +81,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 - [Build for .NET](build-for-dotnet.html): the same project as an ordinary .NET program, for .NET's
   debugger and profilers, two modes for whose `Task` it gets, libraries any .NET project can use,
   and what differs.
+- [Build for several targets](build-for-several-targets.html): `ZeroTargets` builds Linux, Windows,
+  the C64 and .NET from one `dotnet build`, compiling once for the native ones; one package for zero
+  and .NET programs.
 
 ## Windows and games
 

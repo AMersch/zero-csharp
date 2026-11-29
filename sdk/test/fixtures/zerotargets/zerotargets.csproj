@@ -1,0 +1,7 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Several targets from one dotnet build (the test fills them in). -->
+    <ZeroTargets>@ZERO_TARGETS@</ZeroTargets>
+  </PropertyGroup>
+</Project>

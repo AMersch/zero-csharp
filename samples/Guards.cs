@@ -41,6 +41,9 @@ public static class Program
             Console.WriteLine("  throw-null           throw null");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
             Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
+            Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
+            Console.WriteLine("  threads-arena        one arena allocated from by every thread of a Parallel.For (DebugChecks)");
+            Console.WriteLine("  threads-dict         one Dict added to from every thread of a Parallel.For (DebugChecks)");
             Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
@@ -107,6 +110,9 @@ public static class Program
             case "throw-null": ThrowNull(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
             case "throw-in-parallel-for": ThrowInParallelFor(); break;
+            case "threads-list": ThreadsList(); break;
+            case "threads-arena": ThreadsArena(); break;
+            case "threads-dict": ThreadsDict(); break;
             case "union-no-case": UnionNoCase(); break;
             case "debug-assert": DebugAssert(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
@@ -397,6 +403,38 @@ public static class Program
         Exception error = Catch.Run(static () => Parallel.For(0, 1, 0,
             static (_, i) => throw new System.InvalidOperationException("thrown in a Parallel.For")));
         Console.WriteLine(error == null ? "returned" : "caught");
+    }
+
+    // A list and an arena aren't thread-safe: these share one between the
+    // threads of a Parallel.For. Without DebugChecks, items go missing and
+    // allocations overlap, unnoticed. The check stops the program as soon as
+    // two threads are inside at once, which a loop this hot does early.
+    static void ThreadsList()
+    {
+        // docs:threads-list
+        Arena.DebugChecks = true;
+        Arena shared = Arena.Create(4096, "shared");
+        ArenaList<int> results = ArenaList<int>.Create(shared);
+        Parallel.For(0, 1_000_000, results, static (list, i) => list.Add(i));
+        // docs:end
+        Console.WriteLine($"not caught: {results.Count} items");
+    }
+
+    static void ThreadsArena()
+    {
+        Arena.DebugChecks = true;
+        Arena shared = Arena.Create(4096, "shared");
+        Parallel.For(0, 1_000_000, shared, static (arena, i) => arena.Alloc(16));
+        Console.WriteLine("not caught");
+    }
+
+    static void ThreadsDict()
+    {
+        Arena.DebugChecks = true;
+        Arena shared = Arena.Create(4096, "shared");
+        Dict<int, int> squares = Dict<int, int>.Create(shared);
+        Parallel.For(0, 1_000_000, squares, static (map, i) => map.Set(i & 1023, i));
+        Console.WriteLine("not caught");
     }
 
     static int UnionNoCase()

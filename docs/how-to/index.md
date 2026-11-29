@@ -28,6 +28,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   `Path.Combine` and `Normalize`; creating, listing and deleting directories.
 - [Use streams](use-streams.html): `Stream`, `MemoryStream` and `FileStream`, as in .NET, with
   buffers of a size you choose, from an arena.
+- [Read and write JSON](read-and-write-json.html): `Utf8JsonWriter` and `Utf8JsonReader`, as in .NET:
+  JSON written and read a token at a time, with .NET's escaping, numbers and error messages.
 - [Use the network](use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
   `Dns`, as in .NET, with a fiber per connection.
 - [Start programs](start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in
@@ -79,6 +81,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 - [Build for .NET](build-for-dotnet.html): the same project as an ordinary .NET program, for .NET's
   debugger and profilers, two modes for whose `Task` it gets, libraries any .NET project can use,
   and what differs.
+- [Build for several targets](build-for-several-targets.html): `ZeroTargets` builds Linux, Windows,
+  the C64 and .NET from one `dotnet build`, compiling once for the native ones; one package for zero
+  and .NET programs.
 
 ## Windows and games
 

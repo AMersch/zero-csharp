@@ -135,7 +135,7 @@ static class ArmTarget
         // Everything to objects, in one run.
         var sources = Directory.GetFiles(work, "*.ll").Concat(Directory.GetFiles(work, "*.s"))
             .Concat(Directory.GetFiles(work, "*.c")).Order(StringComparer.Ordinal).ToList();
-        Step([.. board.Target, "-Os", "-Wno-override-module", "-ffreestanding", "-c", .. sources], "compiling");
+        Step([.. board.Target, "-Os", "-ffunction-sections", "-fdata-sections", "-Wno-override-module", "-ffreestanding", "-c", .. sources], "compiling");
         var objects = Directory.GetFiles(work, "*.o").Order(StringComparer.Ordinal).ToList();
 
         // picolibc's linker script places everything; the board's says where

@@ -14,12 +14,30 @@ name: Test
 on:
   push:
     branches: [master]
+  # A pull request that changes only what no job here reads (the docs site,
+  # Markdown, the SDK's packaging and its tests) doesn't start this workflow.
+  # Of sdk/, the build uses ZeroCSharp.Bitcode and ZeroCSharp.LibraryImport.
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'sdk/test/**'
+      - 'sdk/ZeroCSharp.Sdk/**'
+      - 'sdk/ZeroCSharp.Templates/**'
+      - 'sdk/ZeroCSharp.SDL3/**'
+      - 'sdk/ZeroCSharp.Stories260K/**'
+      - 'sdk/ZeroCSharp.Bflat/**'
+      - 'sdk/*.sh'
+      - 'sdk/version.props'
+      - '.github/workflows/sdk*.yml'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
   packages: read # the fork's build restores packages from GitHub Packages
+  actions: read # scripts/sizes.sh reads master's sizes-c64/-r4 artifacts
+  pull-requests: read # and the size-ok label
 
 # A newer push to a pull request cancels the run for the older one; runs on
 # master and on tags always finish.
@@ -132,6 +150,17 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_GUARD_PAGES: 1
         run: ./test.sh
+      # Every sample again with Fiber.WatchdogMilliseconds at 200 from the
+      # start: a fiber, or an async method between two awaits, that keeps its
+      # thread longer stops the program (lib/Fibers.cs). Catches blocking
+      # calls in lib/ that would make every other fiber on the thread wait.
+      - name: Test with the fiber watchdog
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+          ZERO_FIBER_WATCHDOG: 1
+        run: ./test.sh
       - name: Test with guard pages after every allocation
         if: matrix.arch == 'arm64'
         working-directory: zero-csharp
@@ -149,6 +178,22 @@ jobs:
       - name: Cryptography and TLS against .NET and RFC 8448
         working-directory: zero-csharp
         run: scripts/crypto-fuzz/fuzz-crypto.sh 3000
+      # Every C function zerocore and lib/ call, against what each target's
+      # runtime files and C library have, with argument sizes for the ones
+      # the runtime files define (scripts/shim-coverage). Linux, macOS,
+      # Windows (the layout has its import libraries), Android, DOS, UEFI and
+      # the C64; WebAssembly and the microcontrollers need toolchains only
+      # their jobs download: run it locally after ./setup.sh --wasm / --arm.
+      - name: C functions every target has
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+          NM: llvm-nm
+        run: |
+          sudo apt-get install -y --no-install-recommends llvm
+          ./build.sh --il
+          scripts/shim-coverage/check.sh
       - name: TLS against OpenSSL
         working-directory: zero-csharp
         env:
@@ -466,7 +511,19 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          GH_TOKEN: ${{ github.token }}
+          SIZE_PR: ${{ github.event.pull_request.number }}
+          # On master the sizes are only recorded, for pull requests to
+          # compare with; they were checked in the pull request.
+          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
         run: xvfb-run -a ./test.sh --c64
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: sizes-c64
+          path: zero-csharp/bin/c64/sizes.txt
+          if-no-files-found: ignore
+          retention-days: 90
 
   # The samples on .NET's own runtime (dotnet/README.md): built for net11.0
   # with lib/ compiled in, run, and checked against tests/expected as
@@ -541,4 +598,16 @@ jobs:
         working-directory: zero-csharp
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          GH_TOKEN: ${{ github.token }}
+          SIZE_PR: ${{ github.event.pull_request.number }}
+          # On master the sizes are only recorded, for pull requests to
+          # compare with; they were checked in the pull request.
+          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
         run: ./test.sh --r4
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        with:
+          name: sizes-r4
+          path: zero-csharp/bin/r4/sizes.txt
+          if-no-files-found: ignore
+          retention-days: 90

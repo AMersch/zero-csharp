@@ -9,6 +9,7 @@
 // stays allocated until the arena is reset. Out-of-range Get/Set fail fast.
 
 using System;
+using System.Runtime.CompilerServices;
 
 public struct ArenaList<T> where T : unmanaged
 {
@@ -20,9 +21,29 @@ public struct ArenaList<T> where T : unmanaged
         public T* Data;
         public int Count;
         public int Capacity;
+        public nint Busy; // under Arena.DebugChecks: the thread adding or changing (Arena.Claim)
     }
 
     Header* _header;
+
+    const string TwoThreads = "Arena.DebugChecks: a List was used by two threads at once. Give each thread its own, or take a lock around it.";
+
+    // Under Arena.DebugChecks: stops the program if another thread is adding
+    // to or changing this list right now. Returns whether to call Unclaim.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool Claim()
+    {
+        if (!Arena.ThreadsChecked || !Arena.DebugChecks)
+            return false;
+        DebugCheck(); // first: a freed list's header is garbage to Claim too
+        unsafe { return Arena.ClaimFor(&_header->Busy, _header->Arena, TwoThreads); } // SAFETY: callers checked _header != null.
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void Unclaim()
+    {
+        unsafe { Arena.Unclaim(&_header->Busy); } // SAFETY: as in Claim
+    }
 
 #if ZERO_DOTNET
     // The arena the list lives in (RefList's GC handles last as long as it holds them).
@@ -78,16 +99,20 @@ public struct ArenaList<T> where T : unmanaged
         if (_header == null)
             return false;
         DebugCheck();
-
+        bool mine = Claim();
+        bool added = true;
         unsafe
         {
             // SAFETY: _header points at a live header (the arena hasn't been reset;
             // Arena.Reset() is unsafe and its caller promises that).
             if (_header->Count == _header->Capacity && !Grow())
-                return false;
-            _header->Data[_header->Count++] = item;
+                added = false;
+            else
+                _header->Data[_header->Count++] = item;
         }
-        return true;
+        if (mine)
+            Unclaim();
+        return added;
     }
 
     public T Get(int index)
@@ -104,7 +129,10 @@ public struct ArenaList<T> where T : unmanaged
         unsafe
         {
             CheckIndex(index);
+            bool mine = Claim();
             _header->Data[index] = value; // SAFETY: CheckIndex validated header and index.
+            if (mine)
+                Unclaim();
         }
     }
 
@@ -123,26 +151,33 @@ public struct ArenaList<T> where T : unmanaged
         if (_header == null)
             return false;
         DebugCheck();
-
+        bool mine = Claim();
+        bool removed = false;
         unsafe
         {
             int count = _header->Count;
-            if ((uint)index >= (uint)count)
-                return false;
-
-            T* data = _header->Data;
-            for (int i = index; i < count - 1; i++)
-                data[i] = data[i + 1];
-            _header->Count = count - 1;
+            if ((uint)index < (uint)count)
+            {
+                T* data = _header->Data;
+                for (int i = index; i < count - 1; i++)
+                    data[i] = data[i + 1];
+                _header->Count = count - 1;
+                removed = true;
+            }
         }
-        return true;
+        if (mine)
+            Unclaim();
+        return removed;
     }
 
     public void Clear()
     {
         if (_header == null)
             return;
+        bool mine = Claim();
         unsafe { _header->Count = 0; }
+        if (mine)
+            Unclaim();
     }
 
     /// <summary>View of the current items.</summary>
@@ -185,12 +220,15 @@ public struct ArenaList<T> where T : unmanaged
         if (_header == null)
             return;
         DebugCheck();
+        bool mine = Claim();
         unsafe
         {
             // SAFETY: a live header; comparer only sees items of the list, and
             // nothing changes the list during the sort.
             System.Collections.Generic.Sorting.HeapSort(new Span<T>(_header->Data, _header->Count), comparer);
         }
+        if (mine)
+            Unclaim();
     }
 
     /// <summary>

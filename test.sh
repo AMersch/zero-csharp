@@ -32,6 +32,8 @@
 #         ./test.sh --update   native, and rewrite tests/expected from the output
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS (see env.sh)
 set -euo pipefail
+# ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
+# processors, at most 4).
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -55,6 +57,8 @@ SMALL_SAMPLES=(
     SmallStrDicts
     SmallText
     SmallFloats
+    SmallMath
+    SmallTrig
     SmallUnicode
     SmallEncoding
     SmallFormats
@@ -132,13 +136,15 @@ SAMPLES=(
     Avx2Ops
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors and Cultures catch exceptions, which Catch.Run can't do there.
+# and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network Processes "
@@ -205,6 +211,8 @@ DOS_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -279,6 +287,8 @@ ARM_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
 )
@@ -371,6 +381,15 @@ run_all() {
         run+=(--r4)
         samples=("${R4_SAMPLES[@]}")
     fi
+    # TEST_SHARD=i/n: only every n-th sample, starting at the i-th (1-based),
+    # for running a target's samples in several processes (test_uefi).
+    if [ -n "${TEST_SHARD:-}" ]; then
+        local shard=${TEST_SHARD%/*} shards=${TEST_SHARD#*/} picked=()
+        for i in "${!samples[@]}"; do
+            [ $((i % shards + 1)) = "$shard" ] && picked+=("${samples[$i]}")
+        done
+        samples=("${picked[@]}")
+    fi
     if [ "$TEST_TIMEOUT" != 0 ]; then
         run=(perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$TEST_TIMEOUT" "${run[@]}")
     fi
@@ -444,6 +463,13 @@ run_all() {
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
         [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        # The threads- cases need threads: two of them inside a list at once.
+        # WebAssembly, DOS, UEFI and the microcontrollers run on one.
+        if [[ "$name" == threads-* ]]; then
+            case "$target" in
+                wasm|page|dos|uefi|pico2|r4) continue ;;
+            esac
+        fi
         # The pages- cases need Arena.GuardPages, which is there only where
         # the system can protect pages (lib/ArenaGuard.cs); elsewhere the
         # mistakes they make go unnoticed, as they do without it.
@@ -530,6 +556,20 @@ run_all() {
         fi
     fi
 
+    # A fiber that keeps its thread longer than Fiber.WatchdogMilliseconds
+    # without yielding must stop the program, saying which and for how long.
+    if [[ " ${samples[*]} " == *" Fibers "* ]]; then
+        status=0
+        out=$("${run[@]}" Fibers hog < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Fiber 1 ran for"* ]] || [[ "$out" != *"a fiber kept its thread too long"* ]]; then
+            echo "FAIL Fibers hog: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Fibers hog (stopped, as it must be)"
+        fi
+    fi
+
     # A throw in an interrupt handler must stop the program, also when the
     # code it interrupted is inside a Catch.Run (microcontrollers only: the
     # other targets have no handlers written in C#).
@@ -548,10 +588,11 @@ run_all() {
     # Awaiting a canceled task plainly, ThrowIfCancellationRequested on a
     # canceled token, ReceiveAsync on a closed channel, a timer's reused
     # ValueTask a second time, a throw in an async void method, and one in
-    # async Main after an await, and releasing a full semaphore must end the
-    # program with a message.
+    # async Main after an await, releasing a full semaphore, and an async
+    # method busy past Fiber.WatchdogMilliseconds must end the program with a
+    # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for")
         # Only where there are threads to complete it from.
         case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
         for case in "${cases[@]}"; do
@@ -690,9 +731,32 @@ test_win() {
     run_all "Windows x64 (Wine)" win check
 }
 
+# Each program boots the firmware in QEMU: about 11 s each on an arm64 host
+# without KVM, so the samples run in ZERO_UEFI_JOBS processes at once
+# (default: the processors, at most 4), each with its own work folder, and
+# their reports are printed one after another.
 test_uefi() {
     ./build.sh --uefi > /dev/null
-    run_all "UEFI $BFLAT_ARCH (QEMU, OVMF)" uefi check
+    local jobs=${ZERO_UEFI_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)} i out=bin/uefi/shards
+    [ "$jobs" -gt 4 ] && [ -z "${ZERO_UEFI_JOBS:-}" ] && jobs=4
+    if [ "$jobs" -le 1 ]; then
+        run_all "UEFI $BFLAT_ARCH (QEMU, OVMF)" uefi check
+        return
+    fi
+    rm -rf "$out" && mkdir -p "$out"
+    for ((i = 1; i <= jobs; i++)); do
+        (
+            failures=0
+            export TEST_SHARD=$i/$jobs UEFI_WORK=bin/uefi/run-$i
+            run_all "UEFI $BFLAT_ARCH (QEMU, OVMF), part $i of $jobs" uefi check
+            echo "$failures" > "$out/$i.failures"
+        ) > "$out/$i.log" 2>&1 &
+    done
+    wait
+    for ((i = 1; i <= jobs; i++)); do
+        cat "$out/$i.log"
+        failures=$((failures + $(cat "$out/$i.failures" 2>/dev/null || echo 1)))
+    done
 }
 
 # build.sh --dos also checks every program for instructions newer than a 386.
@@ -706,8 +770,9 @@ test_dos() {
 
 test_c64() {
     tests/c64-math/run.sh
+    tests/c64-libm/run.sh
     ./build.sh --c64 > /dev/null
-    # Each program's size, against tests/expected/sizes-c64.txt.
+    # Each program's size, against master's (scripts/sizes.sh).
     scripts/sizes.sh c64 || failures=$((failures + 1))
     tests/c64-exit/run.sh
     # With a 512 KB REU, for C64Reu; the other samples don't use it.
@@ -721,7 +786,7 @@ test_pico2() {
 
 test_r4() {
     ./build.sh --r4 > /dev/null
-    # Each program's flash and RAM, against tests/expected/sizes-r4.txt.
+    # Each program's flash and RAM, against master's (scripts/sizes.sh).
     scripts/sizes.sh r4 || failures=$((failures + 1))
     run_all "Arduino Uno R4, Cortex-M4 with 32 KB of RAM (QEMU mps2-an386)" r4 check
 }

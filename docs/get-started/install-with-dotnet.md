@@ -161,7 +161,8 @@ or not: see [Make a game window](../how-to/make-a-game-window.html), which uses 
 
 | Property | Values | Default |
 |---|---|---|
-| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4` | the build machine's |
+| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4`, `dotnet` | the build machine's |
+| `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/build-for-several-targets.html)) | none |
 | `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
 | `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |
 | `ZeroAdb` | the adb `dotnet run` runs an `android-arm64` program through | `ANDROID_HOME`'s, else Android Studio's, else `adb` on `PATH` |
@@ -252,6 +253,8 @@ project references. Both compile with the project's `LangVersion`, `Features` an
 bflat runs again only when a source, a referenced library or a property changed.
 
 The target framework is always the SDK's: a project that sets `TargetFramework` gets error ZERO001.
+For zero and .NET together, use `ZeroTargets` with `dotnet`, or `TargetFrameworks` with `zero03`
+and `net11.0` ([Build for several targets](../how-to/build-for-several-targets.html)).
 
 The compiler is pinned to the one bflat uses (Roslyn 5.12), so C# 15's unions and the
 [memory safety rules](../concepts/safety-rules.html) work in `dotnet build` whatever your SDK's own

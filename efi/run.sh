@@ -64,7 +64,9 @@ if [ "$machine" = "$HOST_ARCH" ]; then
     fi
 fi
 
-work=bin/uefi/run
+# UEFI_WORK: a folder of its own for each run that goes on at the same time
+# (test.sh --uefi runs several).
+work=${UEFI_WORK:-bin/uefi/run}
 mkdir -p "$work"
 disk=$work/disk.img
 rm -f "$work"/*.TXT "$work/serial.log"

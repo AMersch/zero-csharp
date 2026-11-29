@@ -112,12 +112,15 @@ exit with their number of failed checks), and those whose output doesn't vary mu
 Simd and Kernels print timings, so only their exit codes are checked. So are Arena's and Collections'
 on WebAssembly and DOS, where 32-bit pointers change the byte counts they print.
 
-`./test.sh --c64` and `./test.sh --r4` also check each program's size against the ledgers
-`tests/expected/sizes-c64.txt` (the `.prg`) and `tests/expected/sizes-r4.txt` (flash and RAM before the
-heap): one that grew by more than 256 bytes fails, so a change that costs every small program a few KB
-says so in its pull request. If the growth is worth it, record it with `scripts/sizes.sh c64 --update`
-(or `r4`) and say what it buys in the pull request. A program that shrank is only reported: lower its
-line the same way.
+`./test.sh --c64` and `./test.sh --r4` also check each program's size against master's: the `.prg` on
+the C64, flash and RAM before the heap on the R4. One that grew by more than 256 bytes past the master the
+build is based on fails, and so does one more than 2 KB bigger than in the oldest sizes CI keeps (about
+90 days), so growth that comes in small steps stops too (but Guards, which grows with every guard case). A change that costs every small program a few
+KB says so in its pull request. If the growth is worth it,
+say what it buys in the pull request and give it the label `size-ok`, then rerun the failed job. There
+is no file of sizes to update: CI on master saves them as the artifacts `sizes-c64` and `sizes-r4`, and
+`scripts/sizes.sh` fetches the newest with `gh` (without `gh` or network it only reports the sizes, in
+`bin/c64/sizes.txt` and `bin/r4/sizes.txt`).
 
 The Small samples (`SmallStrings`, `SmallIntegers`, `SmallObjects`, ...) are tests sized for a machine
 with little memory: each covers a piece of what the large samples check and fits in a Commodore 64,

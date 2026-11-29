@@ -29,6 +29,9 @@
 #   SIZE_CHECK=record     only write bin/<target>/sizes.txt (CI on master)
 #   SIZE_CREEP=<bytes>    growth allowed against the oldest sizes CI keeps
 #                         (default 2048)
+#   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards, which
+#                         grows by design with every guard case added; it
+#                         still has the slack against its master)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -91,10 +94,10 @@ if [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev/null; then
     grep -qx size-ok <<< "$labels" && allowed=yes
 fi
 
-python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" <<'PY'
+python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" "${SIZE_CREEP_SKIP-Guards}" <<'PY'
 import os, struct, sys
 
-target, folder, ext, baseline, mode, slack, allowed, oldest, creep = sys.argv[1:10]
+target, folder, ext, baseline, mode, slack, allowed, oldest, creep, creep_skip = sys.argv[1:11]
 slack, creep = int(slack), int(creep)
 
 def elf_sizes(path):
@@ -164,6 +167,8 @@ if oldest and os.path.exists(oldest):
     checked = True
     then = load(oldest)
     for name in built:
+        if name in creep_skip.split():
+            continue
         for label, was, size in zip(what, then.get(name, []), now[name]):
             if size > was + creep:
                 print(f"{word} size of {name} ({target}): {size} {label}, {size - was} more than in the oldest sizes CI keeps ({was}), over the {creep} allowed")

@@ -82,6 +82,7 @@ PAGES = [
     ('PioAssembler.cs', ['PioProgram'], 'pio-program', 'PIO programs assembled from pioasm text, as the pico-sdk writes them.'),
     ('Pio.cs', ['PioStateMachine', 'PioConfig', 'PioFifoJoin'], 'pio', 'Pico 2: PIO state machines running programs on the pins.'),
     ('Dma.cs', ['DmaChannel'], 'dma', 'Pico 2: DMA channels moving data between memory and peripherals.'),
+    ('UsbSerial.cs', ['UsbSerial'], 'usb-serial', 'Pico 2: the board\'s USB port as a serial port, carrying the console.'),
 ]
 # Public nested types that are compiler plumbing: readers never name them.
 PLUMBING = {'Enumerator', 'InterpolatedHandler'}

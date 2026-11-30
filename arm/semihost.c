@@ -94,6 +94,13 @@ uint32_t zero_cpu_hz(void) { return ZERO_CPU_HZ; }
 // says so. arm/rp2350.c starts the real second one.
 int32_t zero_core1_launch(void (*entry)(void)) { (void)entry; return -2; }
 
+// The console over USB (lib/UsbSerial.cs, arm/rp2350.c): QEMU's boards have
+// no RP2350 USB controller; these let a program that uses it link.
+void zero_usb_console(int32_t on) { (void)on; }
+void zero_usb_connected(int32_t connected) { (void)connected; }
+int32_t zero_usb_console_take(uint8_t *destination, int32_t max) { (void)destination; (void)max; return 0; }
+int32_t zero_usb_console_give(const uint8_t *source, int32_t count) { (void)source; return count; }
+
 // ---- the arguments ------------------------------------------------------------
 
 // The host passes the command line as one string, and picolibc's startup

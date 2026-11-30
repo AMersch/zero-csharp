@@ -230,18 +230,117 @@ static void start_console(void)
     REG(UART_CR) = (1u << 0) | (1u << 8) | (1u << 9); // UARTEN, TXE, RXE
 }
 
+// ---- the console over USB (lib/UsbSerial.cs) ---------------------------------
+//
+// UsbSerial runs the USB controller from C#, in its interrupt handler. The
+// console's write and read (below) are C, called from C# code that is
+// running: they can't call C# themselves (it would start on the shadow
+// stack under the running code's frames). So they meet through two byte
+// rings here: put adds to one and write raises the USB interrupt line
+// (NVIC_ISPR), and the handler, on its own shadow stack, sends what's there;
+// the handler puts what the host typed in the other, which get takes. Until
+// UsbSerial.Start, none of this runs and the console is the UART alone.
+
+#define USB_RING 512 // a power of two
+#define USBCTRL_IRQ 14
+
+struct usb_ring { uint8_t bytes[USB_RING]; volatile uint32_t written, read; };
+// Not static: clang would see they can only point at zero_usb_console's
+// rings and use those directly, linking them into every program.
+struct usb_ring *zero_usb_out, *zero_usb_in;
+#define usb_out zero_usb_out
+#define usb_in zero_usb_in
+static volatile int32_t usb_console_on, usb_connected;
+
+// From C#: started (its handler attached); whether a program on the host
+// has the port open (DTR), for put to wait for room or drop. The rings are
+// this function's, so only programs that start UsbSerial have them.
+void zero_usb_console(int32_t on)
+{
+    static struct usb_ring out, in;
+    usb_out = &out;
+    usb_in = &in;
+    usb_console_on = on;
+}
+void zero_usb_connected(int32_t connected) { usb_connected = connected; }
+
+static void usb_kick(void) { *(volatile uint32_t *)0xE000E200 = 1u << USBCTRL_IRQ; }
+
+// A byte for the host: waits a while for room while the host listens (the
+// handler empties the ring), dropped when it doesn't, so an unplugged cable
+// never stops the program.
+static void usb_put(uint8_t c)
+{
+    if (!usb_console_on)
+        return;
+    for (int spins = 0; usb_out->written - usb_out->read == USB_RING; spins++) {
+        if (!usb_connected || spins > 1000000)
+            return;
+        usb_kick();
+    }
+    usb_out->bytes[usb_out->written & (USB_RING - 1)] = c;
+    __atomic_store_n(&usb_out->written, usb_out->written + 1, __ATOMIC_RELEASE);
+}
+
+// What the host typed, or -1.
+static int usb_get(void)
+{
+    if (!usb_console_on || usb_in->read == __atomic_load_n(&usb_in->written, __ATOMIC_ACQUIRE))
+        return -1;
+    int c = usb_in->bytes[usb_in->read & (USB_RING - 1)];
+    __atomic_store_n(&usb_in->read, usb_in->read + 1, __ATOMIC_RELEASE);
+    return c;
+}
+
+// The handler sends what has gathered.
+static void usb_flush(void)
+{
+    if (usb_console_on)
+        usb_kick();
+}
+
+// From the handler: up to max bytes for the host; how many.
+int32_t zero_usb_console_take(uint8_t *destination, int32_t max)
+{
+    uint32_t read = usb_out->read, available = __atomic_load_n(&usb_out->written, __ATOMIC_ACQUIRE) - read;
+    int32_t n = (int32_t)available < max ? (int32_t)available : max;
+    for (int32_t i = 0; i < n; i++)
+        destination[i] = usb_out->bytes[(read + i) & (USB_RING - 1)];
+    __atomic_store_n(&usb_out->read, read + n, __ATOMIC_RELEASE);
+    return n;
+}
+
+// From the handler: bytes from the host; how many fitted.
+int32_t zero_usb_console_give(const uint8_t *source, int32_t count)
+{
+    uint32_t written = usb_in->written, room = USB_RING - (written - __atomic_load_n(&usb_in->read, __ATOMIC_ACQUIRE));
+    int32_t n = (int32_t)room < count ? (int32_t)room : count;
+    for (int32_t i = 0; i < n; i++)
+        usb_in->bytes[(written + i) & (USB_RING - 1)] = source[i];
+    __atomic_store_n(&usb_in->written, written + n, __ATOMIC_RELEASE);
+    return n;
+}
+
 static void put(char c)
 {
     while (REG(UART_FR) & UART_FR_TXFF)
         ;
     REG(UART_DR) = (uint8_t)c;
+    usb_put((uint8_t)c);
 }
 
+// A byte typed on the UART or, once UsbSerial runs, over USB. What was put
+// before (an echo, a prompt) goes out first.
 static char get(void)
 {
-    while (REG(UART_FR) & UART_FR_RXFE)
-        ;
-    return (char)REG(UART_DR);
+    usb_flush();
+    for (;;) {
+        if (!(REG(UART_FR) & UART_FR_RXFE))
+            return (char)REG(UART_DR);
+        int c = usb_get();
+        if (c >= 0)
+            return (char)c;
+    }
 }
 
 // Core 1 (lib/Multicore.cs) runs with an interrupt handler's rules: the
@@ -284,6 +383,7 @@ ssize_t write(int fd, const void *buffer, size_t count)
             put('\r');
         put(bytes[i]);
     }
+    usb_flush();
     return (ssize_t)count;
 }
 

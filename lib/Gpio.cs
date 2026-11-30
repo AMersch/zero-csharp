@@ -287,6 +287,23 @@ namespace Rp2350
         // The peripherals' clock (clk_peri), from the system clock
         // (arm/rp2350.c): 150 MHz.
         internal static uint ClockHz => Board.ClockHz;
+
+        // PLL_USB at 48 MHz, for the ADC and USB clocks: 12 MHz x 100 / 5 / 5,
+        // the pico-sdk's numbers and its pll_init order. Started by the
+        // first that needs it, so programs that need neither don't pay.
+        internal static void StartPllUsb()
+        {
+            PllSysBlock pll = Chip.PllUsb;
+            if (pll.Cs.Read().Lock)
+                return;
+            Restart(ResetsBlock.ResetValue.PllUsbBit);
+            pll.Cs.Write(new PllSysBlock.CsValue(0).WithRefdiv(1));
+            pll.FbdivInt.Write(new(100));
+            pll.Pwr.ClearBits(PllSysBlock.PwrValue.PdBit | PllSysBlock.PwrValue.VcopdBit);
+            while (!pll.Cs.Read().Lock) { }
+            pll.Prim.Write(new PllSysBlock.PrimValue(0).WithPostdiv1(5).WithPostdiv2(5));
+            pll.Pwr.ClearBits(PllSysBlock.PwrValue.PostdivpdBit);
+        }
     }
 
     // The pins' handlers, and the one interrupt handler for all of them

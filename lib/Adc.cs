@@ -81,17 +81,7 @@ namespace Rp2350
         // PLL_USB at 48 MHz for clk_adc, then the ADC out of reset and on.
         static void Start()
         {
-            PllSysBlock pll = Chip.PllUsb;
-            if (!pll.Cs.Read().Lock)
-            {
-                Peripherals.Restart(ResetsBlock.ResetValue.PllUsbBit);
-                pll.Cs.Write(new PllSysBlock.CsValue(0).WithRefdiv(1));
-                pll.FbdivInt.Write(new(100));
-                pll.Pwr.ClearBits(PllSysBlock.PwrValue.PdBit | PllSysBlock.PwrValue.VcopdBit);
-                while (!pll.Cs.Read().Lock) { }
-                pll.Prim.Write(new PllSysBlock.PrimValue(0).WithPostdiv1(5).WithPostdiv2(5));
-                pll.Pwr.ClearBits(PllSysBlock.PwrValue.PostdivpdBit);
-            }
+            Peripherals.StartPllUsb();
             // clk_adc has no glitchless switch: off, source, divide by 1, on.
             Chip.Clocks.ClkAdcCtrl.ClearBits(ClocksBlock.ClkUsbCtrlValue.EnableBit);
             Chip.Clocks.ClkAdcCtrl.WriteMasked(new ClocksBlock.ClkUsbCtrlValue(0)

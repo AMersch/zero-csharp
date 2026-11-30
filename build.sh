@@ -253,9 +253,9 @@ C64_SAMPLES=(
 # the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
 # NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
 # SPI driver on QEMU's PL022: Pico 2 only), PioAsm (the PIO assembler: Pico
-# 2 only), and Pins, Buses, Cores and Pio (the RP2350's pins, buses, second
-# core, PIO and DMA: Pico 2 only, and run only on the chip: test.sh leaves
-# them out). The Uno R4
+# 2 only), and Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
+# buses, second core, PIO, DMA and USB: Pico 2 only, and run only on the
+# chip: test.sh leaves them out). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -321,6 +321,7 @@ ARM_SAMPLES=(
     Cores
     PioAsm
     Pio
+    UsbConsole
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -917,7 +918,7 @@ build_arm_programs() {
     # and arm/rp2350.c instead of semihosting.
     if [ "$board" = pico2 ]; then
         mkdir -p "bin/$board/board"
-        "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/rp2350.c -o "bin/$board/obj/rp2350.o"
+        "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/rp2350.c -o "bin/$board/obj/rp2350.o"
         "$clang" "${ARM_TARGET[@]}" -c arm/rp2350.S -o "bin/$board/obj/rp2350-boot.o"
         "$clang" -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld arm/rp2350.ld.in -o "bin/$board/obj/rp2350.ld"
     fi

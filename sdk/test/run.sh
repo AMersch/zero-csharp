@@ -2351,6 +2351,25 @@ test_fsharp_collections() {
     pass "$name"
 }
 
+# Thoth.Json (fsharp/thoth/): decoders, encoders, codecs and their error
+# messages, against .NET's output with the Thoth.Json packages; both ways fsc
+# optimizes.
+test_fsharp_thoth() {
+    local name="F# Thoth.Json" dir exe opt
+    can_build "$name" || return
+    dir=$(fixture fsthoth)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsthoth build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsthoth")
+        "$exe" > "$WORK/fsthoth.out" 2>&1
+        if ! same_output "$WORK/fsthoth.out" "$dir/expected.txt" "$WORK/fsthoth.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 600 "$WORK/fsthoth.diff")"; return
+        fi
+    done
+    pass "$name"
+}
+
 # Computation expressions with the program's own builders (let!, and!,
 # for, while, use, try/finally, custom operations) and lazy values, against
 # .NET's output; both ways fsc optimizes.
@@ -2830,7 +2849,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build fsharp_collections fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build fsharp_collections fsharp_thoth fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

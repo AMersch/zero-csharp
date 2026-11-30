@@ -12,6 +12,10 @@ linux,mac,win,android,wasm,uefi,arm,c64: Dos::* # lib/Dos.cs is for DOS programs
 linux,mac,win,android,wasm,dos,uefi,arm: C64::* # lib/C64.cs is for the C64; c64/runtime.c has these
 linux,mac,win,android,wasm,dos,uefi,arm: C64/Reu::* # the C64's RAM expansion; c64/runtime.c has these
 linux,mac,win,android,wasm,dos,uefi,c64: Board::* # lib/Board.cs is for microcontrollers; arm/ has these
+linux,mac,win,android,wasm,dos,uefi,c64: Hardware.Interrupts::* # lib/Interrupts.cs is for microcontrollers (Arm's NVIC); arm/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,c64: Hardware.CriticalSection::* # lib/CriticalSection.cs is for microcontrollers (interrupts off); arm/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,c64: Rp2350.Multicore::* # lib/Multicore.cs is the RP2350's second core; arm/rp2350.c and semihost.c have these
+linux,mac,win,android,wasm,dos,uefi,c64: Rp2350.UsbSerial::* # lib/UsbSerial.cs is the RP2350's USB console; arm/rp2350.c and semihost.c have these
 linux,mac,win,android,wasm,dos,uefi,arm,c64: Gpu::* # GPU programs link gpu/metal.m or the CUDA shim (./build.sh --gpu, --cuda), which this check doesn't cover
 linux,mac,win,android,dos,uefi,arm,c64: Kernels::ZeroSimdKernel* # WebAssembly's SIMD kernels (wasm/simd.c); elsewhere Kernels runs C#
 linux,mac,win,android,wasm,dos,uefi,arm: Kernels::c64_dot_i8 # the C64's assembly kernel (c64/runtime.c); elsewhere Kernels runs C#

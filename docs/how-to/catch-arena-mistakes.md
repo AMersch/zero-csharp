@@ -17,7 +17,7 @@ There are three checks, and they find different things:
 | Catches | collections used after their memory was freed | any use of freed memory | that, and reading or writing past the end of an allocation |
 | How a mistake shows | reads `0xDD` bytes, unnoticed | stops the program at that access | stops the program at that access |
 | After memory is handed out again | misses it | never handed out again | never handed out again |
-| Where | every target | Linux, macOS, Windows | Linux, macOS, Windows |
+| Where | every target | Linux, macOS, Windows, Android, iOS | the same |
 | Cost | a fill on every free, a check per collection use | a system call per block and scope, a page per block | system calls and two pages per allocation |
 
 ## Turn on `Arena.DebugChecks`
@@ -38,9 +38,14 @@ While it is on:
   `RefDict` through the collections under them, check on every use that their memory is still
   allocated, and stop the program if it isn't. `ArenaList`, `Dict` and `StrBuilder` check their whole
   buffer; `StrDict` checks only that its table's start is still allocated.
-- **Two threads at once are caught.** Arenas, `List` and `Dict` aren't thread-safe: two threads
+- **Statics and queued work are checked before memory is freed.** For an arena an object scope has
+  used, `Reset`, `Restore` and `Destroy` first stop the program if a static field points into what
+  they free (a lambda cached the first time it ran inside the scope, say), or if async work made in
+  it is still queued: an async method waiting to resume, a `Task.Delay` still pending. See
+  [Ordinary objects in an arena](../concepts/memory.html#ordinary-objects-in-an-arena).
+- **Two threads at once are caught.** Arenas, `ArenaList` and `Dict` aren't thread-safe: two threads
   adding at once lose items or hand out the same memory twice, silently. With `DebugChecks` on, an
-  arena, `List` or `Dict` that two threads change at the same moment stops the program, on targets
+  arena, `ArenaList` or `Dict` that two threads change at the same moment stops the program, on targets
   with threads (Linux, macOS, Windows, Android, iOS). It sees only operations that overlap, which a
   loop sharing one between the threads of a `Parallel.For` does almost at once; handing one from a
   thread to another, one after the other, is fine. `StrBuilder` and the other collections aren't
@@ -56,7 +61,7 @@ Parallel.For(0, 1_000_000, results, static (list, i) => list.Add(i));
 
 ```text
 Arena "shared":
-Arena.DebugChecks: a List was used by two threads at once. Give each thread its own, or take a lock around it.
+Arena.DebugChecks: an ArenaList was used by two threads at once. Give each thread its own, or take a lock around it.
 ```
 
 Give each thread its own arena and list instead (a `Parallel.For` iteration can use `Arena.Scratch`,
@@ -131,14 +136,15 @@ Set it first thing in `Main`, like `DebugChecks`; the two work together. Some th
 - **It is slow and wasteful.** Each block is at least a page (16 KB on Apple hardware), every `Save()`
   and scope starts a new block, and each one costs system calls. `Capacity`, `BlockCount` and `Dump()`
   show different numbers than without it. Leave it off in release builds.
-- **Only on systems that protect pages, with a 64-bit address space:** Linux, macOS and Windows. On
-  WebAssembly, DOS, UEFI, microcontrollers and the Commodore 64, setting it does nothing and it reads
-  back `false`.
+- **Only on systems that protect pages, with a 64-bit address space:** Linux, macOS, Windows,
+  Android and iOS. On WebAssembly, DOS, UEFI, microcontrollers and the Commodore 64, and on .NET
+  (`ZeroTarget=dotnet`), whose runtime handles page faults itself, setting it does nothing and it
+  reads back `false`.
 - **Your own memory is left alone.** A `FromBuffer` arena isn't guarded, nor is memory from `new`
   outside object scopes, which is never freed.
 
 In the repository, `ZERO_GUARD_PAGES=1 ./test.sh` builds every sample with it on from the start, and CI
-runs the Linux tests that way.
+runs the x64 Linux tests that way.
 
 ## Turn on `Arena.GuardOverruns`
 
@@ -248,6 +254,12 @@ repository:
 | `threads-list` | one `List` added to from every thread of a `Parallel.For` | yes |
 | `threads-arena` | one arena allocated from by every thread of a `Parallel.For` | yes |
 | `threads-dict` | one `Dict` changed from every thread of a `Parallel.For` | yes |
+| `ptr-after-reset` | a `Ptr` used after its arena was reset | yes |
+| `lambda-in-scope` | a lambda first run inside `AllocateObjectsHere`, cached in a static, then `Reset` | yes |
+| `lambda-in-open-scope` | the same inside `OpenObjectScope`, at the end of the scope | yes |
+| `destroy-in-scope` | an arena destroyed while an object scope on it is still open | no |
+| `scope-not-created` | an object scope on an arena that was never created | no |
+| `scratch-outer-scope` | an outer `Arena.Scratch` scope allocated from inside a nested one | no |
 | `list-index` | a list index out of range | no |
 | `builder-index` | a `StrBuilder` index out of range | no |
 | `out-of-memory` | an allocation the system can't satisfy, in a `stopOnOutOfMemory` arena | no |
@@ -365,6 +377,25 @@ Arena "frame": 920 of 1152 bytes used (peak 920 of 1152), 3 blocks
 Many small blocks mean the first block is too small for the workload. `arena.PeakUsed` is the most the
 arena ever held at once: run the workload, read it, and pass that as the first block's size so the
 arena never has to grow.
+
+## Other checks
+
+Three more find mistakes that aren't about arena memory:
+
+- **A fiber that keeps the others waiting.** `Fiber.WatchdogMilliseconds` stops a program whose
+  fiber, or async method between two awaits, keeps its thread longer than that without yielding. See
+  [Find a fiber that keeps the others waiting](use-fibers.html#find-a-fiber-that-keeps-the-others-waiting).
+  `ZERO_FIBER_WATCHDOG=1 ./test.sh` runs every sample with it at 200 ms.
+- **A stack about to run out.** On the Commodore 64, DOS and the microcontrollers, running off a stack
+  corrupts memory without a word. In the repository, `ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`,
+  `--pico2`, `--r4`) fills the stacks with a pattern and stops a program that left less than an
+  eighth of one; `ZERO_STACK_CHECK=2` also says how much each run used. See
+  [Memory on the C64](build-for-c64.html#memory).
+- **Statics filled on first use, in the library.** A cache `lib/` or zerocore fills the first time it
+  is used, inside an object scope, would point into memory the scope frees. The repository's CI reads
+  their IL with `scripts/static-stores/check.sh` and reports every such store outside a static
+  constructor or `ObjectAllocator.Lasting()`. In your own code, `DebugChecks` catches the same
+  mistake when it happens.
 
 ## What the checks can't catch
 

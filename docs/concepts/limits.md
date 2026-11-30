@@ -5,7 +5,7 @@ index: 6
 
 # Limits
 
-Zero mode has no garbage collector, no `catch` blocks, no .NET LINQ, and almost no base class
+Zero mode has no garbage collector, no `catch` blocks, no .NET LINQ, and only part of the base class
 library. A good deal of ordinary C# still works, because zerocore provides the parts the compiler
 needs. This page lists both sides and the known issues, so you can tell early whether a design fits.
 
@@ -25,12 +25,13 @@ With zerocore, as `build.sh` builds it:
 - **Strings**: `==`, `+` (with numbers too: `"n=" + 5`), `switch`, `ToString()` and `string.Format`
   with .NET's standard format strings (`"X4"`, `"F2"`, `"N0"`, `"{0,8:E2}"`), `Parse` and `TryParse`
   on every number type, with `NumberStyles`, `ToUpper`/`ToLower`, `ToTitleCase` and the
-  `StringComparison` overloads (ordinal, as .NET's invariant mode), plus `lib/` for the rest (see
-  [Strings without a GC](strings.html)).
+  `StringComparison` overloads (ordinal under the invariant culture, as in .NET's invariant mode),
+  plus `lib/` for the rest (see [Strings without a GC](strings.html)).
 - **Cultures**: the invariant culture and about 80 common cultures from .NET's data, with their
   numbers, dates, names and casing (Turkish i); others throw `CultureNotFoundException`. Formats of
-  your own work, and `CurrentCulture` is per thread. Comparing and sorting stay ordinal: there is no
-  collation (see [Cultures](strings.html#cultures)).
+  your own work, and `CurrentCulture` is per thread. Comparing and sorting with one of those
+  cultures follows its language's order, as .NET does with ICU (see [Cultures](strings.html#cultures)
+  and [Sorting in a language's order](strings.html#sorting-in-a-languages-order)).
 - **Dates and times**: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`,
   `TimeZoneInfo`, `ISOWeek` and `Stopwatch`, with .NET's results, messages and formats; local time
   from the system's zone (see [Work with dates and times](../how-to/work-with-dates-and-times.html)).
@@ -42,13 +43,22 @@ With zerocore, as `build.sh` builds it:
   whose `[UnmanagedCallersOnly]` methods .NET and C programs call
   ([Build a native library](../how-to/build-a-native-library.html)).
 - **Threads**: [`Parallel.For`](../how-to/run-in-parallel.html) runs a loop on every processor, with
-  `Interlocked` and `Volatile` for shared state, and `[ThreadStatic]` fields for per-thread state.
-  There is no `Thread` class or `lock`.
+  `Interlocked`, `Volatile` and [`lock`](../how-to/run-in-parallel.html#lock-shared-data) (on any
+  object, or a `System.Threading.Lock`) for shared state, and `[ThreadStatic]` fields for per-thread
+  state. [`Task.RunOnThread`](../how-to/use-fibers.html#run-a-blocking-call-on-another-thread) runs a
+  blocking call on another thread. There is no `Thread` class.
 - **`async` and `await`**, with `Task`, `ValueTask`, `CancellationToken` and `TimeProvider`, on
   [fibers](../how-to/use-fibers.html#use-async-and-await) rather than a thread pool. Sockets and files
-  have their async methods. Awaiting a canceled task ends the program, as an uncaught
-  `OperationCanceledException` would, and no task ever faults.
+  have their async methods. A throw in an async method faults its task, and awaiting a faulted or
+  canceled task throws, which ends the program unless a
+  [`Catch.Run`](../how-to/recover-from-errors.html#async-code) is waiting for it.
 - **`Math` and `MathF`**, and `Main(string[] args)` and top-level statements.
+- **.NET's collections**: `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>` and
+  `Stack<T>`, with .NET's results (see [Choose a collection](../how-to/choose-a-collection.html)).
+- **Some of .NET's libraries, in `lib/`**: files, paths, directories and streams, sockets,
+  [`Process`](../how-to/start-programs.html), [`Utf8JsonReader` and
+  `Utf8JsonWriter`](../how-to/read-and-write-json.html), and [HTTPS](../how-to/use-https.html)
+  with `SslStream`.
 - **`System.Numerics`**: `Complex`, `Vector2`, `Vector3`, `Vector4`, `Matrix3x2`, `Matrix4x4`,
   `Quaternion` and `Plane`, with .NET's members, on every target (see
   [below](#system.numerics)).
@@ -70,6 +80,9 @@ With zerocore, as `build.sh` builds it:
 - **`NativeMemory`**: all of it, for memory you free yourself (`Alloc`, `Realloc`, `Free`, the
   aligned ones, `Clear`, `Copy` and `Fill`), and the `SupportedOSPlatform`, `UnsupportedOSPlatform`
   and `ConstantExpected` attributes, so code shared with .NET builds compiles (see [below](#nativememory)).
+- **`OperatingSystem`, `RuntimeInformation.ProcessArchitecture`, `CLong` and `CULong`**: which
+  system and processor the program runs on, and C's `long` for `[DllImport]` signatures, with
+  .NET's answers (see [below](#operatingsystem-and-clong)).
 - **`char`'s methods and `System.Text.Encoding`**, with .NET's results for every character:
   `char.IsLetter`, `IsDigit`, `ToUpper`, `GetUnicodeCategory` and the rest (Unicode 16.0), and UTF-8,
   ASCII, Latin-1, UTF-16 and UTF-32 encodings (see [Strings without a GC](strings.html#characters-and-encodings)).
@@ -499,7 +512,7 @@ static int DebugAssert(int count)
 
 ```text
 Debug.Assert failed: count > 0: the queue is empty
-  in DebugAssert at Guards.cs:237
+  in DebugAssert at Guards.cs:465
 ```
 
 Where `DEBUG` isn't defined, as in Release builds, the compiler removes each call along with its
@@ -596,6 +609,30 @@ that frees it with `using`.
 `[SupportedOSPlatform]`, `[UnsupportedOSPlatform]` and `[ConstantExpected]` are there for code
 shared with .NET builds, whose analyzers read them. In zero mode they compile and do nothing.
 
+### OperatingSystem and CLong
+
+Code that calls C picks what to do by system and processor, and passes C's `long`, whose size
+changes with the system: 32 bits on Windows, 64 on Linux and macOS. zerocore answers as .NET
+does. `OperatingSystem.IsWindows()`, `IsLinux()`, `IsMacOS()`, `IsAndroid()`, `IsWasi()` and
+`IsOSPlatform("...")` ask the program's runtime, so they cost a call, not a constant.
+`RuntimeInformation.ProcessArchitecture` is a constant on x64 and arm64.
+
+`CLong` and `CULong` hold a C `long` and `unsigned long`. Their size is part of a struct's
+layout and of a call's, so it is fixed when the program is built: the SDK compiles Windows and
+UEFI programs against zerocore built with `-d LLP64`, where they are 32 bits.
+
+<!-- sample: samples/Platform.cs clong -->
+```csharp
+// C: long labs(long value);
+// safe: it takes and returns a number, nothing to point at.
+[DllImport("libc")]
+static safe extern CLong labs(CLong value);
+```
+
+On UEFI, DOS, the microcontrollers and the C64, which aren't .NET's systems, every `Is` method
+returns false, and the C64's processor is `Architecture.Mos6502`, a name zero-csharp adds. The
+iOS simulator answers as macOS. There are no `*VersionAtLeast` methods.
+
 ## Choosing how to dispatch
 
 Interfaces and virtual methods both work, but they don't cost the same. An interface call the compiler
@@ -648,9 +685,10 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   example with a union (see above).
 - **Variance.** Casting or dispatching through it (`IEnumerable<string>` as `IEnumerable<object>`,
   `string[]` as `object[]`) aborts with a message saying so, instead of answering wrongly.
-- **Most of the base class library.** No .NET collections (use
-  [`lib/`'s](../how-to/choose-a-collection.html)), no LINQ (use [`lib/Seq.cs`](../how-to/query-data.html)),
-  of `System.IO` only [`File`](../how-to/read-and-write-files.html),
+- **Most of the base class library.** Of .NET's collections only those above (`lib/` has
+  [the rest, on arenas](../how-to/choose-a-collection.html)), no LINQ (use
+  [`lib/Seq.cs`](../how-to/query-data.html)), of `System.IO` only
+  [`File`](../how-to/read-and-write-files.html),
   [`Path`, `Directory`](../how-to/work-with-paths-and-directories.html) and
   [the streams](../how-to/use-streams.html), no time zone database (see
   [Work with dates and times](../how-to/work-with-dates-and-times.html#whats-different-from.net)),
@@ -663,13 +701,16 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
 - **Reflection.** Builds need `--no-reflection`.
 - **Run-time CPU detection.** Instruction sets beyond the baseline are available only when the build
   names them with `-m`.
-- **Some platforms.** zerocore runs on Linux (x64, arm64), macOS on Apple Silicon, Windows x64,
-  WebAssembly, DOS, and UEFI (x64, arm64). Not on Windows on arm64 or Intel Macs. The repository's
-  `build.sh` builds on Linux and macOS; building with it *on* Windows (`build.ps1`) is untested and
-  uses bflat's zerolib. The .NET SDK packages
-  ([Install with dotnet](../get-started/install-with-dotnet.html)) build on Linux (x64, arm64),
-  Windows x64 and Apple Silicon Macs, for Linux x64, Linux arm64, Windows x64, macOS on Apple
-  Silicon, and UEFI x64 and arm64; WebAssembly and DOS need the repository. Their macOS programs can
+- **Some platforms.** zerocore runs on Linux (x64, arm64), macOS on Apple Silicon, the iOS
+  simulator, Android (arm64), Windows x64, WebAssembly, DOS, UEFI (x64, arm64), the Commodore 64 and
+  two microcontrollers (the Raspberry Pi Pico 2 and the Arduino Uno R4), with kernels on the GPU
+  (Metal, and experimentally CUDA); the same source also builds for .NET itself (see
+  [Targets](targets.html)). Not on Windows on arm64 or Intel Macs. The repository's `build.sh` builds
+  on Linux and macOS; building with it *on* Windows (`build.ps1`) is untested and uses bflat's
+  zerolib. The .NET SDK packages ([Install with dotnet](../get-started/install-with-dotnet.html))
+  build on Linux (x64, arm64), Windows x64 and Apple Silicon Macs, for Linux x64 and arm64, Windows
+  x64, macOS on Apple Silicon, the iOS simulator, Android arm64, UEFI x64 and arm64, the C64, the
+  Pico 2, the Uno R4 and .NET; WebAssembly and DOS need the repository. Their macOS programs can
   call macOS's C library only, unless you add another library's `.tbd` or `.dylib` yourself.
 
 `zerocore/README.md` has the full list.
@@ -683,7 +724,7 @@ These are the issues you may hit with zerocore, as `build.sh` builds:
 | `[DllImport]` of a library not passed with `-i` fails to compile ("Expected type 'Internal.Runtime.CompilerHelpers.InteropHelpers' not found") | Pass `-i <library>`; `build.sh` passes `-i libc -i libm.so.6` |
 | Building without `--no-reflection` fails ("Failed to load type 'Internal.Metadata.NativeFormat.TypeDefinition'") | Pass `--no-reflection`; `build.sh` does |
 | Non-baseline instruction sets (AVX2, FMA, dotprod) report `IsSupported == false` | Build with `-m x86-64-v3` or `-m dotprod`; `build.sh` does this for Simd and Kernels |
-| No `Thread` | `Parallel.For` (`lib/Threads.cs`) for threads |
+| No `Thread` | `Parallel.For` (`lib/Threads.cs`) or `Task.RunOnThread` (`lib/ThreadTasks.cs`) |
 | `"n=" + 5`, `ToString()` and `string.Format` allocate a string that's never freed | Fine once; in a loop, `Str.Format(arena, $"n={5}")` |
 | Casts and interface calls that need variance abort at run time | Not supported |
 | Windows: x64 only, built from Linux or macOS | `./build.sh --win`; building on Windows (`build.ps1`) is untested |
@@ -696,8 +737,9 @@ library with that name is .NET's and looks for its reflection support, hence `--
 without `-i`, bflat binds a `[DllImport]` function when it is first called, which needs runtime support
 zerocore doesn't have; with `-i`, it is bound at link time.
 
-The other targets add limits of their own: no SIMD in C# and no callbacks from native code on WebAssembly,
-one thread and a 387 for floating point on DOS, one thread and no C library on UEFI.
+The other targets add limits of their own: no SIMD in C#, no callbacks from native code and no fibers
+on WebAssembly, one thread and a 387 for floating point on DOS, one thread and no C library on UEFI,
+and one thread and 50 KB for program, heap and stack on the C64.
 [Targets](targets.html) covers them.
 
 ## Errors from the compiler

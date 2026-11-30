@@ -70,6 +70,8 @@ match copy "no-such-file" "copy.tmp" with
 `Catch.Run` isn't C#'s `try`/`catch`. A `throw` jumps straight back to it, as C's `longjmp` does:
 nothing between the `throw` and `Catch.Run` runs, so no `catch` block, no `finally` block and no
 `using` disposal of the methods in between.
+On .NET (`ZeroTarget=dotnet`) `Catch.Run` is a `try`/`catch`, so they do run there: write code
+that works either way (see [Build for .NET](build-for-dotnet.html)).
 
 But `Catch.Run` returns either way, so the code after it is the `finally` block. What the code around
 can reach, it releases there: open it before `Catch.Run`, use it inside, close it after. A server does

@@ -50,17 +50,18 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 
 ## Memory and collections
 
-- [Choose a collection](choose-a-collection.html): `ArenaList`, `Dict`, `RefList`, `StrDict` or `RefDict`,
-  keys for objects, and copying a collection into another arena.
+- [Choose a collection](choose-a-collection.html): .NET's `List<T>` and `Dictionary`, or the arena
+  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, keys for objects, and copying a
+  collection into another arena.
 - [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax over
-  spans with `lib/Seq.cs`, tuples instead of anonymous types, and checking that a loop allocates
-  nothing.
+  spans with `lib/Seq.cs`, as fast as a loop or on every processor, tuples instead of anonymous
+  types, and checking that a loop allocates nothing.
 - [Match text with regular expressions](match-patterns.html): compile a pattern into an arena, find
   matches and groups without allocating, and what the subset can't say.
 - [Pass structs by reference](pass-structs-by-ref.html): allocate a struct in an arena, pass it with
   `ref` and `in`, return a ref, and keep the ref from outliving a list's buffer or an arena scope.
-- [Catch arena mistakes](catch-arena-mistakes.html): turn on `Arena.DebugChecks`, name your arenas, and
-  see what the library stops the program for.
+- [Catch arena mistakes](catch-arena-mistakes.html): turn on `Arena.DebugChecks`, `GuardPages` and
+  `GuardOverruns`, name your arenas, and see what the library stops the program for.
 - [Free memory yourself](free-memory-yourself.html): `NativeMemory.Alloc` and `Free` for a block with
   its own lifetime, a struct that frees it with `using`, and what nothing checks.
 
@@ -74,10 +75,17 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   and reading the keyboard under DOS.
 - [Build for the Commodore 64](build-for-c64.html): the toolchain, what fits in 50 KB and what each
   feature costs, the screen and sprites, a game, and running a program in VICE.
+- [Build for the Commander X16](build-for-cx16.html): the same pipeline for a 65C02 with 38 KB of directly
+  addressable RAM, banked RAM for data and code, and running a program in x16emu (community-maintained).
 - [Build for UEFI](build-for-uefi.html): programs the firmware starts with no operating system, running
   them in QEMU, and booting a real PC from a USB stick.
 - [Build for microcontrollers](build-for-microcontrollers.html): the Raspberry Pi Pico 2 and the
   Arduino Uno R4, in QEMU; what fits in their RAM and flash, and why `float` beats `double` there.
+- Android and the iOS simulator: command-line programs, run through adb or `xcrun simctl`. With
+  dotnet, see [Android](../get-started/install-with-dotnet.html#android) and
+  [The iOS simulator](../get-started/install-with-dotnet.html#the-ios-simulator); from the
+  repository, [Android](../concepts/targets.html#android) and
+  [iOS simulator](../concepts/targets.html#ios-simulator) in Targets.
 - [Build for .NET](build-for-dotnet.html): the same project as an ordinary .NET program, for .NET's
   debugger and profilers, two modes for whose `Task` it gets, libraries any .NET project can use,
   and what differs.
@@ -101,7 +109,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 - [Run green threads](use-fibers.html): many fibers on one thread, each on its own stack, taking
   turns; channels between them, sleeping, and what they share.
 - [Run code on the GPU](run-code-on-the-gpu.html): C# kernels on an Apple Silicon Mac's GPU through
-  Metal, threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
+  Metal (or, newer, an NVIDIA GPU through CUDA), threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
 - [Run a language model](run-a-language-model.html): a small Llama-style model, compiled into the
   program, telling stories on every target, DOS and UEFI included.
 

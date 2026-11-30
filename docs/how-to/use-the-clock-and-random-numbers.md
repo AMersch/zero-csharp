@@ -24,8 +24,9 @@ for (int i = 0; i < 1_000_000; i++)
 long elapsed = Clock.Monotonic - start; // nanoseconds
 ```
 
-The resolution depends on the target: well under a microsecond on Linux, macOS, Windows and UEFI, and
-about a millisecond on DOS. Measure something that takes long enough, or repeat it.
+The resolution depends on the target: well under a microsecond on Linux, macOS, Windows and UEFI,
+about a millisecond on DOS, and a sixtieth of a second on the C64. Measure something that takes long
+enough, or repeat it.
 
 ## Tell the date and time
 
@@ -42,7 +43,8 @@ text.Append($"{now.Hour:D2}:{now.Minute:D2}:{now.Second:D2}");
 
 `CalendarTime.FromUnixMilliseconds` and `ToUnixMilliseconds` convert in both directions, for any time
 from year 1 to 9999. There are no time zones: the time is UTC, except on DOS and UEFI, where it is
-whatever the PC's clock says, which is usually local time.
+whatever the PC's clock says, which is usually local time. The C64 has no date: both its clocks
+count sixtieths of a second from when the machine was switched on.
 
 ## Roll dice
 

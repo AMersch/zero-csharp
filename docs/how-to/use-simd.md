@@ -6,8 +6,8 @@ index: 8
 # Use SIMD
 
 zerocore declares `Vector64<T>`, `Vector128<T>` and `Vector256<T>` and a subset of .NET's hardware
-intrinsics, under the names .NET gives them: `AdvSimd` and `Dp` (SDOT) on arm64, and `Avx`, `Avx2` and
-`Fma` on x64. The compiler replaces each call with its instruction. What differs from .NET is when
+intrinsics, under the names .NET gives them: `AdvSimd` and `Dp` (SDOT) on arm64, and `Sse`, `Sse2`,
+`Avx`, `Avx2` and `Fma` on x64. The compiler replaces each call with its instruction. What differs from .NET is when
 `IsSupported` is decided: zero mode has no run-time CPU detection, so it is decided at build time,
 from the `-m` flags.
 
@@ -20,7 +20,7 @@ instruction sets that target's baseline and the `-m` flags include:
 |---|---|---|
 | arm64 | `AdvSimd` (NEON) is true; `Dp` is false | `-m dotprod`: `Dp` is true (ARMv8.2+, such as Apple M1 or Cortex-A76) |
 | x64 | `Sse`, `Sse2` are true; `Avx`, `Avx2`, `Fma` are false | `-m x86-64-v3`: all five are true (Haswell, 2013, or newer) |
-| WebAssembly, DOS | all false (see below for WebAssembly) | not applicable |
+| WebAssembly, DOS, C64, microcontrollers | all false (see below for WebAssembly) | not applicable |
 
 Each check is a constant in the compiled program, not a test at run time. The other side of that: a
 binary built with `-m x86-64-v3` assumes AVX2 and FMA. Zero mode doesn't detect
@@ -38,19 +38,20 @@ depends on the target's architecture, so set it per target:
 </PropertyGroup>
 ```
 
-In the repository, `build.sh` passes the flag only to Simd and Kernels, in its `bflat_flags` function:
-`-m x86-64-v3` on x64 and `-m dotprod` on arm64. To give your own sample SIMD, add its name to that
-line:
+In the repository, `build.sh` passes the flag only to a few samples (Simd, Kernels, Llama and the
+`*Avx` ones), in its `bflat_flags` function: `-m x86-64-v3` on x64 and `-m dotprod` on arm64. To
+give your own sample SIMD, add its name to that line:
 
 ```bash
-Simd | Kernels)
+Simd | Kernels | Llama | TensorsAvx | QueriesAvx | Avx2Ops)
     if [ "$BFLAT_ARCH" = x64 ]; then echo -m x86-64-v3; else echo -m dotprod; fi ;;
 ```
 
 `TensorPrimitives` (`System.Numerics.Tensors`) follows the same flags: its arithmetic, sums, `Exp`,
 `Sigmoid`, `Tanh` and `SoftMax` use NEON on arm64, and on x64 SSE2, or AVX with `-m x86-64-v3`
 (see [What works](../concepts/limits.html#tensorprimitives)). `build.sh` builds its sample twice on
-x64, as `Tensors` (SSE2) and `TensorsAvx`, so both paths are tested.
+x64, as `Tensors` (SSE2) and `TensorsAvx`, so both paths are tested. `Seq`'s `Sum`, `Min` and `Max`
+use the vectors too ([Query data](query-data.html#write-a-query)), tested with AVX2 as `QueriesAvx`.
 
 `lib/` itself is built once as IL. Each program's build compiles the parts it uses for its own `-m`
 flags, so one `BflatLib.dll` gives NEON code on arm64 and AVX2 code on x64.
@@ -88,7 +89,8 @@ and states in a `<safety>` comment how many floats each pointer must cover.
 
 ## Use the ready-made kernels
 
-`lib/Kernels.cs` has SIMD math for LLM inference, each with NEON, AVX2+FMA and scalar paths. Every
+`lib/Kernels.cs` has SIMD math for LLM inference, each with NEON, AVX2+FMA, WebAssembly simd128 and
+scalar paths (and `DotI8` in 6502 assembly on the C64). Every
 kernel handles any length: vector loops cover the bulk and a scalar loop the tail.
 
 | Kernel | Does |
@@ -100,7 +102,7 @@ kernel handles any length: vector loops cover the bulk and a scalar loop the tai
 | `Softmax(x, n)` | in place: `exp(x - max) / sum` |
 | `Silu(x, n)` | in place: `x / (1 + exp(-x))` |
 | `RmsNorm(y, x, weight, n, eps)` | `x / sqrt(mean(x^2) + eps) * weight` |
-| `Kernels.Path` | `"NEON"`, `"AVX2+FMA"` or `"scalar"` |
+| `Kernels.Path` | `"NEON"`, `"AVX2+FMA"`, `"wasm simd128"` or `"scalar"` |
 
 They take raw pointers and are `unsafe`: the caller guarantees each pointer covers `n` elements. The
 Kernels sample uses an odd length on purpose, to exercise the scalar tails:
@@ -145,7 +147,7 @@ Silicon, per the README). `test.sh` checks only their exit codes, since timings 
 
 ## Watch out for
 
-- **Only the declared operations exist.** zerocore declares the operations `lib/Kernels.cs` uses. To
+- **Only the declared operations exist.** zerocore declares the operations zerocore and `lib/` use. To
   add one, declare it in `zerocore/Intrinsics/` with the name and signature it has in .NET; the
   compiler does the rest.
 - **WebAssembly's SIMD is in C.** NativeAOT-LLVM can't compile vector operations for WebAssembly,

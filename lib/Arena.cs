@@ -166,13 +166,12 @@ public partial struct Arena
     ///   that no async work made in it is still queued: an async method
     ///   waiting to resume, a Task.Delay still pending.
     /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
-    ///   arena, List or Dict used by two threads at once stops the program:
-    ///   allocating, adding, setting, removing or clearing while another
-    ///   thread does the same to the same one. It finds that only when the
-    ///   two overlap, which a loop sharing one between Parallel.For's
-    ///   threads does soon; handing one from a thread to another, one after
-    ///   the other, is fine. (StrBuilder and the other collections aren't
-    ///   checked.)
+    ///   arena, ArenaList or Dict used by two threads at once stops the
+    ///   program: allocating, adding, setting, removing or clearing while
+    ///   another thread does the same to the same one. It finds that only when
+    ///   the two overlap, which a loop sharing one between Parallel.For's
+    ///   threads does soon; handing one from a thread to another, one after the
+    ///   other, is fine. (StrBuilder and the other collections aren't checked.)
     /// It can't catch everything: once freed memory has been handed out again,
     /// a stale pointer into it looks valid. And it costs time: a fill on every
     /// free, a check on every collection operation.
@@ -1704,20 +1703,51 @@ public partial struct Arena
         if (seen == 0)
             return true;
         if (seen != me)
-        {
-            // More than one thread can find it at once (each that came in
-            // while another was inside): only the first reports, or their
-            // reports run into each other ("Arena "ssharedred":"). The
-            // others wait for it to end the program.
-            int stopping;
-            unsafe { stopping = System.Threading.Interlocked.CompareExchange(ref TwoThreadsStop.s_set, 1, 0); } // SAFETY: a static field
-            if (stopping != 0)
-                while (true) { }
-            if (state == null || (nuint)state == PoisonPointer)
-                Environment.FailFast(message);
-            unsafe { Fail(state, message); } // SAFETY: a live arena
-        }
+            unsafe { StopTwoThreads(state, message); } // SAFETY: as Claim's state
         return false;
+    }
+
+    // Ends the program for two threads at once. More than one thread can
+    // find it at once (each that came in while another was inside): only the
+    // first reports, or their reports run into each other
+    // ("Arena "ssharedred":"). The others wait for it to end the program.
+    static void StopTwoThreads(State* state, string message)
+    {
+        int stopping;
+        unsafe { stopping = System.Threading.Interlocked.CompareExchange(ref TwoThreadsStop.s_set, 1, 0); } // SAFETY: a static field
+        if (stopping != 0)
+            while (true) { }
+        if (state == null || (nuint)state == PoisonPointer)
+            Environment.FailFast(message);
+        unsafe { Fail(state, message); } // SAFETY: a live arena
+    }
+
+    /// <summary>
+    /// CheckLive for a collection that also has a two-threads claim: a buffer
+    /// found freed while another thread holds <paramref name="busy"/>, or
+    /// after the collection's buffer pointer (<paramref name="current"/>)
+    /// moved on, was freed by that thread growing it: two threads at once,
+    /// which is what gets reported, not a stale buffer. Where ThreadsChecked
+    /// is a constant false this is CheckLive.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CheckLive(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
+    {
+        if (ThreadsChecked && DebugChecks)
+            unsafe { CheckGrownByOther(arena, buffer, size, busy, current, twoThreads); } // SAFETY: the caller's live header
+        CheckLive(arena, buffer, size);
+    }
+
+    static void CheckGrownByOther(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
+    {
+        if (arena._state == null || (nuint)arena._state == PoisonPointer || arena.IsLive(buffer, size))
+            return;
+        nint holder;
+        unsafe { holder = System.Threading.Volatile.Read(ref *busy); } // SAFETY: busy points into the live header
+        void* now;
+        unsafe { now = (void*)System.Threading.Volatile.Read(ref *(nint*)current); } // SAFETY: as busy
+        if ((holder != 0 && holder != ThreadIdentity()) || now != buffer)
+            unsafe { StopTwoThreads(arena._state, twoThreads); } // SAFETY: a live state
     }
 
     // Set by the first thread that finds two threads at once (Claim). In a

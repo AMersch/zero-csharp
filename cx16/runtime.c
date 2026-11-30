@@ -59,7 +59,7 @@ static void leave(int code)
 
 #ifdef CX16_CODE_BANKS
 // A program with more code than fixed RAM holds has some of its functions in
-// RAM banks 1 to CX16_CODE_BANKS (see sdk/ZeroCSharp.Bitcode/Banking.cs). They
+// RAM banks 1 to CX16_CODE_BANKS (see sdk/ZeroCSharp.Bitcode/X16.cs). They
 // are in a file next to the program, which one KERNAL LOAD into $A000 reads:
 // it carries on into the next bank when one is full, and leaves the last one
 // selected.

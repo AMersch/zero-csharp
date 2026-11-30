@@ -35,6 +35,8 @@ With zerocore, as `build.sh` builds it:
 - **Dates and times**: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`,
   `TimeZoneInfo`, `ISOWeek` and `Stopwatch`, with .NET's results, messages and formats; local time
   from the system's zone (see [Work with dates and times](../how-to/work-with-dates-and-times.html)).
+- **Guid**: parsing, formatting and comparing everywhere; `NewGuid` and `CreateVersion7` where the
+  system has random bytes (see [Unique identifiers](../how-to/use-cryptography.html#unique-identifiers)).
 - **Records and anonymous types**: value equality, `with`, deconstruction and the generated `ToString`;
   `typeof` and `GetType()` for comparing types. With no reflection, a `Type` has no name, and a class
   without its own `ToString` prints `object`.

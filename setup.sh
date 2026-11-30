@@ -15,6 +15,11 @@
 # $WASM_TOOLS and $ARM_TOOLS: NativeAOT-LLVM (shared with --wasm) and Arm
 # Toolchain for Embedded, about 2 GB unpacked. It also checks for QEMU.
 #
+# With --riscv, downloads what 32-bit RISC-V builds (--riscv) need into
+# $WASM_TOOLS: NativeAOT-LLVM (shared with --wasm). The compiler and C library
+# come in a Docker image that build.sh makes on first use
+# (docker/riscv.Dockerfile). It also checks for Docker and QEMU.
+#
 # With --cx16, downloads what Commander X16 builds need: the same NativeAOT-LLVM
 # and llvm-mos as --c64. It also checks for x16emu, the emulator, and its ROM,
 # which it doesn't download (see env.sh for where they are looked for).
@@ -22,7 +27,7 @@
 # bflat comes from the fork (OnurGumus/bflat, branch master), which must be
 # built first; see README, "Getting bflat".
 #
-# Usage: ./setup.sh [--wasm | --dos | --c64 | --cx16 | --arm]
+# Usage: ./setup.sh [--wasm | --dos | --c64 | --cx16 | --arm | --riscv]
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -33,11 +38,13 @@ want_dos=0
 want_c64=0
 want_cx16=0
 want_arm=0
+want_riscv=0
 [ "${1:-}" = --wasm ] && want_wasm=1
 [ "${1:-}" = --dos ] && want_dos=1
 [ "${1:-}" = --c64 ] && want_c64=1
 [ "${1:-}" = --cx16 ] && want_cx16=1
 case "${1:-}" in --arm | --pico2 | --r4) want_arm=1 ;; esac
+[ "${1:-}" = --riscv ] && want_riscv=1
 
 # NativeAOT-LLVM: the compiler from C# (IL) to LLVM bitcode.
 fetch_ilc() {
@@ -286,18 +293,35 @@ fetch_arm_tools() {
     fi
 }
 
+# 32-bit RISC-V: NativeAOT-LLVM here; clang, picolibc and libgcc in the
+# zero-riscv-tools image, which build.sh makes when it first needs it.
+fetch_riscv_tools() {
+    fetch_ilc
+    if ! command -v docker >/dev/null 2>&1; then
+        echo "Missing: Docker, which build.sh --riscv compiles and links in (docker/riscv.Dockerfile)"
+        ok=0
+    fi
+    if command -v qemu-system-riscv32 >/dev/null 2>&1; then
+        echo "qemu:   $(command -v qemu-system-riscv32)"
+    else
+        echo "Missing: QEMU, which run.sh --riscv uses (qemu-system-riscv32). macOS: brew install qemu. Ubuntu: apt install qemu-system-misc"
+        ok=0
+    fi
+}
+
 if ! command -v python3 >/dev/null 2>&1 && { [ "$want_dos" = 1 ] || [ "$want_c64" = 1 ] || [ "$want_cx16" = 1 ]; }; then
     echo "Missing: python3, which dos/run.sh, c64/run.sh and cx16/run.sh use to run programs in the emulator"
     ok=0
 fi
 
-if ! command -v dotnet >/dev/null 2>&1 && { [ "$want_dos" = 1 ] || [ "$want_c64" = 1 ] || [ "$want_cx16" = 1 ] || [ "$want_arm" = 1 ]; }; then
-    echo "Missing: the .NET SDK (10 or newer), to build zero-bitcode (sdk/ZeroCSharp.Bitcode) for DOS, the C64, the X16 and Cortex-M"
+if ! command -v dotnet >/dev/null 2>&1 && { [ "$want_dos" = 1 ] || [ "$want_c64" = 1 ] || [ "$want_cx16" = 1 ] || [ "$want_arm" = 1 ] || [ "$want_riscv" = 1 ]; }; then
+    echo "Missing: the .NET SDK (10 or newer), to build zero-bitcode (sdk/ZeroCSharp.Bitcode) for DOS, the C64, the X16, Cortex-M and RISC-V"
     ok=0
     want_dos=0
     want_c64=0
     want_cx16=0
     want_arm=0
+    want_riscv=0
 fi
 
 if [ -x "$BFLAT_DIR/bflat" ]; then
@@ -342,6 +366,9 @@ fi
 if [ "$want_arm" = 1 ]; then
     fetch_arm_tools
 fi
+if [ "$want_riscv" = 1 ]; then
+    fetch_riscv_tools
+fi
 
 if [ "$ok" = 1 ]; then
     if [ "$want_wasm" = 1 ]; then
@@ -354,6 +381,8 @@ if [ "$ok" = 1 ]; then
         echo "Ready. Run ./build.sh --cx16"
     elif [ "$want_arm" = 1 ]; then
         echo "Ready. Run ./build.sh --pico2 or ./build.sh --r4"
+    elif [ "$want_riscv" = 1 ]; then
+        echo "Ready. Run ./build.sh --riscv"
     else
         echo "Ready. Run ./build.sh"
     fi

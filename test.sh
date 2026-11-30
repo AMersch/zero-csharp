@@ -21,6 +21,7 @@
 #         ./test.sh --pico2    Raspberry Pi Pico 2 (Cortex-M33), in QEMU (needs ./setup.sh --arm)
 #         ./test.sh --r4       Arduino Uno R4 (Cortex-M4, 32 KB of RAM), in QEMU: the
 #                              samples that fit in it
+#         ./test.sh --riscv    RISC-V (the Pico 2's Hazard3 cores), in QEMU (needs Docker)
 #         ./test.sh --win      Windows x64, under Wine in a container
 #         ./test.sh --mac      macOS, natively (on a Mac with Apple Silicon)
 #         ./test.sh --ios      iOS, in the simulator (on a Mac with Apple Silicon and Xcode's iOS platform)
@@ -339,6 +340,9 @@ ARM_SAMPLES=(
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
+# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
+# these: Blink checks Cortex-M's SysTick registers.
+NOT_RISCV=" Blink "
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
     Tiny
@@ -428,6 +432,13 @@ run_all() {
         run+=(--r4)
         samples=("${R4_SAMPLES[@]}")
     fi
+    if [ "$target" = riscv ]; then
+        run+=(--riscv)
+        samples=()
+        for name in "${ARM_SAMPLES[@]}"; do
+            [[ "$NOT_RISCV" == *" $name "* ]] || samples+=("$name")
+        done
+    fi
     # TEST_SHARD=i/n: only every n-th sample, starting at the i-th (1-based),
     # for running a target's samples in several processes (test_uefi).
     if [ -n "${TEST_SHARD:-}" ]; then
@@ -482,7 +493,7 @@ run_all() {
             echo "$out" | grep -E '^ *(failed:|FAIL )' | head -10 | sed 's/^/       /' || true
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
-        elif [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
+        elif [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
             echo "ok   $name (exit code only)"
         elif [ "$mode" = update ]; then
             mkdir -p "$EXPECTED"
@@ -509,6 +520,7 @@ run_all() {
         case "$target" in
             r4) depth=3712 ;;                          # 4 KB (arm/an386.ld.in)
             pico2) depth=14848 ;;                      # 16 KB (arm/an505.ld.in)
+            riscv) depth=14848 ;;                      # 16 KB (riscv/qemu.ld.in)
             dos) depth=237568 ;;                       # 256 KB (build.sh, /stack)
             # On the C64 the 6502's own stack (page 1, return addresses) runs
             # out first: 700 bytes deep takes about 222 of its 245.
@@ -541,7 +553,7 @@ run_all() {
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then
             case "$target" in
-                wasm|page|dos|uefi|pico2|r4) continue ;;
+                wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
             esac
         fi
         # The pages- cases need Arena.GuardPages, which is there only where
@@ -549,7 +561,7 @@ run_all() {
         # mistakes they make go unnoticed, as they do without it.
         if [[ "$name" == pages-* ]]; then
             case "$target" in
-                wasm|page|dos|uefi|pico2|r4) continue ;;
+                wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
             esac
         fi
         status=0
@@ -669,7 +681,7 @@ run_all() {
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
         cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
@@ -893,6 +905,11 @@ test_pico2() {
     run_all "Raspberry Pi Pico 2, Cortex-M33 (QEMU mps2-an505)" pico2 check
 }
 
+test_riscv() {
+    ./build.sh --riscv > /dev/null
+    run_all "RISC-V, the Pico 2's Hazard3 cores (QEMU)" riscv check
+}
+
 test_r4() {
     ./build.sh --r4 > /dev/null
     # Each program's flash and RAM, against master's (scripts/sizes.sh); not
@@ -910,6 +927,7 @@ case "${1:-}" in
     --cx16)   test_cx16 ;;
     --pico2)  test_pico2 ;;
     --r4)     test_r4 ;;
+    --riscv)  test_riscv ;;
     --win)    test_win ;;
     --mac)    test_mac ;;
     --ios)    test_ios ;;

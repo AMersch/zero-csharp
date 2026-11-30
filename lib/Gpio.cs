@@ -258,6 +258,37 @@ namespace Rp2350
         public override string ToString() => "GPIO" + Number.ToString();
     }
 
+    // What the drivers (I2C, UART, SPI, PWM) share: a pin handed to a
+    // peripheral, and a peripheral taken out of reset.
+    static class Peripherals
+    {
+        // As Pin.Open, with the function asked for instead of SIO and the
+        // pull asked for: input on, output not disabled (the peripheral
+        // drives it when it wants to).
+        internal static void Connect(int number, IoBank0Block.GpioCtrlValue.FuncselValues function, bool pullUp = false)
+        {
+            Chip.PadsBank0.Gpio(number).WriteMasked(new PadsBank0Block.GpioValue(0)
+                    .WithIe(true).WithOd(false).WithPue(pullUp).WithPde(false),
+                PadsBank0Block.GpioValue.IeBit | PadsBank0Block.GpioValue.OdBit
+                    | PadsBank0Block.GpioValue.PueBit | PadsBank0Block.GpioValue.PdeBit);
+            Chip.IoBank0.GpioCtrl(number).Write(IoBank0Block.GpioCtrlValue.AfterReset.WithFuncsel(function));
+            Chip.PadsBank0.Gpio(number).ClearBits(PadsBank0Block.GpioValue.IsoBit);
+        }
+
+        // Reset and back, so the block starts as after power-up, and wait
+        // until it is out.
+        internal static void Restart(ResetsBlock.ResetValue block)
+        {
+            Chip.Resets.Reset.SetBits(block);
+            Chip.Resets.Reset.ClearBits(block);
+            while ((Chip.Resets.ResetDone.Read().Raw & block.Raw) != block.Raw) { }
+        }
+
+        // The peripherals' clock (clk_peri), from the system clock
+        // (arm/rp2350.c): 150 MHz.
+        internal static uint ClockHz => Board.ClockHz;
+    }
+
     // The pins' handlers, and the one interrupt handler for all of them
     // (IO_IRQ_BANK0). A static struct: the table is in the program's data,
     // not on the heap, and only programs that call OnChange have it.

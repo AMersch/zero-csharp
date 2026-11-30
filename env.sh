@@ -181,7 +181,11 @@ arm_board() {
             ARM_MACHINE=mps2-an505
             # The LED register: FPGAIO LED0, at its secure address (the
             # program runs in secure state). SYSCLK is 20 MHz.
-            ARM_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x50302000 -DZERO_CPU_HZ=20000000 -DZERO_IRQ_COUNT=52) ;;
+            ARM_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x50302000 -DZERO_CPU_HZ=20000000 -DZERO_IRQ_COUNT=52)
+            # The real board's system clock (arm/rp2350.c): 150 MHz, or
+            # PICO2_CLOCK=12 to keep the crystal's, for telling a silent
+            # board's clock switch from its wiring.
+            ARM_DEFINES+=(-DZERO_CLOCK_MHZ="${PICO2_CLOCK:-150}") ;;
         r4)
             ARM_TARGET=(--target=thumbv7em-none-eabihf -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16)
             ARM_LAYOUT=arm/an386.ld.in

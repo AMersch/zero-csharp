@@ -71,6 +71,11 @@ PAGES = [
     ('Registers.cs', ['Register', 'AtomicRegister', 'ReadOnlyRegister', 'WriteOnlyRegister', 'WordRegister', 'ReadOnlyWordRegister', 'WriteOnlyWordRegister', 'RegisterIndex', 'IRegisterValue'], 'registers', 'Microcontrollers: hardware registers as types, for the code scripts/svd2cs generates (the RP2350\'s, in the Rp2350 namespace).'),
     ('Interrupts.cs', ['Interrupts'], 'interrupts', 'Microcontrollers: a chip\'s interrupts handled by C# methods, through Arm\'s interrupt controller.'),
     ('Gpio.cs', ['Pin', 'PinMode', 'PinValue', 'PinEventTypes'], 'gpio', 'Pico 2: the RP2350\'s pins, set, read and watched from C#, with System.Device.Gpio\'s words.'),
+    ('I2c.cs', ['I2cBus', 'I2cDevice', 'I2cError'], 'i2c', 'Pico 2: I2C buses and the devices on them, with System.Device.I2c\'s method names.'),
+    ('Uart.cs', ['Uart', 'Parity', 'StopBits'], 'uart', 'Pico 2: serial lines (any Arm PL011), with System.IO.Ports\' words.'),
+    ('Spi.cs', ['SpiDevice', 'SpiMode', 'DataFlow'], 'spi', 'Pico 2: SPI devices (any Arm PL022), with System.Device.Spi\'s method names.'),
+    ('Pwm.cs', ['PwmChannel'], 'pwm', 'Pico 2: pins switched by PWM, with System.Device.Pwm\'s words.'),
+    ('Adc.cs', ['Adc'], 'adc', 'Pico 2: pin voltages and the chip\'s temperature.'),
 ]
 # Public nested types that are compiler plumbing: readers never name them.
 PLUMBING = {'Enumerator', 'InterpolatedHandler'}

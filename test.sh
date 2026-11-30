@@ -235,8 +235,9 @@ C64_SAMPLES=(
     C64RomOut
 )
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
-# Registers and Interrupts are theirs only, and check themselves (Pins too,
-# but it needs the real chip: ./run.sh --pico2 --board Pins). The Uno R4
+# Registers, Interrupts and Spi are theirs only, and check themselves (Pins
+# and Buses too, but they need the real chip: ./run.sh --pico2 --board Pins).
+# The Uno R4
 # has 32 KB of RAM for a program's data, stacks and heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -295,6 +296,7 @@ ARM_SAMPLES=(
     Blink
     Registers
     Interrupts
+    Spi
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and

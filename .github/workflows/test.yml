@@ -595,6 +595,11 @@ jobs:
         run: |
           dotnet build dotnet/Faithful -c Release -p:Sample=Https -v q
           scripts/tls-interop.sh --dotnet
+      # zerocore's decimal (with the number parsing and Math.Round it uses)
+      # against .NET 11's on random values (scripts/decimal-fuzz): a short
+      # run, which also keeps the harness building.
+      - name: decimal against .NET
+        run: scripts/decimal-fuzz/fuzz-decimal.sh 20000
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.

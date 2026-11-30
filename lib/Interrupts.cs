@@ -44,7 +44,11 @@ public static class Interrupts
         // Rp2350.Interrupt and its like are ints.
         if (Unsafe.SizeOf<T>() != sizeof(int))
             throw new ArgumentException("An interrupt's enumeration must be an int.", nameof(line));
-        int n = Unsafe.As<T, int>(ref line);
+        int n;
+        // SAFETY: T is an unmanaged enum of an int's size (checked above).
+        // .NET marks Unsafe.As unsafe; zerocore's isn't, which is why only
+        // the .NET target saw this.
+        unsafe { n = Unsafe.As<T, int>(ref line); }
         if ((uint)n >= 256)
             throw new ArgumentOutOfRangeException(nameof(line), "No such interrupt.");
         return n;

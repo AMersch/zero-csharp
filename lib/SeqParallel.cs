@@ -4,7 +4,8 @@
 // Stack) started from AsQuery() (plain AsParallel() on those is PLINQ's), and
 // over a RefList<T>, an ArenaList<T>, ArenaQueue<T>, ArenaStack<T>,
 // ArenaPriorityQueue or ArenaLinkedList<T>, a Dict or a StrDict (or their Keys
-// or Values), an ArenaHashSet or a Pool (its items or Handles) directly.
+// or Values), an ArenaHashSet, a Pool (its items or Handles), a scratch
+// collection or a StrBuilder directly.
 //
 //   long total = orders.AsQuery().AsParallel()
 //                      .Where(static o => o.Amount > 100)
@@ -1343,6 +1344,18 @@ public static partial class Seq
         where TComparer : unmanaged, IEqualityComparer<TKey>
         => new(new SlotItems<TValue, DictValueSlots<TKey, TValue, TComparer>>(new DictValueSlots<TKey, TValue, TComparer>(values.Dict)), default);
 
+    /// <summary>The keys of a ScratchDict, in parallel as AsParallel over its Dict's.</summary>
+    public static ParallelQuery<TKey, SlotItems<TKey, DictKeySlots<TKey, TValue, DefaultEqualityComparer<TKey>>>, TKey, StartStage<TKey>> AsParallel<TKey, TValue>(this ScratchDictKeys<TKey, TValue> keys)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => keys.Keys.AsParallel();
+
+    /// <summary>The values of a ScratchDict, in parallel as AsParallel over its Dict's.</summary>
+    public static ParallelQuery<TValue, SlotItems<TValue, DictValueSlots<TKey, TValue, DefaultEqualityComparer<TKey>>>, TValue, StartStage<TValue>> AsParallel<TKey, TValue>(this ScratchDictValues<TKey, TValue> values)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => values.Values.AsParallel();
+
     /// <summary>The keys of a StrDict, in parallel as AsParallel over the StrDict.</summary>
     public static ParallelQuery<string, SlotItems<string, StrDictKeySlots<TValue>>, string, StartStage<string>> AsParallel<TValue>(this StrDictKeys<TValue> keys)
         => new(new SlotItems<string, StrDictKeySlots<TValue>>(new StrDictKeySlots<TValue>(keys.Dict)), default);
@@ -1411,6 +1424,36 @@ public static partial class Seq
     /// </summary>
     public static ParallelQuery<T, SlotItems<T, PoolSlots<T>>, T, StartStage<T>> AsParallel<T>(this Pool<T> pool) where T : unmanaged
         => new(new SlotItems<T, PoolSlots<T>>(new PoolSlots<T>(pool)), default);
+
+    /// <summary>The items of a ScratchList, in parallel as AsParallel over its ArenaList.</summary>
+    public static ParallelQuery<T, ArenaListItems<T>, T, StartStage<T>> AsParallel<T>(this ScratchList<T> list) where T : unmanaged
+        => list.List.AsParallel();
+
+    /// <summary>The pairs of a ScratchDict, in parallel as AsParallel over its Dict.</summary>
+    public static ParallelQuery<Dict<TKey, TValue>.Pair, SlotItems<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>, Dict<TKey, TValue>.Pair, StartStage<Dict<TKey, TValue>.Pair>> AsParallel<TKey, TValue>(this ScratchDict<TKey, TValue> dict)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => dict.Map.AsParallel();
+
+    /// <summary>The items of a ScratchHashSet, in parallel as AsParallel over its ArenaHashSet.</summary>
+    public static ParallelQuery<T, SlotItems<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>, T, StartStage<T>> AsParallel<T>(this ScratchHashSet<T> set) where T : unmanaged
+        => set.Set.AsParallel();
+
+    /// <summary>The chars of a ScratchText so far, in parallel as AsParallel over its AsSpan().</summary>
+    public static ParallelQuery<char, SpanItems<char>, char, StartStage<char>> AsParallel(this ScratchText text)
+        => text.AsSpan().AsQuery().AsParallel();
+
+    /// <summary>The chars of a StrBuilder so far, in parallel as AsParallel over its AsSpan().</summary>
+    public static ParallelQuery<char, SpanItems<char>, char, StartStage<char>> AsParallel(this StrBuilder text)
+        => text.AsSpan().AsQuery().AsParallel();
+
+    /// <summary>The references in a ScratchRefList, in parallel as AsParallel over its RefList.</summary>
+    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this ScratchRefList<T> list) where T : class
+        => list.List.AsParallel();
+
+    /// <summary>The items of a ScratchPool, in parallel as AsParallel over a Pool.</summary>
+    public static ParallelQuery<T, SlotItems<T, PoolSlots<T>>, T, StartStage<T>> AsParallel<T>(this ScratchPool<T> pool) where T : unmanaged
+        => pool.Pool.AsParallel();
 
     /// <summary>The handles of a pool's items, in parallel as AsParallel over the pool.</summary>
     public static ParallelQuery<Handle<T>, SlotItems<Handle<T>, PoolHandleSlots<T>>, Handle<T>, StartStage<Handle<T>>> AsParallel<T>(this PoolHandles<T> handles) where T : unmanaged

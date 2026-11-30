@@ -114,6 +114,7 @@ SAMPLES=(
     Guards
     Queries
     CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers
@@ -196,6 +197,7 @@ DOS_SAMPLES=(
     Guards
     Queries
     CollectionQueries
+    ScratchQueries
     Threads
     Records
     Shapes
@@ -322,6 +324,7 @@ ARM_SAMPLES=(
     Guards
     Queries
     CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers

@@ -201,8 +201,102 @@ static void protect_flash(void)
 // loop (on the C64 a polling loop stopped reading), and here each access is
 // exactly one load or store, where it's written.
 
-uint32_t zero_read32(uintptr_t address) { return *(volatile uint32_t *)address; }
-void zero_write32(uintptr_t address, uint32_t value) { *(volatile uint32_t *)address = value; }
+uint32_t ZeroRegisterRead32(uintptr_t address) { return *(volatile uint32_t *)address; }
+void ZeroRegisterWrite32(uintptr_t address, uint32_t value) { *(volatile uint32_t *)address = value; }
+
+// Volatile.Read and Write (zerocore/System/Threading.cs): an atomic load
+// that orders later accesses after it (acquire), an atomic store that orders
+// earlier ones before it (release). zero-bitcode's arm-ir puts that load or
+// store in place of each call, as it does Board's above, so these are only
+// called by code it hasn't rewritten.
+uint32_t ZeroVolatileRead8(const void *location) { return __atomic_load_n((const volatile uint8_t *)location, __ATOMIC_ACQUIRE); }
+uint32_t ZeroVolatileRead16(const void *location) { return __atomic_load_n((const volatile uint16_t *)location, __ATOMIC_ACQUIRE); }
+uint32_t ZeroVolatileRead32(const void *location) { return __atomic_load_n((const volatile uint32_t *)location, __ATOMIC_ACQUIRE); }
+void ZeroVolatileWrite8(void *location, uint32_t value) { __atomic_store_n((volatile uint8_t *)location, (uint8_t)value, __ATOMIC_RELEASE); }
+void ZeroVolatileWrite16(void *location, uint32_t value) { __atomic_store_n((volatile uint16_t *)location, (uint16_t)value, __ATOMIC_RELEASE); }
+void ZeroVolatileWrite32(void *location, uint32_t value) { __atomic_store_n((volatile uint32_t *)location, value, __ATOMIC_RELEASE); }
+
+// Interlocked.MemoryBarrier: a full barrier (arm-ir puts a fence in place of
+// the call).
+void ZeroMemoryBarrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+
+// 64 bits: no Cortex-M has a 64-bit atomic load, store or exclusive pair,
+// so these hold interrupts off around a plain operation, with a barrier on
+// each side (they are full fences, as Interlocked's are in .NET). Enough on
+// one core; with the second core running, a lock between the cores must
+// join this.
+static uint32_t interrupts_off(void)
+{
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i\n\tdmb" : "=r"(primask) :: "memory");
+    return primask;
+}
+
+static void interrupts_restore(uint32_t primask)
+{
+    __asm__ volatile("dmb\n\tmsr primask, %0" :: "r"(primask) : "memory");
+}
+
+uint64_t ZeroVolatileRead64(const void *location)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t value = *(const volatile uint64_t *)location;
+    interrupts_restore(saved);
+    return value;
+}
+
+void ZeroVolatileWrite64(void *location, uint64_t value)
+{
+    uint32_t saved = interrupts_off();
+    *(volatile uint64_t *)location = value;
+    interrupts_restore(saved);
+}
+
+uint64_t ZeroAtomicCompareExchange64(uint64_t *location, uint64_t value, uint64_t comparand)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t original = *(volatile uint64_t *)location;
+    if (original == comparand)
+        *(volatile uint64_t *)location = value;
+    interrupts_restore(saved);
+    return original;
+}
+
+uint64_t ZeroAtomicExchange64(uint64_t *location, uint64_t value)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t original = *(volatile uint64_t *)location;
+    *(volatile uint64_t *)location = value;
+    interrupts_restore(saved);
+    return original;
+}
+
+uint64_t ZeroAtomicAdd64(uint64_t *location, uint64_t value)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t original = *(volatile uint64_t *)location;
+    *(volatile uint64_t *)location = original + value;
+    interrupts_restore(saved);
+    return original;
+}
+
+// Interlocked's 32-bit operations (zerocore/System/Threading.cs), each
+// returning what the variable held (Interlocked.Add adds the value again to
+// return the new one): an exclusive load and store, retried if an interrupt
+// came in between, between full barriers. arm-ir replaces calls to these too.
+uint32_t ZeroAtomicCompareExchange32(uint32_t *location, uint32_t value, uint32_t comparand)
+{
+    __atomic_compare_exchange_n(location, &comparand, value, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return comparand;
+}
+uint32_t ZeroAtomicExchange32(uint32_t *location, uint32_t value)
+{
+    return __atomic_exchange_n(location, value, __ATOMIC_SEQ_CST);
+}
+uint32_t ZeroAtomicAdd32(uint32_t *location, uint32_t value)
+{
+    return __atomic_fetch_add(location, value, __ATOMIC_SEQ_CST);
+}
 
 void zero_wait_for_interrupt(void) { __asm__ volatile("wfi" ::: "memory"); }
 

@@ -92,6 +92,8 @@ SMALL_SAMPLES=(
     SmallDoubleFormats
     SmallDecimalFormats
     SmallParsing
+    SmallGuids
+    SmallGuidParsing
     SmallKeys
     SmallFibers
     SmallChannels

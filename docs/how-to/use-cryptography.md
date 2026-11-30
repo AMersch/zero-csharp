@@ -27,6 +27,10 @@ it with .NET's own on random input.
 
 `SslStream` builds TLS, and so HTTPS, from these pieces: see [Connect with TLS (HTTPS)](use-https.html).
 
+On .NET (`ZeroTarget=dotnet`, see [Build for .NET](build-for-dotnet.html)) a program gets .NET's own
+cryptography instead, the platform's. Only `X25519` and `EncryptedStream`, which .NET doesn't have,
+stay lib/'s.
+
 The public-key side checks signatures but doesn't make them: it is what a TLS client needs to
 trust a server, not what a server needs to prove itself.
 

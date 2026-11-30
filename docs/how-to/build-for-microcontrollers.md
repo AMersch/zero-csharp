@@ -85,10 +85,10 @@ Code and read-only data stay in flash; RAM holds the writable data, the stacks a
   included. A program needs 35 KB of RAM before its heap, most of it the stacks: 16 KB each for the
   processor's stack and the stack managed code keeps its references on. Llama's 1.1 MB model stays in
   flash, and its key/value cache, sized for the 64 tokens it makes, is 82 KB of RAM.
-- **Uno R4:** 38 of the samples, those that don't need a big heap. The stacks are 4 KB each, so a
-  program needs about 10.5 KB of RAM before its heap and has some 20 KB left. Arena (which allocates a
-  16 KB array), Collections, Files, Strings, Queries, Threads, Fibers, Patterns, Scratch, Links and
-  Unicode don't fit. `Arena.Scratch` starts each arena with a 2 KB block on a microcontroller instead
+- **Uno R4:** 50 of the samples, those that don't need a big heap (`R4_SAMPLES` in `build.sh`). The
+  stacks are 4 KB each, so a program needs 11.5 to 15.5 KB of RAM before its heap and has 16 to
+  20 KB left. Arena (which allocates a 16 KB array), Collections, Files, Strings, Queries, Threads, Fibers,
+  Patterns, Scratch, Links, Unicode, Cultures and Locales are among those that don't fit. `Arena.Scratch` starts each arena with a 2 KB block on a microcontroller instead
   of 16 KB, and so does each fiber's scratch arena. `Arena.ScratchSize` sets another size, and
   `Arena.ScratchMaxCapacity` a limit.
 
@@ -100,8 +100,10 @@ To decide how much of the RAM each part of a program gets, give an arena its own
 `Arena.FromBuffer`: a struct with a `fixed` byte array, in a static field, is part of the program's
 writable data, so `build.sh` counts it in the RAM the program takes before its heap. It costs as much
 flash too, because statics are stored as initialized data and copied to RAM at startup: a 4 KB buffer
-adds 4 KB to both figures. That arena never touches the heap and can't grow past its buffer. Keep `stackalloc` buffers small here: on
-the Uno R4 the whole stack is 4 KB. An arena that does use the heap can still take a budget,
+adds 4 KB to both figures. That arena never touches the heap and can't grow past its buffer. Keep
+`stackalloc` buffers small here: on the Uno R4 the whole stack is 4 KB, and running off a stack
+corrupts memory without a word. `ZERO_STACK_CHECK=1 ./test.sh --r4` (or `--pico2`) stops any program
+whose run left less than an eighth of a stack; `ZERO_STACK_CHECK=2` also says how much each used. An arena that does use the heap can still take a budget,
 `Arena.Create(..., maxCapacity: n)`. See
 [An arena in a buffer of your own](../concepts/memory.html#an-arena-in-a-buffer-of-your-own).
 

@@ -18,6 +18,8 @@ packages ([Install with dotnet](../get-started/install-with-dotnet.html)); the
 dotnet new zerolib -o Geometry
 ```
 
+(`dotnet new zerolib-fs` makes one in F#; see [Use libraries](write-fsharp.html#use-libraries).)
+
 The project file names the SDK and says it's a library:
 
 ```xml
@@ -131,7 +133,8 @@ The package holds `lib/zero03/Geometry.dll`. Publish it to nuget.org, or to a fo
 ```
 
 `zero03` is the target framework of every project made with SDK 0.3 and later, until the library
-format changes (what zerocore and `lib/` offer, and how programs call them). It does two things. NuGet won't add an ordinary .NET package to a zero project, because such a package is built for
+format changes (what zerocore and `lib/` offer, and how programs call them). It does two things.
+NuGet won't add an ordinary .NET package to a zero project, because such a package is built for
 .NET's libraries, which a zero program doesn't have:
 
 ```text
@@ -168,8 +171,8 @@ program that uses one function of a large library gets that function and what it
 
 ## Design the library for zero mode
 
-A library runs inside programs with no garbage collector and no exceptions you can catch, so a few
-habits make it easier to use.
+A library runs inside programs with no garbage collector, where a `throw` ends the program unless
+the caller wraps the call in `Catch.Run`, so a few habits make it easier to use.
 
 **Make generic code take structs.** A generic method with a `struct` constraint is compiled again
 for each type a program calls it with, so calls to the interface's members are direct calls, and
@@ -208,9 +211,10 @@ public static ArenaList<Point> Corners(Rect rect, Arena arena)
 }
 ```
 
-**Return errors, don't throw them.** A `throw` in a library ends the program that called it, which
-can't catch it. Return a `bool` with an `out` value, or a [union](../concepts/limits.html) of a result
-and an error, and let the program decide.
+**Return errors, don't throw them.** A `throw` in a library ends the program that called it, unless
+the program runs the call in [`Catch.Run`](recover-from-errors.html), which costs it more code and
+skips the `finally` blocks in between. Return a `bool` with an `out` value, or a
+[union](../concepts/limits.html) of a result and an error, and let the program decide.
 
 **Keep helpers `internal`.** Programs can't see `internal` members, so the library can change them
 without breaking anyone:
@@ -251,7 +255,7 @@ bflat build-il libs/Geometry/*.cs -O --target Shared --stdlib:none \
 ```
 
 `-O` matters there: `build-il` doesn't optimize unless asked. `samples/Shapes.cs` uses
-`libs/Geometry` this way, on every target `build.sh` knows, macOS, WebAssembly and DOS included:
+`libs/Geometry` this way, natively and on macOS, WebAssembly, DOS and the microcontrollers too:
 
 ```bash
 ./build.sh Shapes
@@ -261,5 +265,7 @@ bflat build-il libs/Geometry/*.cs -O --target Shared --stdlib:none \
 ## What a library isn't
 
 A library is compiled into each program that uses it. It isn't loaded at run time: there's no runtime
-to load it into, and neither the SDK nor `build.sh` builds native shared libraries (`.so`, `.dylib`,
-`.dll`) for C programs to call.
+to load it into. To make a native shared library (`.so`, `.dylib`, `.dll`) that C programs and .NET
+call instead, see [Build a native library](build-a-native-library.html). A library meant for .NET
+programs as well as zero ones is packed for both frameworks: see
+[A library for zero and .NET](build-for-several-targets.html#a-library-for-zero-and.net).

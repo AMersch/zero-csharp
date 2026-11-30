@@ -133,8 +133,6 @@ F#'s usual tuple return can't pick one.
 
 ## Run it
 
-Type the answers, or give a file of them:
-
 Put [`samples/QuizStep2.cs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep2.cs) in `Program.cs`, or [`samples/QuizStep2.fs`](https://github.com/OnurGumus/zero-csharp/blob/master/samples/QuizStep2.fs) in `Program.fs`, build, and give it four answers:
 
 ```bash

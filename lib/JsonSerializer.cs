@@ -778,8 +778,14 @@ namespace System.Text.Json.Serialization.Metadata
                 }
                 else if (NeedsBrackets(_names[i]))
                 {
+                    // In ['...'], with ' and \ escaped, as .NET's.
                     text.Append("['");
-                    text.Append(_names[i]);
+                    foreach (char c in _names[i])
+                    {
+                        if (c == '\'' || c == '\\')
+                            text.Append('\\');
+                        text.Append(c);
+                    }
                     text.Append("']");
                 }
                 else
@@ -791,10 +797,12 @@ namespace System.Text.Json.Serialization.Metadata
             return text.ToString();
         }
 
+        // JSONPath's special characters, as .NET's list.
         private static bool NeedsBrackets(string name)
         {
             foreach (char c in name)
-                if (c == '.' || c == '\'' || c == ' ' || c == '[' || c == ']' || c == '(' || c == ')' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\b' || c == '\\' || c == '\u0085' || c == '\u2028' || c == '\u2029')
+                if (c == '$' || c == '.' || c == ' ' || c == '\'' || c == '/' || c == '"' || c == '[' || c == ']' || c == '(' || c == ')'
+                    || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\b' || c == '\\' || c == '\u0085' || c == '\u2028' || c == '\u2029')
                     return true;
             return false;
         }

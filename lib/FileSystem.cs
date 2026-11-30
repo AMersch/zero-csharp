@@ -56,6 +56,7 @@ enum SystemKind
     Microcontroller = 8,
     C64 = 9,
     Android = 10,
+    CX16 = 11,
 }
 
 static class FileSystem

@@ -19,8 +19,8 @@
 // ProcessorCount parts, For(0, Parallel.ProcessorCount, ...), and let each
 // part create its arena. Objects allocated with new are fine:
 // zerocore's allocator is thread-safe, and an arena's AllocateObjectsHere
-// applies only to the thread that opened it. Static constructors are not
-// thread-safe: touch a type's statics once before the loop.
+// applies only to the thread that opened it. A static constructor runs
+// once, even when two threads reach it together.
 
 using System;
 using System.Runtime.InteropServices;

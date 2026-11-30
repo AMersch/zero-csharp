@@ -6,9 +6,10 @@ index: 12
 # Run a loop in parallel
 
 `Parallel.For` from `lib/Threads.cs` runs a loop's iterations on every processor at once and returns
-when all of them are done. The threads come from the system (pthreads on Linux and macOS, Windows
-threads on Windows). The calling thread works too. On WebAssembly and DOS, which have no threads, the
-same call runs the loop on one thread and gives the same answers. So does UEFI: a program there runs
+when all of them are done. The threads come from the system (pthreads on Linux, macOS and Android,
+Windows threads on Windows). The calling thread works too. On WebAssembly, DOS, the microcontrollers
+and the C64, which have no threads, the same call runs the loop on one thread and gives the same
+answers. So does UEFI: a program there runs
 on the one processor the firmware started it on, and `Parallel.ProcessorCount` is 1.
 `samples/Threads.cs` runs every example below.
 
@@ -91,7 +92,9 @@ thread took outside the fibers, and code outside the fibers waiting for a lock o
 
 Arenas and `lib/`'s collections aren't thread-safe. Split the work into one part per processor and
 let each part create its own arena. `AllocateObjectsHere` applies only to the thread that opens it,
-so each part's ordinary allocations go to its own arena too:
+so each part's ordinary allocations go to its own arena too. While testing, `Arena.DebugChecks`
+stops a program whose threads change one arena, `List` or `Dict` at the same moment (see
+[Catch arena mistakes](catch-arena-mistakes.html)):
 
 <!-- sample: samples/Threads.cs arena-per-part -->
 ```csharp
@@ -165,6 +168,9 @@ starts instead.
 
 - **Arenas and collections**: one per thread, as above.
 - **Output**: `Console` buffers, so write results after the loop rather than from inside it.
+
+A query over a large span can also run on every processor with `AsParallel()` (see
+[Query data](query-data.html)).
 
 Allocation with `new`, interface calls, `lock`, `Interlocked`, `Volatile` and static constructors are safe
 on any thread: the first thread to reach a type runs its static constructor, and the others wait for

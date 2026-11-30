@@ -229,6 +229,81 @@ as `"0.00"` or `"#,##0"` isn't supported and throws a `FormatException`, as does
 malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on every target, and
 `scripts/format-check/check-formats.sh` compares the formatting with .NET's over millions of values.
 
+## Round a value: `Math.Round` and `decimal.Round`
+
+A format rounds only the text; to round the value itself, for a total or a price, use `Math.Round`
+or `decimal.Round`. They take a number of places and a `MidpointRounding`: `ToEven` (the default,
+banker's rounding), `AwayFromZero`, or one of the directions `ToZero`, `ToNegativeInfinity` and
+`ToPositiveInfinity`. As in .NET 11, a `double` is rounded from its exact binary value, so 2.675,
+which a `double` holds as 2.67499999..., rounds down. A `decimal` holds 2.675 exactly, a tie:
+
+<!-- sample: samples/Decimals.cs rounding -->
+```csharp
+// 2.675 as a double is really 2.67499999999999982236431605997...
+Check("double", Math.Round(2.675, 2) == 2.67);
+// As a decimal it is exactly 2.675: a tie, to the even digit.
+Check("decimal tie", Math.Round(2.675m, 2) == 2.68m);
+Check("decimal tie, even", Math.Round(2.665m, 2) == 2.66m);
+Check("away from zero",
+    Math.Round(2.665m, 2, MidpointRounding.AwayFromZero) == 2.67m);
+Check("down", decimal.Round(-2.341m, 2,
+    MidpointRounding.ToNegativeInfinity) == -2.35m);
+Check("to an integer", Math.Round(2.5m) == 2m
+    && Math.Round(2.5m, MidpointRounding.AwayFromZero) == 3m);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Decimals.fs rounding -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// 2.675 as a double is really 2.67499999999999982236431605997...
+check "double" (Math.Round(2.675, 2) = 2.67)
+// As a decimal it is exactly 2.675: a tie, to the even digit.
+check "decimal tie" (Math.Round(2.675M, 2) = 2.68M)
+check "decimal tie, even" (Math.Round(2.665M, 2) = 2.66M)
+check "away from zero"
+    (Math.Round(2.665M, 2, MidpointRounding.AwayFromZero) = 2.67M)
+check "down"
+    (Decimal.Round(-2.341M, 2, MidpointRounding.ToNegativeInfinity) = -2.35M)
+check "to an integer"
+    (Math.Round 2.5M = 2M
+     && Math.Round(2.5M, MidpointRounding.AwayFromZero) = 3M)
+```
+
+Converting between the two is exact as well, as in .NET: a `double` becomes the decimal nearest
+its binary value (up to 28 places), and a `decimal` the nearest `double`. `Convert.ToInt32` and the
+other `Convert` methods round half to even, while a cast truncates:
+
+<!-- sample: samples/Decimals.cs conversions -->
+```csharp
+// A double becomes its exact value, to 28 places at most. (Not
+// (decimal)1.23: the compiler converts a constant itself.)
+double rate = 1.23;
+Check("from double",
+    (decimal)rate == 1.2299999999999999822364316060m);
+Check("to double", (double)0.1m == 0.1);
+Check("Convert rounds", Convert.ToInt32(2.5m) == 2
+    && Convert.ToInt32(3.5m) == 4);
+Check("a cast truncates", (int)3.9m == 3);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Decimals.fs conversions -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// A double becomes its exact value, to 28 places at most.
+let rate = 1.23
+check "from double" (decimal rate = 1.2299999999999999822364316060M)
+check "to double" (float 0.1M = 0.1)
+check "Convert rounds"
+    (Convert.ToInt32 2.5M = 2 && Convert.ToInt32 3.5M = 4)
+check "int truncates" (int 3.9M = 3)
+```
+
+`samples/Decimals.cs` checks these and the rest of `decimal`'s members (`Clamp`, `CopySign`,
+`GetBits`, `IsInteger`, `ToOACurrency` and the others) on every target, and
+`scripts/decimal-fuzz/fuzz-decimal.sh` compares them with .NET's over millions of values.
+
 ## What's not supported
 
 - **No holes of other types.** A struct or class in a hole doesn't compile, unless it implements

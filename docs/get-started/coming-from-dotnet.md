@@ -15,6 +15,7 @@ instead, and lists what compiles as usual but behaves differently.
 | In .NET | Here | More |
 |---|---|---|
 | `Console.Write`, `Console.WriteLine` | The same; `Console.WriteLine($"...")` writes each hole straight to stdout, without building a string | [Format text](../how-to/format-text.html) |
+| `Console.Error`, `Console.SetError`, `Console.Out`, `eprintfn` | The same: standard error, written after what stdout holds so the two stay in order; on DOS and the C64, the screen | [Format text](../how-to/format-text.html#write-to-stderr-console.error) |
 | `Console.ReadLine()` | The same, a new string never freed; in a loop, `In.ReadLine(buffer)` into a `Span<char>` you provide | [Read input](../how-to/read-input.html) |
 | `Console.ReadKey`, `Console.KeyAvailable` | The same, on every target, the C64 and DOS included | [Read input](../how-to/read-input.html#read-keys-one-at-a-time) |
 | `Console.OpenStandardInput().Read` | `In.Read(bytes)` into a `Span<byte>` you provide | [Read input](../how-to/read-input.html#read-bytes-instead-of-lines) |

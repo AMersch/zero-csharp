@@ -141,17 +141,20 @@ Their API is smaller than .NET's and shaped by arenas: `Create(arena)` instead o
 
 ## LINQ
 
-`lib/Seq.cs` has LINQ's operators over arrays, spans and lists, with the same names, and
-`from ... where ... select` works too. Each query is a chain of structs, so it allocates nothing:
+`lib/Seq.cs` has LINQ's operators over arrays, spans, lists and the other collections, with the same
+names, and `from ... where ... select` works too. A query starts from `AsQuery()`, which leaves `Where`
+and `Select` on arrays and .NET's collections to .NET's own LINQ: code with `using System.Linq` builds
+for .NET as before. Each query is a chain of structs, so it allocates nothing:
 
 <!-- sample: samples/Queries.cs operators -->
 ```csharp
 // Operators chain like LINQ's. `static` lambdas are allocated once,
 // the first time they run, and reused after that.
-int evenSquares = numbers.Where(static x => x % 2 == 0)
+int evenSquares = numbers.AsQuery()
+                         .Where(static x => x % 2 == 0)
                          .Select(static x => x * x)
                          .Sum();
-int big = numbers.Where(static x => x > 4).Count();
+int big = numbers.AsQuery().Where(static x => x > 4).Count();
 ```
 
 A `static` lambda is allocated once and reused. One that captures a local allocates a closure each

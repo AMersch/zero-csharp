@@ -31,6 +31,11 @@ Usage: Guards <case>, where the case is one of:
   sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes
   sum-short            the same, straight over a span too short for lanes
   parallel-min-of-none an AsParallel Min with no items
+  list-changed         a List changed while a query over it runs
+  set-changed          a HashSet changed while a query over it runs
+  null-string-query    a query over a null string
+  list-parallel-grown  a List grown by a lambda of AsParallel over it
+  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
   bad-base64           Convert.FromBase64String on text that isn't Base64
   string-builder-range a StringBuilder.Remove past the end
   bad-pattern          Regex.Create with a pattern that isn't valid

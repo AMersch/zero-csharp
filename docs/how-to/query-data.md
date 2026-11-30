@@ -15,17 +15,28 @@ while it runs. `samples/Queries.cs` uses all of them and checks the allocation c
 
 ## Write a query
 
-Queries start from a span, an array, an `ArenaList<T>` (through `AsQuery()` or `AsSpan()`) or `Seq.Range`, and chain like
-LINQ's:
+Queries start from a span, an array, a `string` (its chars), a `List<T>`, a `Dictionary` (or its `Keys` or
+`Values`), a `HashSet`, a `Queue`, a `Stack`, a `BitArray`, an `ArenaList<T>` (through `AsQuery()` or `AsSpan()`)
+or `Seq.Range`, and chain like LINQ's. The generic .NET collections are read as .NET reads them: changing one while
+a query over it runs throws an `InvalidOperationException`, as `foreach` over it does, and the selector runs as
+often as on .NET. A `BitArray` is read by index (its enumerator would box each bit), with the answers of .NET's
+`bits.Cast<bool>()`; its `Where` and `Select` are this library's own, since .NET's LINQ needs the `Cast<bool>()`
+first.
+
+A query starts from `AsQuery()`. On an array, a span, a `string` and .NET's collections, `Where`, `Select` and
+`AsParallel` are .NET's own LINQ and PLINQ, so code written with `using System.Linq` works here as it does on .NET,
+`.OrderBy`, `.ToList()` and the rest included. This library's operators, which allocate nothing, start from
+`numbers.AsQuery()`.
 
 <!-- sample: samples/Queries.cs operators -->
 ```csharp
 // Operators chain like LINQ's. `static` lambdas are allocated once,
 // the first time they run, and reused after that.
-int evenSquares = numbers.Where(static x => x % 2 == 0)
+int evenSquares = numbers.AsQuery()
+                         .Where(static x => x % 2 == 0)
                          .Select(static x => x * x)
                          .Sum();
-int big = numbers.Where(static x => x > 4).Count();
+int big = numbers.AsQuery().Where(static x => x > 4).Count();
 ```
 
 Each operator returns a small struct that wraps the one before it, so the whole query is one value on
@@ -68,7 +79,7 @@ method called in a loop, that's every call, and none of it is freed. Pass the va
 <!-- sample: samples/Queries.cs state -->
 ```csharp
 // A value from outside goes in as state, not as a capture.
-int above = numbers.Where(threshold, static (t, x) => x > t).Count();
+int above = numbers.AsQuery().Where(threshold, static (t, x) => x > t).Count();
 ```
 
 For comparison, this is what the state argument avoids:
@@ -78,7 +89,7 @@ For comparison, this is what the state argument avoids:
 // The trap: the lambda captures `limit`, so every call of CountAbove
 // allocates a closure to hold `limit`, and a delegate, never freed.
 static int CountAbove(int[] numbers, int limit)
-    => numbers.Where(x => x > limit).Count();
+    => numbers.AsQuery().Where(x => x > limit).Count();
 ```
 
 The sample measures it:
@@ -126,21 +137,22 @@ argument and nothing is allocated. A `ref struct` works too, and can hold a span
 
 <!-- sample: samples/Queries.cs struct-query -->
 ```csharp
-long squares = numbers.Where(new Above { Limit = threshold })
+long squares = numbers.AsQuery()
+                      .Where(new Above { Limit = threshold })
                       .Select<Square, long>(new())
                       .Sum();
 ```
 
 C# can't work out what a struct's `Select` returns, so name both types: `Select<Square, long>(new())`.
-A query that starts with it starts from `AsQuery()`: `numbers.AsQuery().Select<Square, long>(new())`.
+It goes after `AsQuery()`, as every operator does: `numbers.AsQuery().Select<Square, long>(new())`.
 Struct and lambda operators mix in one query.
 
 ## Use every processor
 
-A query over a large span can run on all the processors at once. `AsParallel()` starts it, like PLINQ's:
-`Where` and `Select` then only record what to do, and `Sum`, `Count`, `Min` or `Max` cuts the span into
-one chunk per processor, runs the query over each chunk on its own thread, and combines the chunks'
-answers in order:
+A query over a large span can run on all the processors at once. `AsQuery().AsParallel()` starts it, like PLINQ's
+`AsParallel()`: `Where` and `Select` then only record what to do, and `Sum`, `Count`, `Min` or `Max` cuts the span
+into one chunk per processor, runs the query over each chunk on its own thread, and combines the chunks' answers in
+order:
 
 ```text
   span:     [ chunk 0 ][ chunk 1 ][ chunk 2 ][ chunk 3 ]
@@ -153,15 +165,27 @@ answers in order:
 ```csharp
 // Each processor runs the query over a chunk of `many`; the chunks'
 // sums are then added in order.
-long threes = many.AsParallel()
+long threes = many.AsQuery().AsParallel()
                   .Where(static x => x % 3 == 0)
                   .Select(static x => (long)x * x)
                   .Sum();
 ```
 
-It allocates nothing, struct operators work too, and `AsParallel().Sum()` with no `Where` or `Select`
-still sums each chunk with vector instructions. A chunk is at least 2048 items, so a small span runs in one piece on the
-calling thread, as does every query where there are no threads (WebAssembly, DOS, UEFI, the C64).
+It allocates nothing, struct operators and the state forms of `Where` and `Select` work too, and
+`AsQuery().AsParallel().Sum()` with no `Where` or `Select` still sums each chunk with vector instructions. A chunk
+is at least 2048 items, so a small span runs in one piece on the calling thread, as does every query where there
+are no threads (WebAssembly, DOS, UEFI, the C64).
+
+A `List<T>` works too: `list.AsQuery().AsParallel()` reads the list's items when `Sum`, `Count`, `Min` or `Max`
+runs, by index as PLINQ does. A lambda that adds to or removes from the list meanwhile is a mistake, and the
+program stops with the message .NET gives for a changed collection.
+
+A `BitArray` (from `bits.AsQuery().AsParallel()`) is cut into chunks by index, as a span is. A `Dictionary` (or its
+`Keys` or `Values`), `HashSet`, `Queue` or `Stack` can only be read through its enumerator, so it can't be cut by
+index: from `AsQuery().AsParallel()`, its threads take batches of 256 items from the one enumerator in turn, as
+PLINQ does with such a collection. Which items end up together then depends on timing, so a `double` `Sum` can
+round differently from one run to the next. A lambda that changes the collection stops the program with .NET's
+message.
 
 The lambdas run on several threads at once, so they must only read what they share, and a `throw` in
 one ends the program, as in any `Parallel.For` (PLINQ would collect it in an `AggregateException`).
@@ -174,13 +198,13 @@ from a few hundred thousand items, or fewer when the lambdas do more work: on a 
 ## Use query syntax
 
 `from`, `where` and `select` work, because the compiler only looks for methods named `Where` and
-`Select`:
+`Select`. Start from `AsQuery()` there too, or the query is .NET's LINQ:
 
 <!-- sample: samples/Queries.cs query-syntax -->
 ```csharp
 // Query syntax: the compiler turns this into Where and Select calls.
 // Its lambdas can't be marked static, but these capture nothing.
-var largeOrders = from order in s_orders
+var largeOrders = from order in s_orders.AsQuery()
                   where order.Amount > 100
                   select order.Id;
 foreach (int id in largeOrders)
@@ -220,7 +244,7 @@ And a query can select one where LINQ would use an anonymous type:
 <!-- sample: samples/Queries.cs tuple-select -->
 ```csharp
 // A tuple where LINQ would use an anonymous type.
-foreach (var (customer, amount) in s_orders
+foreach (var (customer, amount) in s_orders.AsQuery()
              .Select(static o => (o.Customer, o.Amount))
              .Where(static p => p.Amount < 100))
 {

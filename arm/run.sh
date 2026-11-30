@@ -58,6 +58,12 @@ encode() {
 
 config=enable=on,target=native,arg=$(encode "$name")
 qemu=("$emulator" "${machine[@]}" -nographic -serial none -monitor none)
+# ARM_QEMU_OPTIONS: more options for QEMU, split at spaces. test.sh passes
+# "-accel tcg,one-insn-per-tb=on", which lets an interrupt in between any two
+# instructions, as on a real chip (QEMU otherwise takes them only between
+# blocks of instructions).
+# shellcheck disable=SC2206
+qemu+=(${ARM_QEMU_OPTIONS:-})
 
 # Standard input. A terminal is the host's console, a character at a time.
 # Anything else (a file, a pipe, /dev/null) is saved to a file that the

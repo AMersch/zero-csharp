@@ -37,7 +37,12 @@ static class ArmTarget
             "an386.ld.in", ["-DSHADOW_STACK_SIZE=4096", "-DZERO_LED_REGISTER=0x40028000", "-DZERO_CPU_HZ=25000000"]),
     ];
 
-    public static void Bitcode(string[] args) => C64.Bitcode(args, "arm-bitcode", "-O");
+    // IN.dll and its references first: no `volatile` fields (VolatileFields.cs).
+    public static void Bitcode(string[] args)
+    {
+        VolatileFields.Check(args.Where((a, i) => i != 1 && a.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) && File.Exists(a)));
+        C64.Bitcode(args, "arm-bitcode", "-O");
+    }
 
     public static void Link(string[] args)
     {
@@ -118,19 +123,9 @@ static class ArmTarget
             throw Fail($"no bitcode for {name} in {obj}");
         Step([.. board.Target, "-Wno-override-module", "-S", "-emit-llvm", .. bitcode], "reading the bitcode");
 
-        // One thread, so the flag compiled code checks after every call
-        // (RhpExceptionThrown) needs no thread-local storage, which bare
-        // metal doesn't have: as for DOS (build.sh), it becomes an ordinary
-        // variable. As a word: a string constant's symbol can contain it.
-        var threadLocal = new Regex(@"^(@[A-Za-z0-9_.$]+ = external) thread_local ", RegexOptions.Multiline);
-        foreach (string bc in bitcode)
-        {
-            string ll = Path.Combine(work, Path.GetFileNameWithoutExtension(bc) + ".ll");
-            string text = threadLocal.Replace(Files.ReadText(ll), "$1 ");
-            if (Regex.IsMatch(text, @"\bthread_local\b"))
-                throw Fail($"thread-local variables left in {ll}");
-            Files.WriteText(ll, text);
-        }
+        // No thread-local storage, and volatile reads and writes put back
+        // (ArmIr.cs).
+        ArmIr.Run([.. bitcode.Select(bc => Path.Combine(work, Path.GetFileNameWithoutExtension(bc) + ".ll"))]);
 
         // Everything to objects, in one run.
         var sources = Directory.GetFiles(work, "*.ll").Concat(Directory.GetFiles(work, "*.s"))

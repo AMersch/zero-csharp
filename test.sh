@@ -35,6 +35,8 @@
 #         ./test.sh --update   native, and rewrite tests/expected from the output
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS (see env.sh)
 set -euo pipefail
+# ZERO_C64_HEAP_MARGIN=<bytes>: --c64 builds with this much less heap (default 64,
+#   0 for none; see build.sh).
 # ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
 # processors, at most 4).
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
@@ -892,7 +894,11 @@ test_cx16() {
 test_c64() {
     tests/c64-math/run.sh
     tests/c64-libm/run.sh
-    ./build.sh --c64 > /dev/null
+    # With 64 bytes less heap than the programs get (ZERO_C64_HEAP_MARGIN,
+    # build.sh): a change that takes the last bytes of a program's heap
+    # (8 bytes did, twice: #200, #215) fails here, on its own pull request,
+    # not on master after the next change that fits on its own.
+    ZERO_C64_HEAP_MARGIN=${ZERO_C64_HEAP_MARGIN-64} ./build.sh --c64 > /dev/null
     # Each program's size, against master's (scripts/sizes.sh); not
     # with ZERO_STACK_CHECK, whose runtime is bigger.
     [ -n "${ZERO_STACK_CHECK:-}" ] || scripts/sizes.sh c64 || failures=$((failures + 1))

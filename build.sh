@@ -334,6 +334,13 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
 )
+# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
+# these: Blink checks Cortex-M's SysTick registers.
+NOT_RISCV=" Blink "
+RISCV_SAMPLES=()
+for name in "${ARM_SAMPLES[@]}"; do
+    [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")
+done
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
@@ -953,6 +960,51 @@ build_arm_programs() {
     done
 }
 
+# ---- 32-bit RISC-V microcontrollers ---------------------------------------------
+#
+# The Cortex-M bitcode (bin/arm/obj), compiled for RISC-V instead (see
+# env.sh): zero-bitcode's wasm2riscv writes the data as assembly here, and
+# riscv/compile.sh does the rest in the zero-riscv-tools image, built on
+# first use: clang, picolibc and riscv/runtime.c, which shares
+# arm/bare-metal.c and arm/semihost.c with the Cortex-M programs.
+
+riscv_tools() {
+    if ! docker image inspect "$RISCV_IMAGE" >/dev/null 2>&1; then
+        echo "[riscv] building the $RISCV_IMAGE image (docker/riscv.Dockerfile)"
+        docker build -q --platform "$DOCKER_PLATFORM" -t "$RISCV_IMAGE" -f docker/riscv.Dockerfile docker >/dev/null
+    fi
+    docker run --rm --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w \
+        -e RISCV_EXTRA_CFLAGS="${NATIVE_STACK_CHECK[*]-}" "$RISCV_IMAGE" "$@"
+}
+
+build_riscv_programs() {
+    local name obj out
+    mkdir -p bin/riscv/obj
+    for name in "$@"; do
+        echo "[riscv] $name -> bin/riscv/$name.elf"
+        obj=bin/arm/obj/$name
+        out=bin/riscv/obj/$name
+        rm -rf "$out"
+        mkdir -p "$out"
+        zero_bitcode wasm2riscv "$obj/$name.bc" "$out/data"
+        if [ -f "$obj/$name.external.o" ]; then
+            zero_bitcode wasm2riscv "$obj/$name.external.o" "$out/external"
+        fi
+    done
+    riscv_tools riscv/compile.sh "$@"
+}
+
+print_riscv_sizes() {
+    local name programs=()
+    echo
+    for name in "$@"; do
+        programs+=("bin/riscv/$name.elf")
+    done
+    riscv_tools llvm-size "${programs[@]}" | awk '
+        NR > 1 { name = $6; sub(".*/", "", name); sub("[.]elf$", "", name)
+                 printf "%-14s flash %7d bytes, RAM %7d bytes before the heap\n", name, $1 + $2, $2 + $3 }'
+}
+
 # Flash (code and data) and RAM (data, the stacks and what's left for the heap
 # is the rest) of each program. $1: the board; the rest: samples.
 print_arm_sizes() {
@@ -1293,7 +1345,7 @@ build_sdk_payload() {
     # boot block and board layouts, which zero-bitcode arm-link compiles.
     mkdir -p "$dir/native/arm"
     cp "$dir/native/c64/System.Private.CoreLib.dll" "$dir/native/arm/"
-    cp arm/runtime.c arm/semihost.c arm/rp2350.c arm/rp2350.S arm/an505.ld.in arm/an386.ld.in arm/rp2350.ld.in "$dir/native/arm/"
+    cp arm/runtime.c arm/bare-metal.c arm/semihost.c arm/rp2350.c arm/rp2350.S arm/an505.ld.in arm/an386.ld.in arm/rp2350.ld.in "$dir/native/arm/"
     # GPU kernels (ZeroGpu): compiled against that same zerocore, and Metal
     # behind lib/Gpu.cs's C functions, as source: it needs Apple's headers, so
     # it's compiled on the Mac that builds the program.
@@ -1519,6 +1571,7 @@ case "${1:-}" in
     --c64)  TARGET=c64; shift ;;
     --pico2) TARGET=pico2; shift ;;
     --r4)   TARGET=r4; shift ;;
+    --riscv) TARGET=riscv; shift ;;
     --win)  TARGET=win; shift ;;
     --mac)  TARGET=mac; shift ;;
     --ios)  TARGET=ios; shift ;;
@@ -1550,6 +1603,8 @@ if [ $# -eq 0 ]; then
         set -- "${ARM_SAMPLES[@]}"
     elif [ "$TARGET" = r4 ]; then
         set -- "${R4_SAMPLES[@]}"
+    elif [ "$TARGET" = riscv ]; then
+        set -- "${RISCV_SAMPLES[@]}"
     elif [ "$TARGET" = uefi ]; then
         set -- "${UEFI_SAMPLES[@]}"
     elif [[ " gpu gpu-air cuda cuda-ptx " == *" $TARGET "* ]]; then
@@ -1586,13 +1641,13 @@ for name in "$@"; do
         :
     elif [ "$TARGET" = c64 ] && [[ " ${C64_SAMPLES[*]} " == *" $name "* ]]; then
         :
-    elif { [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ]; } && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]]; then
+    elif { [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ] || [ "$TARGET" = riscv ]; } && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]]; then
         :
-    elif [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ]; then
+    elif [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ] || [ "$TARGET" = riscv ]; then
         check_sample "$name"
         echo "$name isn't built for a microcontroller: it is a PC program (Vga) or benchmarks SIMD instructions." >&2
         exit 1
-    elif [ "$TARGET" != pico2 ] && [ "$TARGET" != r4 ] && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]] && [[ " ${ALL_SAMPLES[*]} " != *" $name "* ]]; then
+    elif [ "$TARGET" != pico2 ] && [ "$TARGET" != r4 ] && [ "$TARGET" != riscv ] && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]] && [[ " ${ALL_SAMPLES[*]} " != *" $name "* ]]; then
         echo "$name is a microcontroller program: ./build.sh --pico2 $name or ./build.sh --r4 $name" >&2
         exit 1
     elif [[ " ${C64_SAMPLES[*]} " == *" $name "* ]] && [[ " ${ALL_SAMPLES[*]} " != *" $name "* ]]; then
@@ -1610,7 +1665,7 @@ case "$TARGET" in
     wasm)   output() { echo "bin/wasm/$1.wasm"; } ;;
     dos)    output() { echo "bin/dos/$1.exe"; } ;;
     c64)    output() { echo "bin/c64/$1.prg"; } ;;
-    pico2 | r4) output() { echo "bin/$TARGET/$1.elf"; } ;;
+    pico2 | r4 | riscv) output() { echo "bin/$TARGET/$1.elf"; } ;;
     win)    output() { echo "bin/win/$1.exe"; } ;;
     mac)    output() { echo "bin/mac/$1"; } ;;
     android) output() { echo "bin/android/$1"; } ;;
@@ -1871,6 +1926,13 @@ case "$TARGET" in
         run arm-bitcode "$@"
         build_arm_programs "$TARGET" "$@"
         print_arm_sizes "$TARGET" "$@"
+        exit 0
+        ;;
+    riscv)
+        build_bitcode_tool
+        run arm-bitcode "$@"
+        build_riscv_programs "$@"
+        print_riscv_sizes "$@"
         exit 0
         ;;
 esac

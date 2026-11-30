@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs bin/<board>/<Sample>.elf (./build.sh --pico2 or --r4) in QEMU, on the
+# Runs bin/<board>/<Sample>.elf (./build.sh --pico2, --r4 or --riscv) in QEMU, on the
 # Cortex-M board that stands in for the real one (see env.sh). The program's
 # output, standard input, arguments, files and exit code all go through
 # semihosting: QEMU does them on this machine, so it runs like a command.
@@ -12,21 +12,35 @@ cd "$(dirname "$0")/.."
 source ./env.sh
 
 if [ $# -lt 2 ]; then
-    echo "Usage: ./run.sh --pico2|--r4 <Sample> [args...]" >&2
+    echo "Usage: ./run.sh --pico2|--r4|--riscv <Sample> [args...]" >&2
     exit 1
 fi
 board=$1
 name=$2
 shift 2
-arm_board "$board"
-
 program=bin/$board/$name.elf
+# RISC-V (./build.sh --riscv) runs the same way, on QEMU's empty machine
+# (see env.sh), which has no -kernel: the generic loader loads the program
+# and starts the processor at its entry point.
+if [ "$board" = riscv ]; then
+    emulator=qemu-system-riscv32
+    machine=("${RISCV_MACHINE[@]}")
+    load=(-device "loader,file=$program,cpu-num=0")
+    package=qemu-system-misc
+else
+    arm_board "$board"
+    emulator=qemu-system-arm
+    machine=(-M "$ARM_MACHINE")
+    load=(-kernel "$program")
+    package=qemu-system-arm
+fi
+
 if [ ! -f "$program" ]; then
     echo "No $program: run ./build.sh --$board $name" >&2
     exit 1
 fi
-if ! command -v qemu-system-arm >/dev/null 2>&1; then
-    echo "Error: no qemu-system-arm. macOS: brew install qemu. Ubuntu: apt install qemu-system-arm" >&2
+if ! command -v "$emulator" >/dev/null 2>&1; then
+    echo "Error: no $emulator. macOS: brew install qemu. Ubuntu: apt install $package" >&2
     exit 1
 fi
 
@@ -43,7 +57,7 @@ encode() {
 }
 
 config=enable=on,target=native,arg=$(encode "$name")
-qemu=(qemu-system-arm -M "$ARM_MACHINE" -nographic -serial none -monitor none)
+qemu=("$emulator" "${machine[@]}" -nographic -serial none -monitor none)
 
 # Standard input. A terminal is the host's console, a character at a time.
 # Anything else (a file, a pipe, /dev/null) is saved to a file that the
@@ -68,9 +82,9 @@ done
 timeout=${ARM_TIMEOUT:-60}
 status=0
 if command -v timeout >/dev/null 2>&1; then
-    timeout "$timeout" "${qemu[@]}" -semihosting-config "$config" -kernel "$program" || status=$?
+    timeout "$timeout" "${qemu[@]}" -semihosting-config "$config" "${load[@]}" || status=$?
 else
-    "${qemu[@]}" -semihosting-config "$config" -kernel "$program" || status=$?
+    "${qemu[@]}" -semihosting-config "$config" "${load[@]}" || status=$?
 fi
 if [ "$status" = 124 ]; then
     echo "arm/run.sh: stopped after $timeout seconds" >&2

@@ -51,6 +51,11 @@ if [ "${1:-}" = --pico2 ] || [ "${1:-}" = --r4 ]; then
     exec arm/run.sh "$board" "$@"
 fi
 
+if [ "${1:-}" = --riscv ]; then
+    shift
+    exec arm/run.sh riscv "$@"
+fi
+
 if [ "${1:-}" = --uefi ]; then
     shift
     exec efi/run.sh "$@"

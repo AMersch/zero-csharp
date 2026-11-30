@@ -6,6 +6,7 @@
 //                                               and functions, for the 6502
 //   zero-bitcode wasm2i386 IN.o OUT             the same, for the 386 (DOS)
 //   zero-bitcode wasm2arm IN.o OUT              the same, for Cortex-M
+//   zero-bitcode wasm2riscv IN.o OUT            the same, for 32-bit RISC-V
 //   zero-bitcode elf2uf2 IN.elf OUT.uf2         a Pico 2 program as a UF2 file (Uf2.cs)
 //   zero-bitcode ll2air OUT.ll ASSEMBLY IN.ll... an assembly's [RuntimeExport] methods
 //                                               as Metal kernels (Air.cs)
@@ -48,6 +49,7 @@ static class Program
                zero-bitcode wasm2mos IN.o OUT MODULE.ll...
                zero-bitcode wasm2i386 IN.o OUT
                zero-bitcode wasm2arm IN.o OUT
+               zero-bitcode wasm2riscv IN.o OUT
                zero-bitcode elf2uf2 IN.elf OUT.uf2
                zero-bitcode c64-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
@@ -80,6 +82,9 @@ static class Program
                     return 0;
                 case "wasm2arm" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Arm());
+                    return 0;
+                case "wasm2riscv" when args.Length == 3:
+                    Wasm.Convert(args[1], args[2], new RiscV());
                     return 0;
                 case "elf2uf2" when args.Length == 3:
                     Uf2.Run(args[1], args[2]);

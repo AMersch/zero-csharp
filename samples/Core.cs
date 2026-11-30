@@ -807,6 +807,10 @@ public static class Program
         string[] words = ["a", "b"];
         Array.Clear(words);
         Check("Array.Clear(array)", words[0] == null && words[1] == null);
+        // SequenceEqual<T>: by T's equality, length first.
+        long[] threeSevens = [7, 7, 7];
+        Check("SequenceEqual<T>", sevens.Slice(0, 3).SequenceEqual(threeSevens)
+            && !sevens.Slice(8, 3).SequenceEqual(threeSevens) && !sevens.Slice(0, 2).SequenceEqual(threeSevens));
         Section("span copy and fill");
 
         Check("Alloc, then Free", AllocatesAndFrees(Opaque(1000)));

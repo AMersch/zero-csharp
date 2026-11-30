@@ -79,6 +79,9 @@ PAGES = [
     ('CriticalSection.cs', ['CriticalSection'], 'critical-section', 'Microcontrollers: a lock against interrupt handlers and the other core.'),
     ('RingBuffer.cs', ['RingBuffer'], 'ring-buffer', 'A lock-free queue for one writer and one reader: a handler and the program, or two cores.'),
     ('Multicore.cs', ['Multicore'], 'multicore', 'Pico 2: a C# method on the second core.'),
+    ('PioAssembler.cs', ['PioProgram'], 'pio-program', 'PIO programs assembled from pioasm text, as the pico-sdk writes them.'),
+    ('Pio.cs', ['PioStateMachine', 'PioConfig', 'PioFifoJoin'], 'pio', 'Pico 2: PIO state machines running programs on the pins.'),
+    ('Dma.cs', ['DmaChannel'], 'dma', 'Pico 2: DMA channels moving data between memory and peripherals.'),
 ]
 # Public nested types that are compiler plumbing: readers never name them.
 PLUMBING = {'Enumerator', 'InterpolatedHandler'}

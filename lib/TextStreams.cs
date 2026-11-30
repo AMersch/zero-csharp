@@ -279,6 +279,9 @@ public abstract class TextWriter : IDisposable
     /// <summary>What WriteLine ends a line with: "\n", or "\r\n" on Windows, as .NET.</summary>
     public virtual string NewLine { get; set; } = FileSystem.System == SystemKind.Windows ? "\r\n" : "\n";
 
+    /// <summary>The encoding the text is written in (XmlWriter names it in its declaration); null if the writer doesn't say.</summary>
+    public virtual Text.Encoding? Encoding => null;
+
     /// <summary>Writes a character.</summary>
     public abstract void Write(char value);
 
@@ -388,6 +391,11 @@ public class StreamWriter : TextWriter
 
     /// <summary>The stream it writes to.</summary>
     public virtual Stream BaseStream => _stream;
+
+    /// <summary>UTF-8 without a byte order mark: all it writes.</summary>
+    public override Text.Encoding Encoding => s_utf8;
+
+    static readonly Text.Encoding s_utf8 = new Text.UTF8Encoding(false);
 
     /// <summary>Whether every Write is flushed at once, as Process's StandardInput is.</summary>
     public virtual bool AutoFlush { get; set; }

@@ -4,7 +4,7 @@
 //
 // The size is part of the layout, so it can't be asked when the program runs.
 // Linux, macOS, Windows and UEFI share one build of zerocore, so it is built
-// once more with -d LLP64 for Windows and UEFI (bin/win/ in ../build.sh, the
+// once more with -d LLP64 for Windows and UEFI (bin/llp64/ in ../build.sh, the
 // SDK's payload/native/llp64/). The 32-bit targets' nint is already 32 bits.
 // [Intrinsic], as in .NET: the JIT passes them as the integer they hold.
 

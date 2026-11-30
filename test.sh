@@ -705,6 +705,7 @@ run_all() {
         if [ "$status" != 0 ] || [[ "$out" != *"PASS"* ]]; then
             echo "FAIL Shared control: checks failed with interrupts between any two instructions (exit code $status)"
             echo "$out" | grep -E '^ *FAIL' | head -5 | sed 's/^/       /'
+            echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
         elif [[ "$out" != *"without the lock: seen half changed"* ]]; then
             echo "FAIL Shared control: no interrupt came between two writes, so nothing was tested"

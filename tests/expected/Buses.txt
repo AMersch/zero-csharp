@@ -1,5 +1,6 @@
 I2C0 devices: none
 ok   the I2C scan ended at every address with an answer or a refusal
+ok   System.Device.I2c: no device at 0x08 throws IOException
 ok   UART1 in loopback reads back what it wrote
 ok   SPI1 in loopback: 30 bytes back, at 9.375 MHz
 PWM high 25% of the time

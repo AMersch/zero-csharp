@@ -35,13 +35,13 @@ public static class Program
     public static int Main()
     {
         // I2C: a one-byte read at every address asks who is there.
-        I2cBus i2c = I2cBus.Open(0, sdaPin: 4, sclPin: 5);
+        I2cController i2c = I2cController.Open(0, sdaPin: 4, sclPin: 5);
         Span<byte> one = stackalloc byte[1];
         int found = 0, broken = 0;
         Console.Write("I2C0 devices:");
         for (int address = 0x08; address <= 0x77; address++)
         {
-            I2cError error = i2c.CreateDevice(address).TryRead(one);
+            I2cError error = i2c.Target(address).TryRead(one);
             if (error == I2cError.None)
             {
                 Console.Write(" 0x");
@@ -54,6 +54,12 @@ public static class Program
         Console.WriteLine(found == 0 ? " none" : "");
         Check("the I2C scan ended at every address with an answer or a refusal", broken == 0);
 
+        // dotnet/iot's I2cDevice (lib/SystemDeviceI2c.cs) on the same bus:
+        // nothing answers at 0x08, and that is an IOException, as in .NET.
+        System.Device.I2c.I2cDevice nobody = System.Device.I2c.I2cDevice.Create(new System.Device.I2c.I2cConnectionSettings(0, 0x08));
+        Check("System.Device.I2c: no device at 0x08 throws IOException",
+            nobody.ConnectionSettings.DeviceAddress == 0x08 && Catch.Run(() => nobody.WriteByte(0)) is System.IO.IOException);
+
         // UART: 115200 baud into itself.
         Uart uart = Uart.Open(1, txPin: 8, rxPin: 9);
         uart.SetLoopback(true);
@@ -65,7 +71,7 @@ public static class Program
         Check("UART1 in loopback reads back what it wrote", back.SequenceEqual("hello, uart"u8) && !uart.DataAvailable);
 
         // SPI: 30 bytes at 10 MHz into itself.
-        SpiDevice spi = SpiDevice.Open(1, sckPin: 10, txPin: 11, rxPin: 12, clockFrequency: 10_000_000);
+        SpiController spi = SpiController.Open(1, sckPin: 10, txPin: 11, rxPin: 12, clockFrequency: 10_000_000);
         spi.SetLoopback(true);
         Span<byte> sent = stackalloc byte[30];
         Span<byte> received = stackalloc byte[30];

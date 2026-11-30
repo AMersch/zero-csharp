@@ -80,6 +80,9 @@ With zerocore, as `build.sh` builds it:
 - **`NativeMemory`**: all of it, for memory you free yourself (`Alloc`, `Realloc`, `Free`, the
   aligned ones, `Clear`, `Copy` and `Fill`), and the `SupportedOSPlatform`, `UnsupportedOSPlatform`
   and `ConstantExpected` attributes, so code shared with .NET builds compiles (see [below](#nativememory)).
+- **`OperatingSystem`, `RuntimeInformation.ProcessArchitecture`, `CLong` and `CULong`**: which
+  system and processor the program runs on, and C's `long` for `[DllImport]` signatures, with
+  .NET's answers (see [below](#operatingsystem-and-clong)).
 - **`char`'s methods and `System.Text.Encoding`**, with .NET's results for every character:
   `char.IsLetter`, `IsDigit`, `ToUpper`, `GetUnicodeCategory` and the rest (Unicode 16.0), and UTF-8,
   ASCII, Latin-1, UTF-16 and UTF-32 encodings (see [Strings without a GC](strings.html#characters-and-encodings)).
@@ -605,6 +608,30 @@ that frees it with `using`.
 
 `[SupportedOSPlatform]`, `[UnsupportedOSPlatform]` and `[ConstantExpected]` are there for code
 shared with .NET builds, whose analyzers read them. In zero mode they compile and do nothing.
+
+### OperatingSystem and CLong
+
+Code that calls C picks what to do by system and processor, and passes C's `long`, whose size
+changes with the system: 32 bits on Windows, 64 on Linux and macOS. zerocore answers as .NET
+does. `OperatingSystem.IsWindows()`, `IsLinux()`, `IsMacOS()`, `IsAndroid()`, `IsWasi()` and
+`IsOSPlatform("...")` ask the program's runtime, so they cost a call, not a constant.
+`RuntimeInformation.ProcessArchitecture` is a constant on x64 and arm64.
+
+`CLong` and `CULong` hold a C `long` and `unsigned long`. Their size is part of a struct's
+layout and of a call's, so it is fixed when the program is built: the SDK compiles Windows and
+UEFI programs against zerocore built with `-d LLP64`, where they are 32 bits.
+
+<!-- sample: samples/Platform.cs clong -->
+```csharp
+// C: long labs(long value);
+// safe: it takes and returns a number, nothing to point at.
+[DllImport("libc")]
+static safe extern CLong labs(CLong value);
+```
+
+On UEFI, DOS, the microcontrollers and the C64, which aren't .NET's systems, every `Is` method
+returns false, and the C64's processor is `Architecture.Mos6502`, a name zero-csharp adds. The
+iOS simulator answers as macOS. There are no `*VersionAtLeast` methods.
 
 ## Choosing how to dispatch
 

@@ -56,11 +56,10 @@ public static class Program
     {
         // Each thread and fiber that calls Arena.Scratch keeps a scratch
         // arena of its own: 64 bytes here instead of 2 KB, fixed at that.
-        // On a C64 the three arenas come out of the few hundred bytes of
-        // heap this program leaves, and any change that grows a fiber
-        // program by more than what is spare fails the test with "Arena:
-        // out of memory". With 128 that was 400 bytes, then a few dozen as
-        // the runtime grew; 64 gives back about 200.
+        // On a C64 the three arenas and the fibers' stacks come out of the
+        // heap this program leaves, which has 1.5 KB to spare since build.sh
+        // gives it a 512-byte shadow stack (it uses 112); before, a few
+        // dozen bytes.
         Arena.ScratchSize = 64;
         Arena.ScratchMaxCapacity = 64;
 

@@ -265,6 +265,7 @@ test_payload_complete() {
              native/android-arm64/{zerocore,runtime}.o native/android-arm64/dotnet-run.sh \
              native/uefi-x64/{start,runtime,machine,stack,zerocore}.obj native/uefi-x64/libm.lib \
              native/uefi-arm64/{start,runtime,machine,stack,zerocore}.obj native/uefi-arm64/libm.lib \
+             native/llp64/System.Private.CoreLib.dll \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
              native/cx16/System.Private.CoreLib.dll native/cx16/runtime.c native/cx16/math.c \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \

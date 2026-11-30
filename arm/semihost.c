@@ -1,4 +1,4 @@
-// A Cortex-M program in QEMU (arm/run.sh), or on a board with a debugger
+// A Cortex-M or RISC-V program in QEMU (arm/run.sh, riscv/run.sh), or on a board with a debugger
 // attached: everything outside the chip is done by the host, over
 // semihosting. Linked with picolibc's crt0-semihost, which gets the command
 // line from the host, and libsemihost, which gives read, write, open and the
@@ -9,6 +9,25 @@
 #include <stdint.h>
 #include <unistd.h>
 
+#ifdef __riscv
+// 32-bit RISC-V too (riscv/runtime.c): the same operations, asked with an
+// ebreak between two instructions that do nothing, which the debugger (or
+// QEMU) recognizes. The three must stay uncompressed and on one page: a
+// function of their own, aligned to 16 bytes, keeps them so (a .balign in
+// the middle of another function's code is more than the linker's
+// relaxation can keep). The operation is already in a0, its argument in a1.
+__attribute__((naked, noinline, aligned(16))) static int semihost(int operation, void *argument)
+{
+    __asm__ volatile(
+        ".option push\n"
+        ".option norvc\n"
+        "slli    zero, zero, 0x1f\n"
+        "ebreak\n"
+        "srai    zero, zero, 7\n"
+        ".option pop\n"
+        "ret\n");
+}
+#else
 // A "bkpt 0xab" with an operation in r0 and its argument in r1: the debugger
 // (or QEMU) does it and puts the result in r0.
 static int semihost(int operation, void *argument)
@@ -18,6 +37,7 @@ static int semihost(int operation, void *argument)
     __asm__ volatile("bkpt 0xab" : "+r"(r0) : "r"(r1) : "memory");
     return r0;
 }
+#endif
 
 #define SYS_OPEN 0x01
 #define SYS_READ 0x06
@@ -74,7 +94,8 @@ ssize_t __wrap_read(int fd, void *buffer, size_t count)
 // ---- the board ------------------------------------------------------------------
 //
 // QEMU's MPS2 boards have LEDs in their FPGA's registers (LED0, bit 0 is the
-// first), and a fixed processor clock. env.sh says where and how fast.
+// first), and a fixed processor clock. env.sh says where and how fast. Its
+// RISC-V board has no LED, so a word of RAM nothing else uses stands in.
 
 #if !defined(ZERO_LED_REGISTER) || !defined(ZERO_CPU_HZ)
 #error ZERO_LED_REGISTER and ZERO_CPU_HZ come from env.sh (arm_board)

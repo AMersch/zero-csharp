@@ -31,10 +31,10 @@ static class ArmTarget
     [
         new("pico2", "Raspberry Pi Pico 2",
             ["--target=thumbv8m.main-none-eabihf", "-mcpu=cortex-m33", "-mfloat-abi=hard", "-mfpu=fpv5-sp-d16"],
-            "an505.ld.in", ["-DSHADOW_STACK_SIZE=16384", "-DZERO_LED_REGISTER=0x50302000", "-DZERO_CPU_HZ=20000000"]),
+            "an505.ld.in", ["-DSHADOW_STACK_SIZE=16384", "-DZERO_LED_REGISTER=0x50302000", "-DZERO_CPU_HZ=20000000", "-DZERO_IRQ_COUNT=52"]),
         new("r4", "Arduino Uno R4",
             ["--target=thumbv7em-none-eabihf", "-mcpu=cortex-m4", "-mfloat-abi=hard", "-mfpu=fpv4-sp-d16"],
-            "an386.ld.in", ["-DSHADOW_STACK_SIZE=4096", "-DZERO_LED_REGISTER=0x40028000", "-DZERO_CPU_HZ=25000000"]),
+            "an386.ld.in", ["-DSHADOW_STACK_SIZE=4096", "-DZERO_LED_REGISTER=0x40028000", "-DZERO_CPU_HZ=25000000", "-DZERO_IRQ_COUNT=32"]),
     ];
 
     // IN.dll and its references first: no `volatile` fields (VolatileFields.cs).

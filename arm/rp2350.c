@@ -2,10 +2,9 @@
 // secure state): no host to lean on, so this file drives the chip itself.
 // See arm/runtime.c for the rest.
 //
-//   clocks   the 12 MHz crystal (XOSC) for the reference and system clocks,
-//            and the peripherals. The chip can run at 150 MHz from its PLL;
-//            that also needs the flash interface's timing changed, and comes
-//            once this much is proven on a board.
+//   clocks   the 12 MHz crystal (XOSC) for the reference clock and the
+//            timer's ticks; the system clock and the peripherals at
+//            150 MHz, from PLL_SYS, with the flash's clock slowed to match.
 //   console  UART0 at 115200 baud, 8N1, on GP0 (TX, pin 1) and GP1 (RX,
 //            pin 2): the Raspberry Pi Debug Probe's UART port, or any 3.3 V
 //            USB-serial adapter. Typed lines are echoed and can be edited
@@ -63,6 +62,57 @@
 #define TIMER0_TIMERAWH (TIMER0 + 0x24)
 #define TIMER0_TIMERAWL (TIMER0 + 0x28)
 
+// The flash's clock (QMI M0_TIMING): clk_sys / CLKDIV. The boot ROM leaves
+// it set for 12 MHz and whatever read command it found working; at 150 MHz
+// CLKDIV 4 gives 37.5 MHz, inside what even the plain 03h read allows (50 MHz
+// on the Pico 2's W25Q32). RXDELAY 2 samples the data a 150 MHz cycle later,
+// for the pads and the flash's own delay, and COOLDOWN 1, as the pico-sdk's
+// boot2_w25q080.S (which goes faster, at CLKDIV 2, having set quad reads).
+// Run from RAM (.data), not from the flash whose timing it changes.
+#define QMI_M0_TIMING 0x400d000cu
+#define FLASH_TIMING ((1u << 30) | (2u << 8) | 4u)
+
+__attribute__((section(".data.zero_flash_timing"), noinline))
+static void set_flash_timing(void)
+{
+    REG(QMI_M0_TIMING) = FLASH_TIMING;
+    (void)REG(QMI_M0_TIMING); // done before the next fetch from flash
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+}
+
+// PLL_SYS: 12 MHz / REFDIV 1 * FBDIV 125 = a 1500 MHz oscillator, / 5 / 2 =
+// 150 MHz, the RP2350's rated speed; the pico-sdk's numbers and its pll_init
+// order.
+#define PLL_SYS 0x40050000u
+#define PLL_CS (PLL_SYS + 0x0)
+#define PLL_PWR (PLL_SYS + 0x4)
+#define PLL_FBDIV_INT (PLL_SYS + 0x8)
+#define PLL_PRIM (PLL_SYS + 0xc)
+#define PLL_CS_LOCK (1u << 31)
+#define PLL_PWR_PD (1u << 0)
+#define PLL_PWR_POSTDIVPD (1u << 3)
+#define PLL_PWR_VCOPD (1u << 5)
+#define RESET_PLL_SYS (1u << 14)
+#define CLK_SYS_DIV (CLOCKS + 0x40)
+#define CLK_SYS_SRC_AUX 1u
+#define CLK_SYS_AUXSRC_PLL_SYS (0u << 5)
+#define CLK_SYS_HZ 150000000u
+
+static void start_pll(void)
+{
+    REG(RESETS_RESET + SET) = RESET_PLL_SYS;
+    REG(RESETS_RESET + CLR) = RESET_PLL_SYS;
+    while (!(REG(RESETS_RESET_DONE) & RESET_PLL_SYS))
+        ;
+    REG(PLL_CS) = 1;
+    REG(PLL_FBDIV_INT) = 125;
+    REG(PLL_PWR + CLR) = PLL_PWR_PD | PLL_PWR_VCOPD;
+    while (!(REG(PLL_CS) & PLL_CS_LOCK))
+        ;
+    REG(PLL_PRIM) = (5u << 16) | (2u << 12);
+    REG(PLL_PWR + CLR) = PLL_PWR_POSTDIVPD;
+}
+
 static void start_clocks(void)
 {
     // The crystal, then the reference clock from it, then the system clock
@@ -77,6 +127,18 @@ static void start_clocks(void)
     REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~1u) | CLK_SYS_SRC_CLK_REF;
     while (!(REG(CLK_SYS_SELECTED) & 1u))
         ;
+
+    // Then up to 150 MHz: the flash slowed to match first, the PLL started,
+    // and the system clock moved to it through its auxiliary source (the
+    // glitchless switch is on clk_ref meanwhile), dividing by 1.
+    set_flash_timing();
+    start_pll();
+    REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~0xe0u) | CLK_SYS_AUXSRC_PLL_SYS;
+    REG(CLK_SYS_DIV) = 1u << 16;
+    REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~1u) | CLK_SYS_SRC_AUX;
+    while (!(REG(CLK_SYS_SELECTED) & (1u << CLK_SYS_SRC_AUX)))
+        ;
+    // The peripherals (the UART among them) from the system clock too.
     REG(CLK_PERI_CTRL) = CLK_PERI_ENABLE | CLK_PERI_AUXSRC_CLK_SYS;
 
     // Take what this file uses out of reset.
@@ -135,7 +197,7 @@ int clock_gettime(int clock, int64_t *timespec)
 #define UART_FR_RXFE (1u << 4)
 #define UART_FR_TXFF (1u << 5)
 
-#define CLK_PERI_HZ 12000000u
+#define CLK_PERI_HZ CLK_SYS_HZ
 #define BAUD 115200u
 
 static void start_console(void)
@@ -321,8 +383,8 @@ static void start_led(void)
 void zero_led(int32_t on) { change_bits(SIO_GPIO_OUT, 1u << LED_PIN, on); }
 int32_t zero_led_is_on(void) { return (int32_t)((REG(SIO_GPIO_OUT) >> LED_PIN) & 1u); }
 
-// The processor runs from the crystal (start_clocks).
-uint32_t zero_cpu_hz(void) { return 12000000u; }
+// The processor runs from PLL_SYS (start_clocks).
+uint32_t zero_cpu_hz(void) { return CLK_SYS_HZ; }
 
 // ---- start --------------------------------------------------------------------
 

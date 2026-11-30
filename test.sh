@@ -234,8 +234,9 @@ C64_SAMPLES=(
     C64Reu
     C64RomOut
 )
-# Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink is
-# theirs only, and checks itself. The Uno R4
+# Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
+# Registers and Interrupts are theirs only, and check themselves (Pins too,
+# but it needs the real chip: ./run.sh --pico2 --board Pins). The Uno R4
 # has 32 KB of RAM for a program's data, stacks and heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -293,6 +294,7 @@ ARM_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers
+    Interrupts
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
@@ -323,6 +325,7 @@ R4_SAMPLES=(
     CustomFormats
     "${SMALL_SAMPLES[@]}"
     Blink
+    Interrupts
 )
 
 EXPECTED=tests/expected
@@ -658,6 +661,23 @@ run_all() {
         else
             echo "ok   Blink IR (acquire loads, release stores, seq_cst read-modify-writes)"
         fi
+    fi
+
+    # A C# handler interrupting another (priorities changed behind
+    # Interrupts' back) and a line enabled without a handler must stop the
+    # program, saying so (arm/runtime.c).
+    if [[ " ${samples[*]} " == *" Interrupts "* ]]; then
+        for mode in "nested:interrupted another" "unattached:has no handler"; do
+            status=0
+            out=$("${run[@]}" Interrupts "${mode%%:*}" < /dev/null 2>&1) || status=$?
+            if [ "$status" = 0 ] || [[ "$out" != *"${mode#*:}"* ]]; then
+                echo "FAIL Interrupts ${mode%%:*}: not stopped with the message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Interrupts ${mode%%:*} (stopped, as it must be)"
+            fi
+        done
     fi
 
     # Awaiting a canceled task plainly, ThrowIfCancellationRequested on a

@@ -69,6 +69,8 @@ PAGES = [
     ('Uefi.cs', ['Uefi'], 'uefi', 'UEFI only: the same members as Dos, plus Shutdown and Reboot.'),
     ('C64.cs', ['C64'], 'c64', 'Commodore 64 only: the screen and its colors, sprites, the raster line, keyboard, joystick, clock.'),
     ('Registers.cs', ['Register', 'AtomicRegister', 'ReadOnlyRegister', 'WriteOnlyRegister', 'WordRegister', 'ReadOnlyWordRegister', 'WriteOnlyWordRegister', 'RegisterIndex', 'IRegisterValue'], 'registers', 'Microcontrollers: hardware registers as types, for the code scripts/svd2cs generates (the RP2350\'s, in the Rp2350 namespace).'),
+    ('Interrupts.cs', ['Interrupts'], 'interrupts', 'Microcontrollers: a chip\'s interrupts handled by C# methods, through Arm\'s interrupt controller.'),
+    ('Gpio.cs', ['Pin', 'PinMode', 'PinValue', 'PinEventTypes'], 'gpio', 'Pico 2: the RP2350\'s pins, set, read and watched from C#, with System.Device.Gpio\'s words.'),
 ]
 # Public nested types that are compiler plumbing: readers never name them.
 PLUMBING = {'Enumerator', 'InterpolatedHandler'}

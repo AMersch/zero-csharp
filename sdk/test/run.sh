@@ -271,7 +271,7 @@ test_payload_complete() {
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do

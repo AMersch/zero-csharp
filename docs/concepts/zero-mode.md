@@ -77,7 +77,10 @@ mode that code is all the "runtime" there is.
 compiler calls is about 1,900 lines of C# in `zerocore/Runtime/` and three short assembly routines
 per architecture; the rest is .NET's types, written again for zero mode. `build.sh` compiles it
 from source and passes it to bflat with `--stdlib:none`, so nothing AGPL-licensed ends up in the
-binaries. It contains:
+binaries. Some of it, of `lib/` and of the F# libraries is ported from MIT-licensed code (.NET,
+F#'s core library, BearSSL); a program that contains those parts must pass on their notices when it
+is distributed. `zerocore/`, `lib/` and `fsharp/` each have a `THIRD-PARTY-NOTICES.txt` saying which
+parts, and the SDK's package carries all three in one `THIRD-PARTY-NOTICES.txt`. `zerocore/` contains:
 
 - the types the C# compiler requires: primitives, `object`, arrays, delegates, `Span<T>` and
   `ReadOnlySpan<T>`;

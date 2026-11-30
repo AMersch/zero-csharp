@@ -1889,6 +1889,14 @@ case "$TARGET" in
                 "$PAYLOAD_DIR/native/uefi-$arch.obj/libm.lib" "$PAYLOAD_DIR/native/uefi-$arch/"
             rm -rf "$PAYLOAD_DIR/native/uefi-$arch.obj"
         done
+        # The notices programs built with the payload must pass on: zerocore's,
+        # lib/'s and the F# libraries', in one file.
+        for notices in zerocore/THIRD-PARTY-NOTICES.txt lib/THIRD-PARTY-NOTICES.txt fsharp/THIRD-PARTY-NOTICES.txt; do
+            echo "======== $notices ========"
+            echo
+            cat "$notices"
+            echo
+        done > "$PAYLOAD_DIR/THIRD-PARTY-NOTICES.txt"
         {
             echo "zero-csharp $(git rev-parse HEAD)"
             # BFLAT_COMMIT when the layouts came without their checkout (CI's cache).

@@ -1,7 +1,10 @@
-// AsParallel: a query over a span, a string, a List<T>, a BitArray or another
-// .NET collection (Dictionary, its Keys and Values, HashSet, Queue, Stack),
-// started from AsQuery(), whose Sum, Count, Min or Max runs on every
-// processor at once, as PLINQ's does. (Plain AsParallel() on those is PLINQ's.)
+// AsParallel: a query whose Sum, Count, Min or Max runs on every processor at
+// once, as PLINQ's does: over a span, a string, a List<T>, a BitArray or
+// another .NET collection (Dictionary, its Keys and Values, HashSet, Queue,
+// Stack) started from AsQuery() (plain AsParallel() on those is PLINQ's), and
+// over a RefList<T>, an ArenaList<T>, ArenaQueue<T>, ArenaStack<T>,
+// ArenaPriorityQueue or ArenaLinkedList<T>, a Dict or a StrDict (or their Keys
+// or Values), an ArenaHashSet or a Pool (its items or Handles) directly.
 //
 //   long total = orders.AsQuery().AsParallel()
 //                      .Where(static o => o.Amount > 100)
@@ -32,8 +35,11 @@
 // Where there are no threads (WebAssembly, DOS, UEFI, the C64) or one
 // processor, the query runs on the calling thread, in one piece.
 //
-// A collection that can only be enumerated isn't cut by index: the threads
-// take batches of items from its enumerator in turn (RunEnumerated).
+// A Dict, a StrDict, an ArenaHashSet, a Pool or an ArenaLinkedList is cut
+// into ranges of its table's or pool's slots, each chunk skipping the empty ones
+// (SlotSource). A collection that can only be
+// enumerated isn't cut by index: the threads take batches of items from its
+// enumerator in turn (RunEnumerated).
 //
 // Building and running one allocates nothing: the job and the chunks' results
 // live on the caller's stack, which outlives the workers, as Parallel.For's
@@ -132,7 +138,7 @@ public ref struct ParallelQuery<TIn, TItems, T, TStage>
         => _items.Run<T, TStage, TPartial, TTerminal>(_stage, terminal);
 }
 
-// The sources. A span, a List and a BitArray are cut into one chunk per
+// The sources. A span, a List and an ArenaList are cut into one chunk per
 // processor by index; the other collections can only be enumerated, so the
 // threads take turns pulling batches from one enumerator (RunEnumerated).
 
@@ -166,6 +172,399 @@ internal readonly struct BitArrayRanges : ISeqRanges<bool, BitArraySource>
     public int Length => _bits.Length;
 
     public BitArraySource Range(int start, int end) => new(_bits, start, end);
+}
+
+/// <summary>
+/// A table of slots, some holding an item: a Dict's or an ArenaHashSet's,
+/// cut into ranges of slots by AsParallel. A slot index below Length must
+/// stay readable while the query runs.
+/// </summary>
+public interface ISeqSlots<T>
+{
+    /// <summary>How many slots there are when the query starts.</summary>
+    int Length { get; }
+
+    /// <summary>How many slots hold an item now.</summary>
+    int Count { get; }
+
+    /// <summary>The item in <paramref name="slot"/>, if it holds one.</summary>
+    bool TryGet(int slot, out T item);
+}
+
+/// <summary>
+/// The items in a range of slots, in slot order (the order foreach gives):
+/// a Dict's or an ArenaHashSet's, all of them (AsQuery) or one chunk.
+/// </summary>
+public struct SlotSource<T, TSlots> : ISeqSource<T> where TSlots : struct, ISeqSlots<T>
+{
+    readonly TSlots _slots;
+    readonly int _end;
+    readonly bool _whole; // every slot, so the count is the table's
+    int _index;
+    int _read;
+    T _current;
+
+    internal SlotSource(TSlots slots, int start, int end)
+    {
+        _slots = slots;
+        _index = start - 1;
+        _end = end;
+        _whole = start == 0 && end == slots.Length;
+        _read = 0;
+        _current = default;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        while (++_index < _end)
+        {
+            if (_slots.TryGet(_index, out _current))
+            {
+                _read++;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _current;
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    // The table's Count, as for .NET's collections; a chunk's isn't known
+    // without reading its slots.
+    public bool TryGetCount(out int count)
+    {
+        count = _whole ? Math.Max(_slots.Count - _read, 0) : 0;
+        return _whole;
+    }
+
+    public bool TrySkip(int count) => false;
+}
+
+internal readonly struct SlotRanges<T, TSlots> : ISeqRanges<T, SlotSource<T, TSlots>> where TSlots : struct, ISeqSlots<T>
+{
+    readonly TSlots _slots;
+
+    internal SlotRanges(TSlots slots) => _slots = slots;
+
+    public int Length => _slots.Length;
+
+    public SlotSource<T, TSlots> Range(int start, int end) => new(_slots, start, end);
+}
+
+/// <summary>The items of a Dict or an ArenaHashSet, in chunks of slots, combined in slot order.</summary>
+public readonly struct SlotItems<T, TSlots> : IParallelItems<T> where TSlots : struct, ISeqSlots<T>
+{
+    readonly TSlots _slots;
+
+    internal SlotItems(TSlots slots) => _slots = slots;
+
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+        where TStage : ISeqStage<T, TOut>, allows ref struct
+        where TPartial : unmanaged
+        where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
+        => SeqParallel.RunRanges<T, SlotRanges<T, TSlots>, SlotSource<T, TSlots>, TOut, TStage, TPartial, TTerminal>(new SlotRanges<T, TSlots>(_slots), stage, terminal);
+}
+
+/// <summary>The slots of a Dict with a comparer, as pairs.</summary>
+public readonly struct DictSlots<TKey, TValue, TComparer> : ISeqSlots<Dict<TKey, TValue, TComparer>.Pair>
+    where TKey : unmanaged
+    where TValue : unmanaged
+    where TComparer : unmanaged, IEqualityComparer<TKey>
+{
+    readonly Dict<TKey, TValue, TComparer> _dict;
+
+    internal DictSlots(Dict<TKey, TValue, TComparer> dict)
+    {
+        _dict = dict;
+        Length = dict.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _dict.Count;
+
+    public bool TryGet(int slot, out Dict<TKey, TValue, TComparer>.Pair item)
+    {
+        bool used = _dict.TryGetSlot(slot, out item.Key, out item.Value);
+        return used;
+    }
+}
+
+/// <summary>The slots of a Dict, as pairs.</summary>
+public readonly struct DictSlots<TKey, TValue> : ISeqSlots<Dict<TKey, TValue>.Pair>
+    where TKey : unmanaged
+    where TValue : unmanaged
+{
+    readonly Dict<TKey, TValue, DefaultEqualityComparer<TKey>> _map;
+
+    internal DictSlots(Dict<TKey, TValue> dict)
+    {
+        _map = dict.Map;
+        Length = _map.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _map.Count;
+
+    public bool TryGet(int slot, out Dict<TKey, TValue>.Pair item)
+    {
+        bool used = _map.TryGetSlot(slot, out item.Key, out item.Value);
+        return used;
+    }
+}
+
+/// <summary>The slots of a StrDict, as pairs.</summary>
+public readonly struct StrDictSlots<TValue> : ISeqSlots<StrDict<TValue>.Pair>
+{
+    readonly StrDict<TValue> _dict;
+
+    internal StrDictSlots(StrDict<TValue> dict)
+    {
+        _dict = dict;
+        Length = dict.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _dict.Count;
+
+    public bool TryGet(int slot, out StrDict<TValue>.Pair item) => _dict.TryGetSlot(slot, out item);
+}
+
+/// <summary>The slots of a Dict, as keys.</summary>
+public readonly struct DictKeySlots<TKey, TValue, TComparer> : ISeqSlots<TKey>
+    where TKey : unmanaged
+    where TValue : unmanaged
+    where TComparer : unmanaged, IEqualityComparer<TKey>
+{
+    readonly Dict<TKey, TValue, TComparer> _dict;
+
+    internal DictKeySlots(Dict<TKey, TValue, TComparer> dict)
+    {
+        _dict = dict;
+        Length = dict.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _dict.Count;
+
+    public bool TryGet(int slot, out TKey item) => _dict.TryGetSlot(slot, out item, out _);
+}
+
+/// <summary>The slots of a Dict, as values.</summary>
+public readonly struct DictValueSlots<TKey, TValue, TComparer> : ISeqSlots<TValue>
+    where TKey : unmanaged
+    where TValue : unmanaged
+    where TComparer : unmanaged, IEqualityComparer<TKey>
+{
+    readonly Dict<TKey, TValue, TComparer> _dict;
+
+    internal DictValueSlots(Dict<TKey, TValue, TComparer> dict)
+    {
+        _dict = dict;
+        Length = dict.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _dict.Count;
+
+    public bool TryGet(int slot, out TValue item) => _dict.TryGetSlot(slot, out _, out item);
+}
+
+/// <summary>The slots of a StrDict, as keys.</summary>
+public readonly struct StrDictKeySlots<TValue> : ISeqSlots<string>
+{
+    readonly StrDict<TValue> _dict;
+
+    internal StrDictKeySlots(StrDict<TValue> dict)
+    {
+        _dict = dict;
+        Length = dict.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _dict.Count;
+
+    public bool TryGet(int slot, out string item)
+    {
+        bool used = _dict.TryGetSlot(slot, out StrDict<TValue>.Pair pair);
+        item = pair.Key;
+        return used;
+    }
+}
+
+/// <summary>The slots of a StrDict, as values.</summary>
+public readonly struct StrDictValueSlots<TValue> : ISeqSlots<TValue>
+{
+    readonly StrDict<TValue> _dict;
+
+    internal StrDictValueSlots(StrDict<TValue> dict)
+    {
+        _dict = dict;
+        Length = dict.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _dict.Count;
+
+    public bool TryGet(int slot, out TValue item)
+    {
+        bool used = _dict.TryGetSlot(slot, out StrDict<TValue>.Pair pair);
+        item = pair.Value;
+        return used;
+    }
+}
+
+/// <summary>The slots of an ArenaHashSet, as items.</summary>
+public readonly struct ArenaHashSetSlots<T, TComparer> : ISeqSlots<T>
+    where T : unmanaged
+    where TComparer : unmanaged, IEqualityComparer<T>
+{
+    readonly Dict<T, byte, TComparer> _map;
+
+    internal ArenaHashSetSlots(ArenaHashSet<T, TComparer> set)
+    {
+        _map = set.Map;
+        Length = _map.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _map.Count;
+
+    public bool TryGet(int slot, out T item) => _map.TryGetSlot(slot, out item, out _);
+}
+
+internal readonly struct PriorityQueueRanges<TElement, TPriority, TComparer> : ISeqRanges<(TElement Element, TPriority Priority), PriorityQueueSource<TElement, TPriority, TComparer>>
+    where TElement : unmanaged
+    where TPriority : unmanaged
+    where TComparer : unmanaged, IComparer<TPriority>
+{
+    readonly ArenaPriorityQueue<TElement, TPriority, TComparer> _queue;
+
+    internal PriorityQueueRanges(ArenaPriorityQueue<TElement, TPriority, TComparer> queue) => _queue = queue;
+
+    public int Length => _queue.Count;
+
+    public PriorityQueueSource<TElement, TPriority, TComparer> Range(int start, int end) => new(_queue, start, end);
+}
+
+/// <summary>The elements of an ArenaPriorityQueue with their priorities, in chunks of its heap, combined in heap order.</summary>
+public readonly struct PriorityQueueItems<TElement, TPriority, TComparer> : IParallelItems<(TElement Element, TPriority Priority)>
+    where TElement : unmanaged
+    where TPriority : unmanaged
+    where TComparer : unmanaged, IComparer<TPriority>
+{
+    readonly ArenaPriorityQueue<TElement, TPriority, TComparer> _queue;
+
+    internal PriorityQueueItems(ArenaPriorityQueue<TElement, TPriority, TComparer> queue) => _queue = queue;
+
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+        where TStage : ISeqStage<(TElement Element, TPriority Priority), TOut>, allows ref struct
+        where TPartial : unmanaged
+        where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
+        => SeqParallel.RunRanges<(TElement Element, TPriority Priority), PriorityQueueRanges<TElement, TPriority, TComparer>, PriorityQueueSource<TElement, TPriority, TComparer>, TOut, TStage, TPartial, TTerminal>(
+            new PriorityQueueRanges<TElement, TPriority, TComparer>(_queue), stage, terminal);
+}
+
+/// <summary>The slots of a Pool, as items.</summary>
+public readonly struct PoolSlots<T> : ISeqSlots<T> where T : unmanaged
+{
+    readonly Pool<T> _pool;
+
+    internal PoolSlots(Pool<T> pool)
+    {
+        _pool = pool;
+        Length = pool.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _pool.Count;
+
+    public bool TryGet(int slot, out T item) => _pool.TryGetSlot(slot, out item);
+}
+
+/// <summary>The slots of a Pool, as handles, as its foreach gives them.</summary>
+public readonly struct PoolHandleSlots<T> : ISeqSlots<Handle<T>> where T : unmanaged
+{
+    readonly Pool<T> _pool;
+
+    internal PoolHandleSlots(Pool<T> pool)
+    {
+        _pool = pool;
+        Length = pool.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _pool.Count;
+
+    public bool TryGet(int slot, out Handle<T> item) => _pool.TryGetHandle(slot, out item);
+}
+
+/// <summary>The slots of an ArenaLinkedList's pool, as items, in slot order (not the list's).</summary>
+public readonly struct LinkedListSlots<T> : ISeqSlots<T> where T : unmanaged
+{
+    readonly Pool<ArenaLinkedListNode<T>> _nodes;
+
+    internal LinkedListSlots(ArenaLinkedList<T> list)
+    {
+        _nodes = list.Nodes;
+        Length = _nodes.SlotCount;
+    }
+
+    public int Length { get; }
+
+    public int Count => _nodes.Count;
+
+    public bool TryGet(int slot, out T item)
+    {
+        bool live = _nodes.TryGetSlot(slot, out ArenaLinkedListNode<T> node);
+        item = node.Value;
+        return live;
+    }
+}
+
+internal readonly struct RefListRanges<T> : ISeqRanges<T, RefListSource<T>> where T : class
+{
+    readonly RefList<T> _list;
+
+    internal RefListRanges(RefList<T> list) => _list = list;
+
+    public int Length => _list.Count;
+
+    public RefListSource<T> Range(int start, int end) => new(_list, start, end);
+}
+
+/// <summary>The references in a RefList, in chunks by index, combined in order.</summary>
+public readonly struct RefListItems<T> : IParallelItems<T> where T : class
+{
+    readonly RefList<T> _list;
+
+    internal RefListItems(RefList<T> list) => _list = list;
+
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+        where TStage : ISeqStage<T, TOut>, allows ref struct
+        where TPartial : unmanaged
+        where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
+        => SeqParallel.RunRanges<T, RefListRanges<T>, RefListSource<T>, TOut, TStage, TPartial, TTerminal>(new RefListRanges<T>(_list), stage, terminal);
 }
 
 /// <summary>The bits of a BitArray, in chunks.</summary>
@@ -221,6 +620,59 @@ public readonly struct ListItems<T> : IParallelItems<T>
         if (_list.Count != count || _list.Capacity != capacity)
             throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
         return result;
+    }
+}
+
+/// <summary>The items of an ArenaList, in chunks, read when the query runs.</summary>
+public readonly struct ArenaListItems<T> : IParallelItems<T> where T : unmanaged
+{
+    readonly ArenaList<T> _list;
+
+    internal ArenaListItems(ArenaList<T> list) => _list = list;
+
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+        where TStage : ISeqStage<T, TOut>, allows ref struct
+        where TPartial : unmanaged
+        where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
+    {
+        // SAFETY: an item a lambda adds meanwhile isn't read, and a grown
+        // ArenaList keeps its old buffer until the arena is reset.
+        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_list.AsSpan(), stage, terminal); }
+    }
+}
+
+/// <summary>The items of an ArenaQueue, oldest first, in chunks, read when the query runs.</summary>
+public readonly struct ArenaQueueItems<T> : IParallelItems<T> where T : unmanaged
+{
+    readonly ArenaQueue<T> _queue;
+
+    internal ArenaQueueItems(ArenaQueue<T> queue) => _queue = queue;
+
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+        where TStage : ISeqStage<T, TOut>, allows ref struct
+        where TPartial : unmanaged
+        where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
+        => SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_queue.ItemsNow(), stage, terminal);
+}
+
+/// <summary>
+/// The items of an ArenaStack, in chunks from the bottom up (its foreach
+/// goes from the top down), read when the query runs.
+/// </summary>
+public readonly struct ArenaStackItems<T> : IParallelItems<T> where T : unmanaged
+{
+    readonly ArenaStack<T> _stack;
+
+    internal ArenaStackItems(ArenaStack<T> stack) => _stack = stack;
+
+    public TPartial Run<TOut, TStage, TPartial, TTerminal>(TStage stage, TTerminal terminal)
+        where TStage : ISeqStage<T, TOut>, allows ref struct
+        where TPartial : unmanaged
+        where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
+    {
+        // SAFETY: as ArenaListItems: an item a lambda pushes meanwhile isn't
+        // read, and a grown list keeps its old buffer until the arena's reset.
+        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_stack.Items.AsSpan(), stage, terminal); }
     }
 }
 
@@ -843,10 +1295,140 @@ internal static class SeqParallel
 
 public static partial class Seq
 {
+
+    /// <summary>
+    /// A query over the items of <paramref name="list"/>, as AsParallel over
+    /// a span. The items are read when Sum, Count, Min or Max runs; one a
+    /// lambda adds meanwhile isn't counted, and since a grown ArenaList keeps
+    /// its old buffer until the arena is reset, the chunks still read valid
+    /// memory.
+    /// </summary>
+    public static ParallelQuery<T, ArenaListItems<T>, T, StartStage<T>> AsParallel<T>(this ArenaList<T> list) where T : unmanaged
+        => new(new ArenaListItems<T>(list), default);
+
+    /// <summary>
+    /// A query over the pairs of <paramref name="dict"/> whose Sum, Count,
+    /// Min or Max runs on every processor, a range of its table's slots each,
+    /// combined in the order foreach gives. Its table only grows, so a pair a
+    /// lambda adds meanwhile may or may not be seen, but the slots read stay
+    /// valid while the arena lives.
+    /// </summary>
+    public static ParallelQuery<Dict<TKey, TValue>.Pair, SlotItems<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>, Dict<TKey, TValue>.Pair, StartStage<Dict<TKey, TValue>.Pair>> AsParallel<TKey, TValue>(this Dict<TKey, TValue> dict)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => new(new SlotItems<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>(new DictSlots<TKey, TValue>(dict)), default);
+
+    /// <summary>The pairs of a Dict with its own comparer, in parallel as AsParallel over a Dict.</summary>
+    public static ParallelQuery<Dict<TKey, TValue, TComparer>.Pair, SlotItems<Dict<TKey, TValue, TComparer>.Pair, DictSlots<TKey, TValue, TComparer>>, Dict<TKey, TValue, TComparer>.Pair, StartStage<Dict<TKey, TValue, TComparer>.Pair>> AsParallel<TKey, TValue, TComparer>(this Dict<TKey, TValue, TComparer> dict)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        where TComparer : unmanaged, IEqualityComparer<TKey>
+        => new(new SlotItems<Dict<TKey, TValue, TComparer>.Pair, DictSlots<TKey, TValue, TComparer>>(new DictSlots<TKey, TValue, TComparer>(dict)), default);
+
+    /// <summary>The pairs of a StrDict, in parallel as AsParallel over a Dict.</summary>
+    public static ParallelQuery<StrDict<TValue>.Pair, SlotItems<StrDict<TValue>.Pair, StrDictSlots<TValue>>, StrDict<TValue>.Pair, StartStage<StrDict<TValue>.Pair>> AsParallel<TValue>(this StrDict<TValue> dict)
+        => new(new SlotItems<StrDict<TValue>.Pair, StrDictSlots<TValue>>(new StrDictSlots<TValue>(dict)), default);
+
+    /// <summary>The keys of a Dict, in parallel as AsParallel over the Dict.</summary>
+    public static ParallelQuery<TKey, SlotItems<TKey, DictKeySlots<TKey, TValue, TComparer>>, TKey, StartStage<TKey>> AsParallel<TKey, TValue, TComparer>(this DictKeys<TKey, TValue, TComparer> keys)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        where TComparer : unmanaged, IEqualityComparer<TKey>
+        => new(new SlotItems<TKey, DictKeySlots<TKey, TValue, TComparer>>(new DictKeySlots<TKey, TValue, TComparer>(keys.Dict)), default);
+
+    /// <summary>The values of a Dict, in parallel as AsParallel over the Dict.</summary>
+    public static ParallelQuery<TValue, SlotItems<TValue, DictValueSlots<TKey, TValue, TComparer>>, TValue, StartStage<TValue>> AsParallel<TKey, TValue, TComparer>(this DictValues<TKey, TValue, TComparer> values)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        where TComparer : unmanaged, IEqualityComparer<TKey>
+        => new(new SlotItems<TValue, DictValueSlots<TKey, TValue, TComparer>>(new DictValueSlots<TKey, TValue, TComparer>(values.Dict)), default);
+
+    /// <summary>The keys of a StrDict, in parallel as AsParallel over the StrDict.</summary>
+    public static ParallelQuery<string, SlotItems<string, StrDictKeySlots<TValue>>, string, StartStage<string>> AsParallel<TValue>(this StrDictKeys<TValue> keys)
+        => new(new SlotItems<string, StrDictKeySlots<TValue>>(new StrDictKeySlots<TValue>(keys.Dict)), default);
+
+    /// <summary>The values of a StrDict, in parallel as AsParallel over the StrDict.</summary>
+    public static ParallelQuery<TValue, SlotItems<TValue, StrDictValueSlots<TValue>>, TValue, StartStage<TValue>> AsParallel<TValue>(this StrDictValues<TValue> values)
+        => new(new SlotItems<TValue, StrDictValueSlots<TValue>>(new StrDictValueSlots<TValue>(values.Dict)), default);
+
+    /// <summary>The items of an ArenaHashSet, in parallel as AsParallel over a Dict.</summary>
+    public static ParallelQuery<T, SlotItems<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>, T, StartStage<T>> AsParallel<T>(this ArenaHashSet<T> set)
+        where T : unmanaged
+        => new(new SlotItems<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>(new ArenaHashSetSlots<T, DefaultEqualityComparer<T>>(set.Set)), default);
+
+    /// <summary>The items of an ArenaHashSet with its own comparer, in parallel as AsParallel over a Dict.</summary>
+    public static ParallelQuery<T, SlotItems<T, ArenaHashSetSlots<T, TComparer>>, T, StartStage<T>> AsParallel<T, TComparer>(this ArenaHashSet<T, TComparer> set)
+        where T : unmanaged
+        where TComparer : unmanaged, IEqualityComparer<T>
+        => new(new SlotItems<T, ArenaHashSetSlots<T, TComparer>>(new ArenaHashSetSlots<T, TComparer>(set)), default);
+
+    /// <summary>
+    /// A query over the items of <paramref name="queue"/>, oldest first, as
+    /// AsParallel over a span: read when Sum, Count, Min or Max runs.
+    /// </summary>
+    public static ParallelQuery<T, ArenaQueueItems<T>, T, StartStage<T>> AsParallel<T>(this ArenaQueue<T> queue) where T : unmanaged
+        => new(new ArenaQueueItems<T>(queue), default);
+
+    /// <summary>
+    /// A query over the items of <paramref name="stack"/>, as AsParallel over
+    /// a span of them from the bottom up: read when Sum, Count, Min or Max
+    /// runs. The order only shows where PLINQ's does (a double Sum's rounding).
+    /// </summary>
+    public static ParallelQuery<T, ArenaStackItems<T>, T, StartStage<T>> AsParallel<T>(this ArenaStack<T> stack) where T : unmanaged
+        => new(new ArenaStackItems<T>(stack), default);
+
+    /// <summary>
+    /// A query over the elements of <paramref name="queue"/> with their
+    /// priorities, in no particular order (.NET's UnorderedItems), whose Sum,
+    /// Count, Min or Max runs on every processor, a chunk of its heap each.
+    /// </summary>
+    public static ParallelQuery<(TElement Element, TPriority Priority), PriorityQueueItems<TElement, TPriority, TComparer>, (TElement Element, TPriority Priority), StartStage<(TElement Element, TPriority Priority)>> AsParallel<TElement, TPriority, TComparer>(this ArenaPriorityQueue<TElement, TPriority, TComparer> queue)
+        where TElement : unmanaged
+        where TPriority : unmanaged
+        where TComparer : unmanaged, IComparer<TPriority>
+        => new(new PriorityQueueItems<TElement, TPriority, TComparer>(queue), default);
+
+    /// <summary>As AsParallel over a queue with a comparer: the elements with their priorities, in no particular order.</summary>
+    public static ParallelQuery<(TElement Element, TPriority Priority), PriorityQueueItems<TElement, TPriority, DefaultComparer<TPriority>>, (TElement Element, TPriority Priority), StartStage<(TElement Element, TPriority Priority)>> AsParallel<TElement, TPriority>(this ArenaPriorityQueue<TElement, TPriority> queue)
+        where TElement : unmanaged
+        where TPriority : unmanaged
+        => queue.Queue.AsParallel();
+
+    /// <summary>
+    /// A query over the items of <paramref name="list"/> whose Sum, Count,
+    /// Min or Max runs on every processor, a range of its pool's slots each:
+    /// the nodes in the order they sit in memory, not the list's order, which
+    /// only shows where PLINQ's order does (a double Sum's rounding).
+    /// </summary>
+    public static ParallelQuery<T, SlotItems<T, LinkedListSlots<T>>, T, StartStage<T>> AsParallel<T>(this ArenaLinkedList<T> list) where T : unmanaged
+        => new(new SlotItems<T, LinkedListSlots<T>>(new LinkedListSlots<T>(list)), default);
+
+    /// <summary>
+    /// A query over the items of <paramref name="pool"/> whose Sum, Count,
+    /// Min or Max runs on every processor, a range of its slots each,
+    /// combined in the order foreach gives. Chunks never move, so a slot read
+    /// stays valid while the arena lives.
+    /// </summary>
+    public static ParallelQuery<T, SlotItems<T, PoolSlots<T>>, T, StartStage<T>> AsParallel<T>(this Pool<T> pool) where T : unmanaged
+        => new(new SlotItems<T, PoolSlots<T>>(new PoolSlots<T>(pool)), default);
+
+    /// <summary>The handles of a pool's items, in parallel as AsParallel over the pool.</summary>
+    public static ParallelQuery<Handle<T>, SlotItems<Handle<T>, PoolHandleSlots<T>>, Handle<T>, StartStage<Handle<T>>> AsParallel<T>(this PoolHandles<T> handles) where T : unmanaged
+        => new(new SlotItems<Handle<T>, PoolHandleSlots<T>>(new PoolHandleSlots<T>(handles.Pool)), default);
+
+    /// <summary>
+    /// A query over the references in <paramref name="list"/> whose Sum,
+    /// Count, Min or Max runs on every processor, a range of indexes each,
+    /// combined in order.
+    /// </summary>
+    public static ParallelQuery<T, RefListItems<T>, T, StartStage<T>> AsParallel<T>(this RefList<T> list) where T : class
+        => new(new RefListItems<T>(list), default);
+
     // .NET's PLINQ has AsParallel() on every IEnumerable<T>, and a span's
     // would catch arrays too, so over a span, an array, a string, a List, a
     // BitArray and .NET's other collections a parallel query starts from the
-    // query AsQuery() makes: numbers.AsQuery().AsParallel().
+    // query AsQuery() makes: numbers.AsQuery().AsParallel(). The arena
+    // collections, which .NET can't see, have AsParallel() themselves.
 
     /// <summary>
     /// The query <paramref name="query"/> over a span (an array, a string),

@@ -16,17 +16,23 @@ while it runs. `samples/Queries.cs` uses all of them and checks the allocation c
 ## Write a query
 
 Queries start from a span, an array, a `string` (its chars), a `List<T>`, a `Dictionary` (or its `Keys` or
-`Values`), a `HashSet`, a `Queue`, a `Stack`, a `BitArray`, an `ArenaList<T>` (through `AsQuery()` or `AsSpan()`)
-or `Seq.Range`, and chain like LINQ's. The generic .NET collections are read as .NET reads them: changing one while
-a query over it runs throws an `InvalidOperationException`, as `foreach` over it does, and the selector runs as
-often as on .NET. A `BitArray` is read by index (its enumerator would box each bit), with the answers of .NET's
-`bits.Cast<bool>()`; its `Where` and `Select` are this library's own, since .NET's LINQ needs the `Cast<bool>()`
-first.
+`Values`), a `HashSet`, a `Queue`, a `Stack`, a `BitArray`, an `ArenaList<T>` (through `AsQuery()` or `AsSpan()`),
+a `RefList<T>`, an `ArenaQueue`, an `ArenaStack`, an `ArenaPriorityQueue`, an `ArenaLinkedList`, a `Dict` or a
+`StrDict` (or their `Keys` or `Values`), an `ArenaHashSet`, a `Pool` (its items, or its `Handles`) or `Seq.Range`,
+and chain like LINQ's. The generic .NET collections are read as .NET reads them: changing one while a query over it
+runs throws an `InvalidOperationException`, as `foreach` over it does, and the selector runs as often as on .NET. A
+`BitArray` is read by index (its enumerator would box each bit), with the answers of .NET's `bits.Cast<bool>()`;
+its `Where` and `Select` are this library's own, since .NET's LINQ needs the `Cast<bool>()` first. The arena
+collections are read in the order their `foreach` gives: an `ArenaQueue` oldest first, an `ArenaStack` newest
+first, an `ArenaLinkedList` first to last, a `Dict`, a `StrDict`, an `ArenaHashSet` or a `Pool` slot by slot. An
+`ArenaPriorityQueue` gives its elements with their priorities, as `(Element, Priority)` pairs in no particular
+order, as .NET's `UnorderedItems` does.
 
 A query starts from `AsQuery()`. On an array, a span, a `string` and .NET's collections, `Where`, `Select` and
 `AsParallel` are .NET's own LINQ and PLINQ, so code written with `using System.Linq` works here as it does on .NET,
 `.OrderBy`, `.ToList()` and the rest included. This library's operators, which allocate nothing, start from
-`numbers.AsQuery()`.
+`numbers.AsQuery()`. The arena collections, which .NET's LINQ can't see, also have `Where`, `Select` and
+`AsParallel` directly.
 
 <!-- sample: samples/Queries.cs operators -->
 ```csharp
@@ -178,14 +184,19 @@ are no threads (WebAssembly, DOS, UEFI, the C64).
 
 A `List<T>` works too: `list.AsQuery().AsParallel()` reads the list's items when `Sum`, `Count`, `Min` or `Max`
 runs, by index as PLINQ does. A lambda that adds to or removes from the list meanwhile is a mistake, and the
-program stops with the message .NET gives for a changed collection.
+program stops with the message .NET gives for a changed collection. An `ArenaList<T>` works the same way, from its
+own `AsParallel()`, except that an item a lambda adds during the run is simply not counted: a grown `ArenaList`
+keeps its old buffer until the arena is reset, so the threads still read valid memory.
 
-A `BitArray` (from `bits.AsQuery().AsParallel()`) is cut into chunks by index, as a span is. A `Dictionary` (or its
-`Keys` or `Values`), `HashSet`, `Queue` or `Stack` can only be read through its enumerator, so it can't be cut by
-index: from `AsQuery().AsParallel()`, its threads take batches of 256 items from the one enumerator in turn, as
-PLINQ does with such a collection. Which items end up together then depends on timing, so a `double` `Sum` can
-round differently from one run to the next. A lambda that changes the collection stops the program with .NET's
-message.
+An `ArenaQueue`, an `ArenaStack` and an `ArenaPriorityQueue` are cut into chunks as a span is (a stack's from the
+bottom up, a priority queue's in heap order). A `BitArray` (from `bits.AsQuery().AsParallel()`) is cut into chunks
+by index, as a span is, and a `Dict`, a `StrDict`, an `ArenaHashSet` or a `Pool` into ranges of its slots, combined
+in the order `foreach` gives. An `ArenaLinkedList` is cut into ranges of its nodes' slots, in the order they sit in
+memory rather than the list's. A `Dictionary` (or its `Keys` or `Values`), `HashSet`, `Queue` or `Stack` can only
+be read through its enumerator, so it can't be cut by index: from `AsQuery().AsParallel()`, its threads take
+batches of 256 items from the one enumerator in turn, as PLINQ does with such a collection. Which items end up
+together then depends on timing, so a `double` `Sum` can round differently from one run to the next. A lambda that
+changes the collection stops the program with .NET's message.
 
 The lambdas run on several threads at once, so they must only read what they share, and a `throw` in
 one ends the program, as in any `Parallel.For` (PLINQ would collect it in an `AggregateException`).

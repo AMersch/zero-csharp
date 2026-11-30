@@ -113,6 +113,7 @@ SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
     Threads
     Fibers
     Timers
@@ -194,6 +195,7 @@ DOS_SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
     Threads
     Records
     Shapes
@@ -319,6 +321,7 @@ ARM_SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
     Threads
     Fibers
     Timers

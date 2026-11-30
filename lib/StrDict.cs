@@ -222,6 +222,12 @@ public struct StrDict<TValue>
         public TValue Value;
     }
 
+    /// <summary>The keys, as .NET's Dictionary.Keys: for foreach and queries, in foreach's order.</summary>
+    public StrDictKeys<TValue> Keys => new(this);
+
+    /// <summary>The values, as .NET's Dictionary.Values: for foreach and queries, in foreach's order.</summary>
+    public StrDictValues<TValue> Values => new(this);
+
     /// <summary>For foreach: every key and value, in no particular order.</summary>
     /// <remarks>Don't Set or Remove during the loop: entries move, so some may be skipped or seen twice.</remarks>
     public Enumerator GetEnumerator()
@@ -229,6 +235,33 @@ public struct StrDict<TValue>
         if (_header != null)
             DebugCheck();
         return new Enumerator(this);
+    }
+
+    // For AsQuery and AsParallel (Seq.cs, SeqParallel.cs), which read the
+    // table slot by slot: how many slots there are now, and what one holds.
+    // A slot index below this count stays valid while the arena lives: the
+    // table only grows, and growing leaves the old entries where they were.
+    internal int SlotCount
+    {
+        get
+        {
+            if (_header == null)
+                return 0;
+            DebugCheck();
+            unsafe { return _header->Capacity; } // SAFETY: a live header.
+        }
+    }
+
+    internal bool TryGetSlot(int slot, out Pair pair)
+    {
+        unsafe
+        {
+            // SAFETY: slot is below a SlotCount read earlier, and the
+            // entries only grow.
+            ref Entry entry = ref At(_header, slot);
+            pair = new Pair { Key = entry.Key, Value = entry.Value };
+            return entry.Used;
+        }
     }
 
     public struct Enumerator
@@ -379,5 +412,55 @@ public struct StrDict<TValue>
     {
         if (Arena.DebugChecks)
             unsafe { Arena.CheckLive(_header->Arena, _header->Entries, 1); } // SAFETY: callers checked _header != null.
+    }
+}
+
+/// <summary>A StrDict's keys, in the order its foreach gives them: see <see cref="StrDict{TValue}.Keys"/>.</summary>
+public readonly struct StrDictKeys<TValue>
+{
+    internal readonly StrDict<TValue> Dict;
+
+    internal StrDictKeys(StrDict<TValue> dict) => Dict = dict;
+
+    /// <summary>How many keys there are.</summary>
+    public int Count => Dict.Count;
+
+    /// <summary>For foreach: every key, each the map's own copy.</summary>
+    public Enumerator GetEnumerator() => new(Dict.GetEnumerator());
+
+    public struct Enumerator
+    {
+        StrDict<TValue>.Enumerator _pairs;
+
+        internal Enumerator(StrDict<TValue>.Enumerator pairs) => _pairs = pairs;
+
+        public bool MoveNext() => _pairs.MoveNext();
+
+        public string Current => _pairs.Current.Key;
+    }
+}
+
+/// <summary>A StrDict's values, in the order its foreach gives them: see <see cref="StrDict{TValue}.Values"/>.</summary>
+public readonly struct StrDictValues<TValue>
+{
+    internal readonly StrDict<TValue> Dict;
+
+    internal StrDictValues(StrDict<TValue> dict) => Dict = dict;
+
+    /// <summary>How many values there are.</summary>
+    public int Count => Dict.Count;
+
+    /// <summary>For foreach: every value.</summary>
+    public Enumerator GetEnumerator() => new(Dict.GetEnumerator());
+
+    public struct Enumerator
+    {
+        StrDict<TValue>.Enumerator _pairs;
+
+        internal Enumerator(StrDict<TValue>.Enumerator pairs) => _pairs = pairs;
+
+        public bool MoveNext() => _pairs.MoveNext();
+
+        public TValue Current => _pairs.Current.Value;
     }
 }

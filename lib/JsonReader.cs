@@ -66,6 +66,9 @@ namespace System.Text.Json
             _inObject = false;
         }
 
+        // The whole text, for JsonDocument.ParseValue.
+        internal readonly ReadOnlySpan<byte> Buffer => _buffer;
+
         /// <summary>The kind of the last token read.</summary>
         public readonly JsonTokenType TokenType => _tokenType;
 
@@ -705,7 +708,7 @@ namespace System.Text.Json
 
         // The string's text with its escapes undone, as UTF-8 that may not be
         // valid (checked by whoever uses it); a lone escaped surrogate throws.
-        private readonly ReadOnlySpan<byte> UnescapedUtf8()
+        internal readonly ReadOnlySpan<byte> UnescapedUtf8()
         {
             ReadOnlySpan<byte> value = ValueSpan;
             if (!_escaped)

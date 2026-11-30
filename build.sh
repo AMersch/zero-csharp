@@ -162,6 +162,7 @@ ALL_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
@@ -228,6 +229,7 @@ DOS_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -345,6 +347,7 @@ ARM_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
     "${SMALL_SAMPLES[@]}"
     Blink
 )

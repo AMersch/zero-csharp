@@ -422,6 +422,8 @@ namespace System.Text.Json
 
         /// <summary>Writes a number.</summary>
         public void WriteNumberValue(int value) { StartValue(); WriteFormatted(value); AfterValue(JsonTokenType.Number); }
+        // A number already written as JSON (JsonElement.WriteTo), laid out as numbers are.
+        internal void WriteNumberValue(ReadOnlySpan<byte> utf8FormattedNumber) { StartValue(); WriteBytes(utf8FormattedNumber); AfterValue(JsonTokenType.Number); }
         /// <summary>Writes a number.</summary>
         public void WriteNumberValue(long value) { StartValue(); WriteFormatted(value); AfterValue(JsonTokenType.Number); }
         /// <summary>Writes a number.</summary>

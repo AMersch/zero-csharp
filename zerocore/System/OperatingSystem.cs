@@ -6,6 +6,12 @@ namespace System
     // runtime.c files), the number ../lib/FileSystem.cs reads too. A call costs
     // that function's two instructions.
     //
+    // What a build of zerocore can't be answers false at build time, so the
+    // branch for another system folds away (and its C functions needn't link):
+    // in the -d WASM build (WebAssembly, DOS, the microcontrollers, the C64,
+    // the X16) only IsWasi asks, and in the -d LLP64 one (Windows, UEFI) only
+    // IsWindows; the C64's build answers everything at build time.
+    //
     // UEFI, DOS, the microcontrollers, the C64 and the Commander X16 are none
     // of .NET's systems, so every Is* method is false there. The iOS simulator
     // links macOS's routines (native/mac-arm64.S), so it answers as macOS:
@@ -46,22 +52,38 @@ namespace System
 
         public static bool IsBrowser() => false;
 
+#if WASM && !C64
         public static bool IsWasi() => Runtime.Platform.ZeroSystem() == Wasi;
+#else
+        public static bool IsWasi() => false;
+#endif
 
         // Not on Android, as in .NET.
+#if WASM || LLP64
+        public static bool IsLinux() => false;
+#else
         public static bool IsLinux()
         {
             int system = Runtime.Platform.ZeroSystem();
             return system == LinuxX64 || system == LinuxArm64;
         }
+#endif
 
         public static bool IsFreeBSD() => false;
 
+#if WASM || LLP64
+        public static bool IsAndroid() => false;
+#else
         public static bool IsAndroid() => Runtime.Platform.ZeroSystem() == Android;
+#endif
 
         public static bool IsIOS() => false;
 
+#if WASM || LLP64
+        public static bool IsMacOS() => false;
+#else
         public static bool IsMacOS() => Runtime.Platform.ZeroSystem() == MacOS;
+#endif
 
         public static bool IsMacCatalyst() => false;
 
@@ -69,6 +91,10 @@ namespace System
 
         public static bool IsWatchOS() => false;
 
+#if LLP64
         public static bool IsWindows() => Runtime.Platform.ZeroSystem() == Windows;
+#else
+        public static bool IsWindows() => false;
+#endif
     }
 }

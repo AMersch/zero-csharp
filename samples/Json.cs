@@ -438,6 +438,10 @@ public static class Program
 
         Same("trailing commas", "StartObject@0 PropertyName@1 StartArray@1 Number@2 EndArray@1 EndObject@0",
             Tokens("{\"a\": [1,],}"u8, new JsonReaderOptions { AllowTrailingCommas = true }));
+        // After a property name, a comment, a comma and a comment, .NET takes
+        // a value where a name would be, a string too.
+        Same("a string after a comma and comments", "StartObject@0 PropertyName@1 Comment@1 Comment@1 String@1 PropertyName@1 Number@1 EndObject@0",
+            Tokens("{\"a\":/*c*/,/*d*/\"b\",\"c\":1}"u8, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Allow }));
         Same("several values", "Number@0 StartArray@0 EndArray@0 String@0",
             Tokens("1 [] \"x\""u8, new JsonReaderOptions { AllowMultipleValues = true }));
         Same("deep within MaxDepth", "StartArray@0 StartArray@1 EndArray@1 EndArray@0",

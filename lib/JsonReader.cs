@@ -35,6 +35,7 @@ namespace System.Text.Json
         private bool _escaped;
         private bool _afterComma; // a comma was read, then a comment (CommentHandling.Allow)
         private bool _commaAfterName; // the comma followed a property name and a comment
+        private bool _commaRead; // ReadComma read a comma since the last token
         private int _extraLines;      // line breaks that aren't \n: a // comment's lone \r, U+2028 or U+2029
         private int _extraLineStart;  // where the line after the last of them starts
 
@@ -58,6 +59,7 @@ namespace System.Text.Json
             _escaped = false;
             _afterComma = false;
             _commaAfterName = false;
+            _commaRead = false;
             _extraLines = 0;
             _extraLineStart = 0;
             _depth = 0;
@@ -189,7 +191,10 @@ namespace System.Text.Json
                 _afterComma = true;
                 return ReadComment();
             }
-            return AfterComma(next);
+            _commaRead = true;
+            bool read = AfterComma(next);
+            _commaRead = false;
+            return read;
         }
 
         /// <summary>Skips the children of the current object or array (or the value of the current property name): afterwards the token is its end (or the value).</summary>
@@ -236,10 +241,11 @@ namespace System.Text.Json
                 return ReadEnd(b);
             // A comma that followed a property name and a comment, and came
             // before another comment ({"a":/*c*/,/*d*/): .NET then takes a value
-            // where a name would be.
+            // where a name would be, a string too ({"a":/*c*/,/*d*/"b","c":1}
+            // reads "b" as a value).
             bool afterName = _commaAfterName;
             _commaAfterName = false;
-            if (afterName && commentAfterComma && _inObject && b != '"' && b != '}')
+            if (afterName && commentAfterComma && _inObject && b != '}')
                 return ReadValue(b);
             if (_inObject)
             {
@@ -552,10 +558,11 @@ namespace System.Text.Json
             throw Error("'" + Printable(kind) + "' is invalid after '/' at the beginning of the comment. Expected either '/' or '*'.", start);
         }
 
-        // The message for a byte that can't start what comes next: after a
-        // comment token .NET says so, in a message of its own.
+        // The message for a byte that can't start what comes next: right after
+        // a comment token .NET says so, in a message of its own; once a comma
+        // has followed the comment ([{}/*c*/,,), the usual message.
         private readonly string AfterCommentOr(byte b, string rest) =>
-            _tokenType == JsonTokenType.Comment && b == (byte)',' && _previous != JsonTokenType.PropertyName && (_depth > 0 || _previous == JsonTokenType.None)
+            _tokenType == JsonTokenType.Comment && !_commaRead && b == (byte)',' && _previous != JsonTokenType.PropertyName && (_depth > 0 || _previous == JsonTokenType.None)
                 ? "'" + Printable(b) + "' is an invalid start of a property name or value, after a comment."
                 : "'" + Printable(b) + rest;
 

@@ -138,6 +138,11 @@ public static class Program
         Reads("\uFEFF[1]", "'0xEF' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 0.");
         Reads("[1]//c", "'/' is invalid after a single JSON value. Expected end of data. LineNumber: 0 | BytePositionInLine: 3.");
         Reads("[1]/*c", "Expected end of comment, but instead reached end of data. LineNumber: 0 | BytePositionInLine: 3.", new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+        // A second comma after a comment: the usual message, not the one for a
+        // comma right after a comment.
+        var allow = new JsonReaderOptions { CommentHandling = JsonCommentHandling.Allow };
+        Reads("[{}/*c*/,,1]", "',' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 9.", allow);
+        Reads("{\"a\":1/*c*/,,\"b\":2}", "',' is an invalid start of a property name. Expected a '\"'. LineNumber: 0 | BytePositionInLine: 12.", allow);
         Reads(new string('[', 65), "The maximum configured depth of 64 has been exceeded. Cannot read next JSON array. LineNumber: 0 | BytePositionInLine: 64.");
         Reads("[{}]", "The maximum configured depth of 1 has been exceeded. Cannot read next JSON object. LineNumber: 0 | BytePositionInLine: 1.", new JsonReaderOptions { MaxDepth = 1 });
 

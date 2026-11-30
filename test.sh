@@ -83,6 +83,7 @@ SAMPLES=(
     VirtualTest
     Casts
     Core
+    Platform
     Bits
     Tables
     Files

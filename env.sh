@@ -20,13 +20,24 @@ BFLAT_DIR=${BFLAT_DIR:-${BFLAT_FORK:-../bflat}/layouts/linux-glibc-$HOST_ARCH}
 # programs; ./build.sh --mac has it compile only, and links on the Mac.
 IMAGE="bflat-zero-build:2-$HOST_ARCH"
 
+# ensure_image [x64|arm64]: builds the image for that architecture (default
+# this machine's, $IMAGE) if it isn't there yet. Each architecture has its own
+# tag: an image is built for one platform, and docker run --platform with
+# another doesn't find it. sdk/trim-layout.sh runs an x64 layout's own bflat,
+# so it needs the x64 image on an Apple Silicon Mac too (emulated).
 ensure_image() {
+    local arch=${1:-$HOST_ARCH} platform
+    case "$arch" in
+        x64)   platform=linux/amd64 ;;
+        arm64) platform=linux/arm64 ;;
+        *) echo "Error: no build image for architecture '$arch'." >&2; exit 1 ;;
+    esac
     if ! command -v docker >/dev/null 2>&1; then
         echo "Error: Docker is required on macOS (bflat runs in a Linux container)." >&2
         exit 1
     fi
-    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-        docker build --platform "$DOCKER_PLATFORM" -t "$IMAGE" docker
+    if ! docker image inspect "bflat-zero-build:2-$arch" >/dev/null 2>&1; then
+        docker build --platform "$platform" -t "bflat-zero-build:2-$arch" docker
     fi
 }
 

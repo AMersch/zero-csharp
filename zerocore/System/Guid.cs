@@ -455,17 +455,13 @@ namespace System
             return ok;
         }
 
-        private static ReadOnlySpan<char> Trim(ReadOnlySpan<char> s) => Trim(s, false);
-
-        // Without whitespace at either end: char.IsWhiteSpace's, or for UTF-8
-        // text (bytes widened to chars) UTF-8's, as .NET's TrimUtf8.
-        private static ReadOnlySpan<char> Trim(ReadOnlySpan<char> s, bool utf8)
+        private static ReadOnlySpan<char> Trim(ReadOnlySpan<char> s)
         {
-            int start = 0, end = s.Length, n;
-            while (start < end && (n = WhiteSpaceAt(s.Slice(0, end), start, utf8)) > 0)
-                start += n;
-            while (end > start && (n = WhiteSpaceBefore(s.Slice(start, end - start), utf8)) > 0)
-                end -= n;
+            int start = 0, end = s.Length;
+            while (start < end && char.IsWhiteSpace(s[start]))
+                start++;
+            while (end > start && char.IsWhiteSpace(s[end - 1]))
+                end--;
             return s.Slice(start, end - start);
         }
 
@@ -477,15 +473,89 @@ namespace System
             InvalidChar, InvLen, Unrecognized, OverflowByte, OverflowUInt32,
         }
 
+        // Text to parse, UTF-16 or UTF-8, read in place: a UTF-8 byte reads
+        // as the char of the same number, so lengths and positions are the
+        // bytes', as in .NET.
+        // One span of bytes either way (UTF-16 as its little-endian bytes,
+        // as every target here is), so that passing one copies little.
+        private readonly ref struct Text
+        {
+            private readonly ReadOnlySpan<byte> _raw;
+            public readonly bool Utf8;
+
+            public Text(ReadOnlySpan<char> chars)
+            {
+                _raw = MemoryMarshal.CreateReadOnlySpan(ref Unsafe.As<char, byte>(ref MemoryMarshal.GetReference(chars)), chars.Length * 2);
+                Utf8 = false;
+            }
+
+            public Text(ReadOnlySpan<byte> bytes) { _raw = bytes; Utf8 = true; }
+
+            public int Length => Utf8 ? _raw.Length : _raw.Length >> 1;
+
+            // Not inlined: read everywhere, and a 6502 has little room.
+            public char this[int i]
+            {
+                [MethodImpl(MethodImplOptions.NoInlining)]
+                get => Utf8 ? (char)_raw[i] : (char)(_raw[2 * i] | _raw[2 * i + 1] << 8);
+            }
+
+            public Text Slice(int start, int length) =>
+                Utf8 ? new Text(_raw.Slice(start, length)) : new Text(_raw.Slice(2 * start, 2 * length), false);
+
+            private Text(ReadOnlySpan<byte> raw, bool utf8) { _raw = raw; Utf8 = utf8; }
+        }
+
+        // Reads text as if its whitespace weren't there (skip), going forward;
+        // a step back starts again from the beginning, which X's parsing does
+        // once a group. .NET copies the text without its whitespace instead:
+        // in zero mode that copy would stay allocated.
+        private ref struct Cursor
+        {
+            private readonly Text _text;
+            private readonly bool _skip;
+            public readonly int Length;
+            private int _logical, _physical;
+
+            public Cursor(Text text, int length, bool skip)
+            {
+                _text = text;
+                _skip = skip;
+                Length = length;
+                _logical = 0;
+                _physical = skip ? Skip(text, 0) : 0;
+            }
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            public char At(int k)
+            {
+                if (!_skip)
+                    return _text[k];
+                if (k < _logical)
+                {
+                    _logical = 0;
+                    _physical = Skip(_text, 0);
+                }
+                for (; _logical < k; _logical++)
+                    _physical = Skip(_text, _physical + 1);
+                return _text[_physical];
+            }
+
+            private static int Skip(in Text text, int p)
+            {
+                int n;
+                while (p < text.Length && (n = WhiteSpaceAt(text, p, text.Length)) > 0)
+                    p += n;
+                return p;
+            }
+        }
+
         // .NET's GuidResult: the value as it is parsed, and whether a failure
-        // throws. UTF-8 text comes in widened one byte to one char (so lengths
-        // and positions are the bytes'), with _utf8 set so that whitespace is
-        // UTF-8's.
+        // throws.
         private struct Parser
         {
             private Guid _value;
             private readonly ThrowStyle _throwStyle;
-            private bool _utf8;
 
             public Parser(ThrowStyle throwStyle) { this = default; _throwStyle = throwStyle; }
 
@@ -512,60 +582,67 @@ namespace System
                 });
             }
 
-            public bool ParseUtf8(ReadOnlySpan<byte> utf8)
-            {
-                Span<char> chars = utf8.Length <= 128 ? stackalloc char[128] : new char[utf8.Length];
-                for (int i = 0; i < utf8.Length; i++)
-                    chars[i] = (char)utf8[i];
-                _utf8 = true;
-                return ParseAny(chars.Slice(0, utf8.Length));
-            }
+            public bool ParseUtf8(ReadOnlySpan<byte> utf8) => ParseAny(new Text(utf8));
 
-            public bool ParseAny(ReadOnlySpan<char> s)
+            public bool ParseAny(ReadOnlySpan<char> s) => ParseAny(new Text(s));
+
+            private bool ParseAny(Text t)
             {
-                s = Trim(s, _utf8);
-                if (s.Length < 32)
+                // Trimmed: char.IsWhiteSpace's whitespace, or UTF-8's (as .NET's TrimUtf8).
+                int start = 0, end = t.Length, n;
+                while (start < end && (n = WhiteSpaceAt(t, start, end)) > 0)
+                    start += n;
+                while (end > start && (n = WhiteSpaceBefore(t, start, end)) > 0)
+                    end -= n;
+                t = t.Slice(start, end - start);
+                if (t.Length < 32)
                     return Fail(Failure.Unrecognized);
-                return s[0] switch
+                if (t[0] == '{' && t[9] != '-')
+                    return ParseX(t);
+                return t[0] switch
                 {
-                    '(' => ParseP(s),
-                    '{' => s[9] == '-' ? ParseB(s) : ParseX(s),
-                    _ => s[8] == '-' ? ParseD(s) : ParseN(s),
+                    '(' => ParseP(t),
+                    '{' => ParseB(t),
+                    _ => t[8] == '-' ? ParseD(t) : ParseN(t),
                 };
             }
 
-            public bool ParseExact(ReadOnlySpan<char> s, char format) => (format | 0x20) switch
+            public bool ParseExact(ReadOnlySpan<char> s, char format)
             {
-                'd' => ParseD(s),
-                'n' => ParseN(s),
-                'b' => ParseB(s),
-                'p' => ParseP(s),
-                'x' => ParseX(s),
-                _ => false,
-            };
+                Text t = new Text(s);
+                return (format | 0x20) switch
+                {
+                    'd' => ParseD(t),
+                    'n' => ParseN(t),
+                    'b' => ParseB(t),
+                    'p' => ParseP(t),
+                    'x' => ParseX(t),
+                    _ => false,
+                };
+            }
 
-            private bool ParseB(ReadOnlySpan<char> s)
+            private bool ParseB(in Text s)
             {
                 if (s.Length != 38 || s[0] != '{' || s[37] != '}')
                     return Fail(Failure.InvLen);
                 return ParseD(s.Slice(1, 36));
             }
 
-            private bool ParseP(ReadOnlySpan<char> s)
+            private bool ParseP(in Text s)
             {
                 if (s.Length != 38 || s[0] != '(' || s[37] != ')')
                     return Fail(Failure.InvLen);
                 return ParseD(s.Slice(1, 36));
             }
 
-            private bool ParseN(ReadOnlySpan<char> s)
+            private bool ParseN(in Text s)
             {
                 if (s.Length != 32)
                     return Fail(Failure.InvLen);
                 return DecodeHex(s, false) || Fail(Failure.InvalidChar);
             }
 
-            private bool ParseD(ReadOnlySpan<char> s)
+            private bool ParseD(in Text s)
             {
                 if (s.Length != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-')
                     return Fail(s.Length != 36 ? Failure.InvLen : Failure.Dashes);
@@ -574,7 +651,7 @@ namespace System
 
             // The 16 bytes of N's 32 hex digits, or of D's with the dashes
             // between; false if any isn't a hex digit.
-            private bool DecodeHex(ReadOnlySpan<char> s, bool dashes)
+            private bool DecodeHex(in Text s, bool dashes)
             {
                 Span<byte> bytes = stackalloc byte[16];
                 int bad = 0;
@@ -598,16 +675,17 @@ namespace System
             // for four digits). The last eight digits never took a prefix:
             // plain hex. (.NET tries this only for text with an x, X or +;
             // without one it fails here anyway, as DecodeHex did.)
-            private bool ParseDCompat(ReadOnlySpan<char> s)
+            private bool ParseDCompat(in Text s)
             {
                 Span<byte> bytes = stackalloc byte[16];
+                Cursor c = new Cursor(s, s.Length, false);
                 bool overflow = false;
                 for (int group = 0; group < 5; group++)
                 {
                     // Groups at 0 (8 long), 9, 14, 19 and 24 (4 long), into
                     // bytes 0-3, 4-5, 6-7, 8-9 and 10-11.
                     int start = group == 0 ? 0 : 4 + 5 * group, at = group == 0 ? 0 : 2 + 2 * group;
-                    if (!ParseHex(s.Slice(start, group == 0 ? 8 : 4), out uint value, ref overflow))
+                    if (!ParseHex(ref c, start, group == 0 ? 8 : 4, out uint value, ref overflow))
                         return false;
                     Put(bytes, at, value, group == 0 ? 4 : 2);
                 }
@@ -625,18 +703,25 @@ namespace System
             // {0xdddddddd,0xdddd,0xdddd,{0xdd,0xdd,0xdd,0xdd,0xdd,0xdd,0xdd,0xdd}},
             // with whitespace allowed anywhere, groups of any length, and the
             // checks, in their order, and overflow rules of .NET's.
-            private bool ParseX(ReadOnlySpan<char> s)
+            private bool ParseX(in Text t)
             {
-                Span<char> buffer = s.Length <= 128 ? stackalloc char[128] : default;
-                scoped ReadOnlySpan<char> t = s;
-                if (!RemoveWhiteSpace(ref t, buffer))
-                    return Fail(Failure.InvalidChar);
-                return ParseXGroups(t);
-            }
+                // The length without whitespace; UTF-8 text must be valid
+                // UTF-8, all of it, before anything else.
+                int length = 0;
+                for (int i = 0; i < t.Length;)
+                {
+                    int n = WhiteSpaceAt(t, i, t.Length);
+                    if (n == 0)
+                    {
+                        if ((n = t.Utf8 ? Utf8Length(t, i) : 1) == 0)
+                            return Fail(Failure.InvalidChar);
+                        length += n;
+                    }
+                    i += n;
+                }
+                Cursor s = new Cursor(t, length, true);
 
-            private bool ParseXGroups(ReadOnlySpan<char> s)
-            {
-                if (s.Length == 0 || s[0] != '{')
+                if (s.Length == 0 || s.At(0) != '{')
                     return Fail(Failure.Brace);
                 // Eleven groups: three numbers, then eight bytes in braces.
                 // Each starts at the "0x" after the previous one's comma.
@@ -647,50 +732,27 @@ namespace System
                 {
                     if (group == 3)
                     {
-                        if ((uint)s.Length <= (uint)(numStart + numLen + 1) || s[numStart + numLen + 1] != '{')
+                        if ((uint)s.Length <= (uint)(numStart + numLen + 1) || s.At(numStart + numLen + 1) != '{')
                             return Fail(Failure.Brace);
                         numLen++;
                     }
-                    if (!IsHexPrefix(s, numStart + numLen + 1))
+                    if (!IsHexPrefix(ref s, numStart + numLen + 1))
                         return Fail(Failure.HexPrefix);
                     numStart += numLen + 3;
-                    numLen = IndexOf(s, numStart, group < 10 ? ',' : '}');
+                    numLen = IndexOf(ref s, numStart, group < 10 ? ',' : '}');
                     if (numLen <= 0)
                         return Fail(group < 10 ? Failure.Comma : Failure.BraceAfterLastNumber);
                     // The three numbers overflow only past 32 bits, as
                     // .NET's first version had it; the bytes past 8.
-                    if (!ParseHex(s.Slice(numStart, numLen), out uint value, ref overflow) || overflow || (group >= 3 && value > 0xFF))
+                    if (!ParseHex(ref s, numStart, numLen, out uint value, ref overflow) || overflow || (group >= 3 && value > 0xFF))
                         return Fail(overflow ? Failure.OverflowUInt32 : value > 0xFF ? Failure.OverflowByte : Failure.InvalidChar);
                     Put(bytes, group == 0 ? 0 : group < 3 ? 2 + 2 * group : group + 5, value, group == 0 ? 4 : group < 3 ? 2 : 1);
                 }
-                if (numStart + numLen + 1 >= s.Length || s[numStart + numLen + 1] != '}')
+                if (numStart + numLen + 1 >= s.Length || s.At(numStart + numLen + 1) != '}')
                     return Fail(Failure.EndBrace);
                 if (numStart + numLen + 1 != s.Length - 1)
                     return Fail(Failure.ExtraJunkAtEnd);
                 _value = new Guid(bytes, true);
-                return true;
-            }
-
-            // s without its whitespace, in buffer or, when that's too small, a
-            // new array; false if UTF-8 text isn't valid UTF-8.
-            private readonly bool RemoveWhiteSpace(ref ReadOnlySpan<char> s, Span<char> buffer)
-            {
-                Span<char> result = buffer.Length >= s.Length ? buffer : new char[s.Length];
-                int length = 0;
-                for (int i = 0; i < s.Length;)
-                {
-                    int n = WhiteSpaceAt(s, i, _utf8);
-                    if (n > 0)
-                    {
-                        i += n;
-                        continue;
-                    }
-                    if ((n = _utf8 ? Utf8Length(s, i) : 1) == 0)
-                        return false;
-                    for (; n > 0; n--)
-                        result[length++] = s[i++];
-                }
-                s = result.Slice(0, length);
                 return true;
             }
 
@@ -707,35 +769,36 @@ namespace System
                 }
             }
 
-            private static int IndexOf(ReadOnlySpan<char> s, int start, char c)
+            private static int IndexOf(ref Cursor s, int start, char c)
             {
                 for (int i = start; i < s.Length; i++)
-                    if (s[i] == c)
+                    if (s.At(i) == c)
                         return i - start;
                 return -1;
             }
 
-            private static bool IsHexPrefix(ReadOnlySpan<char> s, int i) =>
-                i + 1 < s.Length && s[i] == '0' && (s[i + 1] | 0x20) == 'x';
+            private static bool IsHexPrefix(ref Cursor s, int i) =>
+                i + 1 < s.Length && s.At(i) == '0' && (s.At(i + 1) | 0x20) == 'x';
 
-            // A group of X (or of D's compatibility forms): an optional "+",
-            // an optional "0x", any number of leading zeros, then hex digits;
-            // overflow if more than eight digits remain.
-            private static bool ParseHex(ReadOnlySpan<char> s, out uint result, ref bool overflow)
+            // A group of X (or of D's compatibility forms), count characters
+            // from start: an optional "+", an optional "0x", any number of
+            // leading zeros, then hex digits; overflow if more than eight
+            // digits remain.
+            private static bool ParseHex(ref Cursor s, int start, int count, out uint result, ref bool overflow)
             {
-                if (s.Length > 0 && s[0] == '+')
-                    s = s.Slice(1);
-                if (s.Length > 1 && s[0] == '0' && (s[1] | 0x20) == 'x')
-                    s = s.Slice(2);
-                int i = 0;
-                while (i < s.Length && s[i] == '0')
+                int i = start, end = start + count;
+                if (i < end && s.At(i) == '+')
+                    i++;
+                if (end - i > 1 && s.At(i) == '0' && (s.At(i + 1) | 0x20) == 'x')
+                    i += 2;
+                while (i < end && s.At(i) == '0')
                     i++;
                 result = 0;
                 int digits = 0;
                 bool ok = true;
-                for (; i < s.Length; i++)
+                for (; i < end; i++)
                 {
-                    int digit = HexValue(s[i]);
+                    int digit = HexValue(s.At(i));
                     if (digit < 0)
                     {
                         ok = false;
@@ -758,17 +821,15 @@ namespace System
             return lower <= 5 && c < 0x80 ? (int)lower + 10 : -1;
         }
 
-        // The length of the whitespace at s[i]: one char (char.IsWhiteSpace),
-        // or for UTF-8 text (bytes widened to chars) the one to three bytes of
-        // one (all are in the first 64K); 0 if none.
-        private static int WhiteSpaceAt(ReadOnlySpan<char> s, int i, bool utf8)
+        // The length of the whitespace at s[i], before end: one char
+        // (char.IsWhiteSpace), or in UTF-8 text the one to three bytes of one
+        // (all are in the first 64K); 0 if none.
+        private static int WhiteSpaceAt(in Text s, int i, int end)
         {
             char c = s[i];
-            if (!utf8)
+            if (!s.Utf8 || c < 0x80)
                 return char.IsWhiteSpace(c) ? 1 : 0;
-            if (c < 0x80)
-                return char.IsWhiteSpace(c) ? 1 : 0;
-            int n = s.Length - i;
+            int n = end - i;
             if (c == 0xC2)
                 return n >= 2 && (s[i + 1] == 0x85 || s[i + 1] == 0xA0) ? 2 : 0;
             if (n < 3 || c < 0xE1 || c > 0xE3 || (s[i + 1] & 0xC0) != 0x80 || (s[i + 2] & 0xC0) != 0x80)
@@ -776,18 +837,18 @@ namespace System
             return char.IsWhiteSpace((char)((c & 0x0F) << 12 | (s[i + 1] & 0x3F) << 6 | (s[i + 2] & 0x3F))) ? 3 : 0;
         }
 
-        // The same for the whitespace that ends s.
-        private static int WhiteSpaceBefore(ReadOnlySpan<char> s, bool utf8)
+        // The same for the whitespace that ends s between start and end.
+        private static int WhiteSpaceBefore(in Text s, int start, int end)
         {
-            for (int n = 1; n <= 3 && n <= s.Length; n++)
-                if (WhiteSpaceAt(s, s.Length - n, utf8) == n)
+            for (int n = 1; n <= 3 && n <= end - start; n++)
+                if (WhiteSpaceAt(s, end - n, end) == n)
                     return n;
             return 0;
         }
 
-        // The length of the well-formed UTF-8 sequence at s[i] (bytes widened
-        // to chars), or 0 if it isn't one.
-        private static int Utf8Length(ReadOnlySpan<char> s, int i)
+        // The length of the well-formed UTF-8 sequence at s[i], or 0 if it
+        // isn't one.
+        private static int Utf8Length(in Text s, int i)
         {
             int b0 = s[i];
             if (b0 < 0x80) return 1;

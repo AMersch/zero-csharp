@@ -121,7 +121,7 @@ static class Program
 
     static string Text(S.Guid g)
     {
-        switch (R.Next(10))
+        switch (R.Next(11))
         {
             case 0: return Compat(g);
             case 1: return Mutate(Compat(g));
@@ -151,6 +151,25 @@ static class Program
                 return sb.ToString();
             }
             case 5: return Spaces[R.Next(Spaces.Length)] + g.ToString(Formats[R.Next(2, 12)]) + Spaces[R.Next(Spaces.Length)];
+            case 6:
+            {
+                // Long text: X padded with runs of whitespace or zeros (the
+                // parser reads it in place), or any format with long padding.
+                string x = R.Next(4) == 0 ? g.ToString(Formats[R.Next(2, 12)]) : g.ToString("X");
+                var sb = new StringBuilder();
+                foreach (char ch in x)
+                {
+                    sb.Append(ch);
+                    if (R.Next(12) == 0)
+                        for (int n = R.Next(1, 60); n > 0; n--)
+                            sb.Append(Spaces[R.Next(Spaces.Length)]);
+                    if (ch == 'x' && R.Next(8) == 0)
+                        sb.Append(new string('0', R.Next(1, 200)));
+                }
+                if (R.Next(4) == 0)
+                    sb.Insert(0, new string(' ', R.Next(1, 300)));
+                return R.Next(4) == 0 ? Mutate(sb.ToString()) : sb.ToString();
+            }
             default: return g.ToString(Formats[R.Next(2, 12)]);
         }
     }

@@ -75,6 +75,24 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine();
 
+        Console.WriteLine("--- ArenaList AddRange ---");
+        var ranged = ArenaList<int>.Create(arena, 4);
+        ranged.Add(1);
+        bool grew = ranged.AddRange(stackalloc int[] { 2, 3, 4, 5, 6 });
+        Console.WriteLine($"AddRange grows to fit: {grew}, Count {ranged.Count}, last {ranged.Get(5)}");
+        arena.Alloc<int>(); // so the next growth can't extend the buffer in place
+        Span<int> own;
+        unsafe { own = ranged.AsSpan(); } // SAFETY: growing leaves the old buffer allocated.
+        bool doubled = ranged.AddRange(own);
+        Console.WriteLine($"AddRange of its own items: {doubled}, Count {ranged.Count}, [6] {ranged.Get(6)}, [11] {ranged.Get(11)}");
+        Console.WriteLine($"AddRange of nothing: {ranged.AddRange(default)}, Count {ranged.Count}");
+        Console.WriteLine($"AddRange on default(List): {notCreated.AddRange(stackalloc int[] { 1 })}");
+        Arena capped = Arena.Create(64, maxCapacity: 64);
+        var full = ArenaList<int>.Create(capped, 4);
+        bool added = full.AddRange(stackalloc int[20]);
+        Console.WriteLine($"AddRange past a full arena: {added}, Count {full.Count}");
+        Console.WriteLine();
+
         Console.WriteLine("--- ArenaList<Point> ---");
         var points = ArenaList<Point>.Create(arena);
         points.Add(new Point { X = 1, Y = 2 });

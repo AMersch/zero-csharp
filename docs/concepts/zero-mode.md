@@ -43,8 +43,9 @@ public static class Program
 The price is what the runtime used to do. Nothing collects garbage, so memory is your job (see
 [Memory without a GC](memory.html)). Nothing catches exceptions, so a `throw`, a failed cast or an
 index out of range prints a message and ends the program. And most library types you know from .NET
-are not there; `lib/` supplies the ones these programs need. The same program also builds as a
-WebAssembly module and as a DOS program for a 386 (see [Targets](targets.html)).
+are not there; `lib/` supplies the ones these programs need. The same program also builds for
+macOS, Windows, Android, WebAssembly, DOS, UEFI, the Commodore 64 and microcontrollers, and as an
+ordinary .NET program (see [Targets](targets.html)).
 
 ## bflat and the fork
 
@@ -72,14 +73,20 @@ Every C# program needs a core library: the assembly that defines `object`, `int`
 holds the code the compiler calls to allocate objects, check casts and set up static fields. In zero
 mode that code is all the "runtime" there is.
 
-**`zerocore/` is the core library.** It replaces zerolib, under the MIT license, in about 2,400 lines
-of C# and three short assembly routines per architecture. `build.sh` compiles it from source and
-passes it to bflat with `--stdlib:none`, so nothing AGPL-licensed ends up in the binaries. It contains:
+**`zerocore/` is the core library.** It replaces zerolib, under the MIT license. The code the
+compiler calls is about 1,900 lines of C# in `zerocore/Runtime/` and three short assembly routines
+per architecture; the rest is .NET's types, written again for zero mode. `build.sh` compiles it
+from source and passes it to bflat with `--stdlib:none`, so nothing AGPL-licensed ends up in the
+binaries. It contains:
 
 - the types the C# compiler requires: primitives, `object`, arrays, delegates, `Span<T>` and
   `ReadOnlySpan<T>`;
-- `string`, with `Length`, an indexer, `==`, `!=`, `Equals`, `IsNullOrEmpty` and concatenation, so
-  `a + b` and `switch` on strings work;
+- `string`, with `Length`, an indexer, `==`, `Equals`, concatenation, `Substring`, `IndexOf`,
+  casing and comparisons, so `a + b` and `switch` on strings work; `char`'s Unicode methods,
+  `Encoding` and `StringBuilder`;
+- numbers formatted and parsed as .NET does, `DateTime` and its relatives, `TimeSpan`, and
+  `CultureInfo` with 81 cultures and their collation;
+- `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>` and `Stack<T>`, as .NET's;
 - allocation: every `new`, boxing and string concatenation calls `calloc`, which zeroes memory as C#
   requires, and nothing is ever freed;
 - casts: `is`, `as` and `(T)x` to classes and interfaces, and interface calls the compiler can't
@@ -108,6 +115,9 @@ zero mode gets what .NET's base class library would otherwise provide:
 - `Regex`, regular expressions matched in linear time;
 - `Console`, `Str`, `StrBuilder`, `Out` and `In` for text, input and output (see
   [Strings without a GC](strings.html));
+- `File`, `Directory`, `Path`, streams, `Process`, and `Utf8JsonReader` and `Utf8JsonWriter`;
+- fibers, `Task` and `async`/`await`, timers, sockets, TLS and cryptography;
+- `Seq`, LINQ's operators without allocating;
 - `Kernels`, SIMD math, and `Dos`, the PC's screen, keyboard and speaker on DOS.
 
 The split follows one rule: zerocore holds what the compiler requires, and `lib/` holds what programs

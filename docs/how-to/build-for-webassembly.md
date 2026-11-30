@@ -6,8 +6,9 @@ index: 5
 # Build for WebAssembly
 
 `./build.sh --wasm` compiles the same C#, `lib/` and zerocore to WebAssembly modules for WASI. The
-source doesn't change: the samples that run natively run under wasmtime and print the same output,
-apart from what depends on the platform. This guide covers the setup, the build, running the modules,
+source doesn't change: most samples that run natively run under wasmtime and print the same output,
+apart from what depends on the platform; [What's different](#whats-different) lists what doesn't
+run. This guide covers the setup, the build, running the modules,
 and what differs. [Run it on WebAssembly](../get-started/webassembly.html) is the short version.
 
 ## Get the toolchain
@@ -95,8 +96,13 @@ test instead of the site.
   WASI 0.2 only reports success or failure, and the samples report failed checks in their exit code.
 - **Stacks.** The link sets a 1 MB stack, and `wasm/runtime.c` reserves a 1 MB shadow stack, where
   managed code keeps the locals WebAssembly's own stack can't address.
-- **Not supported:** callbacks from native code into C# (`[UnmanagedCallersOnly]` reverse P/Invoke
-  inside a running program), and `build.ps1` on Windows.
+- **No fibers.** A WebAssembly program has no way to switch stacks, so [fibers](use-fibers.html),
+  and the timers, tasks and channels built on them, don't run.
+- **`Catch.Run` can't catch.** Nothing can jump back up the stack, so a `throw` ends the program as
+  if there were no [`Catch.Run`](recover-from-errors.html).
+- **Not supported:** sockets and the network, [starting programs](start-programs.html), callbacks
+  from native code into C# (`[UnmanagedCallersOnly]` reverse P/Invoke inside a running program), and
+  `build.ps1` on Windows. `build.sh` and `test.sh` list the samples they leave out in `NOT_WASM`.
 
 ## Running elsewhere
 

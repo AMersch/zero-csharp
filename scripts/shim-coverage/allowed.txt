@@ -11,6 +11,7 @@ linux,mac,win,android,wasm,dos,arm,c64: Uefi::* # lib/Uefi.cs is for UEFI progra
 linux,mac,win,android,wasm,uefi,arm,c64: Dos::* # lib/Dos.cs is for DOS programs (UEFI's Vga uses lib/Uefi.cs's own); dos/runtime.c has these
 linux,mac,win,android,wasm,dos,uefi,arm: C64::* # lib/C64.cs is for the C64; c64/runtime.c has these
 linux,mac,win,android,wasm,dos,uefi,arm: C64/Reu::* # the C64's RAM expansion; c64/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,arm,c64: Banks::* # lib/Banks.cs is for the Commander X16; cx16/runtime.c has these
 linux,mac,win,android,wasm,dos,uefi,c64: Board::* # lib/Board.cs is for microcontrollers; arm/ has these
 linux,mac,win,android,wasm,dos,uefi,arm,c64: Gpu::* # GPU programs link gpu/metal.m or the CUDA shim (./build.sh --gpu, --cuda), which this check doesn't cover
 linux,mac,win,android,dos,uefi,arm,c64: Kernels::ZeroSimdKernel* # WebAssembly's SIMD kernels (wasm/simd.c); elsewhere Kernels runs C#

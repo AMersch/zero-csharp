@@ -17,7 +17,7 @@ throw|Unhandled exception: the queue is empty
 throw-null|Unhandled exception: NullReferenceException
 throw-in-static-constructor|Unhandled exception: the settings are missing
 throw-in-parallel-for|Unhandled exception: thrown in a Parallel.For
-threads-list|Arena "shared":|Arena.DebugChecks: a List was used by two threads at once
+threads-list|Arena "shared":|Arena.DebugChecks: an ArenaList was used by two threads at once
 threads-arena|Arena "shared":|Arena.DebugChecks: the arena was used by two threads at once
 threads-dict|Arena "shared":|Arena.DebugChecks: a Dict was used by two threads at once
 union-no-case|Unhandled exception: InvalidOperationException

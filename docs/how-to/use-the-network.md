@@ -17,7 +17,7 @@ and they mix:
 
 `samples/Network.cs` runs every example below, over loopback, so it needs no network.
 
-Networking works on Linux, macOS and Windows.
+Networking works on Linux, macOS, Windows, Android and the iOS simulator.
 
 ## Addresses
 
@@ -387,8 +387,7 @@ The C library's socket functions are called with Linux's numbers and struct layo
 
 ## What isn't here
 
-- **TLS (HTTPS):** it needs a crypto library.
-- **HTTP:** `HttpClient` and a server.
+- **HTTP:** `HttpClient` and a server. For TLS over a `NetworkStream`, see [Use HTTPS](use-https.html).
 - **`Select` and `SocketAsyncEventArgs`:** fibers and the async methods take their place.
 - **Other systems:** WebAssembly (WASI preview 1 can't open sockets), DOS, UEFI and microcontrollers have
   no sockets. A program that uses them there fails to link.

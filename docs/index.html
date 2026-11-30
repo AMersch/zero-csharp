@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="Zero-mode C# and F#: C# and F# compiled by a bflat fork into small native programs with no .NET runtime, for Linux, macOS, Windows, WebAssembly, DOS on a 386, UEFI with no operating system, and the Commodore 64." />
+  <meta name="description" content="Zero-mode C# and F#: C# and F# compiled by a bflat fork into small native programs with no .NET runtime, for Linux, macOS, Windows, Android, iOS, WebAssembly, DOS on a 386, UEFI with no operating system, microcontrollers and the Commodore 64, and for .NET itself." />
   <title>Zero C# | C# and F# without a runtime, from Linux to a 386</title>
   <link rel="icon" href="img/favicon.svg" type="image/svg+xml" />
   <!-- Link previews. The image is drawn from docs/social/card.html; build-docs.py adds the same to every guide page. -->
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Zero C#" />
   <meta property="og:title" content="Zero C#: C# and F# with nothing underneath" />
-  <meta property="og:description" content="A bflat fork that compiles C# and F# to small native programs with no .NET runtime and no garbage collector, for Linux, macOS, Windows, WebAssembly, DOS on a 386, UEFI with no operating system, and the Commodore 64." />
+  <meta property="og:description" content="A bflat fork that compiles C# and F# to small native programs with no .NET runtime and no garbage collector, for Linux, macOS, Windows, Android, iOS, WebAssembly, DOS on a 386, UEFI with no operating system, microcontrollers and the Commodore 64, and for .NET itself." />
   <meta property="og:url" content="https://onurgumus.github.io/zero-csharp/" />
   <meta property="og:image" content="https://onurgumus.github.io/zero-csharp/img/social.png?v=3" />
   <meta property="og:image:width" content="1200" />
@@ -242,7 +242,7 @@
       <div>
         <h1>C# and F# with nothing underneath</h1>
         <p class="lede">A fork of bflat compiles C# and F# straight to a small native program: no .NET runtime, no garbage collector, nothing to install where it runs.</p>
-        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="how-to/write-fsharp.html">write F#</a>). Memory comes from arenas you free all at once, and a small library gives you strings, collections, input and output on those terms. The same source runs on Linux, macOS and Windows, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, and on a Commodore 64.</p>
+        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="how-to/write-fsharp.html">write F#</a>). Memory comes from arenas you free all at once, and a small library gives you strings, collections, input and output on those terms. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
         <div class="actions">
           <a class="button primary" href="get-started/index.html">Get started</a>
           <a class="button" href="tutorial/index.html">Build the quiz tutorial</a>
@@ -277,6 +277,7 @@ mistakes.Add(<span class="t">Str</span>.Format(keep,
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="#e0a526"/><path d="M10 17.5l4.5 4.5L24 12.5" fill="none" stroke="#16213a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Records, tuples, anonymous types</b><span>Value equality, <code>with</code>, and the generated <code>ToString</code>.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="#e0a526"/><path d="M10 17.5l4.5 4.5L24 12.5" fill="none" stroke="#16213a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Lambdas and queries</b><span><code>Where</code>, <code>Select</code> and <code>GroupBy</code>, from a small library instead of LINQ.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="#e0a526"/><path d="M10 17.5l4.5 4.5L24 12.5" fill="none" stroke="#16213a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Threads</b><span><code>Parallel.For</code> runs a loop on every core.</span></li>
+              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="16" fill="#e0a526"/><path d="M10 17.5l4.5 4.5L24 12.5" fill="none" stroke="#16213a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg><b>async and await</b><span>Tasks, sockets and timers on fibers, without a thread each.</span></li>
             </ul>
           </div>
           <div class="gone">
@@ -284,8 +285,8 @@ mistakes.Add(<span class="t">Str</span>.Format(keep,
             <ul>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Garbage collector</b><span>Arenas free their memory all at once, when you say.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>.NET runtime</b><span>Hello world is 11 KB on Windows and 40 KB on Linux, with nothing to install.</span></li>
-              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Catching exceptions</b><span><code>throw</code> ends the program. Return errors as unions.</span></li>
-              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Reflection and async</b><span>A type can be compared, but it has no name.</span></li>
+              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>catch and finally blocks</b><span>A <code>throw</code> jumps back to <code>Catch.Run</code>, or ends the program. Return errors as unions.</span></li>
+              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Reflection</b><span>A type can be compared, but it has no name.</span></li>
             </ul>
           </div>
         </div>
@@ -295,7 +296,7 @@ mistakes.Add(<span class="t">Str</span>.Format(keep,
     <section class="machines">
       <div class="wrap">
         <h2>One program, six machines</h2>
-        <p class="section-intro">A new project from <code>dotnet new zero</code>, built for each target by setting one property, <code>ZeroTarget</code>. The repository builds WebAssembly and DOS too, and one test suite requires the same output on every target.</p>
+        <p class="section-intro">A new project from <code>dotnet new zero</code>, built for each target by setting one property, <code>ZeroTarget</code>. The same property builds for Android, the iOS simulator, the microcontrollers, the C64 and .NET; the repository builds WebAssembly and DOS too, and one test suite requires the same output on every target.</p>
         <div class="screens">
           <div class="screen desktop">
 <pre class="screen-body"><span class="prompt">$</span> dotnet new zero -n Hello
@@ -350,7 +351,7 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
         <div>
           <h2 id="c64-title">And a Commodore 64</h2>
           <p>The repository also builds for the home computer from 1982: a 1 MHz 6502 with 64 KB of memory. The same bitcode as for WebAssembly is rewritten for 16-bit addresses and compiled by llvm-mos.</p>
-          <p>Nineteen of the test programs run there, and so does this game: records, a union and pattern matching, sprites, the keyboard, and music on the SID chip, in 37 KB, with nothing allocated while it plays.</p>
+          <p>Thirty-nine of the test programs run there, and so does this game: records, a union and pattern matching, sprites, the keyboard, and music on the SID chip, in 37 KB, with nothing allocated while it plays.</p>
           <p><a href="how-to/build-for-c64.html">Build for the Commodore 64</a></p>
           <p class="note">Recorded in the VICE emulator. A project builds for the C64 with <code>dotnet build -p:ZeroTarget=c64</code> (on a Mac, with Docker running).</p>
         </div>
@@ -384,7 +385,7 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
           </li>
           <li>
             <h3>Collections that live in arenas</h3>
-            <p><code>ArenaList</code>, <code>Dict</code>, and their versions for references and string keys, all handles into an arena.</p>
+            <p><code>ArenaList</code>, <code>Dict</code>, and their versions for references and string keys, all handles into an arena. .NET's <code>List&lt;T&gt;</code> and <code>Dictionary</code> are there too.</p>
             <a href="how-to/choose-a-collection.html">Choose a collection</a>
           </li>
           <li>

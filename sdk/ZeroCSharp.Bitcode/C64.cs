@@ -240,7 +240,7 @@ static class C64
         var extra = Directory.GetFiles(outDir, "*.s").Order(StringComparer.Ordinal)
             .Concat(new[] { "data.c", "external.c" }.Select(f => Path.Combine(outDir, f)).Where(File.Exists))
             .Concat(sources)
-            .Concat(MathObjects(clang, libm, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(obj))!, "libm-mos")))
+            .Concat(target.MuslMath ? MathObjects(clang, libm, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(obj))!, "libm-mos")) : [])
             .ToList();
         //
         // -mlto-zp=0: no zero page for the optimizer's variables and stack

@@ -5,7 +5,7 @@
 // The target is the RP2350's other pair of cores, Hazard3: RV32IMAC with the
 // bit-manipulation extensions, and no floating-point unit, so float and
 // double are done in software (libgcc). For now it runs in QEMU only, on its
-// "virt" board (riscv/virt.ld.in), with arm/semihost.c doing input, output,
+// empty "none" machine (riscv/qemu.ld.in), with arm/semihost.c doing input, output,
 // files, the clock and the exit code through the host. The C library is
 // picolibc, the same as on Cortex-M.
 

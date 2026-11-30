@@ -56,7 +56,7 @@
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_STACK_CHECK, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
+#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -252,7 +252,7 @@ C64_SAMPLES=(
 )
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
-# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
+# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/Banking.cs).
 CX16_SAMPLES=(
     Tiny
     Minimal
@@ -421,6 +421,20 @@ case "${ZERO_STACK_CHECK:-}" in
          # more with 2048.
          C64_STACK_CHECK=(--stack-check "$ZERO_STACK_CHECK") ;;
     *) echo "Error: ZERO_STACK_CHECK is 1 or 2, not '$ZERO_STACK_CHECK'" >&2; exit 1 ;;
+esac
+
+# ZERO_C64_HEAP_MARGIN=<bytes> builds the C64's programs with that much less
+# heap: the room left for the soft stack (1024 bytes, llvm-mos's default)
+# grows by it, and the heap ends that much sooner. A tool for finding how
+# much heap a program has to spare: raise it until the program runs out
+# (Arena: out of memory). Code and statics sit in front of the heap there,
+# so a few bytes more of either end a program with little to spare: 8 bytes
+# each ran SmallScratch out on master (#200, #215).
+C64_HEAP_MARGIN=()
+case "${ZERO_C64_HEAP_MARGIN:-}" in
+    "" | 0) ;;
+    *[!0-9]*) echo "Error: ZERO_C64_HEAP_MARGIN is a number of bytes, not '$ZERO_C64_HEAP_MARGIN'" >&2; exit 1 ;;
+    *) C64_HEAP_MARGIN=(--stack-reserve $((1024 + ZERO_C64_HEAP_MARGIN))) ;;
 esac
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
@@ -882,7 +896,8 @@ build_c64_programs() {
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
         zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
-            --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"}
+            --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"} \
+            ${C64_HEAP_MARGIN[@]+"${C64_HEAP_MARGIN[@]}"}
     done
 }
 

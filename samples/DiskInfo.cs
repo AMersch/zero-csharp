@@ -5,6 +5,8 @@
 
 using System;
 
+namespace DiskInfoSample;
+
 public static class Program
 {
     static int s_failures;

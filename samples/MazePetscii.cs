@@ -14,6 +14,8 @@
 using System;
 using System.Runtime.CompilerServices;
 
+namespace MazePetsciiSample;
+
 public static class Program
 {
     const int Rays = 80, TextRows = 60, ViewHeight = 120;

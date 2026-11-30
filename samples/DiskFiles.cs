@@ -10,6 +10,8 @@
 
 using System;
 
+namespace DiskFilesSample;
+
 public static class Program
 {
     static int s_failures;

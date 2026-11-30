@@ -7,6 +7,8 @@
 
 using System;
 
+namespace PcmDemoSample;
+
 public static class Program
 {
     static void Wait(int frames)

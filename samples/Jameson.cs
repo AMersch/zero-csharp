@@ -17,6 +17,8 @@
 
 using System;
 
+namespace JamesonSample;
+
 public static class Program
 {
     const int Corners = 8, Edges = 17, Faces = 11;

@@ -15,6 +15,8 @@
 using System;
 using System.Runtime.CompilerServices;
 
+namespace MazeFxSample;
+
 public static class Program
 {
     const int Rays = 80, ViewHeight = 120, SecondPage = 128;

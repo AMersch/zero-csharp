@@ -7,6 +7,8 @@
 
 using System;
 
+namespace DiskListSample;
+
 public static class Program
 {
     static int s_failures;

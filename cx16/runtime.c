@@ -3185,7 +3185,7 @@ __asm__(
     "    sta __rc5\n"
     "    jmp (__rc20)\n");
 
-// lib/FileSystem.cs asks which system this is: 10, the Commander X16.
+// lib/FileSystem.cs asks which system this is: 11, the Commander X16.
 i32 cs_ZeroSystem(void) { return 11; }
 void *cs___errno_location(void) { return &file_errno; }
 // FileStream buffers in C#: nothing to switch off or write out here.

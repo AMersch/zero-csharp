@@ -17,6 +17,9 @@ program's pointers are 16 bits, so what it can address directly is the fixed RAM
 doesn't fit goes there (see "Code in banks"), but the heap and the program's data can't span banks.
 `lib/Banks.cs` is for explicit use of the rest, below.
 
+**This target is community-maintained,** by [AMersch](https://github.com/AMersch). CI doesn't wait for it
+(its tests need x16emu and the X16's ROM), and changes to the C64's runtime aren't carried over by themselves.
+
 ## Get the tools
 
 ```bash

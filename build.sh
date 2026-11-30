@@ -281,6 +281,7 @@ CX16_SAMPLES=(
     SmallDoubleFormats
     CX16Demo
     BanksDemo
+    BanksFill
     BankedDemo
     BankedListDemo
     BankLoad

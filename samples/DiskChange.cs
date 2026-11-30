@@ -6,6 +6,8 @@
 using System;
 using System.IO;
 
+namespace DiskChangeSample;
+
 public static class Program
 {
     static int s_failures;

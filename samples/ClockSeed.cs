@@ -9,6 +9,8 @@
 
 using System;
 
+namespace ClockSeedSample;
+
 public static class Program
 {
     static int s_failures;

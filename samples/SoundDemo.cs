@@ -8,6 +8,8 @@
 
 using System;
 
+namespace SoundDemoSample;
+
 public static class Program
 {
     // The program's own clock: n frames, a sixtieth of a second each. (WaitFrame ends by itself in the

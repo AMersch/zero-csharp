@@ -9,6 +9,8 @@
 
 using System;
 
+namespace ScreenModesSample;
+
 public static class Program
 {
     static int s_failures;

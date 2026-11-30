@@ -17,6 +17,8 @@
 using System;
 using System.Runtime.CompilerServices;
 
+namespace MazeSample;
+
 public static class Program
 {
     const int Rays = 160, ViewHeight = 120;

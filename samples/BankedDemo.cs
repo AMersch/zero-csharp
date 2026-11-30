@@ -6,6 +6,8 @@
 //
 using System;
 
+namespace BankedDemoSample;
+
 public struct Vec
 {
     public int X, Y, Z;

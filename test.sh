@@ -270,6 +270,7 @@ CX16_SAMPLES=(
     SmallDoubleFormats
     CX16Demo
     BanksDemo
+    BanksFill
     BankedDemo
     BankedListDemo
     BankLoad
@@ -876,7 +877,7 @@ test_cx16() {
     # Once more with all of their own code in banks: a runtime function that switches banks
     # must not have been built into it (FIXED_RAM in cx16/runtime.c). BankedDemo's Main is
     # larger than a bank, so the build has to leave it where it is (it once retried for ever).
-    for name in BankLoad DiskFiles BankedDemo; do
+    for name in BanksFill BankLoad DiskFiles BankedDemo; do
         ZERO_CX16_BANK=Program ./build.sh --cx16 "$name" > /dev/null
         status=0
         out=$(X16_TIMEOUT=60 ./run.sh --cx16 "$name" < /dev/null 2>&1) || status=$?

@@ -14,6 +14,8 @@
 
 using System;
 
+namespace MouseSample;
+
 public static class Program
 {
     static int s_failures;

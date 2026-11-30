@@ -8,6 +8,8 @@
 
 using System;
 
+namespace BankLoadSample;
+
 public static class Program
 {
     const string Small = "load.tmp";

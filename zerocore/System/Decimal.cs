@@ -249,6 +249,13 @@ namespace System
         private static Decimal AddSub(Decimal a, Decimal b, bool subtract)
         {
             bool aNeg = a.IsNegative, bNeg = b.IsNegative ^ subtract;
+            // As .NET's: the operand with the smaller scale (the first if
+            // they're even) is the one scaled up. When it is zero, the result
+            // is the other operand as it is, sign and scale; when the two
+            // cancel, the zero has its sign.
+            bool aFirst = a.Scale <= b.Scale;
+            if (a.Scale != b.Scale && (aFirst ? a.IsZero : b.IsZero))
+                return aFirst ? new Decimal(b._lo64, b._hi32, b.Scale, bNeg) : a;
             int scale = Math.Max(a.Scale, b.Scale);
             Span<uint> x = stackalloc uint[7];
             Span<uint> y = stackalloc uint[7];
@@ -280,10 +287,10 @@ namespace System
                 }
                 else
                 {
-                    // Equal and opposite: .NET's zero takes the sign of the
-                    // operand with the larger scale (the first if they're even).
+                    // Equal and opposite: 1 - 1.000 is 0.000, 1.000 - 1 is
+                    // -0.000.
                     x.Clear();
-                    negative = b.Scale > a.Scale ? bNeg : aNeg;
+                    negative = aFirst ? aNeg : bNeg;
                 }
             }
             return Result(x, scale, negative);

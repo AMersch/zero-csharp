@@ -100,6 +100,7 @@ SMALL_SAMPLES=(
     SmallScratchBuffer
     SmallDot
     SmallStack
+    SmallConsoleError
 )
 ALL_SAMPLES=(
     Tiny

@@ -1,0 +1,15 @@
+out 0: the results
+err 0: lines skipped: 2
+out 1: buffered by Out
+err 1: a line
+out 2: Console.WriteLine
+err 2: -42 4000000000 -9223372036854775808 18446744073709551615 True
+7
+c
+err 3: ünïcödé €
+err 4: 😀
+err 5: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx|end
+out 3: Console.Out, 3
+err 6: a stream
+out 4: CanRead False, CanSeek False, CanWrite True
+err 7: SetError's writer got 11 chars, back to the old one

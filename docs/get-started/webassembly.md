@@ -39,7 +39,8 @@ A program that calls the C library itself, as `Minimal` calls `puts`, works too:
 ## What's different
 
 Pointers are 32 bits, so anything that prints a size or an address prints a different number. There
-is one thread, no SIMD, and native code can't call back into C#. The test suite compares each sample's
+is one thread and no fibers, C# code gets no SIMD (`TensorPrimitives` and `lib/`'s kernels call
+simd128 code written in C instead), and native code can't call back into C#. The test suite compares each sample's
 output with its native build's, except where it can't match: Arena and Collections print
 pointer-sized byte counts, and Simd and Kernels print timings, so only their exit codes are checked.
 

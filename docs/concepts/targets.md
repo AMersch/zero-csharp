@@ -5,14 +5,16 @@ index: 5
 
 # Targets
 
-The same C# source builds for six targets: a native Linux program, a macOS program for Apple
-Silicon, a 64-bit Windows program, a WebAssembly module, a DOS program for a 386, and a UEFI program
-that the firmware starts with no operating system. WebAssembly and DOS need a different compiler for
-their last step, but all six share the same first step and the same core library. This page explains how each path works and what changes
-along it. A seventh target takes the programs that are small enough: the
-[Commodore 64](#the-commodore-64), an 8-bit machine with 50 KB for a program. And on an Apple Silicon Mac,
-a program's kernels can also run on [the GPU](#the-gpu-metal), and, experimentally, on
-[NVIDIA GPUs](#nvidia-gpus-cuda) under Linux.
+The same C# source builds for many targets: a native Linux program, a macOS program for Apple
+Silicon, an iOS simulator program, an Android command-line program, a 64-bit Windows program, a
+WebAssembly module, a DOS program for a 386, a UEFI program that the firmware starts with no
+operating system, and a program for a Cortex-M microcontroller. WebAssembly, DOS and the
+microcontrollers need a different compiler for their last step, but all share the same first step
+and the same core library. This page explains how each path works and what changes along it. The
+programs that are small enough also build for the [Commodore 64](#the-commodore-64), an 8-bit
+machine with 50 KB for a program. On an Apple Silicon Mac, a program's kernels can also run on
+[the GPU](#the-gpu-metal), and, experimentally, on [NVIDIA GPUs](#nvidia-gpus-cuda) under Linux.
+And the same source also builds as an [ordinary .NET program](#net), with .NET's runtime.
 
 ## The shared first step
 
@@ -23,7 +25,8 @@ compiles only what that program uses: generics are instantiated for its types, c
 the library boundary, and code is generated for its target and its `-m` flags.
 
 `lib/` is the same assembly for every target. zerocore is built a second time with `-d WASM` for
-WebAssembly, DOS and the Commodore 64, because that build finds static fields differently.
+WebAssembly, DOS, the Commodore 64 and the microcontrollers, because that build finds static fields
+differently.
 
 The SDK works the same way: a project that lists several targets in `ZeroTargets` compiles its IL
 once and runs only the last step for each ([Build for several targets](../how-to/build-for-several-targets.html)).
@@ -395,3 +398,22 @@ It takes `llc`, `ptxas` and a C compiler from the `PATH`, or from a container
 (`docker/cuda.Dockerfile`). The SDK builds it with `<ZeroGpu>Cuda</ZeroGpu>`, which needs only a clang
 18 or later with the NVPTX backend: its `cuda.c` comes compiled, and zero-bitcode writes the object
 that holds the PTX itself.
+
+## .NET
+
+`ZeroTarget=dotnet` in the SDK, and `dotnet/test.sh` in the repository, build the same source as an
+ordinary .NET program, which .NET's runtime and garbage collector run. There is no last native step:
+the C# compiler's IL is the program. `lib/` is compiled into it as source, so its `Task`, streams,
+sockets and `Console` take the place of .NET's and the program behaves as in zero mode; with
+`ZeroDotnetTypes=Net` (`dotnet/test.sh --bcl-types`) the program gets .NET's own instead. The point
+is .NET's tools, its debugger and profilers, and checking that zerocore answers as .NET does: the
+samples run there too, checked against the same expected output, and `dotnet/known-differences*.txt`
+lists where .NET answers differently.
+
+```bash
+dotnet/test.sh                 # every sample, on .NET
+dotnet/test.sh --gc-stress     # the GC moving objects every few ms
+```
+
+[Build for .NET](../how-to/build-for-dotnet.html) has the SDK's side, and `dotnet/README.md` the
+details.

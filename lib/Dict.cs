@@ -350,7 +350,7 @@ public struct Dict<TKey, TValue, TComparer>
     void DebugCheck()
     {
         if (Arena.DebugChecks)
-            unsafe { Arena.CheckLive(_header->Arena, _header->Entries, (nuint)_header->Capacity * (nuint)sizeof(Entry)); } // SAFETY: callers checked _header != null.
+            unsafe { Arena.CheckLive(_header->Arena, _header->Entries, (nuint)_header->Capacity * (nuint)sizeof(Entry), &_header->Busy, (void**)&_header->Entries, TwoThreads); } // SAFETY: callers checked _header != null.
     }
 
     /// <summary>

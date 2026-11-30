@@ -1,0 +1,24 @@
+/* QEMU, standing in for the RP2350's Hazard3 cores, laid out like the
+   RP2350: code and read-only data in 4 MB of "flash" at 0x10000000 (RAM in
+   QEMU, made read-only by riscv/runtime.c, which needs the region a power of
+   two in size and aligned to it), and 520 KB of RAM at 0x20000000.
+
+   Nothing may sit at 0x80000000 or above: NativeAOT marks a function pointer
+   that carries extra context (a "fat" one) by setting the top bit, and
+   clears it to find the record it points at, so code or data up there would
+   be taken for that. QEMU's RISC-V boards all have their RAM up there, which
+   is why arm/run.sh uses its empty machine, with plain RAM from address 0.
+
+   Run through the C preprocessor with LIBC_LD_FILE set to picolibc's linker
+   script, which places everything. */
+__flash = 0x10000000;
+__flash_size = 0x400000;
+__ram = 0x20000000;
+__ram_size = 0x82000;
+__stack_size = 0x4000;
+
+INCLUDE LIBC_LD_FILE
+
+/* The machine stack's lowest byte, for ZERO_STACK_CHECK (arm/bare-metal.c).
+   Newer picolibc scripts have it; Ubuntu's doesn't. */
+PROVIDE(__stack_bottom = __stack - __stack_size);

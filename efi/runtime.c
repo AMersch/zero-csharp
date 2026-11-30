@@ -69,6 +69,13 @@ int memcmp(const void *a, const void *b, usize count)
     return 0;
 }
 
+// C's labs, for samples/Platform.cs: a [DllImport] of CLong, which is 32 bits
+// here, as UEFI's long is.
+long labs(long value)
+{
+    return value < 0 ? -value : value;
+}
+
 // Pool memory is 8-byte aligned; C's malloc promises 16, which SIMD code may
 // count on. Each block keeps the pool's own pointer just before it, and its
 // size before that, for realloc.

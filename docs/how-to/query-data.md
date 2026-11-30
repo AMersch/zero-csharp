@@ -15,7 +15,7 @@ while it runs. `samples/Queries.cs` uses all of them and checks the allocation c
 
 ## Write a query
 
-Queries start from a span, an array, an `ArenaList<T>` (through `AsSpan()`) or `Seq.Range`, and chain like
+Queries start from a span, an array, an `ArenaList<T>` (through `AsQuery()` or `AsSpan()`) or `Seq.Range`, and chain like
 LINQ's:
 
 <!-- sample: samples/Queries.cs operators -->
@@ -254,8 +254,8 @@ foreach (Group<int, Order> group in byCustomer.AsQuery())
 }
 ```
 
-The keys and the items must be unmanaged types, as in `ArenaList` and `Dict`, and keys are compared by
-their bytes, as in `Dict`. `AsQuery()` turns an `ArenaList`, here each group's items, into a query.
+The keys and the items must be unmanaged types, as in `ArenaList` and `Dict`, and keys are compared
+as `Dict` compares them, which is as .NET's `Dictionary` does. `AsQuery()` turns an `ArenaList`, here each group's items, into a query.
 
 ## Check that a loop allocates nothing
 

@@ -122,6 +122,16 @@
     </ItemGroup>
   </Target>
 
+  <!-- lib/'s JsonSerializer is the program's: its [JsonSerializable] contexts
+       get the SDK's generator (Sdk.props), not .NET's, which would write code
+       for it as if it were .NET's. -->
+  <Target Name="ZeroNoBclJsonGenerator" BeforeTargets="CoreCompile"
+          Condition="'$(ZeroDotnetTypes)' != 'Net' and '$(ZeroLanguage)' == 'CSharp'">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'System.Text.Json.SourceGeneration'" />
+    </ItemGroup>
+  </Target>
+
   <!-- .NET's own assemblies under the alias `bcl` as well: the payload's
        TlsBridge.cs reaches the .NET types lib/'s take the place of (Stream,
        SslStream) through it, to run .NET's TLS over lib/'s sockets. -->

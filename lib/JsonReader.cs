@@ -42,6 +42,8 @@ namespace System.Text.Json
         private ulong _kinds;      // bit d-1 set: the container at depth d is an object
         private byte[] _deepKinds; // the same past depth 64
         private bool _inObject;
+        internal IJsonPath _path; // JsonSerializer's, while it reads
+        private int _errorAt;     // ValueReaderAt's: where its conversion errors are
 
         /// <summary>A reader of <paramref name="jsonData"/>, which must be the whole document.</summary>
         public Utf8JsonReader(ReadOnlySpan<byte> jsonData, JsonReaderOptions options = default)
@@ -64,6 +66,8 @@ namespace System.Text.Json
             _kinds = 0;
             _deepKinds = null;
             _inObject = false;
+            _path = null;
+            _errorAt = -1;
         }
 
         // The whole text, for JsonDocument.ParseValue.
@@ -636,10 +640,36 @@ namespace System.Text.Json
             return new string(chars);
         }
 
-        // A JsonException for the text at index, with its line and position.
+        // JsonSerializer's exception for the token just read: where it ends.
+        internal readonly JsonException ErrorAfterToken(string message) => Error(message, _errorAt >= 0 ? _errorAt : _consumed);
+
+        // A reader of the value that starts at start, read already by this
+        // one (JsonSerializer reads some members after their object): its
+        // conversion errors are put where this reader is, as .NET's.
+        internal readonly Utf8JsonReader ValueReaderAt(int start)
+        {
+            var value = new Utf8JsonReader(_buffer, _options);
+            value._consumed = start;
+            value._path = _path;
+            value._errorAt = _consumed;
+            value._extraLines = _extraLines;
+            value._extraLineStart = _extraLineStart;
+            return value;
+        }
+
+        // A JsonException for the text at index, with its line and position,
+        // and, while JsonSerializer reads, the JSONPath of where it is.
         private readonly JsonException Error(string message, int index)
         {
-            long line = 0;
+            Where(index, out long line, out long position);
+            string path = _path?.Path();
+            string where = path == null ? " LineNumber: " : " Path: " + path + " | LineNumber: ";
+            return new JsonException(message + where + line.ToString() + " | BytePositionInLine: " + position.ToString() + ".", path, line, position);
+        }
+
+        private readonly void Where(int index, out long line, out long position)
+        {
+            line = 0;
             int lineStart = 0;
             for (int i = 0; i < index && i < _buffer.Length; i++)
             {
@@ -652,8 +682,7 @@ namespace System.Text.Json
             line += _extraLines;
             if (_extraLineStart > lineStart && _extraLineStart <= index)
                 lineStart = _extraLineStart;
-            long position = index - lineStart;
-            return new JsonException(message + " LineNumber: " + line.ToString() + " | BytePositionInLine: " + position.ToString() + ".", null, line, position);
+            position = index - lineStart;
         }
 
         // ---- values ----

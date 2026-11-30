@@ -33,7 +33,8 @@ Both work on UTF-8 bytes, one token at a time. Neither builds the document in me
 
 The writer is called once per token, and the reader returns one per `Read`. When the code wants to
 look at the document in its own order instead, `JsonDocument` reads it once and keeps it
-([Look at a whole document](#look-at-a-whole-document)). `JsonNode` and `JsonSerializer` aren't here
+([Look at a whole document](#look-at-a-whole-document)). To turn whole objects into JSON and back,
+see [Turn objects into JSON and back](serialize-json.html) (`JsonSerializer`). `JsonNode` isn't here
 yet.
 
 ## Write

@@ -271,7 +271,7 @@ test_payload_complete() {
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
@@ -1264,6 +1264,42 @@ test_library_import() {
     done
     # A method ZERO013 refuses still gets a body, so it isn't also CS8795 (no implementation).
     if grep -q "CS8795: Partial method 'Bad.puts" "$LOG"; then fail "$name" "a refused import was also CS8795"; return; fi
+    pass "$name"
+}
+
+# [JsonSerializable] contexts: the SDK's generator writes their code and bflat
+# gets it; on ZeroTarget=dotnet the same program prints the same, with lib/'s
+# JsonSerializer (the SDK's generator) and with .NET's (.NET's generator).
+test_json_context() {
+    local name="json context" dir exe expected
+    can_build "$name" || return
+    dir=$(fixture jsoncontext)
+    if ! run_in "$dir" jsoncontext build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*JsonContexts.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    expected=$(printf '%s\n%s' '{"name":"line","points":[{"x":0,"y":0},{"x":3,"y":4}],"tags":{"width":2},"layer":null}' \
+        'line: 2 points, last (3, 4), layer none')
+    exe=$(exe "$dir/bin/Debug/$TFM/jsoncontext")
+    if [ "$("$exe" | tr -d '\r')" != "$expected" ]; then fail "$name" "printed '$("$exe")'"; return; fi
+    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then json_context_errors "$name"; return; fi
+    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then json_context_errors "$name"; return; fi
+    if ! run_in "$dir" jsoncontext-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+    if [ "$(cd "$dir" && dotnet bin/Debug/net11.0/jsoncontext.dll | tr -d '\r')" != "$expected" ]; then fail "$name" "on .NET it printed something else"; return; fi
+    if ! run_in "$dir" jsoncontext-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" "the build for .NET with .NET's types failed"; return; fi
+    if [ "$(cd "$dir" && dotnet bin/Debug/net11.0/jsoncontext.dll | tr -d '\r')" != "$expected" ]; then fail "$name" "with .NET's types it printed something else"; return; fi
+    json_context_errors "$name"
+}
+
+json_context_errors() {
+    local name=$1 dir expect
+    dir=$(fixture jsoncontext-errors)
+    if run_in "$dir" jsoncontext-errors build; then fail "$name" "members it can't do built"; return; fi
+    for expect in "ZERO019: 'Event.When': type 'System.DateTime' isn't supported yet" \
+                  "ZERO019: 'Event.Payload': object members need polymorphism" \
+                  "ZERO019: 'Event.Counts': type 'System.Collections.Generic.IList<int>' isn't supported yet" \
+                  "ZERO019: 'Event.ById': only dictionaries with string keys are supported" \
+                  "ZERO019: 'Event.Grid': only arrays of one dimension are supported"; do
+        if ! grep -q "$expect" "$LOG"; then fail "$name" "no error: $expect"; return; fi
+    done
     pass "$name"
 }
 
@@ -2777,7 +2813,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
-    custom_packages_folder dotnet_run publish extra_dll_imports library_import inherited_settings clean_and_rebuild
+    custom_packages_folder dotnet_run publish extra_dll_imports library_import json_context inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input

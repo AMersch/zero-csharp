@@ -140,8 +140,9 @@ the questions line up, and `samples/Strings.cs` prints its table with
 ## .NET's format strings: `ToString`, `string.Format` and `TryFormat`
 
 Every number (the integers, `double`, `float`, `Half` and `decimal`) takes .NET's standard format
-strings, with .NET's output character for character, in the invariant culture. In these excerpts
-from `samples/Formats.cs`, `Is(text, expected)` checks that the two strings are equal:
+strings, with .NET's output character for character, in the current culture, which starts as the
+invariant one. In these excerpts from `samples/Formats.cs`, `Is(text, expected)` checks that the two
+strings are equal:
 
 <!-- sample: samples/Formats.cs integers -->
 ```csharp
@@ -220,9 +221,11 @@ Check("TryFormat that doesn't fit writes nothing",
 ```
 
 Every overload takes an `IFormatProvider`: `CultureInfo.InvariantCulture` gives the invariant
-culture's text, and a `NumberFormatInfo` of your own (or a culture that has one) gives its
-separators, signs and patterns (see [Formats of your own](../concepts/strings.html#formats-of-your-own)). A custom format such
-as `"0.00"` or `"#,##0"` isn't supported and ends the program with a `FormatException`, as does a
+culture's text, a built-in culture such as `CultureInfo.GetCultureInfo("de-DE")` gives that
+language's (see [Built-in cultures](../concepts/strings.html#built-in-cultures)), and a
+`NumberFormatInfo` of your own gives its separators, signs and patterns (see
+[Formats of your own](../concepts/strings.html#formats-of-your-own)). A custom format such
+as `"0.00"` or `"#,##0"` isn't supported and throws a `FormatException`, as does a
 malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on every target, and
 `scripts/format-check/check-formats.sh` compares the formatting with .NET's over millions of values.
 
@@ -232,7 +235,7 @@ malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on e
   `ISpanFormattable`. Format its fields instead, or call its `ToString()`, which allocates.
 - **No custom formats.** Without a culture or a `NumberFormatInfo` of your own, formatting is
   invariant: `.` as the decimal point, `,` between
-  thousands. A custom format such as `{x:0.00}` ends the program with a `FormatException`; use a
+  thousands. A custom format such as `{x:0.00}` throws a `FormatException`; use a
   standard one such as `{x:F2}`.
 - **`ToString`, `string.Format`, plain `$"..."` and numbers in `+`** (`"n=" + 5`) work, but
   allocate a string each time with calloc, never freed. In a loop, use `Str.Format(arena, $"n={5}")`,

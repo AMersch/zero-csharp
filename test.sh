@@ -16,9 +16,12 @@
 #         ./test.sh --dos      DOS, on an emulated 386 with 4 MB (needs ./setup.sh --dos)
 #         ./test.sh --c64      Commodore 64, in VICE (needs ./setup.sh --c64): the
 #                              samples that fit in it, which the Small ones are made to
+#         ./test.sh --cx16     Commander X16, in x16emu (needs ./setup.sh --cx16 and x16emu,
+#                              see env.sh): the samples that fit in it
 #         ./test.sh --pico2    Raspberry Pi Pico 2 (Cortex-M33), in QEMU (needs ./setup.sh --arm)
 #         ./test.sh --r4       Arduino Uno R4 (Cortex-M4, 32 KB of RAM), in QEMU: the
 #                              samples that fit in it
+#         ./test.sh --riscv    RISC-V (the Pico 2's Hazard3 cores), in QEMU (needs Docker)
 #         ./test.sh --win      Windows x64, under Wine in a container
 #         ./test.sh --mac      macOS, natively (on a Mac with Apple Silicon)
 #         ./test.sh --ios      iOS, in the simulator (on a Mac with Apple Silicon and Xcode's iOS platform)
@@ -32,6 +35,8 @@
 #         ./test.sh --update   native, and rewrite tests/expected from the output
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS (see env.sh)
 set -euo pipefail
+# ZERO_C64_HEAP_MARGIN=<bytes>: --c64 builds with this much less heap (default 64,
+#   0 for none; see build.sh).
 # ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
 # processors, at most 4).
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
@@ -83,6 +88,7 @@ SAMPLES=(
     VirtualTest
     Casts
     Core
+    Platform
     Bits
     Tables
     Files
@@ -140,6 +146,7 @@ SAMPLES=(
     Json
     JsonErrors
     "${SMALL_SAMPLES[@]}"
+    SmallMathFunctions
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
@@ -234,6 +241,45 @@ C64_SAMPLES=(
     C64Reu
     C64RomOut
 )
+# A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
+# less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
+# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
+CX16_SAMPLES=(
+    Tiny
+    Minimal
+    VirtualTest
+    QuizStep1
+    QuizStep2
+    Refs
+    SmallStrings
+    SmallIntegers
+    SmallObjects
+    SmallArena
+    SmallLists
+    SmallDicts
+    SmallStrDicts
+    SmallText
+    SmallUnicode
+    SmallEncoding
+    SmallDecimalFormats
+    SmallKeys
+    SmallBuilders
+    SmallDoubles
+    SmallFloats
+    SmallFormats
+    SmallDoubleFormats
+    BanksDemo
+    BanksFill
+    BankedDemo
+    BankedListDemo
+    BanksWithCode
+    SmallMath
+    SmallTrig
+    SmallMathFunctions
+    SmallFibers
+    SmallChannels
+    SmallScratch
+)
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
 # Registers, Interrupts and Spi are theirs only, and check themselves (Pins
 # and Buses too, but they need the real chip: ./run.sh --pico2 --board Pins).
@@ -298,6 +344,10 @@ ARM_SAMPLES=(
     Interrupts
     Spi
 )
+# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
+# these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
+# interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022.
+NOT_RISCV=" Blink Interrupts Spi "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
@@ -380,6 +430,10 @@ run_all() {
         run+=(--c64)
         samples=("${C64_SAMPLES[@]}")
     fi
+    if [ "$target" = cx16 ]; then
+        run+=(--cx16)
+        samples=("${CX16_SAMPLES[@]}")
+    fi
     if [ "$target" = pico2 ]; then
         run+=(--pico2)
         samples=("${ARM_SAMPLES[@]}")
@@ -387,6 +441,13 @@ run_all() {
     if [ "$target" = r4 ]; then
         run+=(--r4)
         samples=("${R4_SAMPLES[@]}")
+    fi
+    if [ "$target" = riscv ]; then
+        run+=(--riscv)
+        samples=()
+        for name in "${ARM_SAMPLES[@]}"; do
+            [[ "$NOT_RISCV" == *" $name "* ]] || samples+=("$name")
+        done
     fi
     # TEST_SHARD=i/n: only every n-th sample, starting at the i-th (1-based),
     # for running a target's samples in several processes (test_uefi).
@@ -442,7 +503,7 @@ run_all() {
             echo "$out" | grep -E '^ *(failed:|FAIL )' | head -10 | sed 's/^/       /' || true
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
-        elif [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
+        elif [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
             echo "ok   $name (exit code only)"
         elif [ "$mode" = update ]; then
             mkdir -p "$EXPECTED"
@@ -469,6 +530,7 @@ run_all() {
         case "$target" in
             r4) depth=3712 ;;                          # 4 KB (arm/an386.ld.in)
             pico2) depth=14848 ;;                      # 16 KB (arm/an505.ld.in)
+            riscv) depth=14848 ;;                      # 16 KB (riscv/qemu.ld.in)
             dos) depth=237568 ;;                       # 256 KB (build.sh, /stack)
             # On the C64 the 6502's own stack (page 1, return addresses) runs
             # out first: 700 bytes deep takes about 222 of its 245.
@@ -487,8 +549,8 @@ run_all() {
         fi
     fi
 
-    # Guards and Files don't fit in a C64.
-    [ "$target" = c64 ] && return
+    # Guards and Files don't fit in a C64 or an X16.
+    { [ "$target" = c64 ] || [ "$target" = cx16 ]; } && return
 
     while IFS= read -r line; do
         [ -n "$line" ] || continue
@@ -501,7 +563,7 @@ run_all() {
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then
             case "$target" in
-                wasm|page|dos|uefi|pico2|r4) continue ;;
+                wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
             esac
         fi
         # The pages- cases need Arena.GuardPages, which is there only where
@@ -509,7 +571,7 @@ run_all() {
         # mistakes they make go unnoticed, as they do without it.
         if [[ "$name" == pages-* ]]; then
             case "$target" in
-                wasm|page|dos|uefi|pico2|r4) continue ;;
+                wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
             esac
         fi
         status=0
@@ -691,7 +753,7 @@ run_all() {
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
         cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
@@ -865,10 +927,47 @@ test_dos() {
     run_all "DOS ($emulator, ${DOS_CPU:-$cpu}, ${DOS_MEMORY:-4} MB)" dos check
 }
 
+test_cx16() {
+    tests/cx16-math.sh
+    ./build.sh --cx16 > /dev/null
+    local name out status
+    run_all "Commander X16 (x16emu)" cx16 check
+    # Once more with all of their own code in banks: a runtime function that switches banks
+    # must not have been built into it (FIXED_RAM in cx16/runtime.c). BankedDemo's Main is
+    # larger than a bank, so the build has to leave it where it is (it once retried for ever).
+    for name in BanksFill BankedDemo; do
+        ZERO_CX16_BANK=Program ./build.sh --cx16 "$name" > /dev/null
+        status=0
+        out=$(X16_TIMEOUT=60 ./run.sh --cx16 "$name" < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] && [ "$out" = "$(cat "$EXPECTED/$name.txt")" ]; then
+            echo "ok   $name (its code in banks)"
+        else
+            echo "FAIL $name with its code in banks: exit code $status"
+            echo "$out" | tail -5 | sed 's/^/       /'
+            failures=$((failures + 1))
+        fi
+        ./build.sh --cx16 "$name" > /dev/null
+    done
+    # A method too large for a bank is named: BankedListDemo needs banks, and its Main is.
+    # (The output is read whole first: grep -q would leave the build writing into a closed pipe.)
+    out=$(./build.sh --cx16 BankedListDemo 2>&1) || true
+    if grep -q "Program__Main is [0-9]* bytes, too large for a bank" <<< "$out"; then
+        echo "ok   a method too large for a bank is named"
+    else
+        echo "FAIL the build doesn't name BankedListDemo's Main as too large for a bank"
+        failures=$((failures + 1))
+    fi
+
+}
+
 test_c64() {
     tests/c64-math/run.sh
     tests/c64-libm/run.sh
-    ./build.sh --c64 > /dev/null
+    # With 64 bytes less heap than the programs get (ZERO_C64_HEAP_MARGIN,
+    # build.sh): a change that takes the last bytes of a program's heap
+    # (8 bytes did, twice: #200, #215) fails here, on its own pull request,
+    # not on master after the next change that fits on its own.
+    ZERO_C64_HEAP_MARGIN=${ZERO_C64_HEAP_MARGIN-64} ./build.sh --c64 > /dev/null
     # Each program's size, against master's (scripts/sizes.sh); not
     # with ZERO_STACK_CHECK, whose runtime is bigger.
     [ -n "${ZERO_STACK_CHECK:-}" ] || scripts/sizes.sh c64 || failures=$((failures + 1))
@@ -880,6 +979,11 @@ test_c64() {
 test_pico2() {
     ./build.sh --pico2 > /dev/null
     run_all "Raspberry Pi Pico 2, Cortex-M33 (QEMU mps2-an505)" pico2 check
+}
+
+test_riscv() {
+    ./build.sh --riscv > /dev/null
+    run_all "RISC-V, the Pico 2's Hazard3 cores (QEMU)" riscv check
 }
 
 test_r4() {
@@ -896,8 +1000,10 @@ case "${1:-}" in
     --wasm)   test_wasm ;;
     --dos)    test_dos ;;
     --c64)    test_c64 ;;
+    --cx16)   test_cx16 ;;
     --pico2)  test_pico2 ;;
     --r4)     test_r4 ;;
+    --riscv)  test_riscv ;;
     --win)    test_win ;;
     --mac)    test_mac ;;
     --ios)    test_ios ;;
@@ -952,6 +1058,12 @@ case "${1:-}" in
             echo
             echo "(skipping the Commodore 64: run ./setup.sh --c64 first)"
         fi
+        if [ -x "$WASM_ILC" ] && [ -x "$LLVM_MOS/bin/mos-cx16-clang" ] && find_x16_emulator > /dev/null; then
+            test_cx16
+        else
+            echo
+            echo "(skipping the Commander X16: needs ./setup.sh --cx16 and x16emu, see env.sh)"
+        fi
         if [ -x "$WASM_ILC" ] && [ -x "$ARM_TOOLCHAIN/bin/clang" ] && command -v qemu-system-arm > /dev/null; then
             test_pico2
             test_r4
@@ -960,7 +1072,7 @@ case "${1:-}" in
             echo "(skipping the microcontrollers: run ./setup.sh --arm first)"
         fi
         ;;
-    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
+    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
 esac
 
 echo

@@ -198,6 +198,27 @@ arm_board() {
     esac
 }
 
+# 32-bit RISC-V microcontrollers (./build.sh, ./run.sh and ./test.sh with
+# --riscv): the same bitcode once more, for the RP2350's other cores, Hazard3
+# (RV32IMAC and bit manipulation, no floating-point unit). Ubuntu 24.04's
+# clang 18 compiles it (the LLVM that wrote the bitcode) and picolibc for
+# RISC-V is the C library; both are in the zero-riscv-tools image
+# (docker/riscv.Dockerfile), built on first use. The programs run in QEMU,
+# with semihosting, as the Cortex-M ones do: on its empty machine, a RISC-V
+# processor and 1 GB of RAM from address 0, laid out like the RP2350
+# (riscv/qemu.ld.in says why not on one of its RISC-V boards). No real board
+# yet.
+#
+# The empty machine has no timer (ZERO_MTIME 0: Board.StartTicks returns
+# false) and no LED (a word of RAM nothing else uses stands in).
+RISCV_IMAGE=zero-riscv-tools
+RISCV_TARGET=(--target=riscv32-unknown-elf -march=rv32imac_zicsr_zifencei_zba_zbb_zbs -mabi=ilp32)
+RISCV_MULTILIB=rv32imac/ilp32
+RISCV_LAYOUT=riscv/qemu.ld.in
+RISCV_MACHINE=(-M none -cpu rv32 -m 1G)
+RISCV_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x3fff0000 -DZERO_CPU_HZ=10000000
+    -DZERO_MTIME=0 -DZERO_MTIMECMP=0 -DZERO_MTIME_HZ=1)
+
 # UEFI (./build.sh --uefi, ./run.sh --uefi): programs the firmware starts,
 # run in QEMU with OVMF, the UEFI firmware from the EDK II project. QEMU ships
 # it (Homebrew: share/qemu/edk2-*-code.fd); Linux distributions package it
@@ -225,5 +246,28 @@ find_uefi_firmware() {
                 if [ -f "$candidate" ]; then echo "$candidate"; return 0; fi
             done ;;
     esac
+    return 1
+}
+
+# Commander X16 (./setup.sh --cx16, ./build.sh --cx16, ./run.sh --cx16): the same toolchain as the
+# C64 (llvm-mos, with its cx16 platform), run in x16emu, the X16 community's
+# emulator (https://github.com/X16Community/x16-emulator; release 49 is the
+# one this was written against).
+#
+# X16_EMULATOR  x16emu. Default: the one on the PATH, or in a folder named in
+#               X16_HOME (/Applications/X16 and ~/X16 are tried too)
+# X16_ROM       its ROM, if it isn't next to the emulator
+find_x16_emulator() {
+    local candidate
+    for candidate in "${X16_EMULATOR:-}" x16emu "${X16_HOME:-/nonexistent}/x16emu" /Applications/X16/x16emu "$HOME/X16/x16emu"; do
+        [ -n "$candidate" ] || continue
+        if [ -x "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        elif command -v "$candidate" >/dev/null 2>&1; then
+            command -v "$candidate"
+            return 0
+        fi
+    done
     return 1
 }

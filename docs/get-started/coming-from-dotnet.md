@@ -18,18 +18,22 @@ instead, and lists what compiles as usual but behaves differently.
 | `Console.ReadLine()` | The same, a new string never freed; in a loop, `In.ReadLine(buffer)` into a `Span<char>` you provide | [Read input](../how-to/read-input.html) |
 | `Console.ReadKey`, `Console.KeyAvailable` | The same, on every target, the C64 and DOS included | [Read input](../how-to/read-input.html#read-keys-one-at-a-time) |
 | `Console.OpenStandardInput().Read` | `In.Read(bytes)` into a `Span<byte>` you provide | [Read input](../how-to/read-input.html#read-bytes-instead-of-lines) |
-| `int.Parse`, `double.TryParse` | `Str.TryParse(span, out value)` | [Read input](../how-to/read-input.html) |
+| `int.Parse`, `double.TryParse` | The same, with .NET's overloads, styles and formats; or `Str.TryParse(span, out value)` | [Read input](../how-to/read-input.html#parse-numbers) |
 | `string.Format`, `$"..."` kept as a string | The same, with .NET's format strings, each string never freed; in a loop, `Str.Format(arena, $"...")`, `StrBuilder`, or `TryFormat` into a span | [Format text](../how-to/format-text.html#nets-format-strings-tostring-string.format-and-tryformat) |
 | `StringBuilder` | The same: `Append`, `AppendFormat`, `Insert`, `Remove`, `Replace`, the indexer, `Length` and `ToString`; it grows with `new` and is never freed, so for text built over and over use `StrBuilder` in an arena or `ScratchText` in `Arena.Scratch`, which have the same edits | [Format text](../how-to/format-text.html) |
-| `char.IsLetter`, `char.ToUpper`, `Encoding.UTF8.GetBytes` | The same, with .NET's results; casing is invariant, and the overloads that return an array or string allocate it, so in a loop encode into a span | [Strings without a GC](../concepts/strings.html#characters-and-encodings) |
+| `char.IsLetter`, `char.ToUpper`, `Encoding.UTF8.GetBytes` | The same, with .NET's results; casing is the invariant culture's until a program sets `CultureInfo.CurrentCulture`, and the overloads that return an array or string allocate it, so in a loop encode into a span | [Strings without a GC](../concepts/strings.html#characters-and-encodings) |
 | `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `PriorityQueue<TElement, TPriority>` | The same for the first five, for items of any type, with .NET's results and order; their arrays come from wherever the collection was made (the heap or an arena), and outgrown ones are given back. Or `lib/`'s arena collections, which allocate nothing outside an arena: `ArenaList<T>`, `Dict<TKey, TValue>`, `ArenaHashSet<T>`, `ArenaQueue<T>`, `ArenaStack<T>`, `ArenaPriorityQueue<TElement, TPriority>` (the only priority queue for now), `StrDict<TValue>`, `RefList<T>`, `RefDict<TKey, TValue>` | [Choose a collection](../how-to/choose-a-collection.html) |
 | `Regex`, `Regex.Match`, `Matches` | `Regex.Create(arena, pattern)`, then the same names; a subset without backreferences or lookaround, matched in linear time | [Match text with regular expressions](../how-to/match-patterns.html) |
 | LINQ | `lib/Seq.cs`: `Where`, `Select`, `Sum`, query syntax, without allocating | [Query data](../how-to/query-data.html) |
 | The garbage collector | Arenas, freed all at once | [Memory without a GC](../concepts/memory.html) |
-| `try`/`catch` | A union or a status in the return value | [Limits](../concepts/limits.html) |
+| `try`/`catch` | A union or a status in the return value; `Catch.Run` to get a `throw` back as a value | [Recover from errors](../how-to/recover-from-errors.html) |
 | `Task`, `async`/`await`, `CancellationToken`, `TimeProvider` | The same, on fibers: one thread runs them all, with no thread pool | [Use async and await](../how-to/use-fibers.html#use-async-and-await) |
 | `Thread`, `Parallel.For` | `Parallel.For`; fibers for work that waits | [Run a loop in parallel](../how-to/run-in-parallel.html) |
 | `File.ReadAllText`, `File.WriteAllText`, `FileStream` | `File`, with the same names for whole files (strings and bytes read go in an arena), and `FileStream`; their async methods run on an I/O thread | [Read and write files](../how-to/read-and-write-files.html) |
+| `Directory`, `Path` | The same names | [Work with paths and directories](../how-to/work-with-paths-and-directories.html) |
+| `Stream`, `MemoryStream`, `StreamReader` | The same | [Use streams](../how-to/use-streams.html) |
+| `Process.Start` | `Process`, with .NET 11's API | [Start programs](../how-to/start-programs.html) |
+| `Utf8JsonReader`, `Utf8JsonWriter` | The same, in `System.Text.Json` | [Read and write JSON](../how-to/read-and-write-json.html) |
 | `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeZoneInfo`, `Stopwatch` | The same, in zerocore; local time from the system's zone, with no time zone database for other zones | [Work with dates and times](../how-to/work-with-dates-and-times.html) |
 | `Random` | `Random`, a struct with .NET's method names: pass it by `ref` | [Use the clock and random numbers](../how-to/use-the-clock-and-random-numbers.html) |
 | `Environment.Exit`, `GetEnvironmentVariable`, `ProcessorCount`, `TickCount64`, `NewLine` | The same, in zerocore; `NewLine` is `"\n"` on every target | [Read environment variables and exit](../how-to/use-the-environment.html) |
@@ -38,13 +42,13 @@ instead, and lists what compiles as usual but behaves differently.
 | `[DllImport]`, `[LibraryImport]` | Work, bound when linking; `ZeroDllImports` names libraries besides `libc` and `libm.so.6`. No marshalling: numbers, pointers, enums and structs of them | [Install with dotnet](install-with-dotnet.html#call-c-functions) |
 | `[UnmanagedCallersOnly]` exports, NativeAOT's `NativeLib=Shared` | The same | [Build a native library](../how-to/build-a-native-library.html) |
 
-There is no `System.IO` beyond what `File` does (no directories, streams or paths), no `DateTime`
-arithmetic or time zones, no reflection and no `System.Text.Json`. For anything else the C library has,
-call it yourself with `[DllImport]`.
+There is no reflection, no `JsonSerializer` or `JsonDocument`, and no `HttpClient`. For anything else
+the C library has, call it yourself with `[DllImport]`.
 
 ## Output and input
 
-`Console` buffers what you write and encodes it as UTF-8. For input, `In.ReadLine` reads into a
+`Console` encodes what you write as UTF-8, and `Console.Write` shows its text at once, as in .NET.
+For input, `In.ReadLine` reads into a
 buffer you own, so reading a line allocates nothing; it returns the length, or a negative number at
 the end of input:
 
@@ -64,8 +68,8 @@ asked++;
 ```
 
 `Console.ReadLine` works too, but it returns a new string that is never freed: fine once, not in a
-loop. `Console` has no `Out`, `Error`, colors or cursor. What's written without a newline is written
-out when the program ends, before `In.ReadLine` reads, or on `Out.Flush()`.
+loop. `Console` has no `Out`, `Error`, colors or cursor. For output in bulk, `Out.Write` buffers
+until `Out.Flush()`, a read from `In`, or the end of the program.
 
 ## Memory
 
@@ -201,9 +205,11 @@ static int ValueOrMinusOne(string text) => ParseNumber(text) switch
 ## Threads
 
 There is no `Thread`. `Task` and `async`/`await` work, on fibers on one thread (see
-[Use async and await](../how-to/use-fibers.html#use-async-and-await)). For work spread over processors,
-`Parallel.For` runs a loop on every processor and returns when it is done, with `lock`, `Interlocked`
-and `Volatile` for shared state (see [Lock shared data](../how-to/run-in-parallel.html#lock-shared-data)):
+[Use async and await](../how-to/use-fibers.html#use-async-and-await)), and `Task.RunOnThread` runs a
+blocking call on a thread of its own
+([Run a blocking call on another thread](../how-to/use-fibers.html#run-a-blocking-call-on-another-thread)).
+For work spread over processors, `Parallel.For` runs a loop on every processor and returns when it
+is done, with `lock`, `Interlocked` and `Volatile` for shared state (see [Lock shared data](../how-to/run-in-parallel.html#lock-shared-data)):
 
 <!-- sample: samples/Threads.cs parallel-for -->
 ```csharp
@@ -235,12 +241,13 @@ Arenas and `lib/`'s collections aren't thread-safe, so give each thread its own;
   threads.
 - **`IsSupported` is a constant.** `Avx2.IsSupported` is `true` only when the build names the
   instruction set, and the program then assumes the processor has it.
-- **Arrays aren't `IList<T>` or `IEnumerable<T>`.** Pass a span instead.
-- **Strings sort by character code.** `string.CompareTo`, `Comparer<string>.Default`, and so
-  `Sort()` on strings, compare UTF-16 code units, as `string.CompareOrdinal` does. Zero mode has no
-  collation data, so every culture compares as .NET does with `InvariantGlobalization` set. Every capital
-  letter goes before every lowercase one, so `"Banana"` sorts before `"apple"`, where .NET with its
-  cultures puts `"apple"` first. To ignore case, sort with your own comparer.
+- **Strings sort by character code until you pick a culture.** `string.CompareTo`,
+  `Comparer<string>.Default`, and so `Sort()` on strings, compare UTF-16 code units, as
+  `string.CompareOrdinal` does, the way .NET does with `InvariantGlobalization` set: every capital
+  letter goes before every lowercase one, so `"Banana"` sorts before `"apple"`. Set
+  `CultureInfo.CurrentCulture` to a named culture (`new CultureInfo("en-US")`) and they compare with
+  that culture's collation, as .NET with its cultures does, `"apple"` first
+  (see [Strings](../concepts/strings.html)).
 - **`HashCode` gives the same result on every run.** .NET seeds `HashCode.Combine` with a random
   number in each process; zero mode has nothing random at startup, so its seed is fixed. Don't save
   or send hash codes in either case.

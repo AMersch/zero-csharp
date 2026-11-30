@@ -12,7 +12,7 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 
 `decimal` itself is zerocore's (`zerocore/System/Decimal.cs`), so C# zero programs have it too.
 
-Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh`, `async` and `task` (computation expressions with the program's own builders work), `dict`, `Map`'s `IDictionary` view, and catching exceptions (zero mode can't: `try ... with` compiles, but a raised exception ends the program).
+Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/`atan`/`sinh`/`cosh`/`tanh` (`Math.Asin` and the rest are there), `dict`, `Map`'s `IDictionary` view, and `try ... with` outside `async` and `task` (it compiles, but a raised exception ends the program; `Catch.result` gets it back, and inside `async` and `task` `try ... with` works, on lib's `Catch.Run`).
 
 ## How a program is built
 

@@ -23,7 +23,7 @@ dotnet new zerolib -o MathLib
 ```
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.16.1">
+<Project Sdk="ZeroCSharp.Sdk/0.17.0">
   <PropertyGroup>
     <OutputType>Library</OutputType>
     <NativeLib>Shared</NativeLib>
@@ -126,8 +126,8 @@ programs. `dotnet run` refuses a library.
 
 The library's build also writes its .NET bindings, `bin/MathLib.Interop.cs` (and the same in F#,
 below). That's C# with a `[LibraryImport]` for each export, under its method's name, and a copy of
-each struct and enum the exports use, with the same fields and layout. A .NET program compiles that file in and calls the library like
-any class:
+each struct and enum the exports use, with the same fields and layout. A .NET program compiles that
+file in and calls the library like any class:
 
 <!-- sample: sdk/test/fixtures/nativelib-app/App/Program.cs call -->
 ```csharp
@@ -324,6 +324,7 @@ These come from zero mode itself:
 - **No unloading.** `dlclose` or `FreeLibrary` doesn't give back the memory the library allocated.
 - **No `[ModuleInitializer]`.** It doesn't run in zero mode, in libraries or programs.
 
-WebAssembly, DOS and UEFI have no shared libraries of this kind: `NativeLib` works for `linux-x64`,
-`linux-arm64`, `win-x64` and `osx-arm64`, and the build stops with an error for `uefi-x64` and
-`uefi-arm64`.
+`NativeLib` works for `linux-x64`, `linux-arm64`, `win-x64` and `osx-arm64`. The other targets
+have no shared libraries of this kind: the build stops with an error for the iOS simulator, Android,
+UEFI, the C64 and the microcontrollers, and WebAssembly and DOS (built by the repository's
+`build.sh`, not the SDK) have none either.

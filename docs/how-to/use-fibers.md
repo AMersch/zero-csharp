@@ -11,9 +11,10 @@ line runs. `Channel<T>` passes values between them, and `Pipe` streams bytes. Sw
 cooperative, so fibers need no locks among themselves. `samples/Fibers.cs` runs every example below (and `samples/Tasks.cs` the async ones);
 `SmallFibers`, `SmallChannels` and `SmallScratch` test the same on machines too small for it.
 
-Fibers work on Linux (x64 and arm64), macOS, Windows, UEFI, DOS, microcontrollers (the Raspberry Pi
-Pico 2 and the Arduino Uno R4) and the Commodore 64. They need a way to switch stacks, so there are
-none on WebAssembly.
+Fibers work on Linux (x64 and arm64), macOS, Windows, Android, the iOS simulator, UEFI, DOS,
+microcontrollers (the Raspberry Pi Pico 2 and the Arduino Uno R4) and the Commodore 64. They need a
+way to switch stacks, so there are none on WebAssembly. On .NET (`ZeroTarget=dotnet`) each fiber is
+a thread, and they take turns (see [Build for .NET](build-for-dotnet.html)).
 
 ## Take turns
 
@@ -561,11 +562,11 @@ doesn't return while calls are still running. A token is checked when the call i
 call can't be stopped.
 
 The call runs at the same time as your fibers, so the rules of `Parallel.For` apply to it, not those
-of fibers. Locks become necessary again, and there aren't any (`SemaphoreSlim` works within one
-thread only). So keep the call self-contained: pass in what it needs, return a result, and touch
+of fibers. Locks become necessary again: C#'s `lock` works (`lib/Monitor.cs`, between threads and
+between fibers), but `SemaphoreSlim` works within one thread only. So keep the call self-contained: pass in what it needs, return a result, and touch
 nothing a fiber also uses, such as lists, dictionaries, static fields, tasks, channels or arenas. Use
-`Interlocked` for a shared counter. Objects it makes with `new` are fine to return. Static
-constructors aren't thread-safe, so touch a type's statics before the call.
+`Interlocked` for a shared counter. Objects it makes with `new` are fine to return, and static
+constructors are safe on any thread.
 
 Where there are no threads (DOS, UEFI, microcontrollers) the call runs at once, on the calling
 thread.
@@ -848,8 +849,7 @@ tasks they complete are done when `Advance` returns. The async methods waiting o
 next `Fiber.Run`, or the next `await` outside a fiber.
 
 Two things differ from .NET. There's no `LocalTimeZone` or `GetLocalNow`. And there's no
-`Task.WaitAsync(timeout, timeProvider)`: a timed-out wait would fault its task, and tasks here can't
-fault. Use `Task.WhenAny` with `Task.Delay(timeout, timeProvider)` instead.
+`Task.WaitAsync(timeout, timeProvider)` (only `WaitAsync(token)`). Use `Task.WhenAny` with `Task.Delay(timeout, timeProvider)` instead.
 
 ## Use scratch memory and arenas
 
@@ -1007,7 +1007,9 @@ there): its 8 bytes would come out of every fiber program's heap. In the reposit
 - Fibers spawned on a system thread run on that thread, inside its `Fiber.Run`. To use several
   processors, give each `Parallel.For` part its own fibers and its own `Run`.
 - Reading a file or standard input blocks the whole thread, every fiber on it included. That holds
-  for a fiber that feeds a `Pipe` from a file too: only `Pipe`'s own `Read` and `Write`, and sockets
-  (see [Use the network](use-the-network.html)), let the other fibers run while one waits.
+  for a fiber that feeds a `Pipe` from a file too. `Pipe`'s own `Read` and `Write`, sockets
+  (see [Use the network](use-the-network.html)), the `Async` file calls
+  ([Read and write files](read-and-write-files.html#without-blocking)) and waiting for a program
+  ([Start programs](start-programs.html)) let the other fibers run while one waits.
 - A `throw` ends the program, as it does everywhere in zero mode, unless a
   [`Catch.Run`](recover-from-errors.html) on the same fiber is waiting for it.

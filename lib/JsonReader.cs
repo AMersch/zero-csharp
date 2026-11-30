@@ -920,6 +920,64 @@ namespace System.Text.Json
             return true;
         }
 
+        /// <summary>The string as a Guid; FormatException unless it is one in the "D" format (dddddddd-dddd-dddd-dddd-dddddddddddd).</summary>
+        public readonly Guid GetGuid()
+        {
+            if (!TryGetGuid(out Guid value))
+                throw new FormatException("The JSON value is not in a supported Guid format.");
+            return value;
+        }
+
+        /// <summary>The string as a Guid, if it is one in the "D" format: 32 hex digits, either case, with the four dashes.</summary>
+        public readonly bool TryGetGuid(out Guid value)
+        {
+            if (_tokenType != JsonTokenType.String)
+                throw new InvalidOperationException("Cannot get the value of a token type '" + JsonHelpers.TokenName(_tokenType) + "' as a string.");
+            value = default;
+            scoped ReadOnlySpan<byte> text = ValueSpan;
+            // .NET's limit: 36 characters, each escaped as \uXXXX at most.
+            if (text.Length > 6 * 36)
+                return false;
+            Span<byte> unescaped = stackalloc byte[6 * 36];
+            if (_escaped)
+            {
+                // Surrogates are checked, as in GetString.
+                if (!TryUnescapeUtf8(text, unescaped, out int count, out string error, checkUtf8: false))
+                    throw new InvalidOperationException(error);
+                text = unescaped.Slice(0, count);
+            }
+            // Only "D", strictly (as .NET's Utf8Parser): none of Guid.Parse's
+            // other formats or leniencies.
+            if (text.Length != 36)
+                return false;
+            Span<byte> bytes = stackalloc byte[16];
+            int at = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                if (at == 8 || at == 13 || at == 18 || at == 23)
+                {
+                    if (text[at] != '-')
+                        return false;
+                    at++;
+                }
+                int high = HexDigit(text[at]), low = HexDigit(text[at + 1]);
+                if ((high | low) < 0)
+                    return false;
+                bytes[i] = (byte)(high << 4 | low);
+                at += 2;
+            }
+            value = new Guid(bytes, bigEndian: true);
+            return true;
+        }
+
+        private static int HexDigit(byte b)
+        {
+            if ((uint)(b - '0') <= 9)
+                return b - '0';
+            uint letter = (uint)((b | 0x20) - 'a');
+            return letter <= 5 ? (int)letter + 10 : -1;
+        }
+
         /// <summary>The number as an int; FormatException if it has a fraction or exponent, or doesn't fit.</summary>
         public readonly int GetInt32() { if (!TryGetInt32(out int v)) throw NotFormat("Int32"); return v; }
         /// <summary>The number as a long; FormatException if it has a fraction or exponent, or doesn't fit.</summary>

@@ -399,6 +399,15 @@ namespace System.Text.Json
             AfterValue(JsonTokenType.String);
         }
 
+        /// <summary>Writes a Guid as a string in the "D" format, as .NET does.</summary>
+        public void WriteStringValue(Guid value)
+        {
+            // The "D" format, which never needs escaping.
+            Span<byte> text = stackalloc byte[36];
+            value.TryFormat(text, out _);
+            WriteStringValue((ReadOnlySpan<byte>)text);
+        }
+
         /// <summary>Writes a string given as UTF-8.</summary>
         public void WriteStringValue(ReadOnlySpan<byte> utf8Value)
         {
@@ -586,6 +595,12 @@ namespace System.Text.Json
         public void WriteString(ReadOnlySpan<byte> utf8PropertyName, ReadOnlySpan<char> value) { WritePropertyName(utf8PropertyName); WriteStringValue(value); }
         /// <summary>Writes "propertyName":"value", both given as UTF-8.</summary>
         public void WriteString(ReadOnlySpan<byte> utf8PropertyName, ReadOnlySpan<byte> utf8Value) { WritePropertyName(utf8PropertyName); WriteStringValue(utf8Value); }
+        /// <summary>Writes "propertyName":"value", the Guid in the "D" format.</summary>
+        public void WriteString(string propertyName, Guid value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the Guid in the "D" format.</summary>
+        public void WriteString(ReadOnlySpan<char> propertyName, Guid value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the Guid in the "D" format.</summary>
+        public void WriteString(ReadOnlySpan<byte> utf8PropertyName, Guid value) { WritePropertyName(utf8PropertyName); WriteStringValue(value); }
 
         /// <summary>Writes "propertyName":number.</summary>
         public void WriteNumber(string propertyName, int value) { WritePropertyName(propertyName); WriteNumberValue(value); }

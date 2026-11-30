@@ -99,6 +99,9 @@ UEFI Shell instead.
 ## What's different
 
 - **One processor, one thread.** A thread runs to its end when it's created, as on DOS.
+  [Fibers](use-fibers.html) do work: they take turns on that thread.
+- **No directories, sockets or other programs.** Files work, but `Directory`, the network and
+  [`Process`](start-programs.html) don't; `build.sh` leaves those samples out (`NOT_UEFI`).
 - **The clock** is the processor's counter: on x64 the time-stamp counter, measured against the
   firmware's `Stall` when first used; on arm64 the generic timer.
 - **Math** comes from musl, so `Exp`, `Log`, `Pow`, `Sin` and the like can differ from Linux's in the

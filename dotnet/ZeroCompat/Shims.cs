@@ -164,6 +164,32 @@ namespace System.Runtime
         }
 
         public static unsafe bool StaticsReferInto(void* start, void* end) => false;
+
+        // As zerocore's: puts the setting aside until Dispose, so a value
+        // kept in a static isn't made in an object scope. The GC owns every
+        // object here, so only the setting is kept and put back.
+        public static LastingScope Lasting()
+        {
+            var scope = new LastingScope { Allocate = t_allocate, Context = t_context };
+            t_allocate = 0;
+            t_context = 0;
+            return scope;
+        }
+
+        public ref struct LastingScope
+        {
+            internal nint Allocate;
+            internal nint Context;
+
+            public void Dispose()
+            {
+                if (Allocate != 0)
+                {
+                    t_allocate = Allocate;
+                    t_context = Context;
+                }
+            }
+        }
     }
 
     // zerocore/Runtime/Catch.cs: the mark a `throw` comes back to, under

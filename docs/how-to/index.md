@@ -28,6 +28,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   `Path.Combine` and `Normalize`; creating, listing and deleting directories.
 - [Use streams](use-streams.html): `Stream`, `MemoryStream` and `FileStream`, as in .NET, with
   buffers of a size you choose, from an arena.
+- [Read and write JSON](read-and-write-json.html): `Utf8JsonWriter` and `Utf8JsonReader`, as in .NET:
+  JSON written and read a token at a time, with .NET's escaping, numbers and error messages.
 - [Use the network](use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
   `Dns`, as in .NET, with a fiber per connection.
 - [Start programs](start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in
@@ -48,17 +50,18 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 
 ## Memory and collections
 
-- [Choose a collection](choose-a-collection.html): `ArenaList`, `Dict`, `RefList`, `StrDict` or `RefDict`,
-  keys for objects, and copying a collection into another arena.
+- [Choose a collection](choose-a-collection.html): .NET's `List<T>` and `Dictionary`, or the arena
+  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, keys for objects, and copying a
+  collection into another arena.
 - [Query data without allocating](query-data.html): `Where`, `Select`, `Sum` and query syntax over
-  spans with `lib/Seq.cs`, tuples instead of anonymous types, and checking that a loop allocates
-  nothing.
+  spans with `lib/Seq.cs`, as fast as a loop or on every processor, tuples instead of anonymous
+  types, and checking that a loop allocates nothing.
 - [Match text with regular expressions](match-patterns.html): compile a pattern into an arena, find
   matches and groups without allocating, and what the subset can't say.
 - [Pass structs by reference](pass-structs-by-ref.html): allocate a struct in an arena, pass it with
   `ref` and `in`, return a ref, and keep the ref from outliving a list's buffer or an arena scope.
-- [Catch arena mistakes](catch-arena-mistakes.html): turn on `Arena.DebugChecks`, name your arenas, and
-  see what the library stops the program for.
+- [Catch arena mistakes](catch-arena-mistakes.html): turn on `Arena.DebugChecks`, `GuardPages` and
+  `GuardOverruns`, name your arenas, and see what the library stops the program for.
 - [Free memory yourself](free-memory-yourself.html): `NativeMemory.Alloc` and `Free` for a block with
   its own lifetime, a struct that frees it with `using`, and what nothing checks.
 
@@ -78,9 +81,17 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   them in QEMU, and booting a real PC from a USB stick.
 - [Build for microcontrollers](build-for-microcontrollers.html): the Raspberry Pi Pico 2 and the
   Arduino Uno R4, in QEMU; what fits in their RAM and flash, and why `float` beats `double` there.
+- Android and the iOS simulator: command-line programs, run through adb or `xcrun simctl`. With
+  dotnet, see [Android](../get-started/install-with-dotnet.html#android) and
+  [The iOS simulator](../get-started/install-with-dotnet.html#the-ios-simulator); from the
+  repository, [Android](../concepts/targets.html#android) and
+  [iOS simulator](../concepts/targets.html#ios-simulator) in Targets.
 - [Build for .NET](build-for-dotnet.html): the same project as an ordinary .NET program, for .NET's
   debugger and profilers, two modes for whose `Task` it gets, libraries any .NET project can use,
   and what differs.
+- [Build for several targets](build-for-several-targets.html): `ZeroTargets` builds Linux, Windows,
+  the C64 and .NET from one `dotnet build`, compiling once for the native ones; one package for zero
+  and .NET programs.
 
 ## Windows and games
 
@@ -98,7 +109,7 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 - [Run green threads](use-fibers.html): many fibers on one thread, each on its own stack, taking
   turns; channels between them, sleeping, and what they share.
 - [Run code on the GPU](run-code-on-the-gpu.html): C# kernels on an Apple Silicon Mac's GPU through
-  Metal, threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
+  Metal (or, newer, an NVIDIA GPU through CUDA), threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
 - [Run a language model](run-a-language-model.html): a small Llama-style model, compiled into the
   program, telling stories on every target, DOS and UEFI included.
 

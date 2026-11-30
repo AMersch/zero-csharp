@@ -45,6 +45,19 @@ class MosTarget
     /// <summary>The program is too big; the linker's log says where and by how much.</summary>
     public virtual Overflow Overflowed(LinkContext link, string log, List<string> options) => Overflow.GiveUp;
 
+    /// <summary>
+    /// Whether the link fails when the program's code and statics end less
+    /// than __stack_reserve_size below __stack, where the soft stack would run
+    /// over them. A target whose soft stack lives elsewhere says false.
+    /// </summary>
+    public virtual bool ChecksSoftStackRoom => true;
+
+    /// <summary>
+    /// Whether musl's math functions (--libm) are compiled and linked with the
+    /// program. A target whose runtime has its own says false.
+    /// </summary>
+    public virtual bool MuslMath => true;
+
     /// <summary>More lines for the message that the program doesn't fit.</summary>
     public virtual IEnumerable<string> Hints => [];
 }

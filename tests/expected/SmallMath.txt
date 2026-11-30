@@ -1,7 +1,7 @@
-PASS trigonometry (4 checks)
-PASS exponentials and logarithms (5 checks)
-PASS powers (3 checks)
-PASS inverse and hyperbolic functions (3 checks)
-PASS single precision (3 checks)
-
-All checks passed.
+exp(1) = 2718, exp(-2) = 135 (thousandths)
+log(10) = 2303, log(0.5) = -693
+pow(2, 0.5) = 1414, pow(-3, 3) = -27000, pow(10, -2) = 10
+tanh(0.5) = 462, tanh(-3) = -995
+round: 2 4 -2 0
+floor, ceiling, truncate of -2.5: -3 -2 -2
+special: exp(100) is infinite True, log(-1) is NaN True, log(0) is -infinity True

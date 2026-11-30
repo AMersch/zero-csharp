@@ -116,12 +116,14 @@ A few properties follow from the design:
 - **An `Arena` is a handle**, one pointer. Passing or storing it is free, and copies refer to the same
   arena. `default(Arena)` is "not created": every allocation from it returns null, and so does
   everything built on it.
-- **Allocation returns null on failure**, and leaves the arena as it was. `List.Add` and the like
+- **Allocation returns null on failure**, and leaves the arena as it was. `ArenaList.Add` and the like
   return false.
 - **Blocks grow as needed.** Normal blocks grow in a Fibonacci sequence from the first block's size (for
   `Create(128)`: 128, 128, 256, 384, 640 and so on), and an allocation too
   big for the next block gets a block of its own. Every allocation picks its alignment.
-- **Not thread-safe.** Use one arena per thread.
+- **Not thread-safe.** Use one arena per thread. With `Arena.DebugChecks` on, an arena that two
+  threads use at the same moment stops the program with a message
+  ([Catch arena mistakes](../how-to/catch-arena-mistakes.html)).
 
 ## Three ways to free
 
@@ -890,7 +892,10 @@ nothing may keep a reference to one. The compiler can break that rule for you in
   the arena. Run such code once before opening a scope. With `Arena.DebugChecks` on when the arena
   was created, `Reset`, `Restore` and `Destroy` check every static field and stop the program if one
   points into the memory they are about to free. Static constructors are safe: whatever one creates
-  is allocated outside every scope, since it's kept for the rest of the program.
+  is allocated outside every scope, since it's kept for the rest of the program. A cache of your own
+  that a static fills on first use is safe the same way when it is made inside
+  `using (ObjectAllocator.Lasting())` (in `System.Runtime`), which allocates with `calloc` until it
+  ends.
 - **Captured variables from outside.** A lambda that captures a variable declared outside the scope is
   cached in the object that holds that variable, which the check can't see. Declare what a lambda
   captures inside the scope, or in a method called from it. `CountAbove` declares the variable its
@@ -940,6 +945,25 @@ long scoped = GC.GetTotalAllocatedBytes() - before;
 F# has no trap of this kind. fsc keeps a lambda that captures nothing in a static field it fills when the module starts, outside any scope, and makes a closure for one that captures where it's called, which inside an object scope goes in the arena with the rest. `samples/Memory.fs` above checks that its thousand rounds leave nothing on the heap.
 
 </div>
+
+Async work is the other thing that can outlive a scope without your code keeping a reference. An async
+method that awaits, a `Task.Delay`, a `Task.Run`: each is an object made in the scope, and the library
+keeps it on a queue until it runs. If the scope ends first, the queue points at freed memory, and the
+program goes wrong later, far from the cause. So await what a scope starts before the scope ends:
+
+```text
+ scope opens ── Task.Delay(1000) made in the arena, put on the timer list
+ scope ends  ── arena memory freed; the timer list still points at it
+ 1 s later   ── the timer fiber completes freed memory
+```
+
+With `Arena.DebugChecks` on when the arena was created, `Reset`, `Restore` and `Destroy` look at the
+thread's queues too, and stop the program naming what is still waiting:
+
+```text
+Arena "frame":
+Arena.Restore: a Task.Delay made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.
+```
 
 ### Freeing objects when the block ends
 
@@ -1253,9 +1277,10 @@ used after its arena was reset, and the Restore hazard above.
 It can't catch a stale pointer into memory that has since been handed out again. And it costs a fill on
 every free and a check on every collection operation, so leave it off in release builds.
 
-`Arena.GuardPages` goes further on Linux, macOS and Windows. Arenas created while it is on take their
-blocks as whole pages from the system, and what they free loses all access, for good. Any use of freed
-memory then stops the program at that access, raw pointers and objects from object scopes included:
+`Arena.GuardPages` goes further on Linux, macOS, Windows, Android and iOS. Arenas created while it is
+on take their blocks as whole pages from the system, and what they free loses all access, for good. Any
+use of freed memory then stops the program at that access, raw pointers and objects from object
+scopes included:
 
 <!-- sample: samples/Arena.cs guard-pages -->
 ```csharp
@@ -1265,5 +1290,8 @@ Arena.GuardPages = true;
 Arena guarded = Arena.Create(256, "guarded");
 ```
 
-[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows both in use, and the
+`Arena.GuardOverruns` adds a page without access after every allocation, so reading or writing past
+the end of one stops the program too. Both are slow, for testing only.
+
+[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows them in use, and the
 [Arena reference](../reference/arena.html) lists every member.

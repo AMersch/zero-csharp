@@ -40,8 +40,17 @@ i32 __managed__Main(i32 argc, char **argv);
 // first, in case the program switched them off (C64.KernalRom,
 // C64.KernalInterrupt): without them BASIC would have no cursor and read no
 // keys.
+#ifdef ZERO_STACK_CHECK
+static void stack_check_start(void);
+static int stack_check_at_exit(void);
+#endif
+
 static void leave(int code)
 {
+#ifdef ZERO_STACK_CHECK
+    if (stack_check_at_exit())
+        code = 134;
+#endif
     // $36 at the processor port: the KERNAL ROM in, the RAM at $A000 kept.
     *(volatile unsigned char *)1 = (*(volatile unsigned char *)1 & 0xF8) | 0x06;
     *(volatile unsigned char *)0xDC0D = 0x81;
@@ -99,6 +108,9 @@ __asm__(
 
 int main(void)
 {
+#ifdef ZERO_STACK_CHECK
+    stack_check_start();
+#endif
     leave((int)__managed__Main(0, 0));
     return 0;
 }
@@ -246,6 +258,47 @@ extern char __heap_start[], __stack_reserve_size[];
 extern volatile unsigned char __rc0, __rc1;
 static chunk *free_list;
 static chunk *unused, *heap_end;
+
+#ifdef ZERO_STACK_CHECK
+// ZERO_STACK_CHECK (zerocore/native/stack-check.h) on a 6502's three stacks:
+// llvm-mos's soft stack, down from __stack ($D000) to where the heap ends
+// (heap_end, which the first malloc sets __stack_reserve_size below the stack
+// pointer of the time, or that much below where it is at the start if
+// nothing allocates); the processor's stack, page 1 below where S is at the
+// start; and the shadow stack.
+#define ZERO_STACK_PUTCHAR(c) zero_out(c)
+#define ZERO_STACK_SIZE unsigned
+#define ZERO_STACK_NO_NUMBERS
+#include "stack-check.h"
+extern unsigned char __stack[];
+static unsigned char *soft_stack_start, *page1_top;
+
+static int stack_check_at_exit(void)
+{
+    unsigned char *bottom = heap_end ? (unsigned char *)heap_end : soft_stack_start - (unsigned)__stack_reserve_size;
+    int close = zero_stack_check("soft stack", zero_stack_used_down(bottom, __stack), (unsigned)(__stack - bottom));
+    close |= zero_stack_check("processor stack",
+        zero_stack_used_down((unsigned char *)0x100, page1_top), (unsigned)(page1_top - (unsigned char *)0x100));
+    close |= zero_stack_check("shadow stack",
+        zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack),
+        sizeof shadow_stack);
+    return close;
+}
+
+// Before Main: all free memory below the soft stack (where the heap and the
+// stack will meet is decided later), page 1 below S, less a margin for the
+// frames filling them (and, on page 1, an interrupt), and the shadow stack.
+static void stack_check_start(void)
+{
+    unsigned char s;
+    __asm__ volatile("tsx" : "=x"(s));
+    soft_stack_start = (unsigned char *)(__rc0 | (unsigned)__rc1 << 8);
+    page1_top = (unsigned char *)0x100 + s + 1;
+    zero_stack_fill(unused ? (unsigned char *)unused : (unsigned char *)__heap_start, soft_stack_start - 32);
+    zero_stack_fill((unsigned char *)0x100, page1_top - 16);
+    zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack);
+}
+#endif
 
 // The C library's names: anything in it that allocates gets this heap too.
 // llvm-mos's malloc then never comes into the program, which is the point:
@@ -666,6 +719,7 @@ i32 cs_pthread_setspecific(u32 key, void *value)
 }
 
 char *cs_getenv(const char *name) { (void)name; return 0; } // no environment
+i32 cs_readlink(const char *path, char *buffer, u32 size) { (void)path; (void)buffer; (void)size; return -1; } // no /proc/self/exe: Environment.ProcessPath is null
 i32 cs_sched_yield(void) { return 0; }                      // no other thread to yield to
 i32 cs_get_nprocs(void) { return 1; }
 
@@ -2185,8 +2239,9 @@ ZERO_MUL(u64, __muldi3)
 // The 6502 has none; llvm-mos computes float and double in software, slowly
 // and at a few KB per program that uses them. Its C library has no math
 // functions, so the ones compiled code calls by itself are here: rounding,
-// remainder and square root. Sin, Pow, Log and the like (Math.*, MathF.*)
-// are not: a program that uses them doesn't link (undefined symbol cs_pow).
+// remainder and square root. Sin, Pow, Log and the rest come from musl's
+// (efi/libm, which the C64 link compiles beside this file, as UEFI does):
+// see "C#'s Math" below.
 
 // C#'s conversions to integers: NaN is 0, out of range is the nearest limit.
 #define SATURATING(name, T, F, LOW, HIGH) \
@@ -2278,13 +2333,359 @@ double sqrt(double x)
     return u.value;
 }
 
-float truncf(float x) { return (float)trunc(x); }
+// The float versions work on floats: written as (float)trunc(x), the
+// optimizer turns them into calls of themselves (it knows that rounding a
+// float through double is truncf), and MathF.Floor, Ceiling, Truncate and
+// Round never returned. sqrtf is safe: it doesn't do that for sqrt.
+float truncf(float x)
+{
+    union { float value; u32 bits; } u = { x };
+    int exponent = (int)((u.bits >> 23) & 0xFF) - 127;
+    if (exponent < 0)
+        return x < 0 ? -0.0f : 0.0f;
+    if (exponent >= 23)
+        return x; // no fraction bits left (or infinity, or NaN)
+    u.bits &= ~((1UL << (23 - exponent)) - 1);
+    return u.value;
+}
 float sqrtf(float x) { return (float)sqrt(x); }
-float floorf(float x) { return (float)floor(x); }
-float ceilf(float x) { return (float)ceil(x); }
-float roundevenf(float x) { return (float)roundeven(x); }
+float floorf(float x) { float whole = truncf(x); return whole > x ? whole - 1 : whole; }
+float ceilf(float x) { float whole = truncf(x); return whole < x ? whole + 1 : whole; }
+float roundevenf(float x)
+{
+    float below = floorf(x), fraction = x - below;
+    if (fraction < 0.5f)
+        return below;
+    if (fraction > 0.5f)
+        return below + 1;
+    return truncf(below / 2) * 2 == below ? below : below + 1;
+}
 float fabsf(float x) { return x < 0 ? -x : x; }
 float fmodf(float x, float y) { return (float)fmod(x, y); }
+
+// C#'s Math and MathF: what zerocore's Platform imports (zerocore/Runtime/
+// Platform.cs), under the C64's names for imports (cs_<name>). The compiler
+// turns some of these calls into the plain C names instead (sqrt, floor,
+// rint), which this file and musl's have too. The ones not above are musl's
+// (efi/libm, MIT), bit for bit the same on the 6502 as on a PC after fixes
+// for llvm-mos's 16-bit int, except pow and sin's reduction of huge
+// arguments, which are this file's own (below), to fit. tests/c64-libm
+// checks them all. The linker keeps only the ones a program calls; over
+// double arithmetic alone, Math.Sin (or Cos, Tan, Pow) costs about 16.5 KB,
+// Math.Log 11.5 KB, Math.Exp and Math.Atan2 6.5 KB, Math.Round 2 KB.
+double sin(double), cos(double), tan(double), atan2(double, double);
+double exp(double), log(double), log2(double), log10(double), pow(double, double), rint(double);
+float sinf(float), cosf(float), tanhf(float), expf(float), logf(float), powf(float, float), rintf(float);
+double cs_fabs(double x) { return fabs(x); }
+double cs_sqrt(double x) { return sqrt(x); }
+double cs_floor(double x) { return floor(x); }
+double cs_ceil(double x) { return ceil(x); }
+double cs_trunc(double x) { return trunc(x); }
+double cs_rint(double x) { return rint(x); }
+double cs_exp(double x) { return exp(x); }
+double cs_log(double x) { return log(x); }
+double cs_log2(double x) { return log2(x); }
+double cs_log10(double x) { return log10(x); }
+double cs_sin(double x) { return sin(x); }
+double cs_cos(double x) { return cos(x); }
+double cs_tan(double x) { return tan(x); }
+double cs_pow(double x, double y) { return pow(x, y); }
+double cs_atan2(double y, double x) { return atan2(y, x); }
+float cs_fabsf(float x) { return fabsf(x); }
+float cs_sqrtf(float x) { return sqrtf(x); }
+float cs_floorf(float x) { return floorf(x); }
+float cs_ceilf(float x) { return ceilf(x); }
+float cs_truncf(float x) { return truncf(x); }
+float cs_rintf(float x) { return rintf(x); }
+float cs_expf(float x) { return expf(x); }
+float cs_logf(float x) { return logf(x); }
+float cs_sinf(float x) { return sinf(x); }
+float cs_cosf(float x) { return cosf(x); }
+float cs_tanhf(float x) { return tanhf(x); }
+float cs_powf(float x, float y) { return powf(x, y); }
+
+// ---- math the C64 has its own of ---------------------------------------------------------
+//
+// Two of musl's math pieces are too big for a 50 KB program, so the C64
+// links these instead (sdk/ZeroCSharp.Bitcode/C64.cs leaves musl's out).
+// tests/c64-libm checks both. i32 and u32 throughout: int is 16 bits here.
+
+double floor(double), scalbn(double, int);
+
+static u32 math_high(double d) { union { double f; u64 i; } u = { d }; return (u32)(u.i >> 32); }
+static u32 math_low(double d) { union { double f; u64 i; } u = { d }; return (u32)u.i; }
+static double math_words(u32 high, u32 low) { union { double f; u64 i; } u; u.i = (u64)high << 32 | low; return u.f; }
+
+// |x| modulo the double nearest 2*pi, exactly (musl's fmod, for finite x >= 2*pi).
+static double math_rem_two_pi(double x)
+{
+    union { double f; u64 i; } ux = { x };
+    const u64 m = 0x921FB54442D18ULL | 1ULL << 52; // 2*pi: 0x401921FB54442D18
+    const i32 ey = 0x401;
+    i32 ex = (i32)(ux.i >> 52 & 0x7ff);
+    u64 mx = (ux.i & 0xFFFFFFFFFFFFFULL) | 1ULL << 52;
+    for (; ex > ey; ex--) {
+        u64 i = mx - m;
+        if (i >> 63 == 0) {
+            if (i == 0)
+                return 0;
+            mx = i;
+        }
+        mx <<= 1;
+    }
+    u64 i = mx - m;
+    if (i >> 63 == 0) {
+        if (i == 0)
+            return 0;
+        mx = i;
+    }
+    for (; mx >> 52 == 0; mx <<= 1, ex--)
+        if (ex <= 1)
+            return 0; // a remainder below 2^-1021: as good as 0 here
+    ux.i = (mx - (1ULL << 52)) | (u64)ex << 52;
+    return ux.f;
+}
+
+// musl's __rem_pio2 and __rem_pio2f call this for |x| from 2^20*pi/2
+// (about 1.6 million; 2^28*pi/2 for float): x[0..nx-1] are 24-bit pieces of
+// |x|, scaled by 2^e0. musl's reduces exactly, with a 2.7 KB table of 2/pi;
+// this one takes |x| modulo the double nearest 2*pi, whose error grows with
+// |x|: sin(1e22) here is some value in [-1, 1], not the true one. Returns
+// the quadrant; y[0] (and y[1] with prec) the remainder in [-pi/4, pi/4].
+int __rem_pio2_large(double *x, double *y, int e0, int nx, int prec)
+{
+    double v = x[nx - 1];
+    for (int i = nx - 2; i >= 0; i--)
+        v = x[i] + v * 0x1p-24;
+    double r = math_rem_two_pi(scalbn(v, e0));
+    i32 q = (i32)(r * 6.36619772367581382433e-01 + 0.5); // r / (pi/2), 0 to 4
+    double t = r - q * 1.57079632673412561417e+00;       // pi/2: 33 bits,
+    double w = q * 6.07710050650619224932e-11;           // and the rest
+    y[0] = t - w;
+    if (prec)
+        y[1] = (t - y[0]) - w;
+    return (int)(q & 7);
+}
+
+// pow without tables: fdlibm's (e_pow.c, musl's until 2018), under its
+// notice: "Copyright (C) 2004 by Sun Microsystems, Inc. All rights reserved.
+// Permission to use, copy, modify, and distribute this software is freely
+// granted, provided that this notice is preserved." musl's current pow is
+// correctly rounded in more cases, with 6 KB of tables; this one is within
+// about 1 ulp.
+static const double pow_bp[] = { 1.0, 1.5 },
+    pow_dp_h[] = { 0.0, 5.84962487220764160156e-01 }, /* 0x3FE2B803, 0x40000000 */
+    pow_dp_l[] = { 0.0, 1.35003920212974897128e-08 }; /* 0x3E4CFDEB, 0x43CFD006 */
+#define POW_HUGE 1.0e300
+#define POW_TINY 1.0e-300
+
+double pow(double x, double y)
+{
+    const double two53 = 9007199254740992.0,
+        L1 = 5.99999999999994648725e-01, L2 = 4.28571428578550184252e-01,
+        L3 = 3.33333329818377432918e-01, L4 = 2.72728123808534006489e-01,
+        L5 = 2.30660745775561754067e-01, L6 = 2.06975017800338417784e-01,
+        P1 = 1.66666666666666019037e-01, P2 = -2.77777777770155933842e-03,
+        P3 = 6.61375632143793436117e-05, P4 = -1.65339022054652515390e-06,
+        P5 = 4.13813679705723846039e-08,
+        lg2 = 6.93147180559945286227e-01, lg2_h = 6.93147182464599609375e-01,
+        lg2_l = -1.90465429995776804525e-09, ovt = 8.0085662595372944372e-17,
+        cp = 9.61796693925975554329e-01, cp_h = 9.61796700954437255859e-01,
+        cp_l = -7.02846165095275826516e-09, ivln2 = 1.44269504088896338700e+00,
+        ivln2_h = 1.44269502162933349609e+00, ivln2_l = 1.92596299112661746887e-08;
+    double z, ax, z_h, z_l, p_h, p_l, y1, t1, t2, r, s, t, u, v, w;
+    i32 i, j, k, yisint, n, hx, hy, ix, iy;
+    u32 lx, ly;
+
+    hx = (i32)math_high(x); lx = math_low(x);
+    hy = (i32)math_high(y); ly = math_low(y);
+    ix = hx & 0x7fffffffL;
+    iy = hy & 0x7fffffffL;
+
+    if ((iy | ly) == 0) // x**0 = 1, even if x is NaN
+        return 1.0;
+    if (hx == 0x3ff00000L && lx == 0) // 1**y = 1, even if y is NaN
+        return 1.0;
+    if (ix > 0x7ff00000L || (ix == 0x7ff00000L && lx != 0) ||
+        iy > 0x7ff00000L || (iy == 0x7ff00000L && ly != 0))
+        return x + y;
+
+    // For x < 0: 0, y not a whole number; 1, an odd one; 2, an even one.
+    yisint = 0;
+    if (hx < 0) {
+        if (iy >= 0x43400000L)
+            yisint = 2;
+        else if (iy >= 0x3ff00000L) {
+            k = (iy >> 20) - 0x3ff;
+            if (k > 20) {
+                u32 jj = ly >> (52 - k);
+                if ((jj << (52 - k)) == ly)
+                    yisint = 2 - (i32)(jj & 1);
+            } else if (ly == 0) {
+                u32 jj = (u32)iy >> (20 - k);
+                if ((jj << (20 - k)) == (u32)iy)
+                    yisint = 2 - (i32)(jj & 1);
+            }
+        }
+    }
+
+    if (ly == 0) {
+        if (iy == 0x7ff00000L) { // y is +-inf
+            if (((ix - 0x3ff00000L) | lx) == 0)
+                return 1.0;      // (-1)**+-inf is 1
+            else if (ix >= 0x3ff00000L)
+                return hy >= 0 ? y : 0.0;
+            else
+                return hy >= 0 ? 0.0 : -y;
+        }
+        if (iy == 0x3ff00000L) // y is +-1
+            return hy >= 0 ? x : 1 / x;
+        if (hy == 0x40000000L) // y is 2
+            return x * x;
+        if (hy == 0x3fe00000L && hx >= 0) // y is 0.5, x >= +0
+            return sqrt(x);
+    }
+
+    ax = fabs(x);
+    if (lx == 0 && (ix == 0x7ff00000L || ix == 0 || ix == 0x3ff00000L)) { // x is +-0, +-inf, +-1
+        z = ax;
+        if (hy < 0)
+            z = 1.0 / z;
+        if (hx < 0) {
+            if (((ix - 0x3ff00000L) | yisint) == 0)
+                z = (z - z) / (z - z); // (-1)**non-int is NaN
+            else if (yisint == 1)
+                z = -z;
+        }
+        return z;
+    }
+
+    s = 1.0; // the sign of the result
+    if (hx < 0) {
+        if (yisint == 0)
+            return (x - x) / (x - x); // (x<0)**(non-int) is NaN
+        if (yisint == 1)
+            s = -1.0;
+    }
+
+    if (iy > 0x41e00000L) { // |y| > 2**31
+        if (iy > 0x43f00000L) { // |y| > 2**64: overflow or underflow
+            if (ix <= 0x3fefffffL)
+                return hy < 0 ? POW_HUGE * POW_HUGE : POW_TINY * POW_TINY;
+            if (ix >= 0x3ff00000L)
+                return hy > 0 ? POW_HUGE * POW_HUGE : POW_TINY * POW_TINY;
+        }
+        if (ix < 0x3fefffffL)
+            return hy < 0 ? s * POW_HUGE * POW_HUGE : s * POW_TINY * POW_TINY;
+        if (ix > 0x3ff00000L)
+            return hy > 0 ? s * POW_HUGE * POW_HUGE : s * POW_TINY * POW_TINY;
+        // |1-x| <= 2**-20: log(x) by x-x^2/2+x^3/3-x^4/4
+        t = ax - 1.0;
+        w = (t * t) * (0.5 - t * (0.3333333333333333333333 - t * 0.25));
+        u = ivln2_h * t;
+        v = t * ivln2_l - w * ivln2;
+        t1 = math_words(math_high(u + v), 0);
+        t2 = v - (t1 - u);
+    } else {
+        double ss, s2, s_h, s_l, t_h, t_l;
+        n = 0;
+        if (ix < 0x00100000L) { // subnormal x
+            ax *= two53;
+            n -= 53;
+            ix = (i32)math_high(ax);
+        }
+        n += (ix >> 20) - 0x3ff;
+        j = ix & 0x000fffffL;
+        ix = j | 0x3ff00000L;
+        if (j <= 0x3988EL)      // |x| < sqrt(3/2)
+            k = 0;
+        else if (j < 0xBB67AL)  // |x| < sqrt(3)
+            k = 1;
+        else {
+            k = 0;
+            n += 1;
+            ix -= 0x00100000L;
+        }
+        ax = math_words((u32)ix, math_low(ax));
+
+        // ss = s_h+s_l = (x-1)/(x+1) or (x-1.5)/(x+1.5)
+        u = ax - pow_bp[k];
+        v = 1.0 / (ax + pow_bp[k]);
+        ss = u * v;
+        s_h = math_words(math_high(ss), 0);
+        t_h = math_words((u32)(((ix >> 1) | 0x20000000L) + 0x00080000L + (k << 18)), 0);
+        t_l = ax - (t_h - pow_bp[k]);
+        s_l = v * ((u - s_h * t_h) - s_h * t_l);
+        // log(ax)
+        s2 = ss * ss;
+        r = s2 * s2 * (L1 + s2 * (L2 + s2 * (L3 + s2 * (L4 + s2 * (L5 + s2 * L6)))));
+        r += s_l * (s_h + ss);
+        s2 = s_h * s_h;
+        t_h = math_words(math_high(3.0 + s2 + r), 0);
+        t_l = r - ((t_h - 3.0) - s2);
+        u = s_h * t_h;
+        v = s_l * t_h + t_l * ss;
+        p_h = math_words(math_high(u + v), 0);
+        p_l = v - (p_h - u);
+        z_h = cp_h * p_h;
+        z_l = cp_l * p_h + p_l * cp + pow_dp_l[k];
+        // log2(ax) = n + dp_h + z_h + z_l
+        t = (double)n;
+        t1 = math_words(math_high(((z_h + z_l) + pow_dp_h[k]) + t), 0);
+        t2 = z_l - (((t1 - t) - pow_dp_h[k]) - z_h);
+    }
+
+    // (y1+y2)*(t1+t2)
+    y1 = math_words(math_high(y), 0);
+    p_l = (y - y1) * t1 + y * t2;
+    p_h = y1 * t1;
+    z = p_l + p_h;
+    j = (i32)math_high(z);
+    i = (i32)math_low(z);
+    if (j >= 0x40900000L) { // z >= 1024
+        if (((j - 0x40900000L) | i) != 0)
+            return s * POW_HUGE * POW_HUGE; // overflow
+        if (p_l + ovt > z - p_h)
+            return s * POW_HUGE * POW_HUGE;
+    } else if ((j & 0x7fffffffL) >= 0x4090cc00L) { // z <= -1075
+        if (((u32)j - 0xc090cc00UL | (u32)i) != 0)
+            return s * POW_TINY * POW_TINY; // underflow
+        if (p_l <= z - p_h)
+            return s * POW_TINY * POW_TINY;
+    }
+
+    // 2**(p_h+p_l)
+    i = j & 0x7fffffffL;
+    k = (i >> 20) - 0x3ff;
+    n = 0;
+    if (i > 0x3fe00000L) { // |z| > 0.5: n = [z+0.5]
+        n = j + (0x00100000L >> (k + 1));
+        k = ((n & 0x7fffffffL) >> 20) - 0x3ff;
+        t = math_words((u32)(n & ~(0x000fffffL >> k)), 0);
+        n = ((n & 0x000fffffL) | 0x00100000L) >> (20 - k);
+        if (j < 0)
+            n = -n;
+        p_h -= t;
+    }
+    t = math_words(math_high(p_l + p_h), 0);
+    u = t * lg2_h;
+    v = (p_l - (t - p_h)) * lg2 + t * lg2_l;
+    z = u + v;
+    w = v - (z - u);
+    t = z * z;
+    t1 = z - t * (P1 + t * (P2 + t * (P3 + t * (P4 + t * P5))));
+    r = (z * t1) / (t1 - 2.0) - (w + z * w);
+    z = 1.0 - (r - z);
+    j = (i32)math_high(z);
+    j += n << 20;
+    if ((j >> 20) <= 0) // subnormal result
+        z = scalbn(z, (int)n);
+    else
+        z = math_words((u32)j, math_low(z));
+    return s * z;
+}
+
+// ---- end of the C64's own math ----------------------------------------------------------
 
 // ---- the machine, for lib/C64.cs -----------------------------------------------------
 

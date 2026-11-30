@@ -24,6 +24,51 @@
     <CopyOutputSymbolsToOutputDirectory Condition="'$(OutputType)' != 'Library'">false</CopyOutputSymbolsToOutputDirectory>
   </PropertyGroup>
 
+  <!--
+    ZeroTargets: several targets in one build (linux-x64;c64;dotnet). The
+    native ones share one compile and one restore: their code is the same IL,
+    and only the native step differs, which ZeroBuildTargets runs for each, as
+    a build with that ZeroTarget, into the target's own folder. dotnet needs
+    .NET's framework instead: it adds ZeroDotnetFramework to TargetFrameworks,
+    and .NET builds each framework on its own (Sdk.props). A ZeroTarget given
+    on the command line or in Directory.Build.props builds that one target,
+    with ZeroTargets or TargetFrameworks alike.
+  -->
+  <PropertyGroup>
+    <_ZeroTargetList>$([System.Text.RegularExpressions.Regex]::Replace('$(ZeroTargets)', '\s', ''))</_ZeroTargetList>
+    <_ZeroTargetsDotnet Condition="$([System.String]::Copy(';$(_ZeroTargetList);').Contains(';dotnet;'))">true</_ZeroTargetsDotnet>
+    <_ZeroNativeTargets>$([System.Text.RegularExpressions.Regex]::Replace(';$(_ZeroTargetList);', ';dotnet(?=;)', ''))</_ZeroNativeTargets>
+    <_ZeroNativeTargets>$([System.Text.RegularExpressions.Regex]::Replace('$(_ZeroNativeTargets)', '^;+|;+$', ''))</_ZeroNativeTargets>
+    <_ZeroNativeTargets>$([System.Text.RegularExpressions.Regex]::Replace('$(_ZeroNativeTargets)', ';;+', ';'))</_ZeroNativeTargets>
+    <_ZeroProjectFrameworks>$(TargetFrameworks)</_ZeroProjectFrameworks>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_ZeroTargetsDotnet)' == 'true' and '$(_ZeroTfmGlobal)' != 'true'">
+    <ZeroDotnetFramework Condition="'$(ZeroDotnetFramework)' == ''">net11.0</ZeroDotnetFramework>
+    <TargetFrameworks>$(ZeroDotnetFramework)</TargetFrameworks>
+    <TargetFrameworks Condition="'$(_ZeroNativeTargets)' != ''">$(ZeroFramework);$(ZeroDotnetFramework)</TargetFrameworks>
+  </PropertyGroup>
+  <!-- One target given: no frameworks to go through. Restore still sees them
+       all (its own evaluation, with MSBuildRestoreSessionId), so obj/ keeps
+       every framework's packages for the next build or clean of them all. -->
+  <PropertyGroup Condition="'$(_ZeroTargetGiven)' == 'true' and '$(_ZeroTfmGlobal)' != 'true' and '$(MSBuildRestoreSessionId)' == ''">
+    <TargetFrameworks></TargetFrameworks>
+  </PropertyGroup>
+  <!-- The outer build of several frameworks, which builds each on its own, has
+       no TargetFramework (Sdk.props set zero03 before the project named its
+       frameworks). Its dotnet pack takes the .NET frameworks' dlls as .NET
+       projects' do; ZeroPackDll adds zero03's. -->
+  <PropertyGroup Condition="'$(TargetFrameworks)' != '' and '$(_ZeroTfmGlobal)' != 'true'">
+    <_ZeroOuterBuild>true</_ZeroOuterBuild>
+    <TargetFramework></TargetFramework>
+    <IncludeBuildOutput>true</IncludeBuildOutput>
+  </PropertyGroup>
+  <!-- Several native targets and none given: this build compiles the IL, and
+       ZeroBuildTargets the programs. -->
+  <PropertyGroup Condition="'$(_ZeroNativeTargets)' != '' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroTargetGiven)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(ZeroBuildsNative)' == 'true'">
+    <_ZeroBuildEachTarget>true</_ZeroBuildEachTarget>
+    <ZeroBuildsNative>false</ZeroBuildsNative>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)System.Private.CoreLib.dll" Private="false" ZeroFramework="true" />
     <!-- The compiler the bflat fork uses: unions and the updated memory safety rules. -->
@@ -49,7 +94,7 @@
   </ItemGroup>
 
   <!-- bflat for this host, restored with the project. -->
-  <ItemGroup Condition="'$(ZeroHostRid)' != '' and '$(ZeroBuildsNative)' == 'true'">
+  <ItemGroup Condition="'$(ZeroHostRid)' != '' and ('$(ZeroBuildsNative)' == 'true' or '$(_ZeroBuildEachTarget)' == 'true')">
     <PackageDownload Include="ZeroCSharp.Bflat.$(ZeroHostRid)" Version="[$(ZeroSdkVersion)]" />
   </ItemGroup>
 
@@ -294,9 +339,25 @@
   <!-- The framework is the SDK's: a TargetFramework set in the project would
        otherwise be ignored without a word. -->
   <Target Name="ZeroCheckTargetFramework" BeforeTargets="Restore;_CheckForInvalidConfigurationAndPlatform;DispatchToInnerBuilds"
-          Condition="'$(_ZeroDotnet)' != 'true' and ('$(TargetFramework)' != '$(ZeroSdkTfm)' or '$(TargetFrameworks)' != '')">
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(TargetFramework)' != '$(ZeroSdkTfm)'">
     <Error Code="ZERO001"
-           Text="A zero project's target framework is the SDK's ($(ZeroSdkTfm)); remove TargetFramework and TargetFrameworks from the project (TargetFramework is '$(TargetFramework)', TargetFrameworks '$(TargetFrameworks)')." />
+           Text="A zero project's target framework is the SDK's ($(ZeroSdkTfm)); remove TargetFramework from the project (it is '$(TargetFramework)'). To build for .NET as well, use ZeroTargets (with dotnet) or TargetFrameworks $(ZeroSdkTfm);net11.0." />
+  </Target>
+
+  <!-- Several frameworks: zero03 and .NET 11 or newer (lib/ for .NET is built
+       for it), which ZeroTargets gives too; not both ways at once. -->
+  <Target Name="ZeroCheckTargetFrameworks" BeforeTargets="Restore;_CheckForInvalidConfigurationAndPlatform;DispatchToInnerBuilds"
+          Condition="'$(_ZeroOuterBuild)' == 'true'">
+    <ItemGroup>
+      <_ZeroFramework Include="$(TargetFrameworks)" />
+      <_ZeroFrameworkNotDotnet Include="@(_ZeroFramework)" Condition="'%(Identity)' != '$(ZeroFramework)' and !$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '^net\d+\.\d+$'))" />
+      <_ZeroFrameworkDotnet Include="@(_ZeroFramework)" Exclude="@(_ZeroFrameworkNotDotnet);$(ZeroFramework)" />
+      <_ZeroFrameworkTooOld Include="@(_ZeroFrameworkDotnet)" Condition="$([MSBuild]::VersionLessThan($([MSBuild]::GetTargetFrameworkVersion('%(Identity)')), '11.0'))" />
+    </ItemGroup>
+    <Error Code="ZERO001" Condition="'@(_ZeroFrameworkNotDotnet)@(_ZeroFrameworkTooOld)' != ''"
+           Text="A zero project's frameworks are $(ZeroFramework) and .NET 11 or newer (net11.0); remove @(_ZeroFrameworkNotDotnet->'%(Identity)', ', ')@(_ZeroFrameworkTooOld->'%(Identity)', ', ') from TargetFrameworks ('$(TargetFrameworks)')." />
+    <Error Code="ZERO001" Condition="'$(_ZeroTargetsDotnet)' == 'true' and '$(_ZeroProjectFrameworks)' != ''"
+           Text="The project sets both ZeroTargets and TargetFrameworks: dotnet in ZeroTargets adds .NET's framework; remove TargetFrameworks ('$(_ZeroProjectFrameworks)')." />
   </Target>
 
   <!-- The .NET SDK: 10.0.400 or newer. Older ones fail later with errors that
@@ -935,8 +996,15 @@
     </PropertyGroup>
     <WriteLinesToFile File="$(_ZeroBuiltWithProps)" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="&lt;Project&gt;&lt;ItemGroup&gt;&lt;ZeroLibraryBuiltWith Include=&quot;$(PackageId)&quot; SdkVersion=&quot;$(ZeroSdkVersion)&quot; /&gt;$(_ZeroPackLinkItems)&lt;/ItemGroup&gt;&lt;/Project&gt;" />
+    <!-- Several frameworks: this is the outer build, and zero03's dll is the
+         build for zero03's. -->
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="GetTargetPath" Properties="TargetFramework=$(ZeroSdkTfm)"
+             Condition="'$(_ZeroOuterBuild)' == 'true' and $([System.String]::Copy(';$(TargetFrameworks);').Contains(';$(ZeroSdkTfm);'))">
+      <Output TaskParameter="TargetOutputs" ItemName="_ZeroPackedDll" />
+    </MSBuild>
     <ItemGroup>
-      <None Include="$(TargetPath)" Pack="true" PackagePath="lib/$(ZeroSdkTfm)/" />
+      <_ZeroPackedDll Include="$(TargetPath)" Condition="'$(_ZeroOuterBuild)' != 'true'" />
+      <None Include="@(_ZeroPackedDll)" Pack="true" PackagePath="lib/$(ZeroSdkTfm)/" />
       <None Include="$(_ZeroBuiltWithProps)" Pack="true" PackagePath="build/;buildTransitive/" />
       <FileWrites Include="$(_ZeroBuiltWithProps)" />
     </ItemGroup>
@@ -1064,5 +1132,26 @@
     <ItemGroup>
       <FileWrites Include="$(ZeroFSharpImportLibrary)" />
     </ItemGroup>
+  </Target>
+
+  <!-- ZeroTargets: each native target's program, from a build with that
+       ZeroTarget, one after another (they share obj/'s IL, which the first
+       compiled: the others find it up to date). -->
+  <Target Name="ZeroBuildTargets" AfterTargets="Build" Condition="'$(_ZeroBuildEachTarget)' == 'true'">
+    <ItemGroup>
+      <_ZeroEachTarget Include="$(ZeroTargets)" Exclude="dotnet" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="ZeroTarget=%(_ZeroEachTarget.Identity)" />
+  </Target>
+  <Target Name="ZeroCleanTargets" AfterTargets="Clean" Condition="'$(_ZeroBuildEachTarget)' == 'true'">
+    <ItemGroup>
+      <_ZeroEachTarget Include="$(ZeroTargets)" Exclude="dotnet" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Clean" Properties="ZeroTarget=%(_ZeroEachTarget.Identity)" />
+  </Target>
+  <!-- dotnet run and publish take one target. -->
+  <Target Name="ZeroCheckOneTarget" BeforeTargets="ComputeRunArguments;PrepareForPublish" Condition="'$(_ZeroBuildEachTarget)' == 'true'">
+    <Error Code="ZERO018"
+           Text="This project builds several targets ($(_ZeroTargetList)); dotnet run and dotnet publish take one: add -p:ZeroTarget=&lt;target&gt;, one of those." />
   </Target>
 </Project>

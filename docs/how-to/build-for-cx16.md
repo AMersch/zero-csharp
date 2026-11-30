@@ -561,7 +561,7 @@ one gets all of them, and nothing is in a program that doesn't.
 
 - **Accuracy:** double precision, a unit in the last place or two (`tan` three), checked against a computer's
   math library by `cx16/test-math.c` (`cc -O1 -o /tmp/test-math cx16/test-math.c -lm`) and in the
-  emulator by `samples/SmallMath.cs`. Two exceptions, to keep `pow` from being 12 KB: `pow` with a
+  emulator by `samples/SmallMathFunctions.cs`. Two exceptions, to keep `pow` from being 12 KB: `pow` with a
   whole-number exponent is exact where the result is, and for the others it is good to about
   `|y * log(x)|` units in the last place (1e-14 up to results near e^100). `sin`, `cos` and `tan` reduce
   their argument exactly up to 1.6 million radians; beyond that they lose a digit for every factor of ten.

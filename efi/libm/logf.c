@@ -44,7 +44,7 @@ float logf(float x)
 			return __math_invalidf(x);
 		/* x is subnormal, normalize it.  */
 		ix = asuint(x * 0x1p23f);
-		ix -= 23 << 23;
+		ix -= (uint32_t)23 << 23; /* uint32_t: llvm-mos (the C64) has a 16-bit int */
 	}
 
 	/* x = 2^k z; where z is in range [OFF,2*OFF] and exact.

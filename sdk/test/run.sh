@@ -480,23 +480,23 @@ test_cx16_target() {
     if grep -q "c64-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
 
     math=$(fixture native cx16-math)
-    cp samples/SmallMath.cs "$math/Program.cs"
+    cp samples/SmallMathFunctions.cs "$math/Program.cs"
     out=$math/bin/Debug/$TFM/cx16
-    if ! run_in "$math" cx16-math build -p:ZeroTarget=cx16; then fail "$name" "dotnet build of SmallMath failed"; return; fi
-    if [ ! -s "$out/native.prg" ] || [ ! -s "$out/NATIVE.BNK" ]; then fail "$name" "no native.prg and NATIVE.BNK for SmallMath"; return; fi
+    if ! run_in "$math" cx16-math build -p:ZeroTarget=cx16; then fail "$name" "dotnet build of SmallMathFunctions failed"; return; fi
+    if [ ! -s "$out/native.prg" ] || [ ! -s "$out/NATIVE.BNK" ]; then fail "$name" "no native.prg and NATIVE.BNK for SmallMathFunctions"; return; fi
     if ! bash -c 'source ./env.sh && find_x16_emulator > /dev/null' 2> /dev/null; then
         echo "     (no x16emu: built, not run)"
     else
         mkdir -p bin/cx16
-        cp "$out/native.prg" bin/cx16/SdkSmallMath.prg
+        cp "$out/native.prg" bin/cx16/SdkSmallMathFunctions.prg
         cp "$out/NATIVE.BNK" bin/cx16/NATIVE.BNK
         LOG=$WORK/cx16-run.log
-        if ! X16_SDCARD= cx16/run.sh SdkSmallMath < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
-            fail "$name" "SmallMath failed in x16emu: $(tail -3 "$WORK/cx16.out" | tr '\n' ' ')"; return
+        if ! X16_SDCARD= cx16/run.sh SdkSmallMathFunctions < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
+            fail "$name" "SmallMathFunctions failed in x16emu: $(tail -3 "$WORK/cx16.out" | tr '\n' ' ')"; return
         fi
-        rm -f bin/cx16/SdkSmallMath.prg bin/cx16/NATIVE.BNK
-        if ! same_output "$WORK/cx16.out" tests/expected/SmallMath.txt "$WORK/cx16.diff"; then
-            fail "$name" "SmallMath's output: $(cat "$WORK/cx16.diff")"; return
+        rm -f bin/cx16/SdkSmallMathFunctions.prg bin/cx16/NATIVE.BNK
+        if ! same_output "$WORK/cx16.out" tests/expected/SmallMathFunctions.txt "$WORK/cx16.diff"; then
+            fail "$name" "SmallMathFunctions's output: $(cat "$WORK/cx16.diff")"; return
         fi
     fi
     # Cleaning takes the bank file with it.
@@ -1319,6 +1319,149 @@ test_targets_side_by_side() {
        [ -e "$dir/bin/Debug/$TFM/osx-arm64/native" ]; then
         fail "$name" "dotnet clean left a native program"; return
     fi
+    pass "$name"
+}
+
+# Whether ZeroTarget=dotnet can build here (macOS and Linux, the .NET SDK 11,
+# a payload with libzerocompat.dylib on a Mac).
+dotnet_target_usable() {
+    [ "$HOST_OS" != Windows ] && has_dotnet_11 || return 1
+    [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]
+}
+# Whether this host builds for the C64 (as test_c64_target decides).
+c64_usable() {
+    case "$HOST_RID" in
+        linux-x64|win-x64) return 0 ;;
+        osx-arm64) docker info > /dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+# ZeroTargets: the host's program, another system's, the C64's (where this
+# host builds it) and .NET's (where it can), from one dotnet build. The native
+# ones compile the IL once; a ZeroTarget given narrows the build to that one;
+# dotnet run takes one; dotnet clean removes them all.
+test_zero_targets() {
+    local name="zero targets" dir out other=win-x64 other_file targets compiles want=1 t
+    can_build "$name" || return
+    [ "$HOST_OS" = Windows ] && other=linux-x64
+    targets="$HOST_RID;$other"
+    c64_usable && targets="$targets;c64"
+    dotnet_target_usable && { targets="$targets;dotnet"; want=2; }
+    dir=$(fixture zerotargets zerotargets-app)
+    sed -i.bak "s|@ZERO_TARGETS@|$targets|" "$dir/zerotargets.csproj" && rm -f "$dir/zerotargets.csproj.bak"
+    if ! run_in "$dir" zerotargets build -v:d; then fail "$name" "dotnet build failed ($targets)"; return; fi
+    compiles=$(grep -c 'Building target "CoreCompile" completely' "$LOG")
+    if [ "$compiles" != "$want" ]; then fail "$name" "the IL was compiled $compiles times, not $want ($targets)"; return; fi
+    out=$("$(exe "$dir/bin/Debug/$TFM/$HOST_RID/zerotargets")" 2>/dev/null)
+    if [ "$out" != "on zero" ]; then fail "$name" "the $HOST_RID program printed '$out'"; return; fi
+    other_file=$dir/bin/Debug/$TFM/$other/zerotargets
+    if [ "$other" = win-x64 ]; then is_pe "$other_file.exe"; else is_elf "$other_file" x86-64; fi \
+        || { fail "$name" "no $other program"; return; }
+    case "$targets" in *c64*)
+        if [ "$(head -c 2 "$dir/bin/Debug/$TFM/c64/zerotargets.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then
+            fail "$name" "no C64 program"; return
+        fi ;;
+    esac
+    case "$targets" in *dotnet*)
+        out=$(cd "$dir" && dotnet bin/Debug/net11.0/zerotargets.dll 2>&1)
+        if [ "$out" != "on .NET" ]; then fail "$name" "the .NET program printed '$out'"; return; fi ;;
+    esac
+    # Nothing native in the output folder itself: each target has its own.
+    if [ -e "$(exe "$dir/bin/Debug/$TFM/zerotargets")" ]; then fail "$name" "a program in bin/Debug/$TFM itself"; return; fi
+    # dotnet run takes one target.
+    if run_in "$dir" zerotargets-run run -f "$TFM"; then fail "$name" "dotnet run without a ZeroTarget succeeded"; return; fi
+    if ! grep -q "ZERO018" "$LOG"; then fail "$name" "dotnet run without a ZeroTarget gave no ZERO018"; return; fi
+    if ! run_in "$dir" zerotargets-run1 run -p:ZeroTarget="$HOST_RID" || [ "$(grep -v '^ *$' "$LOG" | tail -1)" != "on zero" ]; then
+        fail "$name" "dotnet run -p:ZeroTarget=$HOST_RID didn't print 'on zero'"; return
+    fi
+    # dotnet clean removes every target's program.
+    if ! run_in "$dir" zerotargets-clean clean; then fail "$name" "dotnet clean failed"; return; fi
+    for t in "$(exe "$dir/bin/Debug/$TFM/$HOST_RID/zerotargets")" "$other_file" "$other_file.exe" "$dir/bin/Debug/$TFM/c64/zerotargets.prg" "$dir/bin/Debug/net11.0/zerotargets.dll"; do
+        if [ -e "$t" ]; then fail "$name" "dotnet clean left $t"; return; fi
+    done
+    # A ZeroTarget given builds that one target only.
+    rm -rf "$dir/bin" "$dir/obj"
+    if ! run_in "$dir" zerotargets-one build -p:ZeroTarget="$other"; then fail "$name" "the build for $other alone failed"; return; fi
+    if [ -e "$dir/bin/Debug/$TFM/$HOST_RID" ] || [ -e "$dir/bin/Debug/net11.0" ] || [ -e "$dir/bin/Debug/$TFM/c64" ]; then
+        fail "$name" "-p:ZeroTarget=$other built other targets too"; return
+    fi
+    if [ "$other" = win-x64 ]; then is_pe "$other_file.exe"; else is_elf "$other_file" x86-64; fi \
+        || { fail "$name" "-p:ZeroTarget=$other didn't build $other"; return; }
+    pass "$name"
+}
+
+# An F# library for zero03 and net11.0 (TargetFrameworks), used by an F#
+# program for the host and .NET (ZeroTargets) through a ProjectReference; then
+# packed (lib/zero03 and lib/net11.0) and installed in a zero program and in
+# a plain .NET program, without the zero SDK.
+test_zero_targets_library() {
+    local name="zero targets library" dir pkg out files
+    can_build "$name" || return
+    if ! dotnet_target_usable; then skip "$name" "ZeroTarget=dotnet doesn't build here"; return; fi
+    if ! ls "$FEED"/ZeroCSharp.Dotnet.*.nupkg > /dev/null 2>&1; then fail "$name" "no ZeroCSharp.Dotnet in $FEED"; return; fi
+    dir=$(fixture zerotargets-fs)
+    sed -i.bak "s|@ZERO_TARGETS@|$HOST_RID;dotnet|" "$dir/App/App.fsproj" && rm -f "$dir/App/App.fsproj.bak"
+    if ! run_in "$dir/App" zerotargets-fs build; then fail "$name" "dotnet build failed"; return; fi
+    out=$("$(exe "$dir/App/bin/Debug/$TFM/$HOST_RID/App")" 2>/dev/null)
+    if [ "$out" != "hello app on zero" ]; then fail "$name" "the zero program printed '$out'"; return; fi
+    out=$(cd "$dir/App" && dotnet bin/Debug/net11.0/App.dll 2>&1)
+    if [ "$out" != "hello app on .NET" ]; then fail "$name" "the .NET program printed '$out'"; return; fi
+    rm -rf "$WORK/zerotargets-feed" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.greeting"
+    if ! run_in "$dir/Lib" zerotargets-pack pack -o "$WORK/zerotargets-feed"; then fail "$name" "dotnet pack failed"; return; fi
+    pkg=$WORK/zerotargets-feed/ZeroTest.Greeting.1.0.0.nupkg
+    files=$(zip_list "$pkg")
+    if ! grep -qx "lib/$TFM/Lib.dll" <<< "$files" || ! grep -qx "lib/net11.0/Lib.dll" <<< "$files"; then
+        fail "$name" "the package hasn't lib/$TFM/Lib.dll and lib/net11.0/Lib.dll: $(tr '\n' ' ' <<< "$files")"; return
+    fi
+    if ! grep -q 'id="ZeroCSharp.Dotnet"' <<< "$(unzip -p "$pkg" ZeroTest.Greeting.nuspec)"; then fail "$name" "the package doesn't depend on ZeroCSharp.Dotnet for .NET"; return; fi
+    # Installed: in a zero program, and in a .NET program without the zero SDK.
+    mkdir -p "$dir/PkgZero" "$dir/PkgPlain"
+    echo 'printfn "%s" (Greeting.hello "package")' | tee "$dir/PkgZero/Program.fs" > "$dir/PkgPlain/Program.fs"
+    cat > "$dir/PkgZero/PkgZero.fsproj" <<EOF2
+<Project Sdk="ZeroCSharp.Sdk/$VERSION">
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+</Project>
+EOF2
+    cat > "$dir/PkgPlain/PkgPlain.fsproj" <<'EOF2'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup>
+  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+</Project>
+EOF2
+    sed -i.bak "s|</packageSources>|<add key=\"greeting\" value=\"$(native_path "$WORK/zerotargets-feed")\" /></packageSources>|" "$dir/nuget.config" && rm -f "$dir/nuget.config.bak"
+    if ! run_in "$dir/PkgZero" zerotargets-pkgzero build; then fail "$name" "the zero program using the package didn't build"; return; fi
+    out=$("$(exe "$dir/PkgZero/bin/Debug/$TFM/PkgZero")" 2>/dev/null)
+    if [ "$out" != "hello package on zero" ]; then fail "$name" "the zero program using the package printed '$out'"; return; fi
+    if ! run_in "$dir/PkgPlain" zerotargets-pkgplain build; then fail "$name" "the .NET program using the package didn't build"; return; fi
+    out=$(cd "$dir/PkgPlain" && dotnet bin/Debug/net11.0/PkgPlain.dll 2>&1)
+    if [ "$out" != "hello package on .NET" ]; then fail "$name" "the .NET program using the package printed '$out'"; return; fi
+    pass "$name"
+}
+
+# What several targets refuse: frameworks other than zero03 and .NET 11 or
+# newer, ZeroTargets with dotnet and TargetFrameworks together, dotnet publish
+# without a ZeroTarget. A TargetFramework from Directory.Build.props still
+# leaves a zero project.
+test_zero_targets_errors() {
+    local name="zero targets errors" dir
+    dir=$(fixture zerotargets zerotargets-errors)
+    sed -i.bak "s|<ZeroTargets>@ZERO_TARGETS@</ZeroTargets>|<TargetFrameworks>\$(ZeroFramework);net8.0</TargetFrameworks>|" "$dir/zerotargets.csproj"
+    if run_in "$dir" zerotargets-net8 build; then fail "$name" "TargetFrameworks with net8.0 built"; return; fi
+    if ! grep -q "ZERO001" "$LOG" || ! grep -q "net8.0" "$LOG"; then fail "$name" "no ZERO001 naming net8.0"; return; fi
+    sed "s|@ZERO_TARGETS@|linux-x64;dotnet</ZeroTargets><TargetFrameworks>\$(ZeroFramework);net11.0</TargetFrameworks><ZeroTargets>linux-x64;dotnet|" "$dir/zerotargets.csproj.bak" > "$dir/zerotargets.csproj"
+    if run_in "$dir" zerotargets-both build; then fail "$name" "ZeroTargets and TargetFrameworks together built"; return; fi
+    if ! grep -q "ZERO001" "$LOG" || ! grep -q "both ZeroTargets and TargetFrameworks" "$LOG"; then fail "$name" "no ZERO001 for ZeroTargets and TargetFrameworks"; return; fi
+    sed "s|@ZERO_TARGETS@|linux-x64;win-x64|" "$dir/zerotargets.csproj.bak" > "$dir/zerotargets.csproj"
+    if run_in "$dir" zerotargets-publish publish; then fail "$name" "dotnet publish without a ZeroTarget succeeded"; return; fi
+    if ! grep -q "ZERO018" "$LOG"; then fail "$name" "dotnet publish without a ZeroTarget gave no ZERO018"; return; fi
+    # A repository's TargetFramework (Directory.Build.props) isn't a target.
+    sed "s|<ZeroTargets>@ZERO_TARGETS@</ZeroTargets>||" "$dir/zerotargets.csproj.bak" > "$dir/zerotargets.csproj"
+    echo '<Project><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>' > "$dir/Directory.Build.props"
+    rm -rf "$dir/bin" "$dir/obj"
+    if ! run_in "$dir" zerotargets-dirtfm build; then fail "$name" "the build with Directory.Build.props' TargetFramework failed"; return; fi
+    if [ -e "$dir/bin/Debug/net11.0" ] || ! ls "$dir/bin/Debug/$TFM/" > /dev/null 2>&1; then fail "$name" "Directory.Build.props' TargetFramework made a .NET build"; return; fi
     pass "$name"
 }
 
@@ -2635,7 +2778,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import inherited_settings clean_and_rebuild
-    targets_side_by_side language_settings_forwarded target_framework_is_an_error read_only_packages_folder
+    targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input
     artifacts_path_with_spaces trim_windows_layout trim_stamp llama_template sdl_template pico_template

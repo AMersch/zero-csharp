@@ -140,6 +140,13 @@ public static class Program
 
     static int Depth(int n) => n == 0 ? 0 : 1 + Depth(n - 1);
 
+    // Busy for `milliseconds`, without yielding: as a blocking call would be.
+    static void Busy(int milliseconds)
+    {
+        long until = Clock.Monotonic + milliseconds * 1_000_000L;
+        while (Clock.Monotonic < until) { }
+    }
+
     public static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "overflow")
@@ -147,6 +154,17 @@ public static class Program
             Fiber.Spawn(args.Length, static seed => Overflow(seed),
                 stackSize: Fiber.MinStackSize);
             Fiber.Run();
+            return 0;
+        }
+
+        if (args.Length > 0 && args[0] == "hog")
+        {
+            // docs:fiber-hog
+            Fiber.WatchdogMilliseconds = 50;
+            Fiber.Spawn(200, static ms => Busy(ms));   // never yields for 200 ms
+            Fiber.Spawn(10, static ms => Fiber.Sleep(ms));
+            Fiber.Run();
+            // docs:end
             return 0;
         }
 

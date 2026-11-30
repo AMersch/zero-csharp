@@ -23,7 +23,8 @@ the code.
   export PATH="$HOME/.dotnet:$PATH"
   ```
 - **Linux (x64 or arm64), Windows (x64) or a Mac with Apple Silicon to build programs.** Each builds
-  for all four targets: Linux x64, Linux arm64, Windows x64 and macOS on Apple Silicon. The packages are
+  for Linux x64, Linux arm64, Windows x64 and macOS on Apple Silicon, and for the other targets in
+  [Build for another target](#build-for-another-target). The packages are
   tested on GitHub's Windows and macOS runners, and on Ubuntu 22.04 and 24.04, Debian 12 and Fedora 41
   with nothing but the .NET SDK installed. No Xcode is needed on a Mac.
 - **On an Intel Mac,** everything except the last step works: the editor, compiling, libraries and
@@ -161,7 +162,8 @@ or not: see [Make a game window](../how-to/make-a-game-window.html), which uses 
 
 | Property | Values | Default |
 |---|---|---|
-| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4` | the build machine's |
+| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4`, `dotnet` | the build machine's |
+| `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/build-for-several-targets.html)) | none |
 | `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
 | `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |
 | `ZeroAdb` | the adb `dotnet run` runs an `android-arm64` program through | `ANDROID_HOME`'s, else Android Studio's, else `adb` on `PATH` |
@@ -245,13 +247,15 @@ argument with a space in it as two. Programs only: no native libraries (`NativeL
 ## What dotnet build does
 
 It compiles your code twice. First the C# compiler compiles it against zerocore and `lib/`, the way
-your editor sees it, into an IL `.dll`: this is where C# errors come from, and `DateTime` or any other
-.NET API that zero mode doesn't have is an error here. Then bflat compiles the same sources into the
+your editor sees it, into an IL `.dll`: this is where C# errors come from, and `System.Reflection` or
+any other .NET API that zero mode doesn't have is an error here. Then bflat compiles the same sources into the
 native program, with zerocore, `lib/` and any [zero libraries](../how-to/create-a-library.html) the
 project references. Both compile with the project's `LangVersion`, `Features` and `DefineConstants`.
 bflat runs again only when a source, a referenced library or a property changed.
 
 The target framework is always the SDK's: a project that sets `TargetFramework` gets error ZERO001.
+For zero and .NET together, use `ZeroTargets` with `dotnet`, or `TargetFrameworks` with `zero03`
+and `net11.0` ([Build for several targets](../how-to/build-for-several-targets.html)).
 
 The compiler is pinned to the one bflat uses (Roslyn 5.12), so C# 15's unions and the
 [memory safety rules](../concepts/safety-rules.html) work in `dotnet build` whatever your SDK's own

@@ -44,7 +44,7 @@ The window stays at the DOS prompt; type `PROGRAM` to run the program again.
 
 ## Try the game
 
-`samples/Vga.cs` is a small game for DOS only, in the VGA's 320x200 mode with 256 colors. Arrow keys
+`samples/Vga.cs` is a small game for DOS (and UEFI), in the VGA's 320x200 mode with 256 colors. Arrow keys
 or the mouse steer, Esc quits:
 
 ```bash

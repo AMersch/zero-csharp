@@ -42,6 +42,11 @@ sealed class X16Target : MosTarget
     public override string Name => "cx16";
     public override string Memory => "the cx16's";
     public override string Runtime => "the runtime (cx16/runtime.c)";
+    // cx16/math.c, compiled to IR so that the build can move it into banks.
+    public override bool MuslMath => false;
+    // Not by the linker, whose failure would end the link before more code has
+    // gone into banks: Finish checks the program that is kept.
+    public override bool ChecksSoftStackRoom => false;
 
     public override void Prepare(LinkContext link, List<string> options) => X16Prepare(ref _banks, link, options);
 
@@ -75,7 +80,28 @@ sealed class X16Target : MosTarget
 
     public override IEnumerable<string> Hints => X16TooLarge(_banks);
 
-    void Finish(LinkContext link) => X16Finish(_banks, link.LlvmMos, link.OutDir, link.Output, link.Name);
+    void Finish(LinkContext link)
+    {
+        X16CheckSoftStackRoom(link);
+        X16Finish(_banks, link.LlvmMos, link.OutDir, link.Output, link.Name);
+    }
+
+    // As C64.Link checks for a C64: code and statics must end at least
+    // __stack_reserve_size below __stack, or the soft stack runs over them.
+    static void X16CheckSoftStackRoom(LinkContext c)
+    {
+        var (code, log) = Capture(X16Tool(c, "llvm-nm"), ["--radix=d", c.Output + ".elf"]);
+        int Symbol(string name)
+        {
+            Match found = Regex.Match(log, $@"^\s*(\d+)\s+\w\s+{name}\s*$", RegexOptions.Multiline | RegexOptions.CultureInvariant);
+            return code == 0 && found.Success ? int.Parse(found.Groups[1].Value) : throw Fail($"no {name} in {c.Output}.elf");
+        }
+        if (Symbol("__heap_start") + Symbol("__stack_reserve_size") <= Symbol("__stack"))
+            return;
+        File.Delete(c.Output);
+        throw Fail($"{c.Name} doesn't fit in the cx16's memory with room for its soft stack:\n"
+            + "  its code and statics end less than the stack reserve (1024 bytes, or --stack-reserve) below the stack");
+    }
 
     static ToolFailure Fail(string message) => new("zero-bitcode", message);
 

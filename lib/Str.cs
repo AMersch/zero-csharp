@@ -127,6 +127,28 @@ namespace System
         public static bool StartsWith(this ReadOnlySpan<char> span, ReadOnlySpan<char> value)
             => value.Length <= span.Length && span.Slice(0, value.Length).SequenceEqual(value);
 
+        // Bytes, for UTF-8 text (lib/Json*.cs).
+        public static bool SequenceEqual(this ReadOnlySpan<byte> span, ReadOnlySpan<byte> other)
+        {
+            if (span.Length != other.Length)
+                return false;
+            for (int i = 0; i < span.Length; i++)
+                if (span[i] != other[i])
+                    return false;
+            return true;
+        }
+
+        public static bool StartsWith(this ReadOnlySpan<byte> span, ReadOnlySpan<byte> value)
+            => value.Length <= span.Length && span.Slice(0, value.Length).SequenceEqual(value);
+
+        public static int IndexOf(this ReadOnlySpan<byte> span, byte value)
+        {
+            for (int i = 0; i < span.Length; i++)
+                if (span[i] == value)
+                    return i;
+            return -1;
+        }
+
         public static bool EndsWith(this ReadOnlySpan<char> span, ReadOnlySpan<char> value)
             => value.Length <= span.Length && span.Slice(span.Length - value.Length).SequenceEqual(value);
 

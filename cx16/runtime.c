@@ -1832,11 +1832,32 @@ double sqrt(double x)
     return u.value;
 }
 
-float truncf(float x) { return (float)trunc(x); }
+// Rounding works on floats, as in c64/runtime.c: written as (float)trunc(x),
+// the optimizer turns these into calls of themselves, and MathF.Floor,
+// Ceiling, Truncate and Round never return. sqrtf is safe through double.
+float truncf(float x)
+{
+    union { float value; u32 bits; } u = { x };
+    int exponent = (int)((u.bits >> 23) & 0xFF) - 127;
+    if (exponent < 0)
+        return x < 0 ? -0.0f : 0.0f;
+    if (exponent >= 23)
+        return x; // no fraction bits left (or infinity, or NaN)
+    u.bits &= ~((1UL << (23 - exponent)) - 1);
+    return u.value;
+}
 float sqrtf(float x) { return (float)sqrt(x); }
-float floorf(float x) { return (float)floor(x); }
-float ceilf(float x) { return (float)ceil(x); }
-float roundevenf(float x) { return (float)roundeven(x); }
+float floorf(float x) { float whole = truncf(x); return whole > x ? whole - 1 : whole; }
+float ceilf(float x) { float whole = truncf(x); return whole < x ? whole + 1 : whole; }
+float roundevenf(float x)
+{
+    float below = floorf(x), fraction = x - below;
+    if (fraction < 0.5f)
+        return below;
+    if (fraction > 0.5f)
+        return below + 1;
+    return truncf(below / 2) * 2 == below ? below : below + 1;
+}
 float fabsf(float x) { return x < 0 ? -x : x; }
 float fmodf(float x, float y) { return (float)fmod(x, y); }
 

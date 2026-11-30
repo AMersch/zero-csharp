@@ -53,9 +53,10 @@
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
+#         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
+#         ZERO_STACK_CHECK, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -78,6 +79,8 @@ SMALL_SAMPLES=(
     SmallStrDicts
     SmallText
     SmallFloats
+    SmallMath
+    SmallTrig
     SmallUnicode
     SmallEncoding
     SmallFormats
@@ -91,6 +94,7 @@ SMALL_SAMPLES=(
     SmallCatches
     SmallScratchBuffer
     SmallDot
+    SmallStack
 )
 ALL_SAMPLES=(
     Tiny
@@ -152,17 +156,20 @@ ALL_SAMPLES=(
     Keys
     Tensors
     TensorsAvx
+    QueriesAvx
     Avx2Ops
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
-    SmallMath
+    SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors and Cultures catch exceptions with Catch.Run,
+# program has no way to do, and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -219,6 +226,8 @@ DOS_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -279,6 +288,8 @@ CX16_SAMPLES=(
     Mouse
     DiskFiles
     SmallMath
+    SmallTrig
+    SmallMathFunctions
     ClockSeed
     ScreenModes
     BitmapDemo
@@ -353,6 +364,8 @@ ARM_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
 )
@@ -407,6 +420,29 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # ends at a page without access, and an overrun stops the program
 # (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
+# ZERO_FIBER_WATCHDOG=1 builds lib/ with Fiber.WatchdogMilliseconds at 200
+# from the start: a fiber (or an async method) that keeps its thread longer
+# without yielding stops the program (lib/Fibers.cs).
+[ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
+
+# ZERO_STACK_CHECK=1 builds the C64's, DOS's and the microcontrollers'
+# runtimes to fill their stacks with a pattern before Main and see at exit how
+# much of it was overwritten: a program that left less than an eighth of a
+# stack stops (exit code 134) and says which. On those targets running off a
+# stack corrupts memory without a word. ZERO_STACK_CHECK=2 also says how much
+# of each stack every program used. (zerocore/native/stack-check.h)
+NATIVE_STACK_CHECK=()
+C64_STACK_CHECK=()
+case "${ZERO_STACK_CHECK:-}" in
+    "") ;;
+    1|2) NATIVE_STACK_CHECK=(-DZERO_STACK_CHECK="$ZERO_STACK_CHECK" -Izerocore/native)
+         # On the C64 the check's code (about 800 bytes) comes out of the
+         # shadow stack (1024 of 2048), or the biggest samples would have no
+         # heap left: stricter, as a program with an eighth of 1024 left has
+         # more with 2048.
+         C64_STACK_CHECK=(--stack-check "$ZERO_STACK_CHECK") ;;
+    *) echo "Error: ZERO_STACK_CHECK is 1 or 2, not '$ZERO_STACK_CHECK'" >&2; exit 1 ;;
+esac
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -448,8 +484,9 @@ bflat_flags() {
         # the baseline. x64: AVX2/FMA (Haswell, 2013, or newer). arm64 always has
         # NEON; dotprod (SDOT, for int8) needs ARMv8.2+, e.g. Apple M1 or Cortex-A76.
         # TensorsAvx is Tensors built for AVX, so both of TensorPrimitives' x64
-        # paths are tested: SSE2 (Tensors) and AVX (TensorsAvx).
-        Simd | Kernels | Llama | TensorsAvx | Avx2Ops)
+        # paths are tested: SSE2 (Tensors) and AVX (TensorsAvx). QueriesAvx is
+        # Queries built for AVX2, for Seq's 8-lane Sum, Min and Max.
+        Simd | Kernels | Llama | TensorsAvx | QueriesAvx | Avx2Ops)
             if [ "$BFLAT_ARCH" = x64 ]; then echo -m x86-64-v3; else echo -m dotprod; fi ;;
     esac
 }
@@ -475,12 +512,17 @@ if [ -z "${KEEP_SYMBOLS:-}" ]; then
 fi
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
-# TensorsAvx is samples/Tensors.cs again, built with other flags.
+# TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
+# again, built with other flags.
 # Llama compiles its model and tokenizer in as byte literals, generated from
 # models/ into bin/gen/Stories260K.cs (scripts/llama-model-cs.sh).
 sample_sources() {
     if [ "$1" = TensorsAvx ]; then
         echo samples/Tensors.cs
+        return
+    fi
+    if [ "$1" = QueriesAvx ]; then
+        echo samples/Queries.cs
         return
     fi
     echo "samples/$1.cs"
@@ -732,7 +774,7 @@ build_dos_bitcode() {
 build_dos_objects() {
     local clang=$1 name obj out source bc
     shift
-    "$clang" "${DOS_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra -c dos/runtime.c -o bin/dos/obj/runtime.o
+    "$clang" "${DOS_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra ${NATIVE_STACK_CHECK[@]+"${NATIVE_STACK_CHECK[@]}"} -c dos/runtime.c -o bin/dos/obj/runtime.o
     for name in "$@"; do
         echo "[dos]   $name -> 386 code"
         obj=bin/dos/obj/$name
@@ -840,6 +882,17 @@ build_c64_bitcode() {
     done
 }
 
+# The shadow stack each C64 program gets (C# keeps object references on it).
+# 2048 bytes by default; a program that needs the memory for its heap or its
+# soft stack, and uses little of this, gets less. ZERO_STACK_CHECK=2 says how
+# much each one uses.
+c64_shadow_stack() {
+    case "$1" in
+        SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
+        *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
+    esac
+}
+
 build_c64_programs() {
     local name
     for name in "$@"; do
@@ -849,7 +902,8 @@ build_c64_programs() {
         # c64/runtime.c, retrying a method that runs out of the 6502's
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
-        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS"
+        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
+            --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"}
     done
 }
 
@@ -936,8 +990,10 @@ build_arm_programs() {
     shift
     arm_board "$board"
     mkdir -p "bin/$board/obj"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/runtime.c -o "bin/$board/obj/runtime.o"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
+    # A section per function: --gc-sections then drops what a program never
+    # calls, so a stub (mkdir, readlink...) costs only the programs using it.
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra ${NATIVE_STACK_CHECK[@]+"${NATIVE_STACK_CHECK[@]}"} -c arm/runtime.c -o "bin/$board/obj/runtime.o"
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
     # picolibc's linker script places everything; the board's says where its
     # flash and RAM are.
     "$clang" -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld "$ARM_LAYOUT" -o "bin/$board/obj/layout.ld"
@@ -1332,6 +1388,12 @@ build_sdk_payload() {
     # native half llvm-mos links in.
     build_core "$dir/native/c64/System.Private.CoreLib.dll" -d WASM -d C64
     cp c64/runtime.c "$dir/native/c64/"
+    # musl's math functions, which the C64 link compiles beside runtime.c
+    # (zero-bitcode c64-link's --libm defaults to this folder), with musl's
+    # copyright notice.
+    mkdir -p "$dir/native/c64/libm/include"
+    cp efi/libm/*.c efi/libm/*.h efi/libm/COPYRIGHT "$dir/native/c64/libm/"
+    cp efi/libm/include/*.h "$dir/native/c64/libm/include/"
     # The Commander X16: the same zerocore, and cx16/'s runtime with the math
     # functions zero-bitcode cx16-link compiles from next to it.
     mkdir -p "$dir/native/cx16"
@@ -1457,7 +1519,27 @@ build_cuda_link() {
     done
 }
 
+# --il: zerocore as each kind of target compiles it, and lib/, as IL only:
+# what scripts/shim-coverage reads the C functions they call from.
+#   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Windows, Android, UEFI
+#   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
+#   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
+#   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64)
+build_il() {
+    check_bflat
+    build_core "$CORE"
+    build_core "$WASM_CORE" -d WASM -d WASM_SIMD
+    build_core "$DOS_CORE" -d WASM
+    build_core "$C64_CORE" -d WASM -d C64
+    build_lib
+}
+
 # Internal entry points used inside the container.
+if [ "${1:-}" = "--native-il" ]; then
+    shift
+    build_il
+    exit $?
+fi
 if [ "${1:-}" = "--native-must-not-compile" ]; then
     shift
     build_must_not_compile
@@ -1562,6 +1644,7 @@ case "${1:-}" in
     --cuda) TARGET=cuda; shift ;;
     --uefi) TARGET=uefi; shift ;;
     --must-not-compile) TARGET=must-not-compile; shift ;;
+    --il) TARGET=il; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -1667,8 +1750,8 @@ in_container() {
         -v "$PWD:/w" -v "$(cd "$BFLAT_DIR" && pwd):/bflat:ro" -w /w \
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
-        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 
@@ -1790,6 +1873,9 @@ case "$TARGET" in
         } > "$PAYLOAD_DIR/VERSIONS.txt"
         exit 0
         ;;
+    il)
+        if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
+        exit 0 ;;
     must-not-compile)
         status=0
         if [ "$(uname -s)" = Darwin ]; then in_container --native-must-not-compile || status=$?; else build_must_not_compile || status=$?; fi

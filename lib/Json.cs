@@ -44,7 +44,7 @@
 //   in its ArgumentException. .NET looks it up by its UTF-8 offset, so after
 //   non-ASCII text it names another character, or throws
 //   IndexOutOfRangeException instead.
-// - JsonNode isn't here yet. JsonDocument is in lib/JsonDocument.cs,
+// - JsonDocument is in lib/JsonDocument.cs, JsonNode in lib/JsonNode.cs,
 //   JsonSerializer in lib/JsonSerializer.cs.
 
 using System;

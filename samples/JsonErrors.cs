@@ -97,6 +97,7 @@ public static class Program
         Values();
         Writer();
         Documents();
+        Nodes();
         return s_failures;
     }
 
@@ -109,6 +110,47 @@ public static class Program
             act(document.RootElement);
         });
         return error == null ? "ok" : Kind(error) + ": " + error.Message;
+    }
+
+    // What JsonNode throws: values asked for as what they aren't, a node put in two places, duplicate names.
+    static string Node(Action act)
+    {
+        Exception error = Catch.Run(act);
+        return error == null ? "ok" : Kind(error) + ": " + error.Message;
+    }
+
+    static void Nodes()
+    {
+        Same("parsed number as a string", "InvalidOperationException: An element of type 'Number' cannot be converted to a 'System.String'.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("5").GetValue<string>()));
+        Same("made int as a long", "InvalidOperationException: A value of type 'System.Int32' cannot be converted to a 'System.Int64'.",
+            Node(() => System.Text.Json.Nodes.JsonValue.Create(5).GetValue<long>()));
+        Same("object as a value", "InvalidOperationException: The node must be of type 'JsonValue'.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("{}").GetValue<int>()));
+        Same("array as an object", "InvalidOperationException: The node must be of type 'JsonObject'.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("[]")["a"] = 1));
+        Same("value by index", "InvalidOperationException: The node must be of type 'JsonArray, JsonObject'.",
+            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("1")[0]; }));
+        Same("two parents", "InvalidOperationException: The node already has a parent.",
+            Node(() =>
+            {
+                var shared = System.Text.Json.Nodes.JsonValue.Create(1);
+                var a = new System.Text.Json.Nodes.JsonArray(shared);
+                var b = new System.Text.Json.Nodes.JsonArray(shared);
+            }));
+        Same("a cycle", "InvalidOperationException: A node cycle was detected.",
+            Node(() => { var a = new System.Text.Json.Nodes.JsonArray(); a.Add(a); }));
+        Same("duplicate name", "ArgumentException: An item with the same key has already been added. Key: a (Parameter 'key')",
+            Node(() => new System.Text.Json.Nodes.JsonObject { ["a"] = 1 }.Add("a", 2)));
+        Same("duplicate name in the text", "ArgumentException: An item with the same key has already been added. Key: a (Parameter 'key')",
+            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("{\"a\":1,\"a\":2}")["a"]; }));
+        Same("past the end", "ArgumentOutOfRangeException: Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')",
+            Node(() => { var n = new System.Text.Json.Nodes.JsonArray(1)[3]; }));
+        Same("no parent object", "InvalidOperationException: The node must have a parent node of type 'JsonObject'.",
+            Node(() => System.Text.Json.Nodes.JsonValue.Create(1).GetPropertyName()));
+        Same("text that isn't JSON", "JsonException: '}' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 6.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("{\"a\": }")));
+        Section("nodes");
     }
 
     static void Documents()

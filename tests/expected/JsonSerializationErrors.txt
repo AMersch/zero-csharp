@@ -1,0 +1,65 @@
+{"Name":1}: JsonException: The JSON value could not be converted to System.String. Path: $.Name | LineNumber: 0 | BytePositionInLine: 9.
+{"Age":"7"}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 10.
+{"Age":7.5}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 10.
+{"Age":2147483648}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 17.
+{"Age":null}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 0 | BytePositionInLine: 11.
+{"Initial":"ab"}: JsonException: The JSON value could not be converted to System.Char. Path: $.Initial | LineNumber: 0 | BytePositionInLine: 15.
+{"Initial":""}: JsonException: The JSON value could not be converted to System.Char. Path: $.Initial | LineNumber: 0 | BytePositionInLine: 13.
+{"Rank":"x"}: JsonException: The JSON value could not be converted to System.Nullable`1[System.Int32]. Path: $.Rank | LineNumber: 0 | BytePositionInLine: 11.
+{"Rank":true}: JsonException: The JSON value could not be converted to System.Nullable`1[System.Int32]. Path: $.Rank | LineNumber: 0 | BytePositionInLine: 12.
+{"Favorite":"Red"}: JsonException: The JSON value could not be converted to JsonSerializationErrorsSample.Color. Path: $.Favorite | LineNumber: 0 | BytePositionInLine: 17.
+{"Name":"A",\n  "Age": []}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Age | LineNumber: 1 | BytePositionInLine: 10.
+[]: JsonException: The JSON value could not be converted to JsonSerializationErrorsSample.Person. Path: $ | LineNumber: 0 | BytePositionInLine: 1.
+"text": JsonException: The JSON value could not be converted to JsonSerializationErrorsSample.Person. Path: $ | LineNumber: 0 | BytePositionInLine: 6.
+null: JsonException: The JSON value could not be converted to System.Int32. Path: $ | LineNumber: 0 | BytePositionInLine: 4.
+"5": JsonException: The JSON value could not be converted to System.Int32. Path: $ | LineNumber: 0 | BytePositionInLine: 3.
+{"Corners":{}}: JsonException: The JSON value could not be converted to JsonSerializationErrorsSample.Point[]. Path: $.Corners | LineNumber: 0 | BytePositionInLine: 12.
+{"Corners":[{"X":1},{"X":"a"}]}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | LineNumber: 0 | BytePositionInLine: 28.
+{"Corners":[1]}: JsonException: The JSON value could not be converted to JsonSerializationErrorsSample.Point. Path: $.Corners[0] | LineNumber: 0 | BytePositionInLine: 13.
+{"Bounds":null}: JsonException: The JSON value could not be converted to JsonSerializationErrorsSample.Size. Path: $.Bounds | LineNumber: 0 | BytePositionInLine: 14.
+{"Bounds":{"Width":false}}: JsonException: The JSON value could not be converted to System.Double. Path: $.Bounds.Width | LineNumber: 0 | BytePositionInLine: 24.
+{"Counts":{"edges":"four"}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts.edges | LineNumber: 0 | BytePositionInLine: 25.
+{"Counts":{"a.b":null}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts['a.b'] | LineNumber: 0 | BytePositionInLine: 21.
+{"Counts":[]}: JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Int32]. Path: $.Counts | LineNumber: 0 | BytePositionInLine: 11.
+{"Grid":[[1,2],[3,256]]}: JsonException: The JSON value could not be converted to System.Byte. Path: $.Grid[1][1] | LineNumber: 0 | BytePositionInLine: 21.
+{"Area":"NaN"}: JsonException: The JSON value could not be converted to System.Double. Path: $.Area | LineNumber: 0 | BytePositionInLine: 13.
+{"Area":1e400}: no exception
+{"Id":"a","Count":1,"Shapes":[{"Area":{}}],"the note":2}: JsonException: The JSON value could not be converted to System.Double. Path: $.Shapes[0].Area | LineNumber: 0 | BytePositionInLine: 39.
+{"Id":"a","Count":1,"Shapes":null,"the note":2}: JsonException: The JSON value could not be converted to System.String. Path: $['the note'] | LineNumber: 0 | BytePositionInLine: 47.
+The JSON value could not be converted to System.Int32. Path: $.Corners[1].X | LineNumber: 1 | BytePositionInLine: 9.
+{"From":{"X":"a"},"Label":1}: JsonException: The JSON value could not be converted to System.Int32. Path: $.From.X | LineNumber: 0 | BytePositionInLine: 16.
+{"Label":1,"From":{"X":1},\n"Width":"w"\n }: JsonException: The JSON value could not be converted to System.String. Path: $.Label | LineNumber: 2 | BytePositionInLine: 2.
+{"Width":[],"Label":2}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Width | LineNumber: 0 | BytePositionInLine: 22.
+{"Label":"a","To":{"Y":{}}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.To.Y | LineNumber: 0 | BytePositionInLine: 24.
+{"Label":"a","Label":3}: JsonException: The JSON value could not be converted to System.String. Path: $.Label | LineNumber: 0 | BytePositionInLine: 23.
+{"Label":[1,],"To":null}: JsonException: The JSON array contains a trailing comma at the end which is not supported in this mode. Change the reader options. Path: $.Label | LineNumber: 0 | BytePositionInLine: 12.
+{"Shapes":[],"the note":1}: JsonException: JSON deserialization for type 'JsonSerializationErrorsSample.Order' was missing required properties including: 'Id', 'Count'.
+{"Id":"a","Count":1}: JsonException: JSON deserialization for type 'JsonSerializationErrorsSample.Order' was missing required properties including: 'Shapes'.
+{}: JsonException: JSON deserialization for type 'JsonSerializationErrorsSample.Order' was missing required properties including: 'Id', 'Count', 'Shapes'.
+{"Id":null,"Count":0,"Shapes":[]}: no exception
+: JsonException: The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true. Path: $ | LineNumber: 0 | BytePositionInLine: 0.
+   : JsonException: The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true. Path: $ | LineNumber: 0 | BytePositionInLine: 3.
+{"Age":1: JsonException: '1' is an invalid end of a number. Expected a delimiter. Path: $.Age | LineNumber: 0 | BytePositionInLine: 8.
+{"Age":1} x: JsonException: 'x' is invalid after a single JSON value. Expected end of data. Path: $ | LineNumber: 0 | BytePositionInLine: 10.
+{"Age":1}{}: JsonException: '{' is invalid after a single JSON value. Expected end of data. Path: $ | LineNumber: 0 | BytePositionInLine: 9.
+{"Age":1,}: JsonException: The JSON object contains a trailing comma at the end which is not supported in this mode. Change the reader options. Path: $ | LineNumber: 0 | BytePositionInLine: 9.
+{/* c */"Age":1}: JsonException: '/' is invalid after a value. Expected either ',', '}', or ']'. Path: $ | LineNumber: 0 | BytePositionInLine: 1.
+{"Age":01}: JsonException: Invalid leading zero before '1'. Path: $.Age | LineNumber: 0 | BytePositionInLine: 8.
+{"Corners":[{"X":1}}: JsonException: '}' is invalid without a matching open. Path: $.Corners[1] | LineNumber: 0 | BytePositionInLine: 19.
+12 // c: JsonException: '/' is invalid after a single JSON value. Expected end of data. Path: $ | LineNumber: 0 | BytePositionInLine: 3.
+max depth: JsonException: The maximum configured depth of 2 has been exceeded. Cannot read next JSON array. Path: $.Grid[0] | LineNumber: 0 | BytePositionInLine: 9.
+max depth writing: InvalidOperationException: CurrentDepth (2) is equal to or larger than the maximum allowed depth of 2. Cannot write the next JSON object or array.
+NaN: ArgumentException: .NET number values such as positive and negative infinity cannot be written as valid JSON. To make it work when using 'JsonSerializer', consider specifying 'JsonNumberHandling.AllowNamedFloatingPointLiterals' (see https://learn.microsoft.com/dotnet/api/system.text.json.serialization.jsonnumberhandling).
+infinity: ArgumentException: .NET number values such as positive and negative infinity cannot be written as valid JSON. To make it work when using 'JsonSerializer', consider specifying 'JsonNumberHandling.AllowNamedFloatingPointLiterals' (see https://learn.microsoft.com/dotnet/api/system.text.json.serialization.jsonnumberhandling).
+null text: ArgumentNullException: Value cannot be null. (Parameter 'json')
+null type info: ArgumentNullException: Value cannot be null. (Parameter 'jsonTypeInfo')
+null writer: ArgumentNullException: Value cannot be null. (Parameter 'writer')
+indent size: ArgumentOutOfRangeException: Indentation size must be between 0 and 127. (Parameter 'value')
+indent character: ArgumentOutOfRangeException: Supported indentation characters are space and horizontal tab. (Parameter 'value')
+new line: ArgumentOutOfRangeException: New line can be only "\n" or "\r\n". (Parameter 'value')
+max depth: ArgumentOutOfRangeException: Max depth must be positive. (Parameter 'value')
+ignore always: ArgumentException: The value cannot be 'JsonIgnoreCondition.Always'.
+comments kept: ArgumentOutOfRangeException: Comments cannot be stored when deserializing objects, only the Skip and Disallow comment handling modes are supported. (Parameter 'value')
+defaults: ArgumentOutOfRangeException: Specified argument was out of the range of valid values. (Parameter 'defaults')
+naming null: ArgumentNullException: Value cannot be null. (Parameter 'name')
+camel null: True

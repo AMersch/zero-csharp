@@ -16,6 +16,7 @@ System.Numerics.Tensors.TensorShape # s_empty: lengths and strides in arrays (in
 System.Threading.CancellationTokenSource # the canceled source: a CancellationTokenSource, with its callback list
 System.Threading.SemaphoreSlim # the finished true and false tasks: Task objects
 System.Threading.Tasks.Task # YieldMarker: a Task object
+System.Text.Json.JsonSerializerOptions+Shared # JsonSerializerOptions.Default and Web: options, with a naming policy and an encoder
 System.Security.Cryptography.X509Certificates.SystemRoots+Loaded # the root certificates, read from files at run time on purpose
 System.Security.Cryptography.X509Certificates.SystemRoots # s_files: a string[], an array of references
 

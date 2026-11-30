@@ -44,6 +44,10 @@ static bool AllocatesAndFrees(int count)
 Every block must be freed exactly once, after its last use. Nothing frees it for you: a block you
 forget stays allocated until the program ends.
 
+The rest of .NET's `NativeMemory` is there too: `AlignedAlloc`, `AlignedRealloc` and `AlignedFree`
+for a block at a power-of-two alignment, and `Clear`, `Copy` and `Fill`
+([Limits](../concepts/limits.html#nativememory)).
+
 ## Wrap a block in a struct
 
 A raw pointer doesn't know how long it is or when to go away. A small struct can hold both, hand out
@@ -160,7 +164,8 @@ Two things to keep in mind:
 
 ## What nothing checks
 
-`Arena.DebugChecks` ([Catch arena mistakes](catch-arena-mistakes.html)) has no counterpart here. These
+`Arena.DebugChecks`, `GuardPages` and `GuardOverruns` ([Catch arena
+mistakes](catch-arena-mistakes.html)) have no counterpart here. These
 are the same mistakes they are in C, and nothing reports them:
 
 - using a block after `Free`,
@@ -169,7 +174,7 @@ are the same mistakes they are in C, and nothing reports them:
 - forgetting to free it.
 
 That's the reason to prefer an arena wherever blocks can share a lifetime: freeing them together
-removes most of these mistakes, and `DebugChecks` catches many of the rest.
+removes most of these mistakes, and the arena checks catch many of the rest.
 
 ## Share the code with .NET
 

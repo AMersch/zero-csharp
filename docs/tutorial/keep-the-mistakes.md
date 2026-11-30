@@ -115,7 +115,7 @@ if mistakes.Count > 0 then
         printfn "%s" mistake
 ```
 
-`foreach` (F#'s `for ... in`) works on `RefList`, as it does on `Dict`, `StrDict` and `RefDict`; a
+`foreach` (F#'s `for ... in`) works on `RefList`, as it does on `Dict`, `StrDict` and `RefDict`; an
 `ArenaList` is looped over with `Count` and `Get`. When the program ends, the operating system takes back
 its memory, arena included. A program that kept running would free it once it no longer needs the
 mistakes, with `keep.Destroy()`, or call `Reset()` to reuse the memory for the next round. Both are

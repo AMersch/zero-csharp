@@ -23,7 +23,8 @@ the code.
   export PATH="$HOME/.dotnet:$PATH"
   ```
 - **Linux (x64 or arm64), Windows (x64) or a Mac with Apple Silicon to build programs.** Each builds
-  for all four targets: Linux x64, Linux arm64, Windows x64 and macOS on Apple Silicon. The packages are
+  for Linux x64, Linux arm64, Windows x64 and macOS on Apple Silicon, and for the other targets in
+  [Build for another target](#build-for-another-target). The packages are
   tested on GitHub's Windows and macOS runners, and on Ubuntu 22.04 and 24.04, Debian 12 and Fedora 41
   with nothing but the .NET SDK installed. No Xcode is needed on a Mac.
 - **On an Intel Mac,** everything except the last step works: the editor, compiling, libraries and
@@ -246,8 +247,8 @@ argument with a space in it as two. Programs only: no native libraries (`NativeL
 ## What dotnet build does
 
 It compiles your code twice. First the C# compiler compiles it against zerocore and `lib/`, the way
-your editor sees it, into an IL `.dll`: this is where C# errors come from, and `DateTime` or any other
-.NET API that zero mode doesn't have is an error here. Then bflat compiles the same sources into the
+your editor sees it, into an IL `.dll`: this is where C# errors come from, and `System.Reflection` or
+any other .NET API that zero mode doesn't have is an error here. Then bflat compiles the same sources into the
 native program, with zerocore, `lib/` and any [zero libraries](../how-to/create-a-library.html) the
 project references. Both compile with the project's `LangVersion`, `Features` and `DefineConstants`.
 bflat runs again only when a source, a referenced library or a property changed.

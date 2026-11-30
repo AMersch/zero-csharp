@@ -80,11 +80,12 @@ Hello from zero-mode!
 
 `dotnet build` compiles the program for the machine you're on, on Linux, Windows (where it's
 `bin\Debug\zero03\Hello.exe`) or a Mac with Apple Silicon. `-p:ZeroTarget=` builds for another
-one: `linux-x64`, `linux-arm64`, `win-x64` or `osx-arm64`.
+one, such as `linux-x64`, `win-x64`, `osx-arm64`, `android-arm64`, `uefi-x64` or `c64`
+([Build for another target](install-with-dotnet.html#build-for-another-target) lists them all).
 
 With the [repository](install.html) instead, `./build.sh Hello` and `./run.sh Hello` do the same.
 `build.sh` compiles the core library (`zerocore/`) and the library (`lib/`) from source first, and it
-also builds for WebAssembly and DOS (next page).
+also builds for the targets the SDK doesn't, WebAssembly and DOS (next page).
 
 ## What you built
 
@@ -195,8 +196,9 @@ Most programs use `Console` and the rest of `lib/`: arenas, strings and collecti
 
 1. Create `samples/Greet.cs`. Give it its own namespace (`namespace GreetSample;`): the editor
    project compiles all the samples together.
-2. Add `Greet` to `ALL_SAMPLES` at the top of `build.sh`, and to `DOS_SAMPLES` if it should build
-   for DOS.
+2. Add `Greet` to `ALL_SAMPLES` near the top of `build.sh`, and to `DOS_SAMPLES` if it should build
+   for DOS. For `./test.sh` to run it, also add it to `SAMPLES` in `test.sh`, with the output it
+   should print in `tests/expected/Greet.txt`.
 3. `./build.sh Greet && ./run.sh Greet`.
 
 Next: the same program [on WebAssembly](webassembly.html).

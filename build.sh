@@ -247,7 +247,9 @@ C64_SAMPLES=(
     C64RomOut
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
-# for microcontrollers only (lib/Board.cs: the LED, registers, a timer). The Uno R4
+# for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
+# so is Registers (the RP2350's registers as types, lib/Registers.cs; not on
+# the Uno R4: it borrows 16 KB of RAM to point them at). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -304,6 +306,7 @@ ARM_SAMPLES=(
     JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
+    Registers
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB

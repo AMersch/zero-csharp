@@ -27,8 +27,9 @@ namespace System.Runtime.InteropServices
         // The processor the program was compiled for. On x64 and arm64 the
         // compiler knows it: X64.IsSupported and Arm64.IsSupported are
         // constants there, and the rest folds away. The build for WebAssembly,
-        // DOS (a 386) and the microcontrollers (32-bit Arm) is one, so those
-        // ask the runtime which system it is (ZeroSystem, as OperatingSystem).
+        // DOS (a 386), the microcontrollers (32-bit Arm) and the Commander X16
+        // (a 65C02) is one, so those ask the runtime which system it is
+        // (ZeroSystem, as OperatingSystem).
         public static Architecture ProcessArchitecture
         {
             get
@@ -43,6 +44,7 @@ namespace System.Runtime.InteropServices
                 {
                     OperatingSystem.Dos => Architecture.X86,
                     OperatingSystem.Microcontroller => Architecture.Arm,
+                    OperatingSystem.CommanderX16 => Architecture.Mos6502,
                     _ => Architecture.Wasm,
                 };
             }

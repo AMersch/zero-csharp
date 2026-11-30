@@ -6,9 +6,10 @@ namespace System
     // runtime.c files), the number ../lib/FileSystem.cs reads too. A call costs
     // that function's two instructions.
     //
-    // UEFI, DOS, the microcontrollers and the C64 are none of .NET's systems,
-    // so every Is* method is false there. The iOS simulator links macOS's
-    // routines (native/mac-arm64.S), so it answers as macOS: IsMacOS, not IsIOS.
+    // UEFI, DOS, the microcontrollers, the C64 and the Commander X16 are none
+    // of .NET's systems, so every Is* method is false there. The iOS simulator
+    // links macOS's routines (native/mac-arm64.S), so it answers as macOS:
+    // IsMacOS, not IsIOS.
     // No versions: the *VersionAtLeast methods aren't here.
     public sealed class OperatingSystem
     {
@@ -23,6 +24,7 @@ namespace System
         internal const int Microcontroller = 8;
         internal const int C64 = 9;
         internal const int Android = 10;
+        internal const int CommanderX16 = 11;
 
         private OperatingSystem() { }
 

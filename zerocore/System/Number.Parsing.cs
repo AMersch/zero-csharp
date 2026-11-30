@@ -661,6 +661,46 @@ namespace System
             return Round(q, e2, top.Length != 0 || n.NonZeroTail, format);
         }
 
+        // ---- decimal to double, float ---------------------------------------------
+
+        // A decimal's value (lo64, hi32) / 10^scale, correctly rounded to the
+        // format: its bits, without the sign (as .NET 11's conversion).
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ulong DecimalToFloat(ulong lo64, uint hi32, int scale, FloatFormat format)
+        {
+            uint* x = stackalloc uint[3];
+            x[0] = (uint)lo64;
+            x[1] = (uint)(lo64 >> 32);
+            x[2] = hi32;
+            byte* digits = stackalloc byte[29];
+            int count = 0;
+            while ((x[0] | x[1] | x[2]) != 0)
+            {
+                ulong rem = 0;
+                for (int i = 2; i >= 0; i--)
+                {
+                    ulong t = (rem << 32) | x[i];
+                    x[i] = (uint)(t / 10);
+                    rem = t % 10;
+                }
+                digits[count++] = (byte)rem;
+            }
+            for (int i = 0, j = count - 1; i < j; i++, j--)
+            {
+                byte t = digits[i];
+                digits[i] = digits[j];
+                digits[j] = t;
+            }
+            NumberText n = default;
+            n.Digits = digits;
+            n.Capacity = 29;
+            n.Scale = count - scale;
+            while (count > 0 && digits[count - 1] == 0)
+                count--;
+            n.Count = count;
+            return ToFloat(ref n, format);
+        }
+
         // x = x * factor + add.
         private static void BigMulAdd(ParseBig* x, uint factor, uint add)
         {

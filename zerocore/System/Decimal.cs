@@ -612,95 +612,123 @@ namespace System
             return value.IsNegative ? (long)(0 - m) : (long)m;
         }
 
+        // Correctly rounded, as .NET 11's: the nearest double (float) to the
+        // decimal's value.
         public static explicit operator double(Decimal value)
         {
-            double d = (double)value._lo64 + (double)value._hi32 * 18446744073709551616.0;
-            d /= PowerOf10(value.Scale);
+            ulong bits = Number.DecimalToFloat(value._lo64, value._hi32, value.Scale, Number.DoubleFormat);
+            double d = BitConverter.Int64BitsToDouble((long)bits);
             return value.IsNegative ? -d : d;
         }
 
-        public static explicit operator float(Decimal value) => (float)(double)value;
-
-        // Exact for every power .NET's conversion uses (the nearest double, as
-        // the compiler rounds each literal).
-        private static double PowerOf10(int n) => n switch
+        public static explicit operator float(Decimal value)
         {
-            0 => 1e0, 1 => 1e1, 2 => 1e2, 3 => 1e3, 4 => 1e4, 5 => 1e5, 6 => 1e6, 7 => 1e7,
-            8 => 1e8, 9 => 1e9, 10 => 1e10, 11 => 1e11, 12 => 1e12, 13 => 1e13, 14 => 1e14,
-            15 => 1e15, 16 => 1e16, 17 => 1e17, 18 => 1e18, 19 => 1e19, 20 => 1e20, 21 => 1e21,
-            22 => 1e22, 23 => 1e23, 24 => 1e24, 25 => 1e25, 26 => 1e26, 27 => 1e27, 28 => 1e28,
-            _ => Math.Pow(10, n),
-        };
+            ulong bits = Number.DecimalToFloat(value._lo64, value._hi32, value.Scale, Number.SingleFormat);
+            float f = BitConverter.Int32BitsToSingle((int)bits);
+            return value.IsNegative ? -f : f;
+        }
 
-        // As .NET's: a double keeps 15 significant digits (its precision), a
-        // float 7, at a scale of at most 28, without trailing zeros. `exp` is
-        // the binary exponent, for a value in [2^(exp-1), 2^exp).
+        // As .NET 11's: the exact value of the double or float, rounded once
+        // (half to even) to the largest scale, at most 28, whose integer fits 96
+        // bits. So (decimal)1.23 is 1.2299999999999999822364316060, the double
+        // nearest 1.23. Zero, and anything that rounds to it, is plain 0.
         private static Decimal FromDouble(double value)
         {
-            long bits = BitConverter.DoubleToInt64Bits(value);
-            return FromBinary(bits < 0 ? -value : value, (int)((bits >> 52) & 0x7FF) - 1022, bits < 0, 15);
+            ulong bits = (ulong)BitConverter.DoubleToInt64Bits(value);
+            int biased = (int)((bits >> 52) & 0x7FF);
+            if (biased == 0x7FF)
+                throw new OverflowException("Value was either too large or too small for a Decimal.");
+            ulong m = bits & 0xFFFFFFFFFFFFFUL;
+            int exponent = biased == 0 ? -1074 : biased - 1075;
+            if (biased != 0)
+                m |= 1UL << 52;
+            return FromBinary(m, exponent, (long)bits < 0);
         }
 
         private static Decimal FromSingle(float value)
         {
-            int bits = BitConverter.SingleToInt32Bits(value);
-            return FromBinary(bits < 0 ? -(double)value : value, ((bits >> 23) & 0xFF) - 126, bits < 0, 7);
+            uint bits = (uint)BitConverter.SingleToInt32Bits(value);
+            int biased = (int)((bits >> 23) & 0xFF);
+            if (biased == 0xFF)
+                throw new OverflowException("Value was either too large or too small for a Decimal.");
+            ulong m = bits & 0x7FFFFFu;
+            int exponent = biased == 0 ? -149 : biased - 150;
+            if (biased != 0)
+                m |= 1UL << 23;
+            return FromBinary(m, exponent, (int)bits < 0);
         }
 
-        private static Decimal FromBinary(double dbl, int exp, bool negative, int digits)
+        // m * 2^exponent.
+        private static Decimal FromBinary(ulong m, int exponent, bool negative)
         {
-            // Below 2^-95 even 28 decimal places round to 0; above 2^96 it
-            // doesn't fit (infinities and NaN included).
-            if (exp < -94)
+            if (m == 0)
                 return Zero;
-            if (exp > 96)
-                throw new OverflowException("Value was either too large or too small for a Decimal.");
-            double top = PowerOf10(digits), bottom = PowerOf10(digits - 1);
-            // The power of ten that brings it to `digits` digits, from
-            // exp * log10(2) in 16-bit fixed point.
-            int power = digits - 1 - ((exp * 19728) >> 16);
-            if (power >= 0)
+            while ((m & 1) == 0)
             {
-                if (power > MaxScale)
-                    power = MaxScale;
-                dbl *= PowerOf10(power);
+                m >>= 1;
+                exponent++;
             }
-            else if (power != -1 || dbl >= top)
-                dbl /= PowerOf10(-power);
-            else
-                power = 0;
-            if (dbl < bottom && power < MaxScale)
-            {
-                dbl *= 10;
-                power++;
-            }
-            ulong mant = (ulong)(long)Math.Round(dbl);
-            if (mant == 0)
-                return Zero;
             Span<uint> x = stackalloc uint[4];
-            x.Clear();
-            int scale;
-            if (power < 0)
+            if (exponent >= 0)
             {
-                // More digits than kept: the rest are zeros.
-                x[0] = (uint)mant;
-                x[1] = (uint)(mant >> 32);
-                for (int i = power; i < 0; i++)
-                    MulAdd(x, 10, 0);
-                scale = 0;
+                // An integer: m shifted, if it fits 96 bits.
+                int length = 64;
+                while ((m >> (length - 1)) == 0)
+                    length--;
+                if (length + exponent > 96)
+                    throw new OverflowException("Value was either too large or too small for a Decimal.");
+                x.Clear();
+                x[0] = (uint)m;
+                x[1] = (uint)(m >> 32);
+                for (int i = 0; i < exponent; i++)
+                    ShiftLeft1(x, 0);
+                return new Decimal(x[0] | ((ulong)x[1] << 32), x[2], 0, negative);
             }
-            else
+            // (m * 5^k) / 10^k, k = -exponent: at scale s that is
+            // m * 5^s / 2^(k - s), rounded.
+            int k = -exponent;
+            int scale = k < MaxScale ? k : MaxScale;
+            while (true)
             {
-                for (int lmax = Math.Min(power, digits - 1); lmax > 0 && mant % 10 == 0; lmax--)
-                {
-                    mant /= 10;
-                    power--;
-                }
-                x[0] = (uint)mant;
-                x[1] = (uint)(mant >> 32);
-                scale = power;
+                x.Clear();
+                x[0] = (uint)m;
+                x[1] = (uint)(m >> 32);
+                for (int i = 0; i < scale; i++)
+                    MulAdd(x, 5, 0);
+                ShiftRightEven(x, k - scale);
+                if (x[3] == 0)
+                    break;
+                scale--;
             }
-            return Result(x, scale, negative);
+            if (IsZeroLimbs(x))
+                return Zero;
+            return new Decimal(x[0] | ((ulong)x[1] << 32), x[2], scale, negative);
+        }
+
+        // x = x / 2^shift, rounded half to even (x is 4 limbs).
+        private static void ShiftRightEven(Span<uint> x, int shift)
+        {
+            if (shift == 0)
+                return;
+            if (shift > 128)
+            {
+                x.Clear();
+                return;
+            }
+            bool half = ((x[(shift - 1) >> 5] >> ((shift - 1) & 31)) & 1) != 0;
+            bool sticky = false;
+            for (int b = 0; b < shift - 1 && !sticky; b++)
+                sticky = ((x[b >> 5] >> (b & 31)) & 1) != 0;
+            int words = shift >> 5, bitsLeft = shift & 31;
+            for (int i = 0; i < 4; i++)
+            {
+                int from = i + words;
+                uint lo = from < 4 ? x[from] : 0;
+                uint hi = from + 1 < 4 ? x[from + 1] : 0;
+                x[i] = bitsLeft == 0 ? lo : (lo >> bitsLeft) | (hi << (32 - bitsLeft));
+            }
+            if (half && (sticky || (x[0] & 1) != 0))
+                MulAdd(x, 1, 1);
         }
 
         // ---- text ----------------------------------------------------------

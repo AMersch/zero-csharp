@@ -52,6 +52,12 @@ class MosTarget
     /// </summary>
     public virtual bool ChecksSoftStackRoom => true;
 
+    /// <summary>
+    /// Whether musl's math functions (--libm) are compiled and linked with the
+    /// program. A target whose runtime has its own says false.
+    /// </summary>
+    public virtual bool MuslMath => true;
+
     /// <summary>More lines for the message that the program doesn't fit.</summary>
     public virtual IEnumerable<string> Hints => [];
 }

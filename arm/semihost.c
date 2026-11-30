@@ -90,6 +90,10 @@ int32_t zero_led_is_on(void) { return (int32_t)(*(volatile uint32_t *)ZERO_LED_R
 
 uint32_t zero_cpu_hz(void) { return ZERO_CPU_HZ; }
 
+// QEMU's boards run one core: Multicore.LaunchCore1 (lib/Multicore.cs)
+// says so. arm/rp2350.c starts the real second one.
+int32_t zero_core1_launch(void (*entry)(void)) { (void)entry; return -2; }
+
 // ---- the arguments ------------------------------------------------------------
 
 // The host passes the command line as one string, and picolibc's startup

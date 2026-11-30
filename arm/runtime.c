@@ -222,19 +222,40 @@ void ZeroMemoryBarrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 // 64 bits: no Cortex-M has a 64-bit atomic load, store or exclusive pair,
 // so these hold interrupts off around a plain operation, with a barrier on
-// each side (they are full fences, as Interlocked's are in .NET). Enough on
-// one core; with the second core running, a lock between the cores must
-// join this.
+// each side (they are full fences, as Interlocked's are in .NET), and take a
+// lock the other core would take too (the RP2350's second core: exclusive
+// loads and stores work between its cores, as the pico-sdk's software
+// spinlocks rely on). On one core it is never held by anyone else.
+static uint32_t atomic64_lock;
+
 static uint32_t interrupts_off(void)
 {
     uint32_t primask;
     __asm__ volatile("mrs %0, primask\n\tcpsid i\n\tdmb" : "=r"(primask) :: "memory");
+    while (__atomic_exchange_n(&atomic64_lock, 1u, __ATOMIC_ACQUIRE))
+        ;
     return primask;
 }
 
 static void interrupts_restore(uint32_t primask)
 {
+    __atomic_store_n(&atomic64_lock, 0u, __ATOMIC_RELEASE);
     __asm__ volatile("dmb\n\tmsr primask, %0" :: "r"(primask) : "memory");
+}
+
+// Hardware.CriticalSection (lib/CriticalSection.cs): interrupts off on this
+// core, returning how they were, and back. Its lock between the cores is
+// its own.
+uint32_t zero_irq_save(void)
+{
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+    return primask;
+}
+
+void zero_irq_restore(uint32_t primask)
+{
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
 }
 
 uint64_t ZeroVolatileRead64(const void *location)
@@ -495,15 +516,28 @@ static char interrupt_shadow_stack[SHADOW_STACK_SIZE / 4] __attribute__((aligned
 // Where C calls into C#: from main, or from an interrupt (IPSR holds the
 // number of the exception being handled, 0 for none). A fiber starts
 // differently: ZeroFiberStart below passes its entry its shadow stack.
+//
+// The RP2350's second core has shadow stacks of its own, which
+// arm/rp2350.c points this at when it starts the core (so only programs
+// that start it have them); which core is running is in SIO's CPUID.
+struct zero_core_stacks { void *shadow, *interrupt_shadow; };
+struct zero_core_stacks *zero_core1_stacks;
+
+// The core running: 0, or 1 once the second has been started.
+int32_t zero_core_number(void)
+{
+    return zero_core1_stacks ? (int32_t)*(volatile uint32_t *)0xd0000000 : 0;
+}
+
 static void *entry_shadow_stack(void)
 {
     uint32_t exception;
     __asm__ volatile("mrs %0, ipsr" : "=r"(exception));
-    if (!exception)
-        return shadow_stack;
-    if (nesting_check)
+    if (exception && nesting_check)
         nesting_check();
-    return interrupt_shadow_stack;
+    if (zero_core1_stacks && *(volatile uint32_t *)0xd0000000 == 1)
+        return exception ? zero_core1_stacks->interrupt_shadow : zero_core1_stacks->shadow;
+    return exception ? interrupt_shadow_stack : shadow_stack;
 }
 
 // The program's entry point, which has a catch or fault block to register.
@@ -646,7 +680,9 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
-int usleep(unsigned microseconds)
+// Waiting by watching the clock; a board with a timer to wake it does
+// better (arm/rp2350.c sleeps).
+__attribute__((weak)) int usleep(unsigned microseconds)
 {
     struct { int64_t seconds, nanoseconds; } now;
     extern int clock_gettime(int clock, void *timespec);

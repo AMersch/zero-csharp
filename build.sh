@@ -251,9 +251,10 @@ C64_SAMPLES=(
 # for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
 # so is Registers (the RP2350's registers as types, lib/Registers.cs; not on
 # the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
-# NVIC, lib/Interrupts.cs), Spi (the SPI driver on QEMU's PL022: Pico 2
-# only), and Pins and Buses (the RP2350's pins, I2C, UART, SPI, PWM and ADC:
-# Pico 2 only, and run only on the chip: test.sh leaves them out). The Uno R4
+# NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
+# SPI driver on QEMU's PL022: Pico 2 only), and Pins, Buses and Cores (the
+# RP2350's pins, buses and second core: Pico 2 only, and run only on the
+# chip: test.sh leaves them out). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -315,6 +316,8 @@ ARM_SAMPLES=(
     Pins
     Spi
     Buses
+    Shared
+    Cores
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -345,6 +348,7 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    Shared
 )
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,

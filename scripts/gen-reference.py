@@ -76,6 +76,9 @@ PAGES = [
     ('Spi.cs', ['SpiDevice', 'SpiMode', 'DataFlow'], 'spi', 'Pico 2: SPI devices (any Arm PL022), with System.Device.Spi\'s method names.'),
     ('Pwm.cs', ['PwmChannel'], 'pwm', 'Pico 2: pins switched by PWM, with System.Device.Pwm\'s words.'),
     ('Adc.cs', ['Adc'], 'adc', 'Pico 2: pin voltages and the chip\'s temperature.'),
+    ('CriticalSection.cs', ['CriticalSection'], 'critical-section', 'Microcontrollers: a lock against interrupt handlers and the other core.'),
+    ('RingBuffer.cs', ['RingBuffer'], 'ring-buffer', 'A lock-free queue for one writer and one reader: a handler and the program, or two cores.'),
+    ('Multicore.cs', ['Multicore'], 'multicore', 'Pico 2: a C# method on the second core.'),
 ]
 # Public nested types that are compiler plumbing: readers never name them.
 PLUMBING = {'Enumerator', 'InterpolatedHandler'}

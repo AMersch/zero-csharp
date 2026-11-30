@@ -110,6 +110,7 @@ ALL_SAMPLES=(
     VirtualTest
     Casts
     Core
+    Platform
     Bits
     Tables
     Files
@@ -455,6 +456,9 @@ esac
 # --stdlib:none means "no built-in library": every build references this one.
 CORE=bin/System.Private.CoreLib.dll
 CORE_FLAGS=(--stdlib:none --langversion preview)
+# Windows and UEFI: the same, with -d LLP64, for C's long (CLong, CULong),
+# which is 32 bits there and pointer-sized on Linux and macOS.
+LLP64_CORE=bin/llp64/System.Private.CoreLib.dll
 
 # lib/ is compiled once into an IL assembly that the samples reference with -r,
 # the way a C program links a library, except the assembly's metadata replaces
@@ -1119,8 +1123,8 @@ print_arm_sizes() {
     done
 }
 
-# Windows, x64 only. The same bflat compiles the samples, against the same
-# zerocore, with two Windows object files linked in:
+# Windows, x64 only. The same bflat compiles the samples, against zerocore
+# built with -d LLP64 (LLP64_CORE), with two Windows object files linked in:
 #   win/start.c, win/runtime.c  the entry point; write/read/clock_gettime
 #                               on top of kernel32 (the rest of the C library
 #                               is Windows' own Universal CRT)
@@ -1145,13 +1149,14 @@ build_win() {
     local name
     check_bflat
     build_core "$CORE"
+    build_core "$LLP64_CORE" -d LLP64
     build_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/win/$name.exe"
         # /entry: bflat names __managed__Main, which expects argc and argv;
         # zero_start (win/start.c) makes them first. The later /entry wins.
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch x64 $(BFLAT_ARCH=x64 bflat_flags "$name") \
             --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj" -o "bin/win/$name.exe"
         rm -f "bin/win/$name.pdb"
@@ -1405,12 +1410,13 @@ build_uefi() {
     local name
     check_bflat
     build_core "$CORE"
+    build_core "$LLP64_CORE" -d LLP64
     build_lib
     build_uefi_lib "$UEFI_OBJ"
     for name in "$@"; do
         echo "[bflat] $name -> bin/uefi/$name.efi"
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" $(bflat_flags "$name") \
             --ldflags "$UEFI_OBJ/start.obj $UEFI_OBJ/runtime.obj $UEFI_OBJ/machine.obj $UEFI_OBJ/stack.obj $UEFI_OBJ/zerocore.obj $UEFI_OBJ/libm.lib" \
             -o "bin/uefi/$name.efi"
@@ -1432,6 +1438,9 @@ build_sdk_payload() {
     build_lib
     mkdir -p "$dir/ref"
     cp "$CORE" "$LIB" "$dir/ref/"
+    # Windows and UEFI (win-x64, uefi-x64, uefi-arm64): zerocore with -d
+    # LLP64, which bflat compiles them against in place of ref/'s.
+    build_core "$dir/native/llp64/System.Private.CoreLib.dll" -d LLP64
     # The C64: zerocore's build for bitcode targets (single-threaded, 32-bit:
     # the WebAssembly one), which NativeAOT-LLVM compiles against, and the
     # native half llvm-mos links in.
@@ -1570,13 +1579,15 @@ build_cuda_link() {
 
 # --il: zerocore as each kind of target compiles it, and lib/, as IL only:
 # what scripts/shim-coverage reads the C functions they call from.
-#   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Windows, Android, UEFI
+#   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Android
+#   bin/llp64/System.Private.CoreLib.dll Windows, UEFI (-d LLP64)
 #   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
 #   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
 #   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64)
 build_il() {
     check_bflat
     build_core "$CORE"
+    build_core "$LLP64_CORE" -d LLP64
     build_core "$WASM_CORE" -d WASM -d WASM_SIMD
     build_core "$DOS_CORE" -d WASM
     build_core "$C64_CORE" -d WASM -d C64

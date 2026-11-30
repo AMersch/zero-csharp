@@ -241,7 +241,7 @@ C64_SAMPLES=(
 )
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
-# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/Banking.cs).
+# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
 # CX16Demo is for the X16 only (lib/CX16.cs: the
 # screen, sprites, sound, keyboard); it checks itself, at the key tests/input types.
 CX16_SAMPLES=(

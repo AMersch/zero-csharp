@@ -425,11 +425,12 @@ esac
 
 # ZERO_C64_HEAP_MARGIN=<bytes> builds the C64's programs with that much less
 # heap: the room left for the soft stack (1024 bytes, llvm-mos's default)
-# grows by it, and the heap ends that much sooner. A tool for finding how
-# much heap a program has to spare: raise it until the program runs out
-# (Arena: out of memory). Code and statics sit in front of the heap there,
-# so a few bytes more of either end a program with little to spare: 8 bytes
-# each ran SmallScratch out on master (#200, #215).
+# grows by it, and the heap ends that much sooner. test.sh --c64 builds with
+# 64, so a change that takes the last bytes of a program's heap fails on its
+# own pull request; code and statics sit in front of the heap there, and 8
+# bytes more of them ran SmallScratch out on master twice (#200, #215). To
+# find how much heap a program has to spare, raise it until the program runs
+# out (Arena: out of memory).
 C64_HEAP_MARGIN=()
 case "${ZERO_C64_HEAP_MARGIN:-}" in
     "" | 0) ;;
@@ -882,6 +883,7 @@ build_c64_bitcode() {
 c64_shadow_stack() {
     case "$1" in
         SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
+        SmallScratch) echo 512 ;; # uses 112; its heap needs the room
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
 }

@@ -1,4 +1,4 @@
 'x' is an invalid start of a value. LineNumber: 2 | BytePositionInLine: 1.
 PASS reading text that isn't JSON (31 checks)
-PASS values asked for as what they aren't (13 checks)
+PASS values asked for as what they aren't (15 checks)
 PASS writing what wouldn't be JSON (12 checks)

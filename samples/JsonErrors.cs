@@ -174,6 +174,10 @@ public static class Program
             First("\"*\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetBytesFromBase64(); }));
         Same("not a Guid", "FormatException: The JSON value is not in a supported Guid format.",
             First("\"{ca761232-ed42-11ce-bacd-00aa0057b223}\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
+        Same("not a date", "FormatException: The JSON value is not in a supported DateTime format.",
+            First("\"2026-02-30\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetDateTime(); }));
+        Same("not a date with an offset", "FormatException: The JSON value is not in a supported DateTimeOffset format.",
+            First("\"2026-12-01T09:30+15:00\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetDateTimeOffset(); }));
         Same("a number as a Guid", "InvalidOperationException: Cannot get the value of a token type 'Number' as a string.",
             First("1", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
         Same("a lone escaped surrogate", "InvalidOperationException: Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.",

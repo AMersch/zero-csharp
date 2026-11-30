@@ -15,6 +15,9 @@
 # With --c64, builds Commodore 64 programs (bin/c64/*.prg), with NativeAOT-LLVM
 # and llvm-mos, a compiler for the 6502 (./setup.sh --c64).
 #
+# With --cx16, builds Commander X16 programs (bin/cx16/*.prg), the same way: an
+# X16 is a 65C02 with 38 KB of fixed RAM (./setup.sh --cx16 fetches llvm-mos).
+#
 # With --pico2 or --r4, builds programs for a Cortex-M microcontroller: the
 # Raspberry Pi Pico 2 or the Arduino Uno R4 (bin/pico2/*.elf, bin/r4/*.elf),
 # with NativeAOT-LLVM and Arm Toolchain for Embedded (./setup.sh --arm).
@@ -43,7 +46,7 @@
 # (bin/android/*), with bflat and Android's C library from its layout, no NDK;
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
-# Usage:  ./build.sh [--wasm | --dos | --c64 | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
+# Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] experimental: the kernels as PTX for NVIDIA GPUs, checked by ptxas
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
@@ -161,6 +164,7 @@ ALL_SAMPLES=(
     Json
     JsonErrors
     "${SMALL_SAMPLES[@]}"
+    SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
 # program has no way to do, and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions with Catch.Run,
@@ -246,6 +250,45 @@ C64_SAMPLES=(
     Paddles
     C64Reu
     C64RomOut
+)
+# A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
+# less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
+# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/Banking.cs).
+CX16_SAMPLES=(
+    Tiny
+    Minimal
+    VirtualTest
+    QuizStep1
+    QuizStep2
+    Refs
+    SmallStrings
+    SmallIntegers
+    SmallObjects
+    SmallArena
+    SmallLists
+    SmallDicts
+    SmallStrDicts
+    SmallText
+    SmallUnicode
+    SmallEncoding
+    SmallDecimalFormats
+    SmallKeys
+    SmallBuilders
+    SmallDoubles
+    SmallFloats
+    SmallFormats
+    SmallDoubleFormats
+    BanksDemo
+    BanksFill
+    BankedDemo
+    BankedListDemo
+    BanksWithCode
+    SmallMath
+    SmallTrig
+    SmallMathFunctions
+    SmallFibers
+    SmallChannels
+    SmallScratch
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
 # for microcontrollers only (lib/Board.cs: the LED, registers, a timer). The Uno R4
@@ -847,6 +890,45 @@ build_c64_programs() {
     done
 }
 
+# ---- Commander X16 -----------------------------------------------------------
+#
+# The Commodore 64's pipeline with another config for llvm-mos (mos-cx16.cfg)
+# and another runtime (cx16/runtime.c); the bitcode is the same.
+
+CX16_CORE=bin/cx16/System.Private.CoreLib.dll
+
+check_cx16() {
+    if [ ! -x "$LLVM_MOS/bin/mos-cx16-clang" ]; then
+        echo "Error: no llvm-mos in $C64_TOOLS. Run ./setup.sh --cx16" >&2
+        exit 1
+    fi
+}
+
+build_cx16_bitcode() {
+    local name
+    check_bflat
+    check_dos_ilc
+    build_core "$CORE"
+    build_core "$CX16_CORE" -d WASM
+    build_lib
+    for name in "$@"; do
+        echo "[cx16]  $name -> bitcode"
+        compile_bitcode "$name" "bin/cx16/obj/$name" "$CX16_CORE" --Os
+    done
+}
+
+build_cx16_programs() {
+    local name
+    for name in "$@"; do
+        echo "[cx16]  $name -> bin/cx16/$name.prg"
+        # SmallArena keeps an arena of 4 KB while it tries arenas with limits: it wants
+        # more heap than the build leaves by itself (ZERO_CX16_HEAP, sdk/ZeroCSharp.Bitcode/X16.cs).
+        local heap=
+        [ "$name" = SmallArena ] && heap=8192
+        ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS"
+    done
+}
+
 # ---- Cortex-M microcontrollers -----------------------------------------------
 #
 # The same bitcode once more, for a 32-bit Arm microcontroller (see env.sh for
@@ -1298,6 +1380,10 @@ build_sdk_payload() {
     mkdir -p "$dir/native/c64/libm/include"
     cp efi/libm/*.c efi/libm/*.h efi/libm/COPYRIGHT "$dir/native/c64/libm/"
     cp efi/libm/include/*.h "$dir/native/c64/libm/include/"
+    # The Commander X16: the same zerocore, and cx16/'s runtime with the math
+    # functions zero-bitcode cx16-link compiles from next to it.
+    mkdir -p "$dir/native/cx16"
+    cp "$dir/native/c64/System.Private.CoreLib.dll" cx16/runtime.c cx16/math.c "$dir/native/cx16/"
     # The microcontrollers (pico2, r4): the same zerocore, and arm/'s runtime,
     # boot block and board layouts, which zero-bitcode arm-link compiles.
     mkdir -p "$dir/native/arm"
@@ -1462,6 +1548,11 @@ if [ "${1:-}" = "--native-c64-bitcode" ]; then
     build_c64_bitcode "$@"
     exit 0
 fi
+if [ "${1:-}" = "--native-cx16-bitcode" ]; then
+    shift
+    build_cx16_bitcode "$@"
+    exit 0
+fi
 if [ "${1:-}" = "--native-arm-bitcode" ]; then
     shift
     build_arm_bitcode "$@"
@@ -1528,6 +1619,7 @@ case "${1:-}" in
     --wasm) TARGET=wasm; shift ;;
     --dos)  TARGET=dos; shift ;;
     --c64)  TARGET=c64; shift ;;
+    --cx16) TARGET=cx16; shift ;;
     --pico2) TARGET=pico2; shift ;;
     --r4)   TARGET=r4; shift ;;
     --win)  TARGET=win; shift ;;
@@ -1557,6 +1649,8 @@ if [ $# -eq 0 ]; then
         set -- "${DOS_SAMPLES[@]}"
     elif [ "$TARGET" = c64 ]; then
         set -- "${C64_SAMPLES[@]}"
+    elif [ "$TARGET" = cx16 ]; then
+        set -- "${CX16_SAMPLES[@]}"
     elif [ "$TARGET" = pico2 ]; then
         set -- "${ARM_SAMPLES[@]}"
     elif [ "$TARGET" = r4 ]; then
@@ -1597,6 +1691,8 @@ for name in "$@"; do
         :
     elif [ "$TARGET" = c64 ] && [[ " ${C64_SAMPLES[*]} " == *" $name "* ]]; then
         :
+    elif [ "$TARGET" = cx16 ] && [[ " ${CX16_SAMPLES[*]} " == *" $name "* ]]; then
+        :
     elif { [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ]; } && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]]; then
         :
     elif [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ]; then
@@ -1621,6 +1717,7 @@ case "$TARGET" in
     wasm)   output() { echo "bin/wasm/$1.wasm"; } ;;
     dos)    output() { echo "bin/dos/$1.exe"; } ;;
     c64)    output() { echo "bin/c64/$1.prg"; } ;;
+    cx16)   output() { echo "bin/cx16/$1.prg"; } ;;
     pico2 | r4) output() { echo "bin/$TARGET/$1.elf"; } ;;
     win)    output() { echo "bin/win/$1.exe"; } ;;
     mac)    output() { echo "bin/mac/$1"; } ;;
@@ -1875,6 +1972,12 @@ case "$TARGET" in
         build_bitcode_tool
         run c64-bitcode "$@"
         build_c64_programs "$@"
+        ;;
+    cx16)
+        check_cx16
+        build_bitcode_tool
+        run cx16-bitcode "$@"
+        build_cx16_programs "$@"
         ;;
     pico2 | r4)
         check_arm

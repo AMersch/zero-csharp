@@ -11,8 +11,8 @@ memory (slices, transposes, broadcasts), and element-wise math that broadcasts. 
 of rank 2. The names, overloads, results and error messages are .NET's, so code written for .NET
 compiles unchanged; the differences are [at the end](#what-differs-from.net).
 
-The examples come from `samples/TensorTypes.cs`, which runs on every target: Linux, macOS, Windows,
-WebAssembly, DOS, UEFI and the microcontrollers.
+The examples come from `samples/TensorTypes.cs`, which runs on every target but the C64 and the
+Uno R4: Linux, macOS, Windows, Android, iOS, WebAssembly, DOS, UEFI and the Pico 2.
 
 ## Make a tensor
 
@@ -222,7 +222,8 @@ Or use the destination forms, which allocate nothing.
   work in double, where .NET's `float.ExpM1` (`Exp(x) - 1`) loses digits near 0.
 - **`ToString` names the element type** for the primitive types only (`Tensor<Single>`); zerocore's
   `Type` has no names, so other types show `T`.
-- **Errors end the program**, with .NET's exception and message, as every `throw` does in zero mode.
+- **Errors throw .NET's exception, with its message**, which ends the program unless a `Catch.Run`
+  catches it, as with every `throw` in zero mode ([Recover from errors](recover-from-errors.html)).
 
 `scripts/tensor-type-fuzz` runs zerocore's tensors and .NET's package side by side on random
 tensors (dense, sliced, permuted, broadcast) and compares every result and every error.

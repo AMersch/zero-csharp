@@ -89,7 +89,9 @@ NativeAOT-LLVM's code keeps. Most samples run with 2 MB; Strings needs more for 
 with 4 MB. Memory really does run out here, so consider arenas created with
 `stopOnOutOfMemory: true` (see [Catch arena mistakes](catch-arena-mistakes.html)), and give arenas
 that grow with their input a `maxCapacity`, so one of them can't take the memory the others need (see
-[Running out of memory](../concepts/memory.html#running-out-of-memory)).
+[Running out of memory](../concepts/memory.html#running-out-of-memory)). Running off a stack
+corrupts memory without a word here: `ZERO_STACK_CHECK=1 ./test.sh --dos` stops any program whose
+run left less than an eighth of a stack, and `ZERO_STACK_CHECK=2` also says how much each used.
 
 ## Run on a real machine or another emulator
 

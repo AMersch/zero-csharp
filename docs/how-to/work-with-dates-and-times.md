@@ -49,7 +49,8 @@ February 28), and a date out of range throws `ArgumentOutOfRangeException` with 
 ## Format them
 
 `ToString` and `TryFormat` take .NET's standard formats (`"o"`, `"s"`, `"R"`, `"d"`, ...) and custom
-patterns (`"yyyy-MM-dd HH:mm"`), in the invariant culture:
+patterns (`"yyyy-MM-dd HH:mm"`), in the current culture, which is the invariant one unless the
+program sets another:
 
 <!-- sample: samples/Dates.cs formats -->
 ```csharp
@@ -91,6 +92,10 @@ Is("d", day.ToString("d", german), "05.03.2026");
 Is("names", day.ToString("dddd, d. MMMM yyyy", german),
     "Donnerstag, 5. März 2026");
 ```
+
+A built-in culture brings its own: `day.ToString("D", CultureInfo.GetCultureInfo("de-DE"))` gives
+the same `Donnerstag, 5. März 2026` (see
+[Built-in cultures](../concepts/strings.html#built-in-cultures)).
 
 ## Offsets: one instant, anywhere
 

@@ -90,7 +90,7 @@ foreach (JsonWriterOptions options in new[] { pretty, relaxed })
 
 ```text
 {
-  "note": "say "hi" <b>",
+  "note": "say \u0022hi\u0022 \u003Cb\u003E",
   "ratio": 0.5
 }
 {"note":"say \"hi\" <b>","ratio":0.5}

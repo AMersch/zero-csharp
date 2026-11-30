@@ -152,6 +152,29 @@ and `GetDecimal` keeps the scale (`1.50` stays `1.50`).
 `Comment` tokens, a comma after the last item, several values one after another, and a depth limit
 other than 64.
 
+## Guids
+
+A `Guid` goes in as a string in the "D" format, and comes back out of one with `GetGuid`, as in .NET:
+
+<!-- sample: samples/Json.cs guids -->
+```csharp
+using (var json = new Utf8JsonWriter(output))
+{
+    json.WriteStartObject();
+    json.WriteString("id", id);
+    json.WriteEndObject();
+}
+// {"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}
+var reader = new Utf8JsonReader(output.WrittenSpan);
+reader.Read();
+reader.Read();
+reader.Read();
+Guid back = reader.GetGuid();
+```
+
+`GetGuid` takes only that format (either case, escapes undone), as .NET's does: braces, parentheses
+or the 32 digits without dashes throw `FormatException`, and `TryGetGuid` says `false` instead.
+
 ## Text that isn't JSON
 
 Text that isn't JSON throws `JsonException`, whose message says what was wrong and where, as .NET's
@@ -181,7 +204,7 @@ there text that isn't JSON always ends the program.
 
 - The reader takes the whole document as one span, not a `ReadOnlySequence`, and not in pieces.
 - The writer has no `FlushAsync`, `DisposeAsync` or `JsonEncodedText`, and doesn't write `DateTime`
-  or `Guid` values yet.
+  values yet.
 - `JavaScriptEncoder` has .NET's two ready-made encoders but no way to make another.
 - On .NET, the reader's exception is a `JsonReaderException`, an internal type derived from
   `JsonException`, with the same message.

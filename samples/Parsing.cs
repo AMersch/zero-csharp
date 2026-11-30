@@ -1,5 +1,5 @@
 // Test: text to numbers with .NET's Parse and TryParse, against .NET's
-// answers. Every integer type, double, float and Half, with the default
+// answers. Every integer type, double, float, Half and decimal, with the default
 // styles and with NumberStyles (hex, binary, thousands, currency,
 // parentheses), out-of-range and malformed text, and the hard cases for
 // rounding: values exactly halfway between two doubles, and the smallest
@@ -165,6 +165,36 @@ public static class Program
         Check("float TryParse", float.TryParse(T("-2.5"), out float f) && f == -2.5f);
         Check("Half TryParse", !Half.TryParse(T("x"), out Half h) && BitConverter.HalfToUInt16Bits(h) == 0);
         Section("float and Half");
+
+        // docs:decimals
+        decimal price = decimal.Parse("1,234.50");
+        Check("decimal.Parse", price == 1234.50m);
+        Check("keeps the scale", price.ToString() == "1234.50");
+        Check("trailing sign", decimal.Parse("5-") == -5m);
+        Check("no exponent by default", !decimal.TryParse("1e3", out _));
+        Check("exponent with Float",
+            decimal.Parse("1e3", NumberStyles.Float) == 1000m);
+        // Past 28 places, rounded half to even.
+        Check("rounded", decimal.Parse("0.12345678901234567890123456785")
+            == 0.1234567890123456789012345678m);
+        Check("too large", !decimal.TryParse("1e29",
+            NumberStyles.Float, null, out _));
+        // docs:end
+
+        Check("a zero keeps its scale", decimal.Parse(T("0.000")).ToString() == "0.000");
+        Check("-0.0 keeps its sign", decimal.GetBits(decimal.Parse(T("-0.0")))[3] == unchecked((int)0x80010000));
+        Check("currency and parentheses", decimal.Parse(T("(\u00A41,234.5)"), NumberStyles.Currency) == -1234.5m);
+        Check("no parentheses by default", !decimal.TryParse(T("(5)"), out _));
+        Check("a tie past 28 places, odd", decimal.Parse(T("2.00000000000000000000000000015")) == 2.0000000000000000000000000002m);
+        Check("a hair past a tie", decimal.Parse(T("2.000000000000000000000000000050000000000000000001")) == 2.0000000000000000000000000001m);
+        Check("29 digits", decimal.Parse(T("79228162514264337593543950335")) == decimal.MaxValue);
+        Check("one past MaxValue", !decimal.TryParse(T("79228162514264337593543950336"), out _));
+        Check("rounds to MaxValue", decimal.Parse(T("79228162514264337593543950335.4")) == decimal.MaxValue);
+        Check("1e-40 is 0 at scale 28", decimal.GetBits(decimal.Parse(T("1e-40"), NumberStyles.Float))[3] == 28 << 16);
+        Check("a span", decimal.Parse(T("x=1.5").AsSpan(2)) == 1.5m);
+        Check("UTF-8", decimal.Parse("12.5"u8) == 12.5m && !decimal.TryParse("1x"u8, out _));
+        Check("TryParse sets 0", !decimal.TryParse(T("abc"), out decimal none) && none == 0m);
+        Section("decimal");
 
         // What ToString writes, Parse reads back to the same bits. TryFormat
         // writes into a buffer on the stack, so nothing is allocated.

@@ -3300,6 +3300,7 @@ FSHARP_DOC_SAMPLES=(
     Strings
     Unicode
     Parsing
+    Decimals
     Pipe
     Keys
     Memory

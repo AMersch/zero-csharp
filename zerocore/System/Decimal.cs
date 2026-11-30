@@ -63,6 +63,22 @@ namespace System
 
         public Decimal(double value) => this = FromDouble(value);
 
+        // From the four ints GetBits gives.
+        public Decimal(int[] bits) : this(new ReadOnlySpan<int>(bits ?? throw new ArgumentNullException(nameof(bits)))) { }
+
+        public Decimal(ReadOnlySpan<int> bits)
+        {
+            if (bits.Length != 4 || !IsValidFlags(bits[3]))
+                throw new ArgumentException("Decimal constructor requires an array or span of four valid decimal bytes.");
+            _lo64 = (uint)bits[0] | ((ulong)(uint)bits[1] << 32);
+            _hi32 = (uint)bits[2];
+            _flags = bits[3];
+        }
+
+        // Only the sign and a scale of at most 28.
+        private static bool IsValidFlags(int flags) =>
+            (flags & ~(SignMask | (0xFF << ScaleShift))) == 0 && (uint)(flags & (0xFF << ScaleShift)) <= (MaxScale << ScaleShift);
+
         public Decimal(float value) => this = FromSingle(value);
 
         private Decimal(ulong lo64, uint hi32, int scale, bool negative)
@@ -74,7 +90,7 @@ namespace System
 
         public byte Scale => (byte)(_flags >> ScaleShift);
 
-        private bool IsNegative => _flags < 0;
+        private bool Negative => _flags < 0;
 
         private bool IsZero => _lo64 == 0 && _hi32 == 0;
 
@@ -248,7 +264,7 @@ namespace System
 
         private static Decimal AddSub(Decimal a, Decimal b, bool subtract)
         {
-            bool aNeg = a.IsNegative, bNeg = b.IsNegative ^ subtract;
+            bool aNeg = a.Negative, bNeg = b.Negative ^ subtract;
             // As .NET's: the operand with the smaller scale (the first if
             // they're even) is the one scaled up. When it is zero, the result
             // is the other operand as it is, sign and scale; when the two
@@ -323,7 +339,7 @@ namespace System
             bool small = a._hi32 == 0 && (a._lo64 >> 32) == 0 && b._hi32 == 0 && (b._lo64 >> 32) == 0;
             if (small ? scale > MaxScale + 19 : IsZeroLimbs(p))
                 return Zero;
-            return Result(p, scale, a.IsNegative != b.IsNegative);
+            return Result(p, scale, a.Negative != b.Negative);
         }
 
         // q = x / y and r = x % y, bit by bit (y is at most 96 bits).
@@ -390,7 +406,7 @@ namespace System
                 if (c > 0 || (c == 0 && (q[0] & 1) != 0))
                     MulAdd(q, 1, 1);
             }
-            Decimal result = Result(q, scale, a.IsNegative != b.IsNegative);
+            Decimal result = Result(q, scale, a.Negative != b.Negative);
             return unscale ? WithoutTrailingZeros(result) : result;
         }
 
@@ -408,7 +424,7 @@ namespace System
                 t.CopyTo(x);
                 scale--;
             }
-            return new Decimal(x[0] | ((ulong)x[1] << 32), x[2], scale, d.IsNegative);
+            return new Decimal(x[0] | ((ulong)x[1] << 32), x[2], scale, d.Negative);
         }
 
         // The sign is the dividend's. As .NET's: 0 % x and |a| < |b| give a
@@ -424,7 +440,7 @@ namespace System
                 return a;
             int scale = Math.Max(a.Scale, b.Scale);
             if (c == 0)
-                return new Decimal(0, 0, scale, a.IsNegative);
+                return new Decimal(0, 0, scale, a.Negative);
             Span<uint> x = stackalloc uint[7];
             Span<uint> y = stackalloc uint[7];
             a.Load(x);
@@ -436,10 +452,10 @@ namespace System
             Span<uint> q = stackalloc uint[7];
             Span<uint> r = stackalloc uint[7];
             DivRem(x, y, q, r);
-            return Result(r, scale, a.IsNegative);
+            return Result(r, scale, a.Negative);
         }
 
-        public static Decimal Negate(Decimal d) => new Decimal(d._lo64, d._hi32, d.Scale, !d.IsNegative);
+        public static Decimal Negate(Decimal d) => new Decimal(d._lo64, d._hi32, d.Scale, !d.Negative);
 
         public static Decimal Abs(Decimal d) => new Decimal(d._lo64, d._hi32, d.Scale, false);
 
@@ -448,7 +464,7 @@ namespace System
             bool aZero = a.IsZero, bZero = b.IsZero;
             if (aZero && bZero)
                 return 0;
-            bool aNeg = a.IsNegative && !aZero, bNeg = b.IsNegative && !bZero;
+            bool aNeg = a.Negative && !aZero, bNeg = b.Negative && !bZero;
             if (aNeg != bNeg)
                 return aNeg ? -1 : 1;
             int scale = Math.Max(a.Scale, b.Scale);
@@ -489,13 +505,13 @@ namespace System
             {
                 1 => last > 5 || (last == 5 && (sticky || (x[0] & 1) != 0)),
                 2 => last >= 5,
-                3 => inexact && d.IsNegative,
-                4 => inexact && !d.IsNegative,
+                3 => inexact && d.Negative,
+                4 => inexact && !d.Negative,
                 _ => false,
             };
             if (up)
                 MulAdd(x, 1, 1);
-            return new Decimal(x[0] | ((ulong)x[1] << 32), x[2], decimals, d.IsNegative);
+            return new Decimal(x[0] | ((ulong)x[1] << 32), x[2], decimals, d.Negative);
         }
 
         public static Decimal Truncate(Decimal d) => RoundTo(d, 0, 0);
@@ -506,11 +522,24 @@ namespace System
 
         public static Decimal Round(Decimal d) => RoundTo(d, 0, 1);
 
-        public static Decimal Round(Decimal d, int decimals)
+        public static Decimal Round(Decimal d, int decimals) => Round(d, decimals, MidpointRounding.ToEven);
+
+        public static Decimal Round(Decimal d, MidpointRounding mode) => Round(d, 0, mode);
+
+        public static Decimal Round(Decimal d, int decimals, MidpointRounding mode)
         {
             if ((uint)decimals > MaxScale)
-                throw new ArgumentOutOfRangeException(nameof(decimals));
-            return RoundTo(d, decimals, 1);
+                throw new ArgumentOutOfRangeException(nameof(decimals), "Decimal can only round to between 0 and 28 digits of precision.");
+            int how = mode switch
+            {
+                MidpointRounding.ToEven => 1,
+                MidpointRounding.AwayFromZero => 2,
+                MidpointRounding.ToZero => 0,
+                MidpointRounding.ToNegativeInfinity => 3,
+                MidpointRounding.ToPositiveInfinity => 4,
+                _ => throw Math.InvalidRounding(mode),
+            };
+            return RoundTo(d, decimals, how);
         }
 
         // ---- conversions ---------------------------------------------------
@@ -537,79 +566,88 @@ namespace System
 
         public static explicit operator long(Decimal value)
         {
-            if (!IntegerPart(value, out ulong m) || (value.IsNegative ? m > 0x8000000000000000UL : m > long.MaxValue))
+            if (!IntegerPart(value, out ulong m) || (value.Negative ? m > 0x8000000000000000UL : m > long.MaxValue))
                 throw new OverflowException("Value was either too large or too small for an Int64.");
-            return value.IsNegative ? (long)(0 - m) : (long)m;
+            return value.Negative ? (long)(0 - m) : (long)m;
         }
 
         public static explicit operator ulong(Decimal value)
         {
-            if (!IntegerPart(value, out ulong m) || (value.IsNegative && m != 0))
+            if (!IntegerPart(value, out ulong m) || (value.Negative && m != 0))
                 throw new OverflowException("Value was either too large or too small for a UInt64.");
             return m;
         }
 
         public static explicit operator int(Decimal value)
         {
-            long v = ToInt64Checked(value, "Int32");
+            const string message = "Value was either too large or too small for an Int32.";
+            long v = ToInt64Checked(value, message);
             if (v < int.MinValue || v > int.MaxValue)
-                throw new OverflowException("Value was either too large or too small for an Int32.");
+                throw new OverflowException(message);
             return (int)v;
         }
 
         public static explicit operator uint(Decimal value)
         {
-            long v = ToInt64Checked(value, "UInt32");
+            const string message = "Value was either too large or too small for a UInt32.";
+            long v = ToInt64Checked(value, message);
             if (v < 0 || v > uint.MaxValue)
-                throw new OverflowException("Value was either too large or too small for a UInt32.");
+                throw new OverflowException(message);
             return (uint)v;
         }
 
         public static explicit operator short(Decimal value)
         {
-            long v = ToInt64Checked(value, "Int16");
+            const string message = "Value was either too large or too small for an Int16.";
+            long v = ToInt64Checked(value, message);
             if (v < short.MinValue || v > short.MaxValue)
-                throw new OverflowException("Value was either too large or too small for an Int16.");
+                throw new OverflowException(message);
             return (short)v;
         }
 
         public static explicit operator ushort(Decimal value)
         {
-            long v = ToInt64Checked(value, "UInt16");
+            const string message = "Value was either too large or too small for a UInt16.";
+            long v = ToInt64Checked(value, message);
             if (v < 0 || v > ushort.MaxValue)
-                throw new OverflowException("Value was either too large or too small for a UInt16.");
+                throw new OverflowException(message);
             return (ushort)v;
         }
 
         public static explicit operator sbyte(Decimal value)
         {
-            long v = ToInt64Checked(value, "SByte");
+            const string message = "Value was either too large or too small for a signed byte.";
+            long v = ToInt64Checked(value, message);
             if (v < sbyte.MinValue || v > sbyte.MaxValue)
-                throw new OverflowException("Value was either too large or too small for a signed byte.");
+                throw new OverflowException(message);
             return (sbyte)v;
         }
 
         public static explicit operator byte(Decimal value)
         {
-            long v = ToInt64Checked(value, "Byte");
+            const string message = "Value was either too large or too small for an unsigned byte.";
+            long v = ToInt64Checked(value, message);
             if (v < 0 || v > byte.MaxValue)
-                throw new OverflowException("Value was either too large or too small for an unsigned byte.");
+                throw new OverflowException(message);
             return (byte)v;
         }
 
         public static explicit operator char(Decimal value)
         {
-            long v = ToInt64Checked(value, "Char");
+            const string message = "Value was either too large or too small for a character.";
+            long v = ToInt64Checked(value, message);
             if (v < 0 || v > char.MaxValue)
-                throw new OverflowException("Value was either too large or too small for a character.");
+                throw new OverflowException(message);
             return (char)v;
         }
 
-        private static long ToInt64Checked(Decimal value, string type)
+        // The integer part as a long, or OverflowException with the message of
+        // the type asked for.
+        private static long ToInt64Checked(Decimal value, string message)
         {
             if (!IntegerPart(value, out ulong m) || m > 0x8000000000000000UL)
-                throw new OverflowException("Value was either too large or too small for an " + type + ".");
-            return value.IsNegative ? (long)(0 - m) : (long)m;
+                throw new OverflowException(message);
+            return value.Negative ? (long)(0 - m) : (long)m;
         }
 
         // Correctly rounded, as .NET 11's: the nearest double (float) to the
@@ -618,14 +656,14 @@ namespace System
         {
             ulong bits = Number.DecimalToFloat(value._lo64, value._hi32, value.Scale, Number.DoubleFormat);
             double d = BitConverter.Int64BitsToDouble((long)bits);
-            return value.IsNegative ? -d : d;
+            return value.Negative ? -d : d;
         }
 
         public static explicit operator float(Decimal value)
         {
             ulong bits = Number.DecimalToFloat(value._lo64, value._hi32, value.Scale, Number.SingleFormat);
             float f = BitConverter.Int32BitsToSingle((int)bits);
-            return value.IsNegative ? -f : f;
+            return value.Negative ? -f : f;
         }
 
         // As .NET 11's: the exact value of the double or float, rounded once
@@ -737,170 +775,90 @@ namespace System
         // half away from zero: 2.675m.ToString("F2") is "2.68".
         public override string ToString() => ToString((string)null);
         public string ToString(string format) => ToString(format, null);
-        public string ToString(string format, IFormatProvider provider) => Number.DecimalToString(_lo64, _hi32, Scale, IsNegative, format, provider);
+        public string ToString(string format, IFormatProvider provider) => Number.DecimalToString(_lo64, _hi32, Scale, Negative, format, provider);
         public string ToString(IFormatProvider provider) => ToString(null, provider);
         public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null) =>
-            Number.TryFormatDecimal(_lo64, _hi32, Scale, IsNegative, destination, out charsWritten, format, provider);
+            Number.TryFormatDecimal(_lo64, _hi32, Scale, Negative, destination, out charsWritten, format, provider);
 
-        // Digits with an optional sign, decimal point and exponent ("e5",
-        // "E-3"), as .NET's Parse takes with NumberStyles.Float; digits beyond
-        // what fits are rounded.
-        public static Decimal Parse(string s)
+        // Text in the provider's symbols (the current culture's by default),
+        // read as .NET's Parse reads it: NumberStyles.Number unless a style is
+        // given, so "1,234.5" and "5-" are numbers and "1e3" isn't (it is with
+        // NumberStyles.Float). Digits past the 29th round half to even.
+        public static Decimal Parse(string s) => Parse(Number.NotNull(s), NumberStyles.Number, null);
+        public static Decimal Parse(string s, NumberStyles style) => Parse(Number.NotNull(s), style, null);
+        public static Decimal Parse(string s, IFormatProvider provider) => Parse(Number.NotNull(s), NumberStyles.Number, provider);
+        public static Decimal Parse(string s, NumberStyles style, IFormatProvider provider) => Parse(Number.NotNull(s), style, provider);
+        public static Decimal Parse(ReadOnlySpan<char> s, IFormatProvider provider) => Parse(s, NumberStyles.Number, provider);
+
+        public static Decimal Parse(ReadOnlySpan<char> s, NumberStyles style = NumberStyles.Number, IFormatProvider provider = null)
         {
-            int status = ParseCore(s, out Decimal result);
-            if (status == 1)
-                throw new FormatException("The input string was not in a correct format.");
-            if (status == 2)
+            int status = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts);
+            if (status == Number.NotANumber)
+                throw Number.BadNumber(s);
+            if (status == Number.OutOfRange)
                 throw new OverflowException("Value was either too large or too small for a Decimal.");
-            return result;
+            return new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
         }
 
-        public static bool TryParse(string s, out Decimal result) => ParseCore(s, out result) == 0;
+        public static bool TryParse(string s, out Decimal result) => TryParse(Number.AsSpan(s), NumberStyles.Number, null, out result);
+        public static bool TryParse(ReadOnlySpan<char> s, out Decimal result) => TryParse(s, NumberStyles.Number, null, out result);
+        public static bool TryParse(string s, IFormatProvider provider, out Decimal result) => TryParse(Number.AsSpan(s), NumberStyles.Number, provider, out result);
+        public static bool TryParse(ReadOnlySpan<char> s, IFormatProvider provider, out Decimal result) => TryParse(s, NumberStyles.Number, provider, out result);
+        public static bool TryParse(string s, NumberStyles style, IFormatProvider provider, out Decimal result) => TryParse(Number.AsSpan(s), style, provider, out result);
 
-        // With styles and the provider's decimal separator: leading and
-        // trailing white, the leading sign, the decimal point and the exponent
-        // are each taken only when the style allows them. Thousands
-        // separators, currency symbols, parentheses and trailing signs aren't
-        // taken at all (Parse(string) never did): such text is not a number.
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out Decimal result)
         {
-            result = Zero;
-            string separator = NumberFormatInfo.GetInstance(provider).NumberDecimalSeparator;
-            int start = 0, end = s.Length;
-            while (start < end && IsWhite(s[start])) start++;
-            if (start > 0 && (style & NumberStyles.AllowLeadingWhite) == 0)
-                return false;
-            while (end > start && IsWhite(s[end - 1])) end--;
-            if (end < s.Length && (style & NumberStyles.AllowTrailingWhite) == 0)
-                return false;
-            Span<char> text = end - start <= 128 ? stackalloc char[end - start] : new char[end - start];
-            int n = 0;
-            for (int i = start; i < end; i++)
-            {
-                char c = s[i];
-                if (separator.Length > 0 && c == separator[0] && i + separator.Length <= end && IsAt(s, i, separator))
-                {
-                    if ((style & NumberStyles.AllowDecimalPoint) == 0)
-                        return false;
-                    text[n++] = '.';
-                    i += separator.Length - 1;
-                    continue;
-                }
-                if (c == '.' || c == ' ')
-                    return false;
-                if ((c == 'e' || c == 'E') && (style & NumberStyles.AllowExponent) == 0)
-                    return false;
-                if ((c == '-' || c == '+') && n == 0 && (style & NumberStyles.AllowLeadingSign) == 0)
-                    return false;
-                text[n++] = c;
-            }
-            return ParseCore(new string(text.Slice(0, n)), out result) == 0;
+            bool parsed = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts) == Number.Parsed;
+            result = new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
+            return parsed;
         }
 
-        private static bool IsWhite(char c) => c == ' ' || (c >= '\t' && c <= '\r');
+        // UTF-8 text, read as the same text in UTF-16, except that (as in
+        // .NET) a space doesn't stand for a no-break space in the culture's
+        // symbols.
+        public static Decimal Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Number, provider);
 
-        private static bool IsAt(ReadOnlySpan<char> s, int at, string text)
+        public static Decimal Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Number, IFormatProvider provider = null)
         {
-            for (int k = 0; k < text.Length; k++)
-                if (s[at + k] != text[k])
-                    return false;
-            return true;
+            Span<char> space = stackalloc char[utf8Text.Length <= 128 ? utf8Text.Length : 0];
+            ReadOnlySpan<char> s = Utf16(utf8Text, space);
+            int status = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts, utf8: true);
+            if (status == Number.NotANumber)
+                throw Number.BadNumber(s);
+            if (status == Number.OutOfRange)
+                throw new OverflowException("Value was either too large or too small for a Decimal.");
+            return new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
         }
 
-        // 0: parsed; 1: not a number; 2: too large.
-        private static int ParseCore(string s, out Decimal result)
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out Decimal result) => TryParse(utf8Text, NumberStyles.Number, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out Decimal result) => TryParse(utf8Text, NumberStyles.Number, provider, out result);
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out Decimal result)
         {
-            result = Zero;
-            if (s == null)
-                return 1;
-            int i = 0, n = s.Length;
-            while (i < n && s[i] == ' ') i++;
-            while (n > i && s[n - 1] == ' ') n--;
-            bool negative = false;
-            if (i < n && (s[i] == '-' || s[i] == '+'))
-            {
-                negative = s[i] == '-';
-                i++;
-            }
-            // Up to 60 significant digits are kept (more than can matter);
-            // a nonzero digit past them only breaks a tie when rounding.
-            Span<uint> x = stackalloc uint[8];
-            x.Clear();
-            int scale = 0, digits = 0;
-            bool any = false, point = false, sticky = false;
-            for (; i < n; i++)
-            {
-                char c = s[i];
-                if (c == '.' && !point)
-                {
-                    point = true;
-                    continue;
-                }
-                if (c < '0' || c > '9')
-                    break;
-                any = true;
-                uint digit = (uint)(c - '0');
-                if (digits == 0 && digit == 0)
-                {
-                    if (point)
-                        scale++;
-                    continue;
-                }
-                if (digits < 60)
-                {
-                    MulAdd(x, 10, digit);
-                    digits++;
-                    if (point)
-                        scale++;
-                }
-                else
-                {
-                    if (digit != 0)
-                        sticky = true;
-                    if (!point)
-                        scale--;
-                }
-            }
-            if (!any)
-                return 1;
-            if (i < n && (s[i] == 'e' || s[i] == 'E'))
-            {
-                i++;
-                bool expNeg = false;
-                if (i < n && (s[i] == '-' || s[i] == '+'))
-                {
-                    expNeg = s[i] == '-';
-                    i++;
-                }
-                if (i == n || s[i] < '0' || s[i] > '9')
-                    return 1;
-                int exp = 0;
-                for (; i < n && s[i] >= '0' && s[i] <= '9'; i++)
-                {
-                    if (exp < 100000)
-                        exp = exp * 10 + (s[i] - '0');
-                }
-                scale += expNeg ? exp : -exp;
-            }
-            if (i != n)
-                return 1;
-            if (sticky)
-            {
-                // A trailing 1 stands for the nonzero digits dropped.
-                MulAdd(x, 10, 1);
-                scale++;
-            }
-            if (IsZeroLimbs(x))
-            {
-                result = new Decimal(0, 0, Math.Max(0, Math.Min(scale, MaxScale)), negative);
-                return 0;
-            }
-            for (; scale < 0; scale++)
-            {
-                if (!MulAdd(x, 10, 0) || !Fits96(x))
-                    return 2;
-            }
-            return TryResult(x, scale, negative, out result) ? 0 : 2;
+            Span<char> space = stackalloc char[utf8Text.Length <= 128 ? utf8Text.Length : 0];
+            bool parsed = Number.TryParseDecimal(Utf16(utf8Text, space), style, provider, out Number.DecimalParts parts, utf8: true) == Number.Parsed;
+            result = new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
+            return parsed;
+        }
+
+        // In `space` when it is big enough (a char per byte always is).
+        private static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space)
+        {
+            if (space.Length < utf8.Length)
+                space = new char[utf8.Length];
+            int count = System.Text.Encoding.UTF8.GetChars(utf8, space);
+            return space.Slice(0, count);
+        }
+
+        // As TryFormat to chars, in UTF-8: false, and nothing written, if the
+        // bytes don't fit.
+        public bool TryFormat(Span<byte> utf8Destination, out int bytesWritten, ReadOnlySpan<char> format = default, IFormatProvider provider = null)
+        {
+            Span<char> chars = stackalloc char[128];
+            int written;
+            while (!TryFormat(chars, out written, format, provider))
+                chars = new char[chars.Length * 2];
+            return System.Text.Encoding.UTF8.TryGetBytes(chars.Slice(0, written), utf8Destination, out bytesWritten);
         }
 
         // ---- equality ------------------------------------------------------
@@ -927,7 +885,7 @@ namespace System
                 scale--;
             }
             int h = (int)x[0] ^ (int)(x[1] * 31) ^ (int)(x[2] * 961) ^ (scale << 24);
-            return IsNegative ? ~h : h;
+            return Negative ? ~h : h;
         }
 
         public int CompareTo(Decimal other) => Compare(this, other);
@@ -953,19 +911,126 @@ namespace System
         public static bool operator >(Decimal a, Decimal b) => Compare(a, b) > 0;
         public static bool operator >=(Decimal a, Decimal b) => Compare(a, b) >= 0;
 
-        public static Decimal Min(Decimal a, Decimal b) => Compare(a, b) <= 0 ? a : b;
-        public static Decimal Max(Decimal a, Decimal b) => Compare(a, b) >= 0 ? a : b;
-        public static int Sign(Decimal d) => d.IsZero ? 0 : d.IsNegative ? -1 : 1;
+        // As .NET's: of two equal values, Max gives the first and Min the
+        // second (1.0m and 1.00m are equal but print differently).
+        public static Decimal Min(Decimal x, Decimal y) => Compare(x, y) < 0 ? x : y;
+        public static Decimal Max(Decimal x, Decimal y) => Compare(x, y) >= 0 ? x : y;
+        public static int Sign(Decimal d) => d.IsZero ? 0 : d.Negative ? -1 : 1;
+
+        public static bool Equals(Decimal d1, Decimal d2) => Compare(d1, d2) == 0;
+
+        public static Decimal Clamp(Decimal value, Decimal min, Decimal max)
+        {
+            if (Compare(min, max) > 0)
+                throw new ArgumentException("'" + min.ToString() + "' cannot be greater than " + max.ToString() + ".");
+            return Compare(value, min) < 0 ? min : Compare(value, max) > 0 ? max : value;
+        }
+
+        // The magnitude of `value` with the sign of `sign`, scale kept.
+        public static Decimal CopySign(Decimal value, Decimal sign) => new Decimal(value._lo64, value._hi32, value.Scale, sign.Negative);
+
+        // Of equal magnitudes, the positive one.
+        public static Decimal MaxMagnitude(Decimal x, Decimal y)
+        {
+            int c = Compare(Abs(x), Abs(y));
+            return c > 0 ? x : c < 0 ? y : x.Negative ? y : x;
+        }
+
+        // Of equal magnitudes, the negative one.
+        public static Decimal MinMagnitude(Decimal x, Decimal y)
+        {
+            int c = Compare(Abs(x), Abs(y));
+            return c < 0 ? x : c > 0 ? y : x.Negative ? x : y;
+        }
+
+        // The sign bit, so a negative zero is negative.
+        public static bool IsNegative(Decimal value) => value.Negative;
+        public static bool IsPositive(Decimal value) => !value.Negative;
+
+        public static bool IsInteger(Decimal value) => Compare(value, Truncate(value)) == 0;
+        public static bool IsEvenInteger(Decimal value) { Decimal t = Truncate(value); return Compare(value, t) == 0 && (t._lo64 & 1) == 0; }
+        public static bool IsOddInteger(Decimal value) { Decimal t = Truncate(value); return Compare(value, t) == 0 && (t._lo64 & 1) != 0; }
+
+        // Without trailing zeros after the point: 1.5m is, 1.50m and 0.0m
+        // aren't.
+        public static bool IsCanonical(Decimal value)
+        {
+            if (value.Scale == 0)
+                return true;
+            Span<uint> x = stackalloc uint[3];
+            value.Load(x);
+            return DivSmall(x, 10) != 0;
+        }
 
         // The four ints .NET's GetBits gives: low, middle and high 32 bits,
         // then the sign and scale.
-        public static int GetBits(decimal d, Span<int> destination)
+        public static int[] GetBits(Decimal d) => new int[] { (int)(uint)d._lo64, (int)(uint)(d._lo64 >> 32), (int)d._hi32, d._flags };
+
+        public static int GetBits(Decimal d, Span<int> destination)
         {
+            if (!TryGetBits(d, destination, out int written))
+                throw new ArgumentException("Destination is too short.", nameof(destination));
+            return written;
+        }
+
+        public static bool TryGetBits(Decimal d, Span<int> destination, out int valuesWritten)
+        {
+            if (destination.Length < 4)
+            {
+                valuesWritten = 0;
+                return false;
+            }
             destination[0] = (int)(uint)d._lo64;
             destination[1] = (int)(uint)(d._lo64 >> 32);
             destination[2] = (int)d._hi32;
             destination[3] = d._flags;
-            return 4;
+            valuesWritten = 4;
+            return true;
+        }
+
+        // ---- the named conversions ------------------------------------------
+
+        // As the casts: the integer part, or OverflowException.
+        public static byte ToByte(Decimal value) => (byte)value;
+        public static sbyte ToSByte(Decimal value) => (sbyte)value;
+        public static short ToInt16(Decimal value) => (short)value;
+        public static ushort ToUInt16(Decimal value) => (ushort)value;
+        public static int ToInt32(Decimal d) => (int)d;
+        public static uint ToUInt32(Decimal d) => (uint)d;
+        public static long ToInt64(Decimal d) => (long)d;
+        public static ulong ToUInt64(Decimal d) => (ulong)d;
+        public static double ToDouble(Decimal d) => (double)d;
+        public static float ToSingle(Decimal d) => (float)d;
+
+        // OLE Automation currency: the value in ten-thousandths (rounded half
+        // to even) as a long, and back.
+        public static long ToOACurrency(Decimal value)
+        {
+            Decimal r = RoundTo(value, 4, 1);
+            Span<uint> x = stackalloc uint[4];
+            r.Load(x);
+            for (int i = r.Scale; i < 4; i++)
+                MulAdd(x, 10, 0);
+            ulong m = x[0] | ((ulong)x[1] << 32);
+            if (x[2] != 0 || x[3] != 0 || m > (value.Negative ? 0x8000000000000000UL : (ulong)long.MaxValue))
+                throw new OverflowException("Value was either too large or too small for a Currency.");
+            return value.Negative ? (long)(0 - m) : (long)m;
+        }
+
+        // Without trailing zeros, as .NET's: 129500 is 12.95m; 0 is 0.0000m.
+        public static Decimal FromOACurrency(long cy)
+        {
+            ulong m = cy < 0 ? 0 - (ulong)cy : (ulong)cy;
+            int scale = 4;
+            if (m != 0)
+            {
+                while (scale != 0 && m % 10 == 0)
+                {
+                    scale--;
+                    m /= 10;
+                }
+            }
+            return new Decimal(m, 0, scale, cy < 0);
         }
     }
 }

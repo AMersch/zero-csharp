@@ -150,6 +150,13 @@ namespace System
         public ArrayTypeMismatchException(string message) : base(message) { }
     }
 
+    // Convert's, for a conversion that never works (Convert.ToChar(1.5m)).
+    public class InvalidCastException : Exception
+    {
+        public InvalidCastException() : base("Specified cast is not valid.") { }
+        public InvalidCastException(string message) : base(message) { }
+    }
+
     // decimal's (Decimal.cs).
     public class ArithmeticException : Exception
     {

@@ -14,6 +14,9 @@
 //   only whether a digit isn't zero counts). Too large is Infinity, too small
 //   is 0, "-0" is -0.0. "Infinity", "-Infinity" and "NaN" are read in any
 //   case, with surrounding whitespace.
+// - decimal keeps every digit it can (trailing zeros too: "1.50" has scale
+//   2) and rounds the rest half to even, as .NET's NumberToDecimal does,
+//   digit for digit.
 // - Text ending in '\0' characters reads as if they weren't there.
 //
 // A double with at most 15 or so digits and a small exponent is one exact
@@ -199,6 +202,8 @@ namespace System
             public bool Negative;
             public bool NonZeroTail; // a digit past Capacity wasn't zero
             public bool Integer;
+            public bool Decimal;     // keeps trailing zeros and a zero's scale
+            public bool Utf8;        // from UTF-8: a space isn't a no-break space
         }
 
         private const int StateSign = 1;
@@ -275,7 +280,7 @@ namespace System
                         if (count < n.Capacity)
                         {
                             n.Digits[count] = (byte)(ch - '0');
-                            if (ch != '0')
+                            if (ch != '0' || n.Decimal)
                                 end = count + 1;
                         }
                         else if (ch != '0')
@@ -366,12 +371,148 @@ namespace System
                 return false;
             if ((state & StateNonZero) == 0)
             {
-                n.Scale = 0;
+                // A decimal zero keeps its scale ("0.00" is 0.00).
+                if (!n.Decimal)
+                    n.Scale = 0;
                 // An integer zero has no sign, unless it had a point ("-0.0").
                 if (n.Integer && (state & StateDecimal) == 0)
                     n.Negative = false;
             }
             return OnlyNulls(s, p);
+        }
+
+        // ---- decimal -------------------------------------------------------------
+
+        // .NET's buffer for decimal: 29 digits and one to round with.
+        private const int DecimalDigits = 30;
+
+        // A decimal's parts: its 96-bit integer, scale and sign.
+        internal struct DecimalParts
+        {
+            public ulong Lo64;
+            public uint Hi32;
+            public int Scale;
+            public bool Negative;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out DecimalParts value, bool utf8 = false)
+        {
+            if ((style & (NumberStyles.AllowHexSpecifier | NumberStyles.AllowBinarySpecifier)) != 0 && (style & ~AllStyles) == 0)
+                throw new ArgumentException("The number styles AllowHexSpecifier and AllowBinarySpecifier are not supported on the decimal type.", "style");
+            ValidateFloatStyle(style);
+            value = default;
+            NumberFormatInfo info = InfoFor(provider);
+            byte* digits = stackalloc byte[DecimalDigits];
+            NumberText n = default;
+            n.Digits = digits;
+            n.Capacity = DecimalDigits;
+            n.Decimal = true;
+            n.Utf8 = utf8;
+            if (!(info == null ? Scan(s, style, ref n) : s_culture.Scan(s, style, ref n, info)))
+                return NotANumber;
+            if (!ToDecimal(ref n, out value))
+            {
+                value = default;
+                return OutOfRange;
+            }
+            return Parsed;
+        }
+
+        // The digit after `p`, or -1 past the last.
+        private static int NextDigit(ref NumberText n, ref int p) => ++p < n.Count ? n.Digits[p] : -1;
+
+        // .NET's NumberToDecimal, step for step: up to 29 digits (fewer when
+        // they don't fit 96 bits) at a scale of at most 28, the next digit
+        // rounding half to even. False when even scale 0 doesn't fit.
+        private static bool ToDecimal(ref NumberText n, out DecimalParts value)
+        {
+            value = default;
+            value.Negative = n.Negative;
+            int p = 0;
+            int e = n.Scale;
+            int c = n.Count > 0 ? n.Digits[0] : -1;
+            if (c < 0)
+            {
+                // Zero, at the scale written (at most 28).
+                value.Scale = -e < 0 ? 0 : -e > 28 ? 28 : -e;
+                return true;
+            }
+            if (e > 29)
+                return false;
+
+            ulong low64 = 0;
+            while (e > -28)
+            {
+                e--;
+                low64 = low64 * 10 + (uint)c;
+                c = NextDigit(ref n, ref p);
+                if (low64 >= 0xFFFFFFFFFFFFFFFFUL / 10)
+                    break;
+                if (c < 0)
+                {
+                    while (e > 0)
+                    {
+                        e--;
+                        low64 *= 10;
+                        if (low64 >= 0xFFFFFFFFFFFFFFFFUL / 10)
+                            break;
+                    }
+                    break;
+                }
+            }
+
+            uint high = 0;
+            while ((e > 0 || (c >= 0 && e > -28))
+                && (high < 0xFFFFFFFFu / 10 || (high == 0xFFFFFFFFu / 10
+                    && (low64 < 0x9999999999999999UL || (low64 == 0x9999999999999999UL && c <= 5)))))
+            {
+                ulong tmpLow = (ulong)(uint)low64 * 10;
+                ulong tmp64 = (ulong)(uint)(low64 >> 32) * 10 + (tmpLow >> 32);
+                low64 = (uint)tmpLow + (tmp64 << 32);
+                high = (uint)(tmp64 >> 32) + high * 10;
+                if (c >= 0)
+                {
+                    low64 += (uint)c;
+                    if (low64 < (uint)c)
+                        high++;
+                    c = NextDigit(ref n, ref p);
+                }
+                e--;
+            }
+
+            bool roundUp = c >= 5;
+            if (c == 5 && (low64 & 1) == 0)
+            {
+                // A tie rounds to the even side: up only if something follows.
+                bool zeroTail = !n.NonZeroTail;
+                c = NextDigit(ref n, ref p);
+                while (c >= 0 && zeroTail)
+                {
+                    zeroTail = c == 0;
+                    c = NextDigit(ref n, ref p);
+                }
+                roundUp = !zeroTail;
+            }
+            if (roundUp && ++low64 == 0 && ++high == 0)
+            {
+                // Carried past 96 bits: one digit fewer.
+                low64 = 0x999999999999999AUL;
+                high = 0xFFFFFFFFu / 10;
+                e++;
+            }
+            if (e > 0)
+                return false;
+            if (e <= -29)
+            {
+                // A zero (or less than half the smallest step) past scale 28.
+                value.Scale = 28;
+                return true;
+            }
+            value.Lo64 = low64;
+            value.Hi32 = high;
+            value.Scale = -e;
+            return true;
         }
 
         // ---- double, float and Half ------------------------------------------
@@ -661,6 +802,21 @@ namespace System
             return Round(q, e2, top.Length != 0 || n.NonZeroTail, format);
         }
 
+        // x = x / divisor, returning the remainder.
+        private static uint BigDivSmall(ParseBig* x, uint divisor)
+        {
+            ulong rem = 0;
+            for (int i = x->Length - 1; i >= 0; i--)
+            {
+                ulong t = (rem << 32) | x->L[i];
+                x->L[i] = (uint)(t / divisor);
+                rem = t % divisor;
+            }
+            while (x->Length > 0 && x->L[x->Length - 1] == 0)
+                x->Length--;
+            return (uint)rem;
+        }
+
         // ---- decimal to double, float ---------------------------------------------
 
         // A decimal's value (lo64, hi32) / 10^scale, correctly rounded to the
@@ -699,6 +855,138 @@ namespace System
                 count--;
             n.Count = count;
             return ToFloat(ref n, format);
+        }
+
+        // ---- rounding to decimal places -----------------------------------------
+
+        // .NET 11's Math.Round(value, digits, mode) for a finite value below
+        // 2^52 (2^23 for float) and digits > 0: the exact value rounded to
+        // `digits` places, then the nearest double (float) to that. `bits` is
+        // the value's; `mode` is MidpointRounding's.
+        //
+        // A binary value m * 2^-k is exactly (m * 5^k) / 10^k, so its decimal
+        // digits are those of the integer m * 5^k: rounding is a matter of
+        // looking at the digits dropped.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ulong RoundToDigits(ulong bits, int digits, int mode, FloatFormat format)
+        {
+            int fractionBits = format.Precision - 1;
+            bool negative = (bits >> (fractionBits + format.ExponentBits)) != 0;
+            int biased = (int)((bits >> fractionBits) & ((1UL << format.ExponentBits) - 1));
+            ulong m = bits & ((1UL << fractionBits) - 1);
+            int bias = (1 << (format.ExponentBits - 1)) - 1;
+            int k;
+            if (biased == 0)
+                k = bias - 1 + fractionBits;
+            else
+            {
+                m |= 1UL << fractionBits;
+                k = bias + fractionBits - biased;
+            }
+            if (m == 0 || (long)digits >= k)
+                return bits; // a multiple of 10^-digits already
+            while ((m & 1) == 0)
+            {
+                m >>= 1;
+                k--;
+            }
+            if (digits >= k)
+                return bits;
+
+            // The digits of m * 5^k, most significant first.
+            ParseBig n;
+            n.L[0] = (uint)m;
+            n.L[1] = (uint)(m >> 32);
+            n.Length = n.L[1] != 0 ? 2 : 1;
+            BigMulPow5(&n, k);
+            const int MaxDigits = 800;
+            byte* all = stackalloc byte[MaxDigits];
+            int count = 0;
+            while (n.Length > 0)
+            {
+                uint chunk = BigDivSmall(&n, 1000000000);
+                for (int j = 0; j < 9; j++)
+                {
+                    all[count++] = (byte)(chunk % 10);
+                    chunk /= 10;
+                }
+            }
+            while (count > 0 && all[count - 1] == 0)
+                count--;
+            for (int i = 0, j = count - 1; i < j; i++, j--)
+            {
+                byte t = all[i];
+                all[i] = all[j];
+                all[j] = t;
+            }
+
+            // Kept: the first `kept` digits (the integer part of value *
+            // 10^digits); the rest are dropped.
+            int kept = count - (k - digits);
+            int half; // the dropped part against one half: -1, 0 or 1
+            bool remainder;
+            if (kept < 0)
+            {
+                half = -1; // below 0.1
+                remainder = true;
+                kept = 0;
+            }
+            else
+            {
+                remainder = false;
+                for (int i = kept; i < count; i++)
+                    remainder |= all[i] != 0;
+                int first = all[kept];
+                bool rest = false;
+                for (int i = kept + 1; i < count; i++)
+                    rest |= all[i] != 0;
+                half = first > 5 ? 1 : first < 5 ? -1 : rest ? 1 : 0;
+            }
+            bool odd = kept > 0 && (all[kept - 1] & 1) != 0;
+            bool up = mode switch
+            {
+                0 => half > 0 || (half == 0 && odd),     // ToEven
+                1 => half >= 0,                          // AwayFromZero
+                2 => false,                              // ToZero
+                3 => negative && remainder,              // ToNegativeInfinity
+                _ => !negative && remainder,             // ToPositiveInfinity
+            };
+
+            // value = 0.D1D2...Dkept * 10^(kept - digits), plus one unit in the
+            // last place if rounding up.
+            int scale = kept - digits;
+            if (up)
+            {
+                int i = kept - 1;
+                while (i >= 0 && all[i] == 9)
+                    all[i--] = 0;
+                if (i >= 0)
+                    all[i]++;
+                else
+                {
+                    // 999 + 1: a 1 in front.
+                    all[0] = 1;
+                    for (int j = 1; j <= kept; j++)
+                        all[j] = 0;
+                    kept++;
+                    scale++;
+                }
+            }
+            while (kept > 0 && all[kept - 1] == 0)
+                kept--;
+            NumberText text = default;
+            text.Digits = all;
+            text.Capacity = MaxDigits;
+            text.Count = kept;
+            text.Scale = scale;
+            text.Negative = negative;
+            if (kept > format.MaxDigits)
+            {
+                for (int i = format.MaxDigits; i < kept; i++)
+                    text.NonZeroTail |= all[i] != 0;
+                text.Count = format.MaxDigits;
+            }
+            return ToFloat(ref text, format);
         }
 
         // x = x * factor + add.

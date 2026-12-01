@@ -213,6 +213,21 @@ static void interrupts_restore(uint32_t mstatus)
     __asm__ volatile("fence rw, rw\n\tcsrs mstatus, %0" :: "r"(mstatus & 8u) : "memory");
 }
 
+// zerocore runs a static constructor with interrupts held off
+// (ClassConstructorRunner, zerocore/Runtime/Startup.cs), as on the
+// Cortex-M (arm/runtime.c): a handler never sees one half done.
+uint32_t zero_irq_save(void)
+{
+    uint32_t mstatus;
+    __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(mstatus) :: "memory");
+    return mstatus;
+}
+
+void zero_irq_restore(uint32_t mstatus)
+{
+    __asm__ volatile("csrs mstatus, %0" :: "r"(mstatus & 8u) : "memory");
+}
+
 #include "../arm/bare-metal.c"
 
 // ---- file positions are 64 bits (lib/File.cs) ------------------------------------

@@ -132,6 +132,7 @@ SAMPLES=(
     CryptoRandom
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -212,6 +213,7 @@ DOS_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -337,6 +339,7 @@ ARM_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing

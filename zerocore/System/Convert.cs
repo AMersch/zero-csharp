@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace System
 {
-    // Hex and Base64, with .NET's names. The methods that return a string or
+    // Hex, Base64 and decimal conversions, with .NET's names. The methods that return a string or
     // an array allocate it, and in zero mode it is never freed (unless an
     // object scope is open): in a loop, use the Try ones, which write into a
     // span you provide. Invalid text ends the program where .NET would throw
@@ -184,5 +184,48 @@ namespace System
                 Environment.FailFast("Convert.FromBase64String: not valid Base64");
             return result;
         }
+
+        // ---- decimal ------------------------------------------------------
+
+        // To an integer: rounded half to even first, then OverflowException
+        // if it doesn't fit (the casts truncate instead).
+        public static sbyte ToSByte(decimal value) => (sbyte)decimal.Round(value, 0);
+        public static byte ToByte(decimal value) => (byte)decimal.Round(value, 0);
+        public static short ToInt16(decimal value) => (short)decimal.Round(value, 0);
+        public static ushort ToUInt16(decimal value) => (ushort)decimal.Round(value, 0);
+        public static int ToInt32(decimal value) => (int)decimal.Round(value, 0);
+        public static uint ToUInt32(decimal value) => (uint)decimal.Round(value, 0);
+        public static long ToInt64(decimal value) => (long)decimal.Round(value, 0);
+        public static ulong ToUInt64(decimal value) => (ulong)decimal.Round(value, 0);
+        public static float ToSingle(decimal value) => (float)value;
+        public static double ToDouble(decimal value) => (double)value;
+        public static bool ToBoolean(decimal value) => value != 0;
+        public static char ToChar(decimal value) => throw InvalidCast("Decimal", "Char");
+        public static DateTime ToDateTime(decimal value) => throw InvalidCast("Decimal", "DateTime");
+        public static string ToString(decimal value) => value.ToString();
+        public static string ToString(decimal value, IFormatProvider provider) => value.ToString(provider);
+
+        public static decimal ToDecimal(bool value) => value ? 1 : 0;
+        public static decimal ToDecimal(sbyte value) => value;
+        public static decimal ToDecimal(byte value) => value;
+        public static decimal ToDecimal(short value) => value;
+        public static decimal ToDecimal(ushort value) => value;
+        public static decimal ToDecimal(int value) => value;
+        public static decimal ToDecimal(uint value) => value;
+        public static decimal ToDecimal(long value) => value;
+        public static decimal ToDecimal(ulong value) => value;
+        public static decimal ToDecimal(float value) => (decimal)value;
+        public static decimal ToDecimal(double value) => (decimal)value;
+        public static decimal ToDecimal(decimal value) => value;
+        public static decimal ToDecimal(char value) => throw InvalidCast("Char", "Decimal");
+        public static decimal ToDecimal(DateTime value) => throw InvalidCast("DateTime", "Decimal");
+
+        // NumberStyles.Number in the current culture (or the provider's); null
+        // is 0.
+        public static decimal ToDecimal(string value) => value == null ? 0 : decimal.Parse(value, System.Globalization.NumberStyles.Number, null);
+        public static decimal ToDecimal(string value, IFormatProvider provider) => value == null ? 0 : decimal.Parse(value, System.Globalization.NumberStyles.Number, provider);
+
+        private static InvalidCastException InvalidCast(string from, string to) =>
+            new InvalidCastException("Invalid cast from '" + from + "' to '" + to + "'.");
     }
 }

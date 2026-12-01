@@ -56,6 +56,18 @@ namespace ZeroTest
         internal static float tanhf(float x) => System.MathF.Tanh(x);
         internal static float powf(float x, float y) => System.MathF.Pow(x, y);
     }
+
+    // Math.Round with digits rounds through Number.Parsing.cs, which isn't
+    // copied here: .NET's own stands in (scripts/decimal-fuzz checks zerocore's).
+    internal static class Number
+    {
+        internal struct FloatFormat { public int Precision; }
+        internal static FloatFormat DoubleFormat => new FloatFormat { Precision = 53 };
+        internal static FloatFormat SingleFormat => new FloatFormat { Precision = 24 };
+        internal static ulong RoundToDigits(ulong bits, int digits, int mode, FloatFormat format) => format.Precision == 53
+            ? System.BitConverter.DoubleToUInt64Bits(System.Math.Round(System.BitConverter.UInt64BitsToDouble(bits), digits, (System.MidpointRounding)mode))
+            : System.BitConverter.SingleToUInt32Bits(System.MathF.Round(System.BitConverter.UInt32BitsToSingle((uint)bits), digits, (System.MidpointRounding)mode));
+    }
 }
 SHIM
 cat > "$work/fuzz.csproj" <<'PROJ'

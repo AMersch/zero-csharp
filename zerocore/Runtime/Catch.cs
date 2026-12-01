@@ -24,11 +24,13 @@
 // to hand to the callback.
 //
 // A program that never calls Catch.Run has none of this in it: `throw`, the
-// static constructor runner and the fiber scheduler reach it through the
-// pointers below, which the first Run sets. (A direct call would bring
+// runtime's own checks (an index out of range, a failed cast), the static
+// constructor runner and the fiber scheduler reach it through the pointers
+// below, which the first Run sets. (A direct call would bring
 // the thread-local storage code into every program that has a `throw`,
 // 2 KB for a program of 7.)
 
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 
 namespace System.Runtime
@@ -58,6 +60,7 @@ namespace System.Runtime
         // Null until the first Run: see the top of the file.
         internal static delegate*<object, void> s_throw;                              // Throw
         internal static delegate*<void*, void*> s_swap;                               // Swap
+        internal static delegate*<RuntimeFailure, string, void> s_fail;               // Fail
 
         [RuntimeImport("*", "ZeroCatchCall"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ZeroCatchCall(void** saved, delegate*<void*, void> body, void* argument);
@@ -74,6 +77,7 @@ namespace System.Runtime
             if (s_throw == null)
             {
                 s_swap = &Swap;
+                s_fail = &Fail;
                 s_throw = &Throw;
             }
             RunInner(frame, body, argument);
@@ -101,6 +105,31 @@ namespace System.Runtime
             frame->Exception = exception as Exception ?? new NullReferenceException();
             t_innermost = frame->Outer;
             ZeroCatchJump(frame->Saved);
+        }
+
+        // From ThrowHelpers.Fail (Runtime/Startup.cs): what the runtime's
+        // own checks throw, with .NET's message. Made here, where ILC's
+        // scanner sees it made. The line Fail would print without a
+        // Catch.Run isn't the message: the exception has .NET's own.
+        private static void Fail(RuntimeFailure failure, string line)
+        {
+            Exception exception;
+            switch (failure)
+            {
+                case RuntimeFailure.NullReference: exception = new NullReferenceException(); break;
+                case RuntimeFailure.IndexOutOfRange: exception = new IndexOutOfRangeException(); break;
+                case RuntimeFailure.Overflow: exception = new OverflowException(); break;
+                case RuntimeFailure.DivideByZero: exception = new DivideByZeroException(); break;
+                case RuntimeFailure.ArrayTypeMismatch: exception = new ArrayTypeMismatchException(); break;
+                case RuntimeFailure.InvalidCast: exception = new InvalidCastException(); break;
+                case RuntimeFailure.ArgumentOutOfRange:
+                    string name = ThrowHelpers.s_paramName;
+                    exception = name == null ? new ArgumentOutOfRangeException() : new ArgumentOutOfRangeException(name);
+                    break;
+                case RuntimeFailure.ArgumentNull: exception = new ArgumentNullException(ThrowHelpers.s_paramName); break;
+                default: exception = new ArgumentException("Destination is too short.", ThrowHelpers.s_paramName); break;
+            }
+            throw exception;
         }
 
         // The innermost mark on this thread or fiber, or null.

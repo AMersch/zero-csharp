@@ -7,6 +7,10 @@ Usage: Guards <case>, where the case is one of:
   list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)
   builder-grew-in-place  the same for a StrBuilder (DebugChecks)
   list-index           a list index out of range
+  array-index          an array index out of range
+  span-index           a span index out of range
+  span-slice           a span slice that ends past the span
+  copy-too-short       a span copied into a shorter one
   out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)
   arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)
   buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)

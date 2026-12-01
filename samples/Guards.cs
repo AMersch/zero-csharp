@@ -30,6 +30,10 @@ public static class Program
             Console.WriteLine("  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)");
             Console.WriteLine("  builder-grew-in-place  the same for a StrBuilder (DebugChecks)");
             Console.WriteLine("  list-index           a list index out of range");
+            Console.WriteLine("  array-index          an array index out of range");
+            Console.WriteLine("  span-index           a span index out of range");
+            Console.WriteLine("  span-slice           a span slice that ends past the span");
+            Console.WriteLine("  copy-too-short       a span copied into a shorter one");
             Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)");
             Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)");
             Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)");
@@ -103,6 +107,10 @@ public static class Program
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
             case "list-index": ListIndex(); break;
+            case "array-index": ArrayIndex(Opaque(3)); break;
+            case "span-index": SpanIndex(Opaque(3)); break;
+            case "span-slice": SpanSlice(Opaque(2)); break;
+            case "copy-too-short": CopyTooShort(Opaque(2)); break;
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
             case "buffer-full": BufferFull(); break;
@@ -282,6 +290,14 @@ public static class Program
         }
         text.Append("x");
     }
+
+    static int ArrayIndex(int index) { int[] numbers = new int[3]; return numbers[index]; }
+
+    static int SpanIndex(int index) { Span<int> numbers = stackalloc int[3]; return numbers[index]; }
+
+    static int SpanSlice(int start) { Span<int> numbers = stackalloc int[3]; return numbers.Slice(start, 2).Length; }
+
+    static void CopyTooShort(int length) { Span<int> numbers = stackalloc int[3]; numbers.CopyTo(stackalloc int[length]); }
 
     static void ListIndex()
     {

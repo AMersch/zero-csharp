@@ -20,13 +20,24 @@ BFLAT_DIR=${BFLAT_DIR:-${BFLAT_FORK:-../bflat}/layouts/linux-glibc-$HOST_ARCH}
 # programs; ./build.sh --mac has it compile only, and links on the Mac.
 IMAGE="bflat-zero-build:2-$HOST_ARCH"
 
+# ensure_image [x64|arm64]: builds the image for that architecture (default
+# this machine's, $IMAGE) if it isn't there yet. Each architecture has its own
+# tag: an image is built for one platform, and docker run --platform with
+# another doesn't find it. sdk/trim-layout.sh runs an x64 layout's own bflat,
+# so it needs the x64 image on an Apple Silicon Mac too (emulated).
 ensure_image() {
+    local arch=${1:-$HOST_ARCH} platform
+    case "$arch" in
+        x64)   platform=linux/amd64 ;;
+        arm64) platform=linux/arm64 ;;
+        *) echo "Error: no build image for architecture '$arch'." >&2; exit 1 ;;
+    esac
     if ! command -v docker >/dev/null 2>&1; then
         echo "Error: Docker is required on macOS (bflat runs in a Linux container)." >&2
         exit 1
     fi
-    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-        docker build --platform "$DOCKER_PLATFORM" -t "$IMAGE" docker
+    if ! docker image inspect "bflat-zero-build:2-$arch" >/dev/null 2>&1; then
+        docker build --platform "$platform" -t "bflat-zero-build:2-$arch" docker
     fi
 }
 
@@ -181,18 +192,43 @@ arm_board() {
             ARM_MACHINE=mps2-an505
             # The LED register: FPGAIO LED0, at its secure address (the
             # program runs in secure state). SYSCLK is 20 MHz.
-            ARM_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x50302000 -DZERO_CPU_HZ=20000000) ;;
+            ARM_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x50302000 -DZERO_CPU_HZ=20000000 -DZERO_IRQ_COUNT=52)
+            # The real board's system clock (arm/rp2350.c): 150 MHz, or
+            # PICO2_CLOCK=12 to keep the crystal's, for telling a silent
+            # board's clock switch from its wiring.
+            ARM_DEFINES+=(-DZERO_CLOCK_MHZ="${PICO2_CLOCK:-150}") ;;
         r4)
             ARM_TARGET=(--target=thumbv7em-none-eabihf -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16)
             ARM_LAYOUT=arm/an386.ld.in
             ARM_MACHINE=mps2-an386
             # FPGAIO LED0; SYSCLK is 25 MHz.
-            ARM_DEFINES=(-DSHADOW_STACK_SIZE=4096 -DZERO_LED_REGISTER=0x40028000 -DZERO_CPU_HZ=25000000) ;;
+            ARM_DEFINES=(-DSHADOW_STACK_SIZE=4096 -DZERO_LED_REGISTER=0x40028000 -DZERO_CPU_HZ=25000000 -DZERO_IRQ_COUNT=32) ;;
         *)
             echo "Unknown board: $1 (known: ${ARM_BOARDS[*]})" >&2
             return 1 ;;
     esac
 }
+
+# 32-bit RISC-V microcontrollers (./build.sh, ./run.sh and ./test.sh with
+# --riscv): the same bitcode once more, for the RP2350's other cores, Hazard3
+# (RV32IMAC and bit manipulation, no floating-point unit). Ubuntu 24.04's
+# clang 18 compiles it (the LLVM that wrote the bitcode) and picolibc for
+# RISC-V is the C library; both are in the zero-riscv-tools image
+# (docker/riscv.Dockerfile), built on first use. The programs run in QEMU,
+# with semihosting, as the Cortex-M ones do: on its empty machine, a RISC-V
+# processor and 1 GB of RAM from address 0, laid out like the RP2350
+# (riscv/qemu.ld.in says why not on one of its RISC-V boards). No real board
+# yet.
+#
+# The empty machine has no timer (ZERO_MTIME 0: Board.StartTicks returns
+# false) and no LED (a word of RAM nothing else uses stands in).
+RISCV_IMAGE=zero-riscv-tools
+RISCV_TARGET=(--target=riscv32-unknown-elf -march=rv32imac_zicsr_zifencei_zba_zbb_zbs -mabi=ilp32)
+RISCV_MULTILIB=rv32imac/ilp32
+RISCV_LAYOUT=riscv/qemu.ld.in
+RISCV_MACHINE=(-M none -cpu rv32 -m 1G)
+RISCV_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x3fff0000 -DZERO_CPU_HZ=10000000
+    -DZERO_MTIME=0 -DZERO_MTIMECMP=0 -DZERO_MTIME_HZ=1)
 
 # UEFI (./build.sh --uefi, ./run.sh --uefi): programs the firmware starts,
 # run in QEMU with OVMF, the UEFI firmware from the EDK II project. QEMU ships
@@ -221,5 +257,48 @@ find_uefi_firmware() {
                 if [ -f "$candidate" ]; then echo "$candidate"; return 0; fi
             done ;;
     esac
+    return 1
+}
+
+# Commander X16 (./setup.sh --cx16, ./build.sh --cx16, ./run.sh --cx16): the same toolchain as the
+# C64 (llvm-mos, with its cx16 platform), run in x16emu, the X16 community's
+# emulator (https://github.com/X16Community/x16-emulator; release 49 is the
+# one this was written against).
+#
+# X16_EMULATOR  x16emu. Default: the one on the PATH, or in a folder named in
+#               X16_HOME (/Applications/X16 and ~/X16 are tried too)
+# X16_ROM       its ROM, if it isn't next to the emulator
+# X16_SDCARD    an SD card image (or its .zip) for ./test.sh --cx16 to test files on;
+#               default: the sdcard.img.zip next to the emulator. When set for
+#               ./run.sh --cx16, the program runs with a copy of that card.
+find_x16_emulator() {
+    local candidate
+    for candidate in "${X16_EMULATOR:-}" x16emu "${X16_HOME:-/nonexistent}/x16emu" /Applications/X16/x16emu "$HOME/X16/x16emu"; do
+        [ -n "$candidate" ] || continue
+        if [ -x "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        elif command -v "$candidate" >/dev/null 2>&1; then
+            command -v "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The SD card image the emulator's release comes with, next to the emulator.
+find_x16_sdcard() {
+    local emulator candidate
+    if [ -n "${X16_SDCARD:-}" ]; then
+        [ -f "$X16_SDCARD" ] && echo "$X16_SDCARD"
+        return
+    fi
+    emulator=$(find_x16_emulator) || return 1
+    for candidate in "$(dirname "$emulator")/sdcard.img.zip" "$(dirname "$emulator")/sdcard.img"; do
+        if [ -f "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
     return 1
 }

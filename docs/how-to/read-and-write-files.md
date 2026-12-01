@@ -5,7 +5,7 @@ index: 18
 
 # Read and write files
 
-`lib/File.cs` reads and writes files on every target: a whole file in one call, or an open file read,
+`lib/File.cs` reads and writes files on every target but the C64: a whole file in one call, or an open file read,
 written and moved through piece by piece. Text is UTF-8 on disk and UTF-16 in a string, as with `Console`
 and `In`. `samples/Files.cs` runs every example below.
 
@@ -160,7 +160,7 @@ a pipe that it polls along with the sockets. Handing a job over and back costs s
 than reading a few cached KB. So the async calls pay off for big reads and writes, slow disks and
 network drives, and the blocking calls stay faster for small files on a local disk. A `FileStream`'s
 buffer still gathers small reads and writes, and those need no thread. Where there are no threads
-(DOS, UEFI, microcontrollers), the calls block, as `Read` and `Write` do, and their tasks are done
+(DOS, UEFI, microcontrollers, WebAssembly), the calls block, as `Read` and `Write` do, and their tasks are done
 when they return.
 
 Some things differ from .NET:
@@ -168,8 +168,10 @@ Some things differ from .NET:
 - **One at a time.** A `FileStream` runs one operation at a time. Another call, or `Dispose`, while
   one runs ends the program.
 - **Tokens.** A token is checked when an operation starts. A read already running can't be stopped.
-- **Failures.** A file that can't be opened ends the program, as .NET's exception would. Open with
-  `FileStream.TryOpen`, or check `File.Exists`, where that can happen.
+- **Failures.** A file that can't be opened throws an `IOException`, which faults the task and ends
+  the program unless a `Catch.Run` catches it (see
+  [Recover from errors](recover-from-errors.html#async-code)). Open with `FileStream.TryOpen`, or
+  check `File.Exists`, where that can happen.
 
 ## When something goes wrong
 
@@ -250,14 +252,14 @@ File.GetInfo("dirs.tmp/notes.txt", &info) |> ignore
 let age = Clock.UnixMilliseconds - info.LastWriteUnixMilliseconds
 ```
 
-The error codes, `Copy`, `Move` and `GetInfo` work on Linux, macOS, Windows and WebAssembly, as
-directories do (see [Work with paths and directories](work-with-paths-and-directories.html)).
+The error codes, `Copy`, `Move` and `GetInfo` work on Linux, macOS, Windows, Android,
+WebAssembly and the Commander X16, as directories do (see [Work with paths and directories](work-with-paths-and-directories.html)).
 
 ## On each target
 
 `File` calls the C library's `fopen`, `fread`, `fwrite`, `fseeko`, `ftello`, `fclose` and `remove`.
-They are the system's own on Linux, macOS, Windows and WebAssembly, and `dos/runtime.c` and
-`efi/machine.c` supply them on DOS and UEFI. What differs:
+They are the system's own on Linux, macOS, Windows, Android and WebAssembly, and `dos/runtime.c`,
+`efi/machine.c` and `cx16/runtime.c` supply them on DOS, UEFI and the Commander X16. What differs:
 
 - **WebAssembly** programs see only the directories the runtime grants. `./run.sh --wasm` runs
   wasmtime with `--dir=.`, the current directory.
@@ -265,6 +267,8 @@ They are the system's own on Linux, macOS, Windows and WebAssembly, and `dos/run
 - **UEFI** paths start at the root of the volume the program was loaded from; `/` and `\` both work.
 - **Windows** paths go to the system as UTF-16, converted from UTF-8 by `win/runtime.c`, so any name
   works, as on Linux.
+- **Commander X16** files are on its SD card: four open at once, no asynchronous functions, and more in
+  [Build for the Commander X16](build-for-cx16.html#files-on-the-disk).
 
 On DOS and UEFI there is no buffering underneath: each `Read` or `Write` is one call to DOS or the
 firmware, so read and write in large pieces.

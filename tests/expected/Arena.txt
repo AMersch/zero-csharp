@@ -35,7 +35,7 @@ Arena "demo": 16 of 8335 bytes used (peak 16016 of 24350), 1 block
 Extend newest allocation in place: True
 Extend after another allocation: False
 
-Second arena: list of 100 ints, 920 bytes used
+Second arena: list of 100 ints, 928 bytes used
 First arena untouched: True
 Arena destroyed.
 
@@ -51,6 +51,7 @@ Arena "local": 16 of 864 bytes used (peak 16 of 864), 1 block, in a buffer
 
 Static kept from a scope on a lasting arena: True, a second Dispose left the newer scope: True
 Comparers and encodings first made inside a scope: True
+lib's caches first made inside a scope: True
 
 With guard pages: older data intact: True, object rounds total 1046890, budget kept: True, scratch 42
 

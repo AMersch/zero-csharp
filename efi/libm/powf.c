@@ -63,7 +63,7 @@ static inline double_t log2_inline(uint32_t ix)
 #undef T
 #define N (1 << EXP2F_TABLE_BITS)
 #define T __exp2f_data.tab
-#define SIGN_BIAS (1 << (EXP2F_TABLE_BITS + 11))
+#define SIGN_BIAS ((uint32_t)1 << (EXP2F_TABLE_BITS + 11)) /* uint32_t: llvm-mos (the C64) has a 16-bit int */
 
 /* The output of log2 and thus the input of exp2 is either scaled by N
    (in case of fast toint intrinsics) or not.  The unscaled xd must be
@@ -110,9 +110,9 @@ static inline int checkint(uint32_t iy)
 		return 0;
 	if (e > 0x7f + 23)
 		return 2;
-	if (iy & ((1 << (0x7f + 23 - e)) - 1))
+	if (iy & (((uint32_t)1 << (0x7f + 23 - e)) - 1)) /* uint32_t: llvm-mos (the C64) has a 16-bit int */
 		return 0;
-	if (iy & (1 << (0x7f + 23 - e)))
+	if (iy & ((uint32_t)1 << (0x7f + 23 - e))) /* uint32_t: llvm-mos (the C64) has a 16-bit int */
 		return 1;
 	return 2;
 }
@@ -168,7 +168,7 @@ float powf(float x, float y)
 			/* Normalize subnormal x so exponent becomes negative.  */
 			ix = asuint(x * 0x1p23f);
 			ix &= 0x7fffffff;
-			ix -= 23 << 23;
+			ix -= (uint32_t)23 << 23; /* uint32_t: llvm-mos (the C64) has a 16-bit int */
 		}
 	}
 	double_t logx = log2_inline(ix);

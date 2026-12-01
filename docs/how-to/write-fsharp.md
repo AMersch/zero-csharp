@@ -11,7 +11,8 @@ small native program, for the same targets. Records, unions, pattern matching, c
 the same as a C# zero program.
 
 This guide uses the .NET SDK packages ([Install with dotnet](../get-started/install-with-dotnet.html)),
-from version 0.12.0: 0.11.0 and earlier have no F#. Its code comes from the SDK's tests, which
+from version 0.12.0: 0.11.0 and earlier have no F#, and `task`, `async`, agents and `arena { }`
+need 0.16.0. Its code comes from the SDK's tests, which
 build each program and check what it prints against .NET's F#.
 
 ## Make a project
@@ -24,7 +25,7 @@ dotnet new zerolib -lang F# -o Shapes
 ```
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.16.1">
+<Project Sdk="ZeroCSharp.Sdk/0.17.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
@@ -35,7 +36,10 @@ dotnet new zerolib -lang F# -o Shapes
 ```
 
 Build and run it as a C# zero project: `dotnet build`, `dotnet run`, `dotnet publish`, and
-`-p:ZeroTarget=win-x64` (or `linux-arm64`, `osx-arm64`) for another target. The F# compiler is the
+`-p:ZeroTarget=win-x64` (or `linux-arm64`, `osx-arm64`, `c64`, any other
+[target](../concepts/targets.html)) for another target. `ZeroTargets` builds several at once
+([Build for several targets](build-for-several-targets.html)), and `ZeroTarget=dotnet` builds an F#
+program or library for .NET's own runtime ([Build for .NET](build-for-dotnet.html)). The F# compiler is the
 one in your .NET SDK; the project compiles against the package's own small FSharp.Core, not the
 NuGet one.
 
@@ -960,7 +964,8 @@ one with a `bool`) is an error, ZERO005, that names it.
 - **`%A`**, as above, and anything else that needs reflection.
 - **`MailboxProcessor.Error` and `AggregateException`**, and the other differences listed in
   [Wait without blocking](#wait-without-blocking-task-async-and-agents).
-- **`asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh`.** The other math functions are there.
+- **`asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh`.** The other math functions are there, and
+  so are `Math.Asin` and the rest, which can stand in for them.
 - **Catching exceptions outside `async` and `task`.** There, `try ... with` compiles, but a raised
   exception ends the program with its message, as `throw` does in C# zero mode
   ([Limits](../concepts/limits.html)). `Catch.result` gets it back

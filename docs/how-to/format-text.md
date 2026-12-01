@@ -43,6 +43,53 @@ program ends or fails.
 `bool`, any number, or an `object`, whose `ToString()` allocates. `Console.WriteLine("{0,8:F2}", x)`
 works, through `string.Format`, which allocates too.
 
+## Write to stderr: `Console.Error`
+
+A program's results and its complaints are different things. Someone who runs
+`tool > results.txt` wants the results in the file, and a warning or an error
+on the screen, where they'll see it. Standard error is the second stream for
+that, and `Console.Error` writes to it, as in .NET:
+
+<!-- sample: samples/SmallConsoleError.cs error -->
+```csharp
+// The program's output goes to standard output; messages about
+// how it went, to standard error, which a pipe or a > leaves on
+// the terminal.
+Console.WriteLine("out 0: the results");
+Console.Error.Write("err 0: lines skipped: ");
+Console.Error.WriteLine(skipped);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/SmallConsoleError.fs error -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// The program's output goes to standard output; messages about
+// how it went, to standard error, which a pipe or a > leaves on
+// the terminal.
+printfn "out 0: the results"
+eprintfn "err 0: lines skipped: %d" skipped
+```
+
+`Console.Error` is a `TextWriter`. Each `Write` and `WriteLine` goes out at once, as in .NET, and
+first writes out whatever `Out` still holds. So on a terminal, where both streams end up, the lines
+come out in the order the program wrote them:
+
+```text
+ Out.Write("a\n")    Out's buffer: "a\n"        terminal:
+ Console.Error       Out's buffer written ───►  a
+   .WriteLine("b")   then "b\n" to stderr ───►  b
+```
+
+`Console.Error.Write` takes the same types as `Console.Write`, but not `$"..."` without an
+allocation: .NET's `TextWriter` has no interpolated string handler, so `$"..."` builds a string,
+which is never freed. Write the parts one at a time instead, as above. `Console.SetError(writer)` sends
+`Console.Error` somewhere else, `Console.Out` is a `TextWriter` for standard output, and
+`Console.OpenStandardError()` gives a `Stream` for bytes.
+
+On DOS and the Commodore 64, which have no standard error of their own, `Console.Error` writes to the
+screen, as `Console.WriteLine` does.
+
 ## Make a string: `Str.Format(arena, $"...")`
 
 When you need a real `string` (to store, to pass on, to use as a key), format it into an arena:
@@ -140,8 +187,9 @@ the questions line up, and `samples/Strings.cs` prints its table with
 ## .NET's format strings: `ToString`, `string.Format` and `TryFormat`
 
 Every number (the integers, `double`, `float`, `Half` and `decimal`) takes .NET's standard format
-strings, with .NET's output character for character, in the invariant culture. In these excerpts
-from `samples/Formats.cs`, `Is(text, expected)` checks that the two strings are equal:
+strings, with .NET's output character for character, in the current culture, which starts as the
+invariant one. In these excerpts from `samples/Formats.cs`, `Is(text, expected)` checks that the two
+strings are equal:
 
 <!-- sample: samples/Formats.cs integers -->
 ```csharp
@@ -220,11 +268,88 @@ Check("TryFormat that doesn't fit writes nothing",
 ```
 
 Every overload takes an `IFormatProvider`: `CultureInfo.InvariantCulture` gives the invariant
-culture's text, and a `NumberFormatInfo` of your own (or a culture that has one) gives its
-separators, signs and patterns (see [Formats of your own](../concepts/strings.html#formats-of-your-own)). A custom format such
-as `"0.00"` or `"#,##0"` isn't supported and ends the program with a `FormatException`, as does a
+culture's text, a built-in culture such as `CultureInfo.GetCultureInfo("de-DE")` gives that
+language's (see [Built-in cultures](../concepts/strings.html#built-in-cultures)), and a
+`NumberFormatInfo` of your own gives its separators, signs and patterns (see
+[Formats of your own](../concepts/strings.html#formats-of-your-own)). A custom format such
+as `"0.00"` or `"#,##0"` isn't supported and throws a `FormatException`, as does a
 malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on every target, and
 `scripts/format-check/check-formats.sh` compares the formatting with .NET's over millions of values.
+
+## Round a value: `Math.Round` and `decimal.Round`
+
+A format rounds only the text; to round the value itself, for a total or a price, use `Math.Round`
+or `decimal.Round`. They take a number of places and a `MidpointRounding`: `ToEven` (the default,
+banker's rounding), `AwayFromZero`, or one of the directions `ToZero`, `ToNegativeInfinity` and
+`ToPositiveInfinity`. As in .NET 11, a `double` is rounded from its exact binary value, so 2.675,
+which a `double` holds as 2.67499999..., rounds down. A `decimal` holds 2.675 exactly, a tie:
+
+<!-- sample: samples/Decimals.cs rounding -->
+```csharp
+// 2.675 as a double is really 2.67499999999999982236431605997...
+Check("double", Math.Round(2.675, 2) == 2.67);
+// As a decimal it is exactly 2.675: a tie, to the even digit.
+Check("decimal tie", Math.Round(2.675m, 2) == 2.68m);
+Check("decimal tie, even", Math.Round(2.665m, 2) == 2.66m);
+Check("away from zero",
+    Math.Round(2.665m, 2, MidpointRounding.AwayFromZero) == 2.67m);
+Check("down", decimal.Round(-2.341m, 2,
+    MidpointRounding.ToNegativeInfinity) == -2.35m);
+Check("to an integer", Math.Round(2.5m) == 2m
+    && Math.Round(2.5m, MidpointRounding.AwayFromZero) == 3m);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Decimals.fs rounding -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// 2.675 as a double is really 2.67499999999999982236431605997...
+check "double" (Math.Round(2.675, 2) = 2.67)
+// As a decimal it is exactly 2.675: a tie, to the even digit.
+check "decimal tie" (Math.Round(2.675M, 2) = 2.68M)
+check "decimal tie, even" (Math.Round(2.665M, 2) = 2.66M)
+check "away from zero"
+    (Math.Round(2.665M, 2, MidpointRounding.AwayFromZero) = 2.67M)
+check "down"
+    (Decimal.Round(-2.341M, 2, MidpointRounding.ToNegativeInfinity) = -2.35M)
+check "to an integer"
+    (Math.Round 2.5M = 2M
+     && Math.Round(2.5M, MidpointRounding.AwayFromZero) = 3M)
+```
+
+Converting between the two is exact as well, as in .NET: a `double` becomes the decimal nearest
+its binary value (up to 28 places), and a `decimal` the nearest `double`. `Convert.ToInt32` and the
+other `Convert` methods round half to even, while a cast truncates:
+
+<!-- sample: samples/Decimals.cs conversions -->
+```csharp
+// A double becomes its exact value, to 28 places at most. (Not
+// (decimal)1.23: the compiler converts a constant itself.)
+double rate = 1.23;
+Check("from double",
+    (decimal)rate == 1.2299999999999999822364316060m);
+Check("to double", (double)0.1m == 0.1);
+Check("Convert rounds", Convert.ToInt32(2.5m) == 2
+    && Convert.ToInt32(3.5m) == 4);
+Check("a cast truncates", (int)3.9m == 3);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Decimals.fs conversions -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// A double becomes its exact value, to 28 places at most.
+let rate = 1.23
+check "from double" (decimal rate = 1.2299999999999999822364316060M)
+check "to double" (float 0.1M = 0.1)
+check "Convert rounds"
+    (Convert.ToInt32 2.5M = 2 && Convert.ToInt32 3.5M = 4)
+check "int truncates" (int 3.9M = 3)
+```
+
+`samples/Decimals.cs` checks these and the rest of `decimal`'s members (`Clamp`, `CopySign`,
+`GetBits`, `IsInteger`, `ToOACurrency` and the others) on every target, and
+`scripts/decimal-fuzz/fuzz-decimal.sh` compares them with .NET's over millions of values.
 
 ## What's not supported
 
@@ -232,7 +357,7 @@ malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on e
   `ISpanFormattable`. Format its fields instead, or call its `ToString()`, which allocates.
 - **No custom formats.** Without a culture or a `NumberFormatInfo` of your own, formatting is
   invariant: `.` as the decimal point, `,` between
-  thousands. A custom format such as `{x:0.00}` ends the program with a `FormatException`; use a
+  thousands. A custom format such as `{x:0.00}` throws a `FormatException`; use a
   standard one such as `{x:F2}`.
 - **`ToString`, `string.Format`, plain `$"..."` and numbers in `+`** (`"n=" + 5`) work, but
   allocate a string each time with calloc, never freed. In a loop, use `Str.Format(arena, $"n={5}")`,

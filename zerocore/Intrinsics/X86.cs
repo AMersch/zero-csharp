@@ -24,6 +24,7 @@ namespace System.Runtime.Intrinsics.X86
         public static Vector256<int> ConvertToVector256Int32(Vector256<float> value) => ConvertToVector256Int32(value);
         public static Vector256<float> LoadVector256(float* address) => LoadVector256(address);
         public static Vector256<int> LoadVector256(int* address) => LoadVector256(address);
+        public static Vector256<long> LoadVector256(long* address) => LoadVector256(address);
         public static Vector256<sbyte> LoadVector256(sbyte* address) => LoadVector256(address);
         public static void Store(float* address, Vector256<float> source) => Store(address, source);
         public static void Store(int* address, Vector256<int> source) => Store(address, source);
@@ -52,6 +53,19 @@ namespace System.Runtime.Intrinsics.X86
         public static bool IsSupported => false;
 
         public static Vector256<int> Add(Vector256<int> left, Vector256<int> right) => Add(left, right);
+
+        // Seq's Sum, Min and Max (lib/SeqSimd.cs).
+        public static Vector256<long> Add(Vector256<long> left, Vector256<long> right) => Add(left, right);
+        public static Vector256<int> Xor(Vector256<int> left, Vector256<int> right) => Xor(left, right);
+        public static Vector256<long> Xor(Vector256<long> left, Vector256<long> right) => Xor(left, right);
+        public static Vector256<int> And(Vector256<int> left, Vector256<int> right) => And(left, right);
+        public static Vector256<long> And(Vector256<long> left, Vector256<long> right) => And(left, right);
+        public static Vector256<long> AndNot(Vector256<long> left, Vector256<long> right) => AndNot(left, right);
+        public static Vector256<int> Or(Vector256<int> left, Vector256<int> right) => Or(left, right);
+        public static Vector256<long> Or(Vector256<long> left, Vector256<long> right) => Or(left, right);
+        public static Vector256<int> Min(Vector256<int> left, Vector256<int> right) => Min(left, right);
+        public static Vector256<int> Max(Vector256<int> left, Vector256<int> right) => Max(left, right);
+        public static Vector256<long> CompareGreaterThan(Vector256<long> left, Vector256<long> right) => CompareGreaterThan(left, right);
         public static Vector256<byte> Abs(Vector256<sbyte> value) => Abs(value);
         public static Vector256<sbyte> Sign(Vector256<sbyte> left, Vector256<sbyte> right) => Sign(left, right);
         public static Vector256<short> MultiplyAddAdjacent(Vector256<byte> left, Vector256<sbyte> right) => MultiplyAddAdjacent(left, right);
@@ -67,9 +81,7 @@ namespace System.Runtime.Intrinsics.X86
         public static Vector256<ushort> MultiplyLow(Vector256<ushort> left, Vector256<ushort> right) => MultiplyLow(left, right);
         public static Vector256<int> MultiplyLow(Vector256<int> left, Vector256<int> right) => MultiplyLow(left, right);
         public static Vector256<int> CompareGreaterThan(Vector256<int> left, Vector256<int> right) => CompareGreaterThan(left, right);
-        public static Vector256<int> And(Vector256<int> left, Vector256<int> right) => And(left, right);
         public static Vector256<ushort> And(Vector256<ushort> left, Vector256<ushort> right) => And(left, right);
-        public static Vector256<int> Xor(Vector256<int> left, Vector256<int> right) => Xor(left, right);
         public static Vector256<ushort> Xor(Vector256<ushort> left, Vector256<ushort> right) => Xor(left, right);
 
         public static Vector256<short> ConvertToVector256Int16(byte* address) => ConvertToVector256Int16(address);
@@ -121,6 +133,14 @@ namespace System.Runtime.Intrinsics.X86
         public static bool IsSupported => false;
 
         public static Vector128<int> Add(Vector128<int> left, Vector128<int> right) => Add(left, right);
+
+        // Seq's Sum, Min and Max (lib/SeqSimd.cs).
+        public static Vector128<int> LoadVector128(int* address) => LoadVector128(address);
+        public static Vector128<int> Xor(Vector128<int> left, Vector128<int> right) => Xor(left, right);
+        public static Vector128<int> And(Vector128<int> left, Vector128<int> right) => And(left, right);
+        public static Vector128<int> AndNot(Vector128<int> left, Vector128<int> right) => AndNot(left, right);
+        public static Vector128<int> Or(Vector128<int> left, Vector128<int> right) => Or(left, right);
+        public static Vector128<int> CompareGreaterThan(Vector128<int> left, Vector128<int> right) => CompareGreaterThan(left, right);
         public static Vector128<int> ShiftLeftLogical(Vector128<int> value, byte count) => ShiftLeftLogical(value, count);
         public static Vector128<int> ConvertToVector128Int32(Vector128<float> value) => ConvertToVector128Int32(value);
         public static Vector128<float> ConvertToVector128Single(Vector128<int> value) => ConvertToVector128Single(value);

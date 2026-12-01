@@ -1,0 +1,44 @@
+# C functions zerocore and lib/ call that a target may lack, and why.
+# One per line:   <targets>: <Type>::<import>  # why
+# <targets> is a comma-separated list or *; <Type> may be *; <import> may be
+# * or end with * (a prefix). scripts/shim-coverage/check.sh fails on a
+# missing function not listed here, and on a line naming a target that no
+# longer needs it there. Signature mismatches would need " (signature)"
+# after the import; there are none.
+
+# APIs for one kind of target, whose functions only that target has.
+linux,mac,win,android,wasm,dos,arm,c64: Uefi::* # lib/Uefi.cs is for UEFI programs; efi/machine.c has these
+linux,mac,win,android,wasm,uefi,arm,c64: Dos::* # lib/Dos.cs is for DOS programs (UEFI's Vga uses lib/Uefi.cs's own); dos/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,arm: C64::* # lib/C64.cs is for the C64; c64/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,arm: C64/Reu::* # the C64's RAM expansion; c64/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,arm,c64: Banks::* # lib/Banks.cs is for the Commander X16; cx16/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,arm,c64: Disk::* # lib/Disk.cs is for the Commander X16; cx16/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,c64: Board::* # lib/Board.cs is for microcontrollers; arm/ has these
+linux,mac,win,android,wasm,dos,uefi,c64: Hardware.Interrupts::* # lib/Interrupts.cs is for microcontrollers (Arm's NVIC); arm/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,c64: Hardware.CriticalSection::* # lib/CriticalSection.cs is for microcontrollers (interrupts off); arm/runtime.c has these
+linux,mac,win,android,wasm,dos,uefi,c64: Rp2350.Multicore::* # lib/Multicore.cs is the RP2350's second core; arm/rp2350.c and semihost.c have these
+linux,mac,win,android,wasm,dos,uefi,c64: Rp2350.UsbSerial::* # lib/UsbSerial.cs is the RP2350's USB console; arm/rp2350.c and semihost.c have these
+linux,mac,win,android,wasm,dos,uefi,arm,c64: Gpu::* # GPU programs link gpu/metal.m or the CUDA shim (./build.sh --gpu, --cuda), which this check doesn't cover
+linux,mac,win,android,dos,uefi,arm,c64: Kernels::ZeroSimdKernel* # WebAssembly's SIMD kernels (wasm/simd.c); elsewhere Kernels runs C#
+linux,mac,win,android,wasm,dos,uefi,arm: Kernels::c64_dot_i8 # the C64's assembly kernel (c64/runtime.c); elsewhere Kernels runs C#
+
+# What a target doesn't have at all. A program that uses it fails to link
+# there, with the function named (on the C64, C64.cs says which).
+wasm,dos,uefi,arm,c64: System.Net.Sockets.SocketNative::* # no network stack here
+wasm,dos,uefi,arm,c64: ProcessNative::* # no processes to start here: lib/Process.cs is for Linux, macOS, Windows and Android
+wasm: Fiber::* # no fibers on WebAssembly: its stack can't be switched (lib/Fibers.cs)
+c64: Parallel::* # no threads on the C64
+c64: WorkerThreads::* # no threads on the C64
+c64: ThreadInbox::* # no threads on the C64
+c64: FileThread::* # no files or threads on the C64
+c64: File::* # no files on the C64
+c64: FileSystem::* # no files on the C64
+c64: System.Security.Cryptography.X509Certificates.SystemRoots::ZeroRootCertificate # no TLS on the C64
+
+# Provided in ways the check can't see.
+win: Arena::memset # from ntdll (win/runtime.c), whose MinGW-style import library nm can't list
+win: System.Runtime.Platform::memset # from ntdll, as above
+win: System.Runtime.Platform::memmove # from ntdll, as above
+win: System.SpanHelpers::memset # from ntdll, as above
+win: System.SpanHelpers::memmove # from ntdll, as above
+win: System.Runtime.Platform::fabsf # the UCRT has no fabsf on x64, but the compiler turns Math.Abs(float) into an instruction: a Windows program calling it links and imports no fabsf (checked)

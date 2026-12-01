@@ -124,18 +124,21 @@ fails when one grows by more than 256 bytes (`scripts/sizes.sh`). These are the 
 | Sample | Size | What is left for heap and stack |
 |---|---|---|
 | `Tiny`, `Minimal` | 6 KB | 44 KB |
-| `Hello` | 7 KB | 43 KB |
-| `QuizStep1` | 11 KB | 39 KB |
-| `VirtualTest` | 13 KB | 37 KB |
-| `SmallIntegers`, `SmallNative`, `QuizStep2` | 17 to 18 KB | 32 to 33 KB |
+| `Hello` | 8 KB | 42 KB |
+| `QuizStep1` | 12 KB | 38 KB |
+| `VirtualTest` | 14 KB | 36 KB |
+| `SmallStack`, `SmallDot`, `SmallNative`, `QuizStep2` | 17 to 18 KB | 32 to 33 KB |
 | `SmallKeys` | 20 KB | 30 KB |
-| `SmallEncoding`, `SmallStrings`, `SmallDicts` | 26 to 28 KB | 22 to 24 KB |
-| `Refs`, `SmallStrDicts`, `SmallObjects`, `SmallScratchBuffer`, `SmallParsing` | 31 to 32 KB | 18 to 19 KB |
-| `SmallDecimalFormats`, `SmallLists`, `SmallText`, `SmallUnicode`, `Paddles`, `C64Demo`, `SmallArena` | 34 to 36 KB | 14 to 16 KB |
-| `SmallBuilders` | 39 KB | 11 KB |
-| `SmallFibers`, `SmallChannels`, `SmallDoubleFormats` | 40 to 41 KB | 9 to 10 KB |
-| `SmallFloats`, `SmallScratch` | 43 KB | 6.6 to 7 KB |
-| `SmallDoubles`, `SmallFormats` | 45 KB | 4.6 to 5.4 KB |
+| `C64Reu`, `C64RomOut` | 23 to 24 KB | 26 to 27 KB |
+| `SmallEncoding`, `SmallStrings`, `SmallDicts` | 25 to 28 KB | 22 to 25 KB |
+| `SmallParsing`, `Paddles`, `Refs`, `SmallScratchBuffer`, `SmallStrDicts` | 31 to 33 KB | 17 to 19 KB |
+| `SmallDecimalFormats`, `SmallIntegers`, `SmallText`, `SmallObjects`, `SmallUnicode`, `C64Demo` | 34 to 36 KB | 14 to 16 KB |
+| `SmallArena` | 37 KB | 13 KB |
+| `SmallFibers`, `SmallLists`, `SmallBuilders`, `SmallCatches` | 40 KB | 10 KB |
+| `SmallChannels`, `SmallDoubleFormats` | 41.5 KB | 8.5 KB |
+| `SmallFloats`, `SmallScratch`, `SmallTrig` | 44 KB | 5.6 to 6.2 KB |
+| `SmallFormats`, `SmallMath` | 46 KB | 3.6 to 4.1 KB |
+| `SmallDoubles` | 47 KB | 2.7 KB |
 
 The size includes the 2 KB shadow stack NativeAOT-LLVM's code keeps object references on. The Small
 samples are tests written to fit: each covers a piece of what Strings, Casts, Collections and the
@@ -150,8 +153,29 @@ sets both, in bytes, and the heap gets what they give back:
 <ZeroC64StackReserve>512</ZeroC64StackReserve>
 ```
 
-Nothing checks either for overflow, so measure first: fill them with a pattern, run the program, and
-see how much of the pattern is left.
+The link fails when a program's code and statics end closer to the stack than that reserve. Past
+it nothing stops a stack running into the memory below it, so measure first: fill the stacks with a
+pattern, run the program, and see how much of the pattern is left. In the repository,
+`ZERO_STACK_CHECK=2 ./build.sh --c64 <Sample>` builds a program that does that, and `./run.sh --c64
+<Sample>` then says at exit how much of each stack the run used:
+
+```text
+Stack check: soft stack used 447 of 1180 bytes
+Stack check: processor stack used 104 of 245 bytes
+Stack check: shadow stack used 60 of 1024 bytes
+```
+
+That is `SmallStack` recursing 256 bytes deep. The soft stack ends where the heap does: 1 KB below
+where the stack was at the first allocation. The processor's own stack, page 1, holds every call's
+return address, and in deep recursion it runs out first: 700 bytes deep takes 225 of its 245.
+Level 2 adds the code that prints numbers, so the biggest samples may not fit with it.
+
+`ZERO_STACK_CHECK=1 ./test.sh --c64` builds every sample with the check and stops any whose run left
+less than an eighth of a stack (exit code 134), on DOS and the microcontrollers too
+(`zerocore/native/stack-check.h`). On the C64 the check's code, about 800 bytes, comes out of the
+shadow stack, which has 1,024 in those builds, or the biggest samples would have no heap left. It
+finds a near miss on the inputs the tests give: a program that does run off a stack corrupts memory and may crash or hang before it reaches its exit, where the
+check is made, and a program stopped by `Environment.FailFast` isn't checked.
 
 The 6502 can't multiply: each multiplication of two `int`s is a loop of shifts and adds, about 1,100
 processor cycles for two 16-bit numbers. A program that multiplies a lot can trade 1 KB of RAM for a
@@ -185,13 +209,26 @@ it (the collections and strings on top of an arena):
 | `char.ToUpper`, `ToLower` above ASCII (their table) | 2 KB |
 | `int.TryParse` (`int.Parse`, with its exceptions) | 6.5 KB (9.5 KB) |
 | `double.Parse` | 42 KB |
+| `Math.Round` (on top of arithmetic on `double`) | 2 KB |
+| `Math.Exp`, `Math.Atan2` | 6.5 KB each |
+| `Math.Log` | 11.5 KB |
+| `Math.Sin`, `Cos` or `Tan`, or `Math.Pow` | 16.5 KB |
+| `MathF.Pow`, `MathF.Sin` (on top of arithmetic on `float`) | 13 KB, 16 KB |
 
 Floating point is the expensive one: the 6502 has none, and the software that stands in for it is far
 larger for `double` than for `float`. Printing either brings the code that prints a value exactly,
 with big-number arithmetic. A program that computes with `double` and prints the result doesn't fit;
-with `float` it does, with about 8 KB to spare. Reading a `double` from text (`double.Parse`) leaves
+with `float` it does, with about 6 KB to spare. Reading a `double` from text (`double.Parse`) leaves
 room for little else, as it divides big numbers exactly; `int.TryParse` is cheap. Every kind of
 collection (each set of type arguments) is compiled separately and costs again.
+
+`Math`'s functions come from musl's math library, the one UEFI programs use, and give the same bits
+as on a PC (`tests/c64-libm` checks that on llvm-mos's 6502 simulator), with two exceptions that make
+them fit. `Math.Pow` is fdlibm's, without tables, within 1 unit in the last place of the exact
+answer. And `Math.Sin`, `Cos` and `Tan` of arguments past about 1.6 million are reduced by the double
+nearest 2π instead of exactly: the result is in range, but not the true one. Each function costs its
+own code, and the float versions in `MathF` compute in `double` inside, so a program with several of
+them runs out of room quickly; `SmallMath` and `SmallTrig` show how many fit together.
 
 The `char` methods know every Unicode character, so they bring tables. For text typed on a C64, the
 ASCII ones do the same job for free: `char.IsAsciiDigit`, `IsAsciiLetter`, `IsAsciiLetterUpper` and the
@@ -619,9 +656,9 @@ that `c64/runtime.c` defines with 32-bit parameters: C#'s `calloc` is `cs_calloc
   ASCII come out as something else.
 - **No arguments, files, environment or threads.** `Environment` has no variables; `lib/File.cs` and
   `Parallel.For` don't link. [Fibers](use-fibers.html#fibers-on-a-commodore-64) work, on small stacks.
-- **No `Sin`, `Pow`, `Log` and the like:** a program that calls them doesn't link. `+ - * /`, `%`, `Sqrt`,
-  `Floor`, `Ceiling`, `Truncate` and the conversions work, in software; `SmallDoubles` checks that they
-  give the same results as on other targets.
+- **Floating point is software.** `+ - * /`, `%`, `Sqrt`, `Floor`, `Ceiling`, `Truncate` and the
+  conversions give the same results as on other targets (`SmallDoubles` checks that), and `Sin`, `Pow`,
+  `Log` and the like come from musl, at the [cost in size](#memory) above.
 - **The clock starts when the machine is switched on** and counts sixtieths of a second. There is no
   date.
 - **Failure messages go to the screen.** A failed cast or an index out of range ends the program with
@@ -634,7 +671,7 @@ that `c64/runtime.c` defines with 32-bit parameters: C#'s `calloc` is `cs_calloc
 - **Tested in VICE only:** 3.10 on macOS, and 3.7.1 on Ubuntu 24.04 x64, where CI runs
   `./test.sh --c64` on every change. Nothing has run on a real C64 yet. The disk image route was
   checked in VICE with its drive emulation.
-- **Programs that fit can still run out of memory.** `SmallFormats` runs with 4.6 KB to spare.
+- **Programs that fit can still run out of memory.** `SmallFormats` runs with 4.1 KB to spare.
 - **A long method can be too much for llvm-mos:** the 6502 has three registers, and the error is
   "ran out of registers". `build.sh` then compiles that method's module separately and tries again; if
   it still fails, split the method.

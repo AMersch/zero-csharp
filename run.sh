@@ -5,6 +5,7 @@
 # (./setup.sh --dos); --dos --window shows the DOS screen. See dos/run.sh.
 # With --c64, runs bin/c64/<Sample>.prg on an emulated Commodore 64 (VICE);
 # --c64 --window shows its screen, at its real speed. See c64/run.sh.
+# With --cx16, runs bin/cx16/<Sample>.prg on an emulated Commander X16 (x16emu); see cx16/run.sh.
 # With --pico2 or --r4, runs bin/<board>/<Sample>.elf in QEMU, on an emulated
 # Cortex-M microcontroller. See arm/run.sh. --pico2 --board runs it on a real
 # Raspberry Pi Pico 2 instead (arm/board.sh), and --pico2 --wokwi on Wokwi's
@@ -18,12 +19,20 @@
 # With --gpu, runs bin/gpu/<Sample>, a macOS program whose kernels run on the GPU.
 # With --uefi, runs bin/uefi/<Sample>.efi in QEMU on UEFI firmware, x64 or
 # arm64; --uefi --window shows the screen. See efi/run.sh.
-# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
+# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
 # Standard input reaches the program on every target (on DOS, from a file or a pipe).
 # Env:   BFLAT_ARCH (see env.sh): on macOS, runs a cross-compiled binary under emulation
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
+
+# When standard output and standard error are one file (test.sh's 2>&1), a
+# program run in a container joins them there too: docker carries the two as
+# separate streams, and the order of their lines between each other is lost.
+joined=()
+if [ /dev/stdout -ef /dev/stderr ]; then
+    joined=(sh -c 'exec "$@" 2>&1' sh)
+fi
 
 if [ "${1:-}" = --dos ]; then
     shift
@@ -33,6 +42,11 @@ fi
 if [ "${1:-}" = --c64 ]; then
     shift
     exec c64/run.sh "$@"
+fi
+
+if [ "${1:-}" = --cx16 ]; then
+    shift
+    exec cx16/run.sh "$@"
 fi
 
 if [ "${1:-}" = --pico2 ] && [ "${2:-}" = --board ]; then
@@ -49,6 +63,11 @@ if [ "${1:-}" = --pico2 ] || [ "${1:-}" = --r4 ]; then
     board=${1#--}
     shift
     exec arm/run.sh "$board" "$@"
+fi
+
+if [ "${1:-}" = --riscv ]; then
+    shift
+    exec arm/run.sh riscv "$@"
 fi
 
 if [ "${1:-}" = --uefi ]; then
@@ -101,7 +120,7 @@ if [ "${1:-}" = --win ]; then
     # container's bytes in its locale; without a UTF-8 one, "é" becomes "?".
     # --init: as PID 1, wine64 would ignore the signal test.sh's time limit
     # sends (docker passes it on), and a hung program would run on.
-    exec docker run --rm -i --init --platform linux/amd64 -e LANG=C.UTF-8 -v "$PWD:/w" -w /w "$WIN_IMAGE" wine64 "bin/win/$name.exe" "$@"
+    exec docker run --rm -i --init --platform linux/amd64 -e LANG=C.UTF-8 -v "$PWD:/w" -w /w "$WIN_IMAGE" ${joined[@]+"${joined[@]}"} wine64 "bin/win/$name.exe" "$@"
 fi
 
 wasm=0
@@ -110,7 +129,7 @@ if [ "${1:-}" = --wasm ]; then
     shift
 fi
 if [ $# -lt 1 ]; then
-    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
+    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
     exit 1
 fi
 name=$1
@@ -134,9 +153,9 @@ if [ "$(uname -s)" = Darwin ]; then
             x64)   platform=linux/amd64 ;;
             arm64) platform=linux/arm64 ;;
         esac
-        exec docker run --rm -i --init --platform "$platform" -v "$PWD:/w" -w /w ubuntu:22.04 "${command[@]}"
+        exec docker run --rm -i --init --platform "$platform" -v "$PWD:/w" -w /w ubuntu:22.04 ${joined[@]+"${joined[@]}"} "${command[@]}"
     fi
     ensure_image
-    exec docker run --rm -i --init --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w "$IMAGE" "${command[@]}"
+    exec docker run --rm -i --init --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w "$IMAGE" ${joined[@]+"${joined[@]}"} "${command[@]}"
 fi
 exec "${command[@]}"

@@ -500,12 +500,23 @@ static class Wasm
         }
         int imports = m.FuncImports.Count;
 
-        (int Parameters, int Results) Signature(long index)
+        (List<byte> Parameters, List<byte> Results) Types(long index)
         {
             long typeIndex = index < imports ? m.FuncImports[(int)index].Type : m.FuncTypes[(int)(index - imports)];
-            var (parameters, results) = m.Types[(int)typeIndex];
-            if (parameters.Concat(results).Any(t => t != I32) || results.Count > 1)
+            return m.Types[(int)typeIndex];
+        }
+
+        bool OfIntegers(long index)
+        {
+            var (parameters, results) = Types(index);
+            return parameters.All(t => t == I32) && results.All(t => t == I32) && results.Count <= 1;
+        }
+
+        (int Parameters, int Results) Signature(long index)
+        {
+            if (!OfIntegers(index))
                 throw Module.Fail("only functions of 32-bit integers are supported");
+            var (parameters, results) = Types(index);
             return (parameters.Count, results.Count);
         }
 
@@ -624,6 +635,18 @@ static class Wasm
                         }
                         else if (entry.Kind == Module.TableIndexSleb)     // the address of a function
                         {
+                            Symbol function = m.Symbols[(int)entry.Symbol];
+                            if (!OfIntegers(function.Index) && target.Signature(function.Name) is null)
+                            {
+                                // Only its address is taken here (a delegate's target, say a
+                                // Func<int, long>), never called: its types don't matter.
+                                string address = $"a{function.Index}";
+                                string decl = $"void {address}(void) {CLabel(function.Name, target)};";
+                                if (!decls.Contains(decl))
+                                    decls.Add(decl);
+                                Push($"(u32)(__UINTPTR_TYPE__)&{address}");
+                                break;
+                            }
                             string real = Declare(entry.Symbol).Real;
                             Push(target.Signature(m.Symbols[(int)entry.Symbol].Name) is null
                                 ? $"(u32)&{real}"

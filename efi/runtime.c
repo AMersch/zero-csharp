@@ -69,6 +69,13 @@ int memcmp(const void *a, const void *b, usize count)
     return 0;
 }
 
+// C's labs, for samples/Platform.cs: a [DllImport] of CLong, which is 32 bits
+// here, as UEFI's long is.
+long labs(long value)
+{
+    return value < 0 ? -value : value;
+}
+
 // Pool memory is 8-byte aligned; C's malloc promises 16, which SIMD code may
 // count on. Each block keeps the pool's own pointer just before it, and its
 // size before that, for realloc.
@@ -406,11 +413,12 @@ static i64 keys_read(void *buffer, usize count)
 }
 
 // Only standard input is asked about, and only whether it can be read now.
-int poll(struct pollfd *fds, unsigned long count, int timeout)
+// count is pointer-sized, as lib/ passes it (nfds_t).
+int poll(struct pollfd *fds, usize count, int timeout)
 {
     (void)timeout;
     int ready = 0;
-    for (unsigned long i = 0; i < count; i++) {
+    for (usize i = 0; i < count; i++) {
         fds[i].revents = 0;
         if (fds[i].fd != 0 || !(fds[i].events & 1))
             continue;
@@ -768,3 +776,11 @@ static int file_system_errno;
 int *__errno_location(void) { return &file_system_errno; }
 int __xstat64(int version, const char *path, void *out) { (void)version; (void)path; (void)out; file_system_errno = 38; return -1; }
 int __lxstat64(int version, const char *path, void *out) { (void)version; (void)path; (void)out; file_system_errno = 38; return -1; }
+// Directories, moving and the working directory (Directory, File.Move):
+// there for the link too, so a program that uses them builds here and gets
+// a FileError instead of a link error (scripts/shim-coverage).
+int mkdir(const char *path, u32 mode) { (void)path; (void)mode; file_system_errno = 38; return -1; }
+int rmdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
+int rename(const char *from, const char *to) { (void)from; (void)to; file_system_errno = 38; return -1; }
+char *getcwd(char *buffer, usize size) { (void)buffer; (void)size; file_system_errno = 38; return 0; }
+int chdir(const char *path) { (void)path; file_system_errno = 38; return -1; }

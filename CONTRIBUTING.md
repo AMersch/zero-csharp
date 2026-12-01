@@ -113,12 +113,19 @@ Simd and Kernels print timings, so only their exit codes are checked. So are Are
 on WebAssembly and DOS, where 32-bit pointers change the byte counts they print.
 
 `./test.sh --c64` and `./test.sh --r4` also check each program's size against master's: the `.prg` on
-the C64, flash and RAM before the heap on the R4. One that grew by more than 256 bytes fails, so a
-change that costs every small program a few KB says so in its pull request. If the growth is worth it,
-say what it buys in the pull request and give it the label `size-ok`, then rerun the failed job. There
-is no file of sizes to update: CI on master saves them as the artifacts `sizes-c64` and `sizes-r4`, and
-`scripts/sizes.sh` fetches the newest with `gh` (without `gh` or network it only reports the sizes, in
-`bin/c64/sizes.txt` and `bin/r4/sizes.txt`).
+the C64, flash and RAM before the heap on the R4. One that grew by more than 256 bytes past the master the
+build is based on fails, and so does one more than 2 KB bigger than in the oldest sizes CI keeps (about
+90 days), so growth that comes in small steps stops too (except Guards, which grows with every guard
+case). If the growth is worth it, say what it buys in the pull request and give it the label `size-ok`,
+then rerun the failed job.
+
+There is no file of sizes to update: CI on master saves them as the artifacts `sizes-c64` and
+`sizes-r4`, and `scripts/sizes.sh` fetches those of the master commit the build is based on with `gh`,
+waiting while CI on that commit is still making them. Without them it only reports the sizes (in
+`bin/c64/sizes.txt` and `bin/r4/sizes.txt`), against the newest master's when it can.
+
+To see how much heap a C64 program has to spare, build it with less: `ZERO_C64_HEAP_MARGIN=<bytes>
+./build.sh --c64 <Sample>` takes that many bytes off the heap's end.
 
 The Small samples (`SmallStrings`, `SmallIntegers`, `SmallObjects`, ...) are tests sized for a machine
 with little memory: each covers a piece of what the large samples check and fits in a Commodore 64,
@@ -131,6 +138,14 @@ The guards are tested the other way round. `lib/` stops the program when it catc
 `samples/Guards.cs` makes one mistake per run (`./run.sh Guards restore-order`). `test.sh` runs each
 case in `tests/expected/Guards.fail` and requires a non-zero exit code and the message on that line. A
 new guard needs a case in the sample and a line in that file.
+
+On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.
+`ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`, `--pico2`, `--r4`) builds the runtimes to fill the
+stacks with a pattern before `Main` and stops a program that left less than an eighth of one at exit
+(`zerocore/native/stack-check.h`); `ZERO_STACK_CHECK=2` also says how much each program used. It sees
+near misses on the tests' inputs only: a program that does run off its stack may crash before the
+check runs. `SmallStack` is the case it must stop, run deep by `test.sh`. CI runs it for the C64 and
+the Uno R4.
 
 The docs have their own checks: `scripts/check-doc-snippets.py` compares the excerpts in `docs/` with
 the regions they quote from `samples/`, and `scripts/build-docs.py` builds the site into `output/`.

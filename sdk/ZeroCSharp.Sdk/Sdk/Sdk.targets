@@ -24,6 +24,51 @@
     <CopyOutputSymbolsToOutputDirectory Condition="'$(OutputType)' != 'Library'">false</CopyOutputSymbolsToOutputDirectory>
   </PropertyGroup>
 
+  <!--
+    ZeroTargets: several targets in one build (linux-x64;c64;dotnet). The
+    native ones share one compile and one restore: their code is the same IL,
+    and only the native step differs, which ZeroBuildTargets runs for each, as
+    a build with that ZeroTarget, into the target's own folder. dotnet needs
+    .NET's framework instead: it adds ZeroDotnetFramework to TargetFrameworks,
+    and .NET builds each framework on its own (Sdk.props). A ZeroTarget given
+    on the command line or in Directory.Build.props builds that one target,
+    with ZeroTargets or TargetFrameworks alike.
+  -->
+  <PropertyGroup>
+    <_ZeroTargetList>$([System.Text.RegularExpressions.Regex]::Replace('$(ZeroTargets)', '\s', ''))</_ZeroTargetList>
+    <_ZeroTargetsDotnet Condition="$([System.String]::Copy(';$(_ZeroTargetList);').Contains(';dotnet;'))">true</_ZeroTargetsDotnet>
+    <_ZeroNativeTargets>$([System.Text.RegularExpressions.Regex]::Replace(';$(_ZeroTargetList);', ';dotnet(?=;)', ''))</_ZeroNativeTargets>
+    <_ZeroNativeTargets>$([System.Text.RegularExpressions.Regex]::Replace('$(_ZeroNativeTargets)', '^;+|;+$', ''))</_ZeroNativeTargets>
+    <_ZeroNativeTargets>$([System.Text.RegularExpressions.Regex]::Replace('$(_ZeroNativeTargets)', ';;+', ';'))</_ZeroNativeTargets>
+    <_ZeroProjectFrameworks>$(TargetFrameworks)</_ZeroProjectFrameworks>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(_ZeroTargetsDotnet)' == 'true' and '$(_ZeroTfmGlobal)' != 'true'">
+    <ZeroDotnetFramework Condition="'$(ZeroDotnetFramework)' == ''">net11.0</ZeroDotnetFramework>
+    <TargetFrameworks>$(ZeroDotnetFramework)</TargetFrameworks>
+    <TargetFrameworks Condition="'$(_ZeroNativeTargets)' != ''">$(ZeroFramework);$(ZeroDotnetFramework)</TargetFrameworks>
+  </PropertyGroup>
+  <!-- One target given: no frameworks to go through. Restore still sees them
+       all (its own evaluation, with MSBuildRestoreSessionId), so obj/ keeps
+       every framework's packages for the next build or clean of them all. -->
+  <PropertyGroup Condition="'$(_ZeroTargetGiven)' == 'true' and '$(_ZeroTfmGlobal)' != 'true' and '$(MSBuildRestoreSessionId)' == ''">
+    <TargetFrameworks></TargetFrameworks>
+  </PropertyGroup>
+  <!-- The outer build of several frameworks, which builds each on its own, has
+       no TargetFramework (Sdk.props set zero03 before the project named its
+       frameworks). Its dotnet pack takes the .NET frameworks' dlls as .NET
+       projects' do; ZeroPackDll adds zero03's. -->
+  <PropertyGroup Condition="'$(TargetFrameworks)' != '' and '$(_ZeroTfmGlobal)' != 'true'">
+    <_ZeroOuterBuild>true</_ZeroOuterBuild>
+    <TargetFramework></TargetFramework>
+    <IncludeBuildOutput>true</IncludeBuildOutput>
+  </PropertyGroup>
+  <!-- Several native targets and none given: this build compiles the IL, and
+       ZeroBuildTargets the programs. -->
+  <PropertyGroup Condition="'$(_ZeroNativeTargets)' != '' and '$(_ZeroDotnet)' != 'true' and '$(_ZeroTargetGiven)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(ZeroBuildsNative)' == 'true'">
+    <_ZeroBuildEachTarget>true</_ZeroBuildEachTarget>
+    <ZeroBuildsNative>false</ZeroBuildsNative>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)System.Private.CoreLib.dll" Private="false" ZeroFramework="true" />
     <!-- The compiler the bflat fork uses: unions and the updated memory safety rules. -->
@@ -49,7 +94,7 @@
   </ItemGroup>
 
   <!-- bflat for this host, restored with the project. -->
-  <ItemGroup Condition="'$(ZeroHostRid)' != '' and '$(ZeroBuildsNative)' == 'true'">
+  <ItemGroup Condition="'$(ZeroHostRid)' != '' and ('$(ZeroBuildsNative)' == 'true' or '$(_ZeroBuildEachTarget)' == 'true')">
     <PackageDownload Include="ZeroCSharp.Bflat.$(ZeroHostRid)" Version="[$(ZeroSdkVersion)]" />
   </ItemGroup>
 
@@ -65,7 +110,7 @@
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
-    <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
+    <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
     <!-- Apple's platforms: bflat compiles a Mach-O object (as macOS), and the
          package's ld64.lld links it. The iOS simulator runs the same arm64
          code; its object is marked as built for it first (ZeroNativeBuild). -->
@@ -209,6 +254,10 @@
     The Commodore 64: bflat compiles the sources to IL, NativeAOT-LLVM that to
     LLVM bitcode (zero-bitcode c64-bitcode; on a Mac in Docker), and llvm-mos
     the bitcode, rewritten for the 6502, to a .prg (zero-bitcode c64-link).
+    The Commander X16 (cx16) is the same with another runtime and zero-bitcode
+    cx16-link, which may put code that doesn't fit into a NAME.BNK file next to
+    the .prg: the two belong together on the disk. ZeroCx16Heap is the bytes of
+    heap an X16 program wants to have (4096 if not set).
     NativeAOT-LLVM and llvm-mos are downloaded on the first such build into a
     per-user cache (zero-bitcode's Tools.cs). Always optimized for size.
   -->
@@ -237,7 +286,7 @@
   </Target>
 
   <Target Name="ZeroC64Build" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
-          Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'c64'"
+          Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')"
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroC64LinkOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroC64Source);$(ZeroC64LinkOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
@@ -251,7 +300,7 @@
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec Command="$(_ZeroBitcode) c64-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" />
-    <Exec Command="$(_ZeroBitcode) c64-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir)runtime.c&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroC64LinkOptions)" />
+    <Exec Command="$(_ZeroBitcode) $(ZeroTarget)-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir)runtime.c&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroC64LinkOptions)" EnvironmentVariables="ZERO_CX16_HEAP=$(ZeroCx16Heap)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
   </Target>
 
@@ -290,9 +339,25 @@
   <!-- The framework is the SDK's: a TargetFramework set in the project would
        otherwise be ignored without a word. -->
   <Target Name="ZeroCheckTargetFramework" BeforeTargets="Restore;_CheckForInvalidConfigurationAndPlatform;DispatchToInnerBuilds"
-          Condition="'$(_ZeroDotnet)' != 'true' and ('$(TargetFramework)' != '$(ZeroSdkTfm)' or '$(TargetFrameworks)' != '')">
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(_ZeroOuterBuild)' != 'true' and '$(TargetFramework)' != '$(ZeroSdkTfm)'">
     <Error Code="ZERO001"
-           Text="A zero project's target framework is the SDK's ($(ZeroSdkTfm)); remove TargetFramework and TargetFrameworks from the project (TargetFramework is '$(TargetFramework)', TargetFrameworks '$(TargetFrameworks)')." />
+           Text="A zero project's target framework is the SDK's ($(ZeroSdkTfm)); remove TargetFramework from the project (it is '$(TargetFramework)'). To build for .NET as well, use ZeroTargets (with dotnet) or TargetFrameworks $(ZeroSdkTfm);net11.0." />
+  </Target>
+
+  <!-- Several frameworks: zero03 and .NET 11 or newer (lib/ for .NET is built
+       for it), which ZeroTargets gives too; not both ways at once. -->
+  <Target Name="ZeroCheckTargetFrameworks" BeforeTargets="Restore;_CheckForInvalidConfigurationAndPlatform;DispatchToInnerBuilds"
+          Condition="'$(_ZeroOuterBuild)' == 'true'">
+    <ItemGroup>
+      <_ZeroFramework Include="$(TargetFrameworks)" />
+      <_ZeroFrameworkNotDotnet Include="@(_ZeroFramework)" Condition="'%(Identity)' != '$(ZeroFramework)' and !$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '^net\d+\.\d+$'))" />
+      <_ZeroFrameworkDotnet Include="@(_ZeroFramework)" Exclude="@(_ZeroFrameworkNotDotnet);$(ZeroFramework)" />
+      <_ZeroFrameworkTooOld Include="@(_ZeroFrameworkDotnet)" Condition="$([MSBuild]::VersionLessThan($([MSBuild]::GetTargetFrameworkVersion('%(Identity)')), '11.0'))" />
+    </ItemGroup>
+    <Error Code="ZERO001" Condition="'@(_ZeroFrameworkNotDotnet)@(_ZeroFrameworkTooOld)' != ''"
+           Text="A zero project's frameworks are $(ZeroFramework) and .NET 11 or newer (net11.0); remove @(_ZeroFrameworkNotDotnet->'%(Identity)', ', ')@(_ZeroFrameworkTooOld->'%(Identity)', ', ') from TargetFrameworks ('$(TargetFrameworks)')." />
+    <Error Code="ZERO001" Condition="'$(_ZeroTargetsDotnet)' == 'true' and '$(_ZeroProjectFrameworks)' != ''"
+           Text="The project sets both ZeroTargets and TargetFrameworks: dotnet in ZeroTargets adds .NET's framework; remove TargetFrameworks ('$(_ZeroProjectFrameworks)')." />
   </Target>
 
   <!-- The .NET SDK: 10.0.400 or newer. Older ones fail later with errors that
@@ -349,10 +414,10 @@
            Text="Zero C# builds on Apple Silicon Macs, not Intel ones; build on an Apple Silicon Mac, Linux (x64 or arm64) or Windows x64." />
     <Error Condition="'$(ZeroHostRid)' == '' and !$([MSBuild]::IsOSPlatform('OSX'))"
            Text="Zero C# can't make native programs on this machine yet; build on Linux (x64 or arm64), Windows x64 or an Apple Silicon Mac." />
-    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64' and '$(ZeroTarget)' != 'iossimulator-arm64' and '$(ZeroTarget)' != 'android-arm64' and '$(ZeroTarget)' != 'uefi-x64' and '$(ZeroTarget)' != 'uefi-arm64' and '$(ZeroTarget)' != 'c64' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4'"
-           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: linux-x64, linux-arm64, win-x64, osx-arm64, iossimulator-arm64, android-arm64, uefi-x64, uefi-arm64, c64, pico2, r4." />
-    <Error Condition="'$(ZeroTarget)' == 'c64' and '$(ZeroHostRid)' == 'linux-arm64'"
-           Text="ZeroTarget c64 builds on Linux x64, Windows x64 or an Apple Silicon Mac: llvm-mos, the compiler for the 6502, has no build for Linux arm64." />
+    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64' and '$(ZeroTarget)' != 'iossimulator-arm64' and '$(ZeroTarget)' != 'android-arm64' and '$(ZeroTarget)' != 'uefi-x64' and '$(ZeroTarget)' != 'uefi-arm64' and '$(ZeroTarget)' != 'c64' and '$(ZeroTarget)' != 'cx16' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4'"
+           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: linux-x64, linux-arm64, win-x64, osx-arm64, iossimulator-arm64, android-arm64, uefi-x64, uefi-arm64, c64, cx16, pico2, r4." />
+    <Error Condition="('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16') and '$(ZeroHostRid)' == 'linux-arm64'"
+           Text="ZeroTarget $(ZeroTarget) builds on Linux x64, Windows x64 or an Apple Silicon Mac: llvm-mos, the compiler for the 6502, has no build for Linux arm64." />
     <Error Condition="'$(ZeroGpu)' != '' and '$(ZeroGpu)' != 'Metal' and '$(ZeroGpu)' != 'Cuda'"
            Text="ZeroGpu '$(ZeroGpu)' isn't supported. Use Metal (an Apple Silicon Mac's GPU) or Cuda (an NVIDIA GPU on Linux; experimental)." />
     <Error Condition="'$(ZeroGpu)' == 'Metal' and '$(ZeroTarget)' != 'osx-arm64'"
@@ -505,7 +570,7 @@
       <ZeroNativeOutput>$(OutDir)$(ZeroTargetFolder)$(AssemblyName)</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'win-x64'">$(ZeroNativeOutput).exe</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroNativeOutput).efi</ZeroNativeOutput>
-      <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'c64'">$(ZeroNativeOutput).prg</ZeroNativeOutput>
+      <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).prg</ZeroNativeOutput>
       <!-- ZeroGpu: the kernels' bitcode, AIR, metallib and objects, in obj/. -->
       <ZeroGpuDir>$(IntermediateOutputPath)gpu/</ZeroGpuDir>
       <ZeroGpuObjects Condition="'$(ZeroGpu)' == 'Metal'">$(ZeroGpuDir)kernels.o;$(ZeroGpuDir)metal.o</ZeroGpuObjects>
@@ -563,6 +628,10 @@
       <!-- ld64.lld's command line is an input too (ZeroStripSymbols changes
            it), on macOS only: elsewhere the file isn't written. -->
       <ZeroLinkArgsInput Condition="'$(_ZeroApple)' == 'true'">$(ZeroLinkArgsFile)</ZeroLinkArgsInput>
+      <!-- The zerocore bflat compiles against: ref/'s, or on Windows and UEFI
+           the one built with -d LLP64, where C's long (CLong) is 32 bits. -->
+      <_ZeroNativeCoreLib>$(ZeroRefDir)System.Private.CoreLib.dll</_ZeroNativeCoreLib>
+      <_ZeroNativeCoreLib Condition="'$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroNativeCoreLib>
     </PropertyGroup>
     <ItemGroup>
       <!-- Zero libraries: every resolved reference that isn't zerocore or lib/
@@ -574,7 +643,7 @@
            FSharp.Core and the rest of ref/fsharp/. -->
       <_ZeroBitcodeReference Include="@(IntermediateAssembly->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp'" />
       <_ZeroBitcodeReference Include="@(Reference->'%(FullPath)')" Condition="'$(ZeroLanguage)' == 'FSharp' and '%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'BflatLib'" />
-      <ZeroNativeInput Include="$(ZeroRefDir)*.dll;$(ZeroNativeDir)*" />
+      <ZeroNativeInput Include="$(ZeroRefDir)*.dll;$(ZeroNativeDir)*;$(_ZeroNativeCoreLib)" />
       <_ZeroArg Include="@(Compile->'&quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'CSharp'" />
       <!-- The [LibraryImport] methods as [DllImport]s, from the SDK's generator (Sdk.props). -->
       <_ZeroLibraryImports Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(CompilerGeneratedFilesOutputPath)', 'ZeroCSharp.LibraryImport', 'ZeroCSharp.LibraryImport.LibraryImportGenerator', 'LibraryImports.g.cs'))"
@@ -585,8 +654,8 @@
       <!-- F#: the C# entry program, the F# IL, and zerocore under its own name. -->
       <_ZeroArg Include="&quot;$([System.IO.Path]::GetFullPath('$(ZeroFSharpEntrySource)'))&quot;" Condition="'$(ZeroLanguage)' == 'FSharp'" />
       <_ZeroArg Include="@(IntermediateAssembly->'-r &quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'FSharp'" />
-      <_ZeroArg Include="-r &quot;$(ZeroRefDir)System.Private.CoreLib.dll&quot;" Condition="'$(ZeroLanguage)' == 'FSharp'" />
-      <_ZeroArg Include="-r &quot;%(Reference.Identity)&quot;" Condition="'%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false'" />
+      <_ZeroArg Include="-r &quot;$(_ZeroNativeCoreLib)&quot;" />
+      <_ZeroArg Include="-r &quot;%(Reference.Identity)&quot;" Condition="'%(Reference.ZeroFramework)' == 'true' and '%(Reference.ZeroNative)' != 'false' and '%(Reference.Filename)' != 'System.Private.CoreLib'" />
       <_ZeroArg Include="@(ZeroLibraryReference->'-r &quot;%(FullPath)&quot;')" />
       <_ZeroArg Include="--stdlib:none --no-reflection" Condition="'$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--stdlib:none -O -o &quot;$(ZeroBitcodeIl)&quot;" Condition="'$(_ZeroBitcodeTarget)' == 'true'" />
@@ -728,13 +797,16 @@
   <!-- Every target's program and command line that a build may have made. -->
   <Target Name="ZeroNativeFiles">
     <ItemGroup>
-      <_ZeroAnyTarget Include="linux-x64;linux-arm64;win-x64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;pico2;r4" />
+      <_ZeroAnyTarget Include="linux-x64;linux-arm64;win-x64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4" />
       <ZeroNativeFile Include="$(OutDir)$(AssemblyName);$(OutDir)$(AssemblyName).exe" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName)')" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName).exe')" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName).efi')" />
       <!-- The C64: the program, and the linker's copy with symbols. -->
       <ZeroNativeFile Include="$(OutDir)c64/$(AssemblyName).prg;$(OutDir)c64/$(AssemblyName).prg.elf" />
+      <!-- The Commander X16: the same, and the code in banks, whose file is named
+           by zero-bitcode after the program. -->
+      <ZeroNativeFile Include="$(OutDir)cx16/$(AssemblyName).prg;$(OutDir)cx16/$(AssemblyName).prg.elf;$(OutDir)cx16/*.BNK" />
       <!-- The microcontrollers: the Pico 2's for the board and for QEMU, the
            Uno R4's for QEMU. -->
       <ZeroNativeFile Include="$(OutDir)pico2/$(AssemblyName).uf2;$(OutDir)pico2/$(AssemblyName).elf;$(OutDir)pico2/qemu/$(AssemblyName).elf;$(OutDir)r4/$(AssemblyName).elf" />
@@ -928,8 +1000,15 @@
     </PropertyGroup>
     <WriteLinesToFile File="$(_ZeroBuiltWithProps)" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Lines="&lt;Project&gt;&lt;ItemGroup&gt;&lt;ZeroLibraryBuiltWith Include=&quot;$(PackageId)&quot; SdkVersion=&quot;$(ZeroSdkVersion)&quot; /&gt;$(_ZeroPackLinkItems)&lt;/ItemGroup&gt;&lt;/Project&gt;" />
+    <!-- Several frameworks: this is the outer build, and zero03's dll is the
+         build for zero03's. -->
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="GetTargetPath" Properties="TargetFramework=$(ZeroSdkTfm)"
+             Condition="'$(_ZeroOuterBuild)' == 'true' and $([System.String]::Copy(';$(TargetFrameworks);').Contains(';$(ZeroSdkTfm);'))">
+      <Output TaskParameter="TargetOutputs" ItemName="_ZeroPackedDll" />
+    </MSBuild>
     <ItemGroup>
-      <None Include="$(TargetPath)" Pack="true" PackagePath="lib/$(ZeroSdkTfm)/" />
+      <_ZeroPackedDll Include="$(TargetPath)" Condition="'$(_ZeroOuterBuild)' != 'true'" />
+      <None Include="@(_ZeroPackedDll)" Pack="true" PackagePath="lib/$(ZeroSdkTfm)/" />
       <None Include="$(_ZeroBuiltWithProps)" Pack="true" PackagePath="build/;buildTransitive/" />
       <FileWrites Include="$(_ZeroBuiltWithProps)" />
     </ItemGroup>
@@ -963,7 +1042,7 @@
           Inputs="@(IntermediateAssembly)" Outputs="$(ZeroFSharpEntrySource);$(ZeroFSharpDefFile)">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" Source="$(ZeroFSharpEntrySource)"
                       Library="$(ZeroNativeLibrary)" DefFile="$(ZeroFSharpDefFile)" DllName="$(AssemblyName).dll"
-                      NoArguments="$([System.String]::Equals('$(ZeroTarget)', 'c64'))" />
+                      NoArguments="$([System.Text.RegularExpressions.Regex]::IsMatch('$(ZeroTarget)', '^(c64|cx16)$'))" />
   </Target>
   <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp'">
     <ZeroFSharpNativeInput Include="@(IntermediateAssembly)" />
@@ -1057,5 +1136,26 @@
     <ItemGroup>
       <FileWrites Include="$(ZeroFSharpImportLibrary)" />
     </ItemGroup>
+  </Target>
+
+  <!-- ZeroTargets: each native target's program, from a build with that
+       ZeroTarget, one after another (they share obj/'s IL, which the first
+       compiled: the others find it up to date). -->
+  <Target Name="ZeroBuildTargets" AfterTargets="Build" Condition="'$(_ZeroBuildEachTarget)' == 'true'">
+    <ItemGroup>
+      <_ZeroEachTarget Include="$(ZeroTargets)" Exclude="dotnet" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Build" Properties="ZeroTarget=%(_ZeroEachTarget.Identity)" />
+  </Target>
+  <Target Name="ZeroCleanTargets" AfterTargets="Clean" Condition="'$(_ZeroBuildEachTarget)' == 'true'">
+    <ItemGroup>
+      <_ZeroEachTarget Include="$(ZeroTargets)" Exclude="dotnet" />
+    </ItemGroup>
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="Clean" Properties="ZeroTarget=%(_ZeroEachTarget.Identity)" />
+  </Target>
+  <!-- dotnet run and publish take one target. -->
+  <Target Name="ZeroCheckOneTarget" BeforeTargets="ComputeRunArguments;PrepareForPublish" Condition="'$(_ZeroBuildEachTarget)' == 'true'">
+    <Error Code="ZERO018"
+           Text="This project builds several targets ($(_ZeroTargetList)); dotnet run and dotnet publish take one: add -p:ZeroTarget=&lt;target&gt;, one of those." />
   </Target>
 </Project>

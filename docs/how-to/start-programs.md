@@ -11,7 +11,8 @@ stalling, giving up when it takes too long, and keeping the rest of your program
 runs are the parts that go wrong.
 
 `lib/Process.cs` has .NET 11's API for this: `Process` and `ProcessStartInfo`, and the newer one-call
-forms `Process.Run` and `Process.RunAndCaptureText`, which return a `ProcessExitStatus`. Code written
+forms `Process.Run`, which returns a `ProcessExitStatus`, and `Process.RunAndCaptureText`, which
+returns a `ProcessTextOutput` with it. Code written
 against .NET 11 compiles here. Waiting for a program, or for its output, parks the
 [fiber](use-fibers.html) that waits and lets the others run, as a socket does.
 
@@ -202,4 +203,5 @@ the program starts.
 
 How a child starts underneath: on Linux, macOS and Android, `fork`, then the redirections, `chdir`
 and `execve` in the child, which inherits nothing else of yours; on Windows, `CreateProcessW` with
-real anonymous pipes, inheriting only its three standard streams.
+real anonymous pipes, inheriting only its three standard streams. On .NET (`ZeroTarget=dotnet`), where `fork` isn't
+safe beside the runtime's other threads, `posix_spawn` starts it.

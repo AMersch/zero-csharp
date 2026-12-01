@@ -100,6 +100,9 @@ public sealed class SafeFileHandle : IDisposable
 /// </summary>
 public sealed class SafeProcessHandle : IDisposable
 {
+    // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
+    static readonly Func<SafeProcessHandle, CancellationToken, ProcessExitStatus> s_wait = static (h, token) => h.Wait(0, token) ?? throw new OperationCanceledException(token);
+
     int _pid;
     int _exitFd = -1;           // a pidfd or a Windows process number; -1: none (or reaped)
     ProcessExitStatus? _status;
@@ -190,7 +193,7 @@ public sealed class SafeProcessHandle : IDisposable
 
     /// <summary>Waits until it has ended; canceled (without killing it) if the token is first.</summary>
     public Task<ProcessExitStatus> WaitForExitAsync(CancellationToken cancellationToken = default)
-        => Process.RunOnFiber(this, cancellationToken, static (h, token) => h.Wait(0, token) ?? throw new OperationCanceledException(token));
+        => Process.RunOnFiber(this, cancellationToken, s_wait);
 
     /// <summary>Waits until it has ended, killing it if the token is canceled first (Canceled is true then).</summary>
     public Task<ProcessExitStatus> WaitForExitOrKillOnCancellationAsync(CancellationToken cancellationToken)

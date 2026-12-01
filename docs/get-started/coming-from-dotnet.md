@@ -44,8 +44,9 @@ instead, and lists what compiles as usual but behaves differently.
 | `[DllImport]`, `[LibraryImport]` | Work, bound when linking; `ZeroDllImports` names libraries besides `libc` and `libm.so.6`. No marshalling: numbers, pointers, enums and structs of them | [Install with dotnet](install-with-dotnet.html#call-c-functions) |
 | `[UnmanagedCallersOnly]` exports, NativeAOT's `NativeLib=Shared` | The same | [Build a native library](../how-to/build-a-native-library.html) |
 
-There is no reflection, no `JsonSerializer` or `JsonDocument`, and no `HttpClient`. For anything else
-the C library has, call it yourself with `[DllImport]`.
+There is no reflection: `JsonSerializer` works through its source generator instead
+([Turn objects into JSON and back](../how-to/serialize-json.html)). There is no `HttpClient`. For
+anything else the C library has, call it yourself with `[DllImport]`.
 
 ## Output and input
 

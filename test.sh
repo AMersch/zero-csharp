@@ -149,6 +149,7 @@ SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
@@ -228,6 +229,7 @@ DOS_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
@@ -355,6 +357,7 @@ ARM_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"

@@ -284,9 +284,9 @@ CX16_SAMPLES=(
     SmallScratch
 )
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
-# Registers, Interrupts, Spi and Shared are theirs only, and check themselves
-# (Pins, Buses and Cores too, but they need the real chip: ./run.sh --pico2
-# --board Pins).
+# Registers, Interrupts, Spi, Shared and PioAsm are theirs only, and check
+# themselves (Pins, Buses, Cores and Pio too, but they need the real chip:
+# ./run.sh --pico2 --board Pins).
 # The Uno R4
 # has 32 KB of RAM for a program's data, stacks and heap: these fit.
 ARM_SAMPLES=(
@@ -348,6 +348,7 @@ ARM_SAMPLES=(
     Interrupts
     Spi
     Shared
+    PioAsm
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
 # these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's

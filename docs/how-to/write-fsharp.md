@@ -888,6 +888,12 @@ The C64 has about 50 KB for a program and its memory, and some F# costs more the
   report with `Out.Write`, piece by piece.
 - **A function defined inside another one** that uses its values is a closure, made when the outer
   one runs. The game's frame loop is a function of its own, so that playing allocates nothing.
+- **A module-level `let mutable`** keeps a static constructor in the program: the compiler can't
+  work it out at build time, so every function that reads or writes the value first checks that it
+  has run. In the language model (`samples/C64Llm`), two such values cost 2.8 KB of memory and 7%
+  of its speed. A field in a type, `[<DefaultValue>] static val mutable`, holds the same value with
+  nothing to run: it starts at zero. Module values that never change, set from constants, cost
+  nothing.
 
 ## Use libraries
 

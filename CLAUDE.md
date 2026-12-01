@@ -46,7 +46,7 @@ Statics computed at build time (ILC preinitialization) only fold `+ - * / % & | 
 - Native to the Mac (no Docker for running): `--mac`, `--ios` (simulator), `--gpu` (Metal).
 - In emulators: `--win` (Wine, in the container), `--wasm` (wasmtime), `--dos` (Bochs, not QEMU:
   only Bochs refuses non-386 instructions), `--c64` (VICE), `--uefi` (QEMU + OVMF),
-  `--pico2`/`--r4` (QEMU), `--android` (adb, or `ANDROID_RUN=container`).
+  `--pico2`/`--r4`/`--riscv` (QEMU), `--android` (adb, or `ANDROID_RUN=container`).
 - Cross-architecture Linux: `BFLAT_ARCH=x64` / `arm64`.
 - Real Windows, CUDA on a real NVIDIA GPU, and real boards run only on CI or not at all: say so
   instead of claiming they were tested.

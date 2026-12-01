@@ -389,6 +389,75 @@ A node has one parent: to move it, take it out first (`Remove`, `RemoveAt`), or 
 does. Parsed nodes keep the document's text until they are changed: a parsed `5` converts to any
 number type that holds it, while `JsonValue.Create(5)` holds an `int` and converts only to `int`,
 as on .NET.
+## Guids
+
+A `Guid` goes in as a string in the "D" format, and comes back out of one with `GetGuid`, as in .NET:
+
+<!-- sample: samples/Json.cs guids -->
+```csharp
+using (var json = new Utf8JsonWriter(output))
+{
+    json.WriteStartObject();
+    json.WriteString("id", id);
+    json.WriteEndObject();
+}
+// {"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}
+var reader = new Utf8JsonReader(output.WrittenSpan);
+reader.Read();
+reader.Read();
+reader.Read();
+Guid back = reader.GetGuid();
+```
+
+`GetGuid` takes only that format (either case, escapes undone), as .NET's does: braces, parentheses
+or the 32 digits without dashes throw `FormatException`, and `TryGetGuid` says `false` instead.
+
+## Dates
+
+`DateTime` and `DateTimeOffset` go in as ISO 8601 strings and come back out with `GetDateTime` and
+`GetDateTimeOffset`, as in .NET:
+
+<!-- sample: samples/Json.cs dates -->
+```csharp
+using (var json = new Utf8JsonWriter(output))
+{
+    json.WriteStartObject();
+    json.WriteString("utc",
+        new DateTime(2026, 12, 1, 9, 30, 0, DateTimeKind.Utc));
+    json.WriteString("istanbul", new DateTimeOffset(
+        2026, 12, 1, 12, 30, 0, 500, TimeSpan.FromHours(3)));
+    json.WriteEndObject();
+}
+// {"utc":"2026-12-01T09:30:00Z",
+//  "istanbul":"2026-12-01T12:30:00.5+03:00"}
+var reader = new Utf8JsonReader(output.WrittenSpan);
+reader.Read();
+reader.Read();
+reader.Read();
+DateTime utc = reader.GetDateTime();             // Kind: Utc
+reader.Read();
+reader.Read();
+DateTimeOffset there = reader.GetDateTimeOffset(); // +03:00
+```
+
+The writer uses the round-trip "O" format without the fraction's trailing zeros: `Z` for a UTC
+`DateTime`, the offset for a local one or a `DateTimeOffset`, nothing for one of no kind. The reader
+takes what .NET's does:
+
+```text
+  2026-12-01                          a date alone, at midnight
+  2026-12-01T09:30                    seconds may be left out
+  2026-12-01T09:30:15.123456789       up to 16 fraction digits, 7 kept
+  2026-12-01T24:00                    the end of the day: the next one's 00:00
+  2026-12-01T09:30Z                   UTC
+  2026-12-01T09:30+03:00              an offset: hh:mm, or hh alone
+  2026-12-01T09:30-02                 (not +0300: the colon is needed)
+```
+
+With `Z`, `GetDateTime` gives a UTC `DateTime`; with an offset, that moment in local time; with
+neither, one of no kind. `GetDateTimeOffset` reads a date with neither as local time. Anything
+else (a space for the `T`, February 30th, an offset past 14 hours) throws `FormatException`, and
+`TryGetDateTime` says `false` instead.
 
 ## Text that isn't JSON
 
@@ -418,15 +487,14 @@ there text that isn't JSON always ends the program.
 ## What differs from .NET
 
 - The reader takes the whole document as one span, not a `ReadOnlySequence`, and not in pieces.
-- The writer has no `FlushAsync`, `DisposeAsync` or `JsonEncodedText`, and doesn't write `DateTime`
-  or `Guid` values yet.
+- The writer has no `FlushAsync`, `DisposeAsync` or `JsonEncodedText`.
 - `JavaScriptEncoder` has .NET's two ready-made encoders but no way to make another.
 - `JsonNode`'s `JsonValue.Create<T>`, `Add<T>` and `ReplaceWith<T>` take numbers, strings, `bool`,
   `char`, `JsonElement` and nodes; .NET serializes any other type, which needs reflection here. No
   `DateTime`, `DateTimeOffset` or `Guid` conversions, and no `ParseAsync`.
-- `JsonDocument` has no `DateTime`, `DateTimeOffset` or `Guid` getters yet, and `Dispose` frees
-  nothing (see above). `JsonElement.ValueEquals` with a span on a `null` value is false; .NET answers
-  true for a `default` span, which zerocore can't tell from an empty one.
+- `JsonDocument`'s `Dispose` frees nothing (see above). `JsonElement.ValueEquals` with a span on a
+  `null` value is false; .NET answers true for a `default` span, which zerocore can't tell from an
+  empty one.
 - On .NET, the reader's exception is a `JsonReaderException`, an internal type derived from
   `JsonException`, with the same message.
 

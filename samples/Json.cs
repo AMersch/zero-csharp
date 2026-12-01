@@ -59,6 +59,8 @@ public static class Program
         ReadingValues();
         ReadingOptions();
         RoundTrip();
+        Guids();
+        Dates();
         return s_failures;
     }
 
@@ -437,6 +439,10 @@ public static class Program
 
         Same("trailing commas", "StartObject@0 PropertyName@1 StartArray@1 Number@2 EndArray@1 EndObject@0",
             Tokens("{\"a\": [1,],}"u8, new JsonReaderOptions { AllowTrailingCommas = true }));
+        // After a property name, a comment, a comma and a comment, .NET takes
+        // a value where a name would be, a string too.
+        Same("a string after a comma and comments", "StartObject@0 PropertyName@1 Comment@1 Comment@1 String@1 PropertyName@1 Number@1 EndObject@0",
+            Tokens("{\"a\":/*c*/,/*d*/\"b\",\"c\":1}"u8, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Allow }));
         Same("several values", "Number@0 StartArray@0 EndArray@0 String@0",
             Tokens("1 [] \"x\""u8, new JsonReaderOptions { AllowMultipleValues = true }));
         Same("deep within MaxDepth", "StartArray@0 StartArray@1 EndArray@1 EndArray@0",
@@ -476,5 +482,107 @@ public static class Program
         Check("decimal.MaxValue read back", reader.GetDecimal() == decimal.MaxValue);
         Check("the end", reader.Read() && reader.TokenType == JsonTokenType.EndArray && !reader.Read());
         Section("round trip");
+    }
+
+    // Guids as .NET writes and reads them: strings in the "D" format.
+    static void Guids()
+    {
+        var id = new Guid("ca761232-ed42-11ce-bacd-00aa0057b223");
+        var output = new ArrayBufferWriter<byte>();
+        // docs:guids
+        using (var json = new Utf8JsonWriter(output))
+        {
+            json.WriteStartObject();
+            json.WriteString("id", id);
+            json.WriteEndObject();
+        }
+        // {"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}
+        var reader = new Utf8JsonReader(output.WrittenSpan);
+        reader.Read();
+        reader.Read();
+        reader.Read();
+        Guid back = reader.GetGuid();
+        // docs:end
+        Same("written", "{\"id\":\"ca761232-ed42-11ce-bacd-00aa0057b223\"}", Encoding.UTF8.GetString(output.WrittenSpan));
+        Check("read back", back == id);
+
+        reader = new Utf8JsonReader("[\"CA761232-ED42-11CE-BACD-00AA0057B223\", "u8
+            + "\"\\u0063a761232-ed42-11ce-bacd-00aa0057b223\", "u8
+            + "\"{ca761232-ed42-11ce-bacd-00aa0057b223}\", \"ca761232ed4211cebacd00aa0057b223\"]"u8);
+        reader.Read();
+        reader.Read();
+        Check("upper case", reader.GetGuid() == id);
+        reader.Read();
+        Check("escaped", reader.ValueIsEscaped && reader.GetGuid() == id);
+        reader.Read();
+        Check("only D: not B", !reader.TryGetGuid(out Guid none) && none == Guid.Empty);
+        reader.Read();
+        Check("only D: not N", !reader.TryGetGuid(out _));
+        Section("Guids");
+    }
+
+    // Dates as .NET writes and reads them: ISO 8601 strings.
+    static void Dates()
+    {
+        var output = new ArrayBufferWriter<byte>();
+        // docs:dates
+        using (var json = new Utf8JsonWriter(output))
+        {
+            json.WriteStartObject();
+            json.WriteString("utc",
+                new DateTime(2026, 12, 1, 9, 30, 0, DateTimeKind.Utc));
+            json.WriteString("istanbul", new DateTimeOffset(
+                2026, 12, 1, 12, 30, 0, 500, TimeSpan.FromHours(3)));
+            json.WriteEndObject();
+        }
+        // {"utc":"2026-12-01T09:30:00Z",
+        //  "istanbul":"2026-12-01T12:30:00.5+03:00"}
+        var reader = new Utf8JsonReader(output.WrittenSpan);
+        reader.Read();
+        reader.Read();
+        reader.Read();
+        DateTime utc = reader.GetDateTime();             // Kind: Utc
+        reader.Read();
+        reader.Read();
+        DateTimeOffset there = reader.GetDateTimeOffset(); // +03:00
+        // docs:end
+        Same("written", "{\"utc\":\"2026-12-01T09:30:00Z\",\"istanbul\":\"2026-12-01T12:30:00.5+03:00\"}",
+            Encoding.UTF8.GetString(output.WrittenSpan));
+        Check("read back", utc == new DateTime(2026, 12, 1, 9, 30, 0) && utc.Kind == DateTimeKind.Utc
+            && there.Offset == TimeSpan.FromHours(3) && there.UtcDateTime == utc.AddMilliseconds(500));
+
+        output = new ArrayBufferWriter<byte>();
+        using (var json = new Utf8JsonWriter(output))
+        {
+            json.WriteStartArray();
+            json.WriteStringValue(new DateTime(638_000_000_001_234_567));
+            json.WriteStringValue(new DateTime(2026, 12, 1));
+            json.WriteEndArray();
+        }
+        Same("no kind, the fraction trimmed", "[\"2022-09-28T22:13:20.1234567\",\"2026-12-01T00:00:00\"]",
+            Encoding.UTF8.GetString(output.WrittenSpan));
+
+        reader = new Utf8JsonReader(Encoding.UTF8.GetBytes("[\"2026-12-01\", \"2026-12-01T09:30\", "
+            + "\"2026-12-01T09:30:15.123456789Z\", \"2026-12-01T24:00\", \"2026-12-01T09:30:00-02:30\", "
+            + "\"2026-02-29\", \"2026-12-01 09:30\"]"));
+        reader.Read();
+        reader.Read();
+        Check("a date alone", reader.GetDateTime() == new DateTime(2026, 12, 1) && reader.GetDateTime().Kind == DateTimeKind.Unspecified);
+        reader.Read();
+        Check("no seconds", reader.GetDateTime() == new DateTime(2026, 12, 1, 9, 30, 0));
+        reader.Read();
+        Check("seven fraction digits kept", reader.GetDateTime().Ticks == new DateTime(2026, 12, 1, 9, 30, 15).Ticks + 1_234_567);
+        reader.Read();
+        Check("24:00 is the next day", reader.GetDateTime() == new DateTime(2026, 12, 2));
+        reader.Read();
+        // With an offset, a DateTime is that moment in local time.
+        Check("an offset, as local time", reader.GetDateTime().Kind == DateTimeKind.Local
+            && reader.GetDateTime().ToUniversalTime() == new DateTime(2026, 12, 1, 12, 0, 0)
+            && reader.GetDateTimeOffset().Offset == new TimeSpan(-2, -30, 0));
+        reader.Read();
+        Check("no February 29th in 2026", !reader.TryGetDateTime(out DateTime none) && none == default && !reader.TryGetDateTimeOffset(out _));
+        reader.Read();
+        Check("a space isn't a T", !reader.TryGetDateTime(out _));
+        Section("dates");
     }
 }

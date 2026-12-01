@@ -5,8 +5,9 @@
 //       Out.Line(entry.Name, entry.IsDirectory ? "/" : "");
 //   Directory.Delete("logs", recursive: true);
 //
-// Linux, macOS, Windows and WebAssembly (see lib/FileSystem.cs). Failures come
-// back as a FileError rather than ending the program.
+// Linux, macOS, Windows, WebAssembly and the Commander X16 (see
+// lib/FileSystem.cs). Failures come back as a FileError rather than ending the
+// program.
 
 using System;
 using System.Runtime.InteropServices;
@@ -59,7 +60,7 @@ public static class Directory
     /// </summary>
     public static FileError Delete(ReadOnlySpan<char> path, bool recursive = false)
     {
-        Span<byte> name = stackalloc byte[FileSystem.MaxPath];
+        Span<byte> name = stackalloc byte[FileSystem.PathBytes];
         int length = FileSystem.ToC(path, name);
         if (length < 0)
             return FileError.InvalidPath;
@@ -99,12 +100,12 @@ public static class Directory
     /// </summary>
     public static string GetCurrentDirectory()
     {
-        Span<byte> buffer = stackalloc byte[FileSystem.MaxPath];
+        Span<byte> buffer = stackalloc byte[FileSystem.PathBytes];
         unsafe
         {
-            // SAFETY: getcwd writes at most MaxPath bytes, '\0' included.
+            // SAFETY: getcwd writes at most the buffer's length, '\0' included.
             fixed (byte* b = buffer)
-                if (FileSystem.getcwd(b, FileSystem.MaxPath) == null)
+                if (FileSystem.getcwd(b, (nuint)buffer.Length) == null)
                     return "";
         }
         return FileSystem.ToString(buffer.Slice(0, FileSystem.Length(buffer)));
@@ -145,7 +146,7 @@ public static class Directory
                 entries.Error = FileError.Other;
                 return entries;
             }
-            var name = new Span<byte>(state + DirectoryEntries.PathAt, FileSystem.MaxPath);
+            var name = new Span<byte>(state + DirectoryEntries.PathAt, FileSystem.PathBytes);
             int length = FileSystem.ToC(path, name);
             if (length < 0)
             {
@@ -281,7 +282,7 @@ public static class Directory
                 if (FileSystem.IsDotOrDotDot(entryName))
                     continue;
                 int end = length + 1 + entryName.Length;
-                if (end + 1 > FileSystem.MaxPath)
+                if (end + 1 > FileSystem.PathBytes)
                 {
                     result = FileError.InvalidPath;
                     break;
@@ -333,10 +334,11 @@ public ref struct DirectoryEntries
 {
     // The state, from calloc: the DIR*, the directory's path length, the
     // current name as UTF-16, and the directory's path with room for a name.
-    internal const int PathLengthAt = 8, NameAt = 16, NameChars = 1024;
-    internal const int PathAt = NameAt + NameChars * 2;
-    internal const int PathRoom = FileSystem.MaxPath + 1024;
-    internal const nuint StateSize = PathAt + PathRoom;
+    internal const int PathLengthAt = 8, NameAt = 16;
+    internal static int NameChars => FileSystem.Small ? 96 : 1024;     // a few KB are too much for an X16
+    internal static int PathAt => NameAt + NameChars * 2;
+    internal static int PathRoom => FileSystem.PathBytes + NameChars;
+    internal static nuint StateSize => (nuint)(PathAt + PathRoom);
 
     internal unsafe byte* State;
     DirectoryEntry _current;

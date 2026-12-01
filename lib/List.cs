@@ -105,10 +105,40 @@ public struct ArenaList<T> where T : unmanaged
         {
             // SAFETY: _header points at a live header (the arena hasn't been reset;
             // Arena.Reset() is unsafe and its caller promises that).
-            if (_header->Count == _header->Capacity && !Grow())
+            if (_header->Count == _header->Capacity && !Grow(_header->Count + 1))
                 added = false;
             else
                 _header->Data[_header->Count++] = item;
+        }
+        if (mine)
+            Unclaim();
+        return added;
+    }
+
+    /// <summary>
+    /// Appends each of <paramref name="items"/>, growing the list once for all
+    /// of them. Returns false, and adds none, if the list isn't created or the
+    /// arena is full.
+    /// </summary>
+    public bool AddRange(ReadOnlySpan<T> items)
+    {
+        if (_header == null)
+            return false;
+        DebugCheck();
+        bool mine = Claim();
+        bool added = true;
+        unsafe
+        {
+            // SAFETY: a live header, as in Add. If items is this list's own
+            // AsSpan, growing leaves the old buffer allocated, so it stays readable.
+            int count = _header->Count;
+            if (items.Length > _header->Capacity - count && !Grow(count + items.Length))
+                added = false;
+            else
+            {
+                items.CopyTo(new Span<T>(_header->Data + count, items.Length));
+                _header->Count = count + items.Length;
+            }
         }
         if (mine)
             Unclaim();
@@ -283,15 +313,19 @@ public struct ArenaList<T> where T : unmanaged
         }
     }
 
-    unsafe bool Grow()
+    // Grows to at least needed items: double, or needed if that is more.
+    unsafe bool Grow(int needed)
     {
         unsafe
         {
             int oldCapacity = _header->Capacity;
-            if (oldCapacity > int.MaxValue / 2)
+            if (needed < 0) // count + items overflowed
                 return false;
-
-            int newCapacity = oldCapacity * 2;
+            int newCapacity = oldCapacity > int.MaxValue / 2 ? int.MaxValue : oldCapacity * 2;
+            if (newCapacity < needed)
+                newCapacity = needed;
+            if (newCapacity == oldCapacity || (nuint)newCapacity > ~(nuint)0 / (nuint)sizeof(T))
+                return false;
             Arena arena = _header->Arena;
             T* oldData = _header->Data;
 

@@ -228,9 +228,9 @@ test_hello_compiles() {
 test_console_is_an_error() {
     local dir
     dir=$(fixture console)
-    if run_in "$dir" console build; then fail "Console.Error is an error" "the build succeeded"; return; fi
-    if ! grep -q 'CS0117' "$LOG"; then fail "Console.Error is an error" "no CS0117"; return; fi
-    pass "Console.Error is an error"
+    if run_in "$dir" console build; then fail "a missing Console API is an error" "the build succeeded"; return; fi
+    if ! grep -q 'CS0117' "$LOG"; then fail "a missing Console API is an error" "no CS0117"; return; fi
+    pass "a missing Console API is an error"
 }
 
 test_unions_compile() {
@@ -265,6 +265,7 @@ test_payload_complete() {
              native/android-arm64/{zerocore,runtime}.o native/android-arm64/dotnet-run.sh \
              native/uefi-x64/{start,runtime,machine,stack,zerocore}.obj native/uefi-x64/libm.lib \
              native/uefi-arm64/{start,runtime,machine,stack,zerocore}.obj native/uefi-arm64/libm.lib \
+             native/llp64/System.Private.CoreLib.dll \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
              native/cx16/System.Private.CoreLib.dll native/cx16/runtime.c native/cx16/math.c \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
@@ -491,7 +492,7 @@ test_cx16_target() {
         cp "$out/native.prg" bin/cx16/SdkSmallMathFunctions.prg
         cp "$out/NATIVE.BNK" bin/cx16/NATIVE.BNK
         LOG=$WORK/cx16-run.log
-        if ! cx16/run.sh SdkSmallMathFunctions < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
+        if ! X16_SDCARD= cx16/run.sh SdkSmallMathFunctions < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
             fail "$name" "SmallMathFunctions failed in x16emu: $(tail -3 "$WORK/cx16.out" | tr '\n' ' ')"; return
         fi
         rm -f bin/cx16/SdkSmallMathFunctions.prg bin/cx16/NATIVE.BNK
@@ -3335,6 +3336,7 @@ FSHARP_DOC_SAMPLES=(
     Strings
     Unicode
     Parsing
+    Decimals
     Pipe
     Keys
     Memory
@@ -3343,6 +3345,7 @@ FSHARP_DOC_SAMPLES=(
     Streams
     Catches
     Fibers
+    SmallConsoleError
 )
 test_fsharp_doc_samples() {
     local name="F# doc samples" s dir input out expected code

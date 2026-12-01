@@ -300,8 +300,9 @@ namespace System
             // ---- parsing ----
 
             // Where `value` ends if s has it at p, else -1. A no-break space
-            // (U+00A0 or U+202F) in value also matches a space, as in .NET.
-            private static int Match(ReadOnlySpan<char> s, int p, string value)
+            // (U+00A0 or U+202F) in value also matches a space, as in .NET,
+            // except in text that was UTF-8 (.NET's UTF-8 parsing compares bytes).
+            private static int Match(ReadOnlySpan<char> s, int p, string value, bool utf8 = false)
             {
                 if (value.Length == 0)
                     return -1;
@@ -309,15 +310,15 @@ namespace System
                 {
                     char c = At(s, p);
                     char v = value[i];
-                    if (c != v && !((v == '\u00A0' || v == '\u202F') && c == ' '))
+                    if (c != v && (utf8 || !((v == '\u00A0' || v == '\u202F') && c == ' ')))
                         return -1;
                 }
                 return p;
             }
 
-            private static int MatchNegative(ReadOnlySpan<char> s, int p, NumberFormatInfo info)
+            private static int MatchNegative(ReadOnlySpan<char> s, int p, NumberFormatInfo info, bool utf8 = false)
             {
-                int end = Match(s, p, info._negativeSign);
+                int end = Match(s, p, info._negativeSign, utf8);
                 if (end < 0 && info.AllowHyphenDuringParsing && At(s, p) == '-')
                     end = p + 1;
                 return end;
@@ -363,7 +364,7 @@ namespace System
                             n.Negative = true;
                         }
                         else if ((style & NumberStyles.AllowLeadingSign) != 0 && (state & StateSign) == 0
-                            && ((next = Match(s, p, info._positiveSign)) >= 0 || ((next = MatchNegative(s, p, info)) >= 0 && (n.Negative = true))))
+                            && ((next = Match(s, p, info._positiveSign, n.Utf8)) >= 0 || ((next = MatchNegative(s, p, info, n.Utf8)) >= 0 && (n.Negative = true))))
                         {
                             state |= StateSign;
                             p = next - 1;
@@ -373,7 +374,7 @@ namespace System
                             state |= StateSign | StateParens;
                             n.Negative = true;
                         }
-                        else if (symbol != null && (next = Match(s, p, symbol)) >= 0)
+                        else if (symbol != null && (next = Match(s, p, symbol, n.Utf8)) >= 0)
                         {
                             state |= StateCurrency;
                             symbol = null;
@@ -399,7 +400,7 @@ namespace System
                             if (count < n.Capacity)
                             {
                                 n.Digits[count] = (byte)(ch - '0');
-                                if (ch != '0')
+                                if (ch != '0' || n.Decimal)
                                     end = count + 1;
                             }
                             else if (ch != '0')
@@ -417,13 +418,13 @@ namespace System
                         }
                     }
                     else if ((style & NumberStyles.AllowDecimalPoint) != 0 && (state & StateDecimal) == 0
-                        && ((next = Match(s, p, point)) >= 0 || (currency && (state & StateCurrency) == 0 && (next = Match(s, p, info._numberDecimalSeparator)) >= 0)))
+                        && ((next = Match(s, p, point, n.Utf8)) >= 0 || (currency && (state & StateCurrency) == 0 && (next = Match(s, p, info._numberDecimalSeparator, n.Utf8)) >= 0)))
                     {
                         state |= StateDecimal;
                         p = next - 1;
                     }
                     else if ((style & NumberStyles.AllowThousands) != 0 && (state & StateDigits) != 0 && (state & StateDecimal) == 0
-                        && ((next = Match(s, p, separator)) >= 0 || (currency && (state & StateCurrency) == 0 && (next = Match(s, p, info._numberGroupSeparator)) >= 0)))
+                        && ((next = Match(s, p, separator, n.Utf8)) >= 0 || (currency && (state & StateCurrency) == 0 && (next = Match(s, p, info._numberGroupSeparator, n.Utf8)) >= 0)))
                     {
                         p = next - 1;
                     }
@@ -442,12 +443,12 @@ namespace System
                     int before = p;
                     ch = At(s, ++p);
                     bool negative = false;
-                    if ((next = Match(s, p, info._positiveSign)) >= 0)
+                    if ((next = Match(s, p, info._positiveSign, n.Utf8)) >= 0)
                     {
                         p = next;
                         ch = At(s, p);
                     }
-                    else if ((next = MatchNegative(s, p, info)) >= 0)
+                    else if ((next = MatchNegative(s, p, info, n.Utf8)) >= 0)
                     {
                         p = next;
                         ch = At(s, p);
@@ -484,7 +485,7 @@ namespace System
                     if (!IsWhite(ch) || (style & NumberStyles.AllowTrailingWhite) == 0)
                     {
                         if ((style & NumberStyles.AllowTrailingSign) != 0 && (state & StateSign) == 0
-                            && ((next = Match(s, p, info._positiveSign)) >= 0 || ((next = MatchNegative(s, p, info)) >= 0 && (n.Negative = true))))
+                            && ((next = Match(s, p, info._positiveSign, n.Utf8)) >= 0 || ((next = MatchNegative(s, p, info, n.Utf8)) >= 0 && (n.Negative = true))))
                         {
                             state |= StateSign;
                             p = next - 1;
@@ -493,7 +494,7 @@ namespace System
                         {
                             state &= ~StateParens;
                         }
-                        else if (symbol != null && (next = Match(s, p, symbol)) >= 0)
+                        else if (symbol != null && (next = Match(s, p, symbol, n.Utf8)) >= 0)
                         {
                             symbol = null;
                             p = next - 1;
@@ -509,7 +510,8 @@ namespace System
                     return false;
                 if ((state & StateNonZero) == 0)
                 {
-                    n.Scale = 0;
+                    if (!n.Decimal)
+                        n.Scale = 0;
                     if (n.Integer && (state & StateDecimal) == 0)
                         n.Negative = false;
                 }

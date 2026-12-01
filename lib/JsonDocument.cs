@@ -21,7 +21,6 @@
 // - Dispose doesn't hand memory back (the document's arrays are wherever
 //   objects go, an arena perhaps); a disposed document still throws
 //   ObjectDisposedException when used, as on .NET.
-// - No DateTime, DateTimeOffset or Guid getters yet.
 
 using System;
 using System.Collections;
@@ -571,6 +570,36 @@ namespace System.Text.Json
         {
             Expect(JsonTokenType.String, "String");
             return _parent.ReaderAt(_index).TryGetBytesFromBase64(out value);
+        }
+
+        /// <summary>The string as a Guid, in the "D" format; FormatException unless it is one.</summary>
+        public Guid GetGuid() => TryGetGuid(out Guid value) ? value : throw new FormatException();
+
+        /// <summary>The string as a Guid, or false unless it is one in the "D" format.</summary>
+        public bool TryGetGuid(out Guid value)
+        {
+            Expect(JsonTokenType.String, "String");
+            return _parent.ReaderAt(_index).TryGetGuid(out value);
+        }
+
+        /// <summary>The string as a DateTime, an ISO 8601 date as .NET reads one; FormatException unless it is one.</summary>
+        public DateTime GetDateTime() => TryGetDateTime(out DateTime value) ? value : throw new FormatException();
+
+        /// <summary>The string as a DateTime, or false unless it is an ISO 8601 date.</summary>
+        public bool TryGetDateTime(out DateTime value)
+        {
+            Expect(JsonTokenType.String, "String");
+            return _parent.ReaderAt(_index).TryGetDateTime(out value);
+        }
+
+        /// <summary>The string as a DateTimeOffset, an ISO 8601 date as .NET reads one; FormatException unless it is one.</summary>
+        public DateTimeOffset GetDateTimeOffset() => TryGetDateTimeOffset(out DateTimeOffset value) ? value : throw new FormatException();
+
+        /// <summary>The string as a DateTimeOffset, or false unless it is an ISO 8601 date.</summary>
+        public bool TryGetDateTimeOffset(out DateTimeOffset value)
+        {
+            Expect(JsonTokenType.String, "String");
+            return _parent.ReaderAt(_index).TryGetDateTimeOffset(out value);
         }
 
         private Utf8JsonReader Number()

@@ -21,6 +21,11 @@ null: JsonException: The JSON value could not be converted to System.Int32. Path
 {"Counts":{"edges":"four"}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts.edges | LineNumber: 0 | BytePositionInLine: 25.
 {"Counts":{"a.b":null}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts['a.b'] | LineNumber: 0 | BytePositionInLine: 21.
 {"Counts":[]}: JsonException: The JSON value could not be converted to System.Collections.Generic.Dictionary`2[System.String,System.Int32]. Path: $.Counts | LineNumber: 0 | BytePositionInLine: 11.
+{"Counts":{"a$b":true}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts['a$b'] | LineNumber: 0 | BytePositionInLine: 21.
+{"Counts":{"x/y":true}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts['x/y'] | LineNumber: 0 | BytePositionInLine: 21.
+{"Counts":{"q\"r":true}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts['q"r'] | LineNumber: 0 | BytePositionInLine: 22.
+{"Counts":{"it's":true}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts['it\'s'] | LineNumber: 0 | BytePositionInLine: 22.
+{"Counts":{"back\\slash":true}}: JsonException: The JSON value could not be converted to System.Int32. Path: $.Counts['back\\slash'] | LineNumber: 0 | BytePositionInLine: 29.
 {"Grid":[[1,2],[3,256]]}: JsonException: The JSON value could not be converted to System.Byte. Path: $.Grid[1][1] | LineNumber: 0 | BytePositionInLine: 21.
 {"Area":"NaN"}: JsonException: The JSON value could not be converted to System.Double. Path: $.Area | LineNumber: 0 | BytePositionInLine: 13.
 {"Area":1e400}: no exception

@@ -154,6 +154,10 @@ written.
 Board.Write(0xd0000018, 1u << 15);   // Pico 2: GP15 high (SIO GPIO_OUT_SET)
 ```
 
+On a Pico 2 there is more than the LED: pins of your own, buttons, I2C sensors and displays, serial
+lines, SPI, PWM, the ADC, interrupts from any of them, the second core, PIO and a console over USB.
+[Use a Pico 2's pins and buses](use-pico2-hardware.html) shows each, with its wiring.
+
 For several things going on at once (blink one LED, watch a button, print), [fibers](use-fibers.html)
 give each its own loop: `Fiber.Spawn` each one, call `Fiber.Sleep` or `Fiber.Yield` in its loop, and
 `Fiber.Run`. A fiber's stack is 4 KB by default here; see
@@ -163,7 +167,7 @@ give each its own loop: `Fiber.Spawn` each one, call `Fiber.Sleep` or `Fiber.Yie
 
 `./build.sh --pico2` writes each program twice: `bin/pico2/<Sample>.elf` for QEMU, and
 `bin/pico2/board/<Sample>.uf2` (with its `.elf`) for the board. The board's version starts the chip
-itself, from its 12 MHz crystal, and talks over a serial console instead of semihosting:
+itself, at 150 MHz from its 12 MHz crystal, and talks over a serial console instead of semihosting:
 
 - **Console:** UART0, 115200 baud, on GP0 (TX, pin 1) and GP1 (RX, pin 2), with GND on pin 3. The
   Raspberry Pi Debug Probe has a UART port for exactly this; any 3.3 V USB-serial adapter works too.
@@ -196,8 +200,9 @@ three bugs. Not for arithmetic: Wokwi gets `double` division wrong in the last b
 Collections differs), while QEMU runs the same code correctly. Blink, Llama and most samples print
 exactly what they print in QEMU.
 
-This part hasn't met a real board yet. The chip runs at 12 MHz until the switch to 150 MHz, which
-needs the flash interface's timing changed too, is tried on one.
+This part hasn't met a real board yet. The switch to 150 MHz changes the flash interface's timing
+too; if a board stays silent, `PICO2_CLOCK=12 ./build.sh --pico2` keeps it on its crystal, which
+tells a clock problem from a wiring one.
 
 ## float, not double
 

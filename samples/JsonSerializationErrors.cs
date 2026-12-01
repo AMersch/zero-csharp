@@ -118,6 +118,11 @@ public static class Program
         Read("{\"Counts\":{\"edges\":\"four\"}}", ErrorsJson.Default.Shape);
         Read("{\"Counts\":{\"a.b\":null}}", ErrorsJson.Default.Shape);
         Read("{\"Counts\":[]}", ErrorsJson.Default.Shape);
+        Read("{\"Counts\":{\"a$b\":true}}", ErrorsJson.Default.Shape);
+        Read("{\"Counts\":{\"x/y\":true}}", ErrorsJson.Default.Shape);
+        Read("{\"Counts\":{\"q\\\"r\":true}}", ErrorsJson.Default.Shape);
+        Read("{\"Counts\":{\"it's\":true}}", ErrorsJson.Default.Shape);
+        Read("{\"Counts\":{\"back\\\\slash\":true}}", ErrorsJson.Default.Shape);
         Read("{\"Grid\":[[1,2],[3,256]]}", ErrorsJson.Default.Shape);
         Read("{\"Area\":\"NaN\"}", ErrorsJson.Default.Shape);
         Read("{\"Area\":1e400}", ErrorsJson.Default.Shape);

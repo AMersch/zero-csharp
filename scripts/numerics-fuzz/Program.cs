@@ -185,7 +185,9 @@ static class Program
             Scalar("Math.Asinh", Z.Math.Asinh, Math.Asinh, x, 4);
             Scalar("Math.Acosh", Z.Math.Acosh, Math.Acosh, Math.Abs(x) + 1, 4);
             Scalar("Math.Atanh", Z.Math.Atanh, Math.Atanh, x, 4);
-            Scalar("Math.Cbrt", Z.Math.Cbrt, Math.Cbrt, x, 1);
+            // 2: ours is within an ulp of exact, and so is glibc's cbrt, which
+            // can be off the other way (4.3549894235818586E-07).
+            Scalar("Math.Cbrt", Z.Math.Cbrt, Math.Cbrt, x, 2);
             Record("Math.Log(a, b)", Ulps(Z.Math.Log(Math.Abs(x), Math.Abs(y)), Math.Log(Math.Abs(x), Math.Abs(y))),
                    $"{Show(Math.Abs(x))} {Show(Math.Abs(y))}", 0);
             Record("Math.IEEERemainder", Ulps(Z.Math.IEEERemainder(x, y), Math.IEEERemainder(x, y)), $"{Show(x)} {Show(y)}", 0);

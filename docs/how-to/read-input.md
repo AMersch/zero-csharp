@@ -185,8 +185,8 @@ let rec ask i a b =
 
 ## Parse numbers
 
-`int.Parse`, `double.TryParse` and the rest work as in .NET, on every integer type, `double`, `float`
-and `Half`, with every overload: a `string` or a `ReadOnlySpan<char>` (so the slice goes straight in),
+`int.Parse`, `double.TryParse` and the rest work as in .NET, on every integer type, `double`, `float`,
+`Half` and `decimal`, with every overload: a `string` or a `ReadOnlySpan<char>` (so the slice goes straight in),
 a `NumberStyles`, and an `IFormatProvider`. By default the culture is the invariant one: the decimal
 point is `.` and the group separator `,`. A `NumberFormatInfo` of your own changes them (see
 [Formats of your own](../concepts/strings.html#formats-of-your-own)).
@@ -261,6 +261,45 @@ check "symbols"
      && Double.Parse("-Infinity") = -infinity)
 check "TryParse" (Double.TryParse("2.5") = (true, 2.5))
 check "not a number" (not (fst (Double.TryParse("2.5.1"))))
+```
+
+`decimal.Parse` reads money as .NET's does, with `NumberStyles.Number` by default: group separators
+and a trailing sign are fine, an exponent isn't (`NumberStyles.Float` allows one). It keeps every
+digit given, trailing zeros too, and rounds past the 28th place half to even:
+
+<!-- sample: samples/Parsing.cs decimals -->
+```csharp
+decimal price = decimal.Parse("1,234.50");
+Check("decimal.Parse", price == 1234.50m);
+Check("keeps the scale", price.ToString() == "1234.50");
+Check("trailing sign", decimal.Parse("5-") == -5m);
+Check("no exponent by default", !decimal.TryParse("1e3", out _));
+Check("exponent with Float",
+    decimal.Parse("1e3", NumberStyles.Float) == 1000m);
+// Past 28 places, rounded half to even.
+Check("rounded", decimal.Parse("0.12345678901234567890123456785")
+    == 0.1234567890123456789012345678m);
+Check("too large", !decimal.TryParse("1e29",
+    NumberStyles.Float, null, out _));
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Parsing.fs decimals -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+let price = Decimal.Parse("1,234.50")
+check "Decimal.Parse" (price = 1234.50M)
+check "keeps the scale" (string price = "1234.50")
+check "trailing sign" (Decimal.Parse("5-") = -5M)
+check "no exponent by default" (not (fst (Decimal.TryParse("1e3"))))
+check "exponent with Float"
+    (Decimal.Parse("1e3", NumberStyles.Float) = 1000M)
+// Past 28 places, rounded half to even.
+check "rounded"
+    (Decimal.Parse("0.12345678901234567890123456785") =
+        0.1234567890123456789012345678M)
+check "too large"
+    (not (fst (Decimal.TryParse("1e29", NumberStyles.Float, null))))
 ```
 
 Text that isn't a number makes `Parse` throw `FormatException`, and a number too large for the type

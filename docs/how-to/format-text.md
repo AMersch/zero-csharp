@@ -43,6 +43,53 @@ program ends or fails.
 `bool`, any number, or an `object`, whose `ToString()` allocates. `Console.WriteLine("{0,8:F2}", x)`
 works, through `string.Format`, which allocates too.
 
+## Write to stderr: `Console.Error`
+
+A program's results and its complaints are different things. Someone who runs
+`tool > results.txt` wants the results in the file, and a warning or an error
+on the screen, where they'll see it. Standard error is the second stream for
+that, and `Console.Error` writes to it, as in .NET:
+
+<!-- sample: samples/SmallConsoleError.cs error -->
+```csharp
+// The program's output goes to standard output; messages about
+// how it went, to standard error, which a pipe or a > leaves on
+// the terminal.
+Console.WriteLine("out 0: the results");
+Console.Error.Write("err 0: lines skipped: ");
+Console.Error.WriteLine(skipped);
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/SmallConsoleError.fs error -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// The program's output goes to standard output; messages about
+// how it went, to standard error, which a pipe or a > leaves on
+// the terminal.
+printfn "out 0: the results"
+eprintfn "err 0: lines skipped: %d" skipped
+```
+
+`Console.Error` is a `TextWriter`. Each `Write` and `WriteLine` goes out at once, as in .NET, and
+first writes out whatever `Out` still holds. So on a terminal, where both streams end up, the lines
+come out in the order the program wrote them:
+
+```text
+ Out.Write("a\n")    Out's buffer: "a\n"        terminal:
+ Console.Error       Out's buffer written ───►  a
+   .WriteLine("b")   then "b\n" to stderr ───►  b
+```
+
+`Console.Error.Write` takes the same types as `Console.Write`, but not `$"..."` without an
+allocation: .NET's `TextWriter` has no interpolated string handler, so `$"..."` builds a string,
+which is never freed. Write the parts one at a time instead, as above. `Console.SetError(writer)` sends
+`Console.Error` somewhere else, `Console.Out` is a `TextWriter` for standard output, and
+`Console.OpenStandardError()` gives a `Stream` for bytes.
+
+On DOS and the Commodore 64, which have no standard error of their own, `Console.Error` writes to the
+screen, as `Console.WriteLine` does.
+
 ## Make a string: `Str.Format(arena, $"...")`
 
 When you need a real `string` (to store, to pass on, to use as a key), format it into an arena:

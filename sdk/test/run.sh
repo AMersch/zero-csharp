@@ -228,9 +228,9 @@ test_hello_compiles() {
 test_console_is_an_error() {
     local dir
     dir=$(fixture console)
-    if run_in "$dir" console build; then fail "Console.Error is an error" "the build succeeded"; return; fi
-    if ! grep -q 'CS0117' "$LOG"; then fail "Console.Error is an error" "no CS0117"; return; fi
-    pass "Console.Error is an error"
+    if run_in "$dir" console build; then fail "a missing Console API is an error" "the build succeeded"; return; fi
+    if ! grep -q 'CS0117' "$LOG"; then fail "a missing Console API is an error" "no CS0117"; return; fi
+    pass "a missing Console API is an error"
 }
 
 test_unions_compile() {
@@ -3308,6 +3308,7 @@ FSHARP_DOC_SAMPLES=(
     Streams
     Catches
     Fibers
+    SmallConsoleError
 )
 test_fsharp_doc_samples() {
     local name="F# doc samples" s dir input out expected code

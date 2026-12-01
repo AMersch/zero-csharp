@@ -102,6 +102,7 @@ SMALL_SAMPLES=(
     SmallScratchBuffer
     SmallDot
     SmallStack
+    SmallConsoleError
 )
 ALL_SAMPLES=(
     Tiny
@@ -987,7 +988,9 @@ build_arm_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$ARM_CORE" -d WASM
+    # INTERRUPTS: Volatile.Read and Write are calls that arm-ir turns into
+    # volatile loads and stores (zerocore/System/Threading.cs).
+    build_core "$ARM_CORE" -d WASM -d INTERRUPTS
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
@@ -1024,6 +1027,10 @@ build_arm_programs() {
         rm -rf "$out"
         mkdir -p "$out"
 
+        # No `volatile` fields: the compiler drops the keyword (ZERO019,
+        # sdk/ZeroCSharp.Bitcode/VolatileFields.cs).
+        zero_bitcode check-volatile "$obj/$name.dll" "$LIB" "$ARM_CORE"
+
         zero_bitcode wasm2arm "$obj/$name.bc" "$out/data"
         if [ -f "$obj/$name.external.o" ]; then
             zero_bitcode wasm2arm "$obj/$name.external.o" "$out/external"
@@ -1037,16 +1044,13 @@ build_arm_programs() {
         done
         for bc in "$obj/$name".*.bc; do
             source=$out/$(basename "${bc%.bc}")
-            # One thread, so the flag compiled code checks after every call
-            # (RhpExceptionThrown) needs no thread-local storage (see DOS).
-            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.bc.ll"
-            sed -E 's/^(@[A-Za-z0-9_.$]+ = external) thread_local /\1 /' "$source.bc.ll" > "$source.ll"
-            rm "$source.bc.ll"
-            if grep -qw thread_local "$source.ll"; then
-                echo "Error: thread-local variables left in $source.ll" >&2
-                exit 1
-            fi
-            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -Os -c "$source.ll" -o "$source.o"
+            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.ll"
+        done
+        # No thread-local storage (one thread: see DOS), and volatile reads
+        # and writes put back (sdk/ZeroCSharp.Bitcode/ArmIr.cs).
+        zero_bitcode arm-ir "$out"/*.ll
+        for source in "$out"/*.ll; do
+            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -Os -c "$source" -o "${source%.ll}.o"
         done
 
         # crt0-semihost: picolibc's startup code, which gets the command line
@@ -1460,10 +1464,12 @@ build_sdk_payload() {
     # functions zero-bitcode cx16-link compiles from next to it.
     mkdir -p "$dir/native/cx16"
     cp "$dir/native/c64/System.Private.CoreLib.dll" cx16/runtime.c cx16/math.c "$dir/native/cx16/"
-    # The microcontrollers (pico2, r4): the same zerocore, and arm/'s runtime,
-    # boot block and board layouts, which zero-bitcode arm-link compiles.
+    # The microcontrollers (pico2, r4): zerocore as build_arm_bitcode builds
+    # it (INTERRUPTS: Volatile.Read and Write stay volatile), and arm/'s
+    # runtime, boot block and board layouts, which zero-bitcode arm-link
+    # compiles.
     mkdir -p "$dir/native/arm"
-    cp "$dir/native/c64/System.Private.CoreLib.dll" "$dir/native/arm/"
+    build_core "$dir/native/arm/System.Private.CoreLib.dll" -d WASM -d INTERRUPTS
     cp arm/runtime.c arm/bare-metal.c arm/semihost.c arm/rp2350.c arm/rp2350.S arm/an505.ld.in arm/an386.ld.in arm/rp2350.ld.in "$dir/native/arm/"
     # GPU kernels (ZeroGpu): compiled against that same zerocore, and Metal
     # behind lib/Gpu.cs's C functions, as source: it needs Apple's headers, so
@@ -1490,12 +1496,48 @@ build_must_not_compile() {
     for file in tests/must-not-compile/*.cs; do
         name=$(basename "$file" .cs)
         expected=$(sed -n '1s|^// expect: ||p' "$file")
-        if out=$("$BFLAT_DIR/bflat" build-il "$file" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}"                 -o /tmp/must-not-compile.dll 2>&1); then
+        if [[ "$expected" == ZERO019 ]]; then
+            # Refused after the compiler, by zero-bitcode (for the
+            # microcontrollers), which runs on the host, not in the build
+            # container: check_must_not_compile_bitcode, with the assembly
+            # kept here.
+            mkdir -p bin/must-not-compile
+            if ! out=$("$BFLAT_DIR/bflat" build-il "$file" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                    -o "bin/must-not-compile/$name.dll" 2>&1); then
+                echo "FAIL must-not-compile $name: the compiler refused it, before zero-bitcode could"
+                echo "$out" | grep -m 2 "error" | sed 's/^/       /'
+                failures=$((failures + 1))
+            fi
+        elif out=$("$BFLAT_DIR/bflat" build-il "$file" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}"                 -o /tmp/must-not-compile.dll 2>&1); then
             echo "FAIL must-not-compile $name: it compiled"
             failures=$((failures + 1))
         elif [ -z "$expected" ] || [[ "$out" != *"error $expected"* ]]; then
             echo "FAIL must-not-compile $name: not refused with ${expected:-(no // expect: line)}"
             echo "$out" | grep -m 2 "error" | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   must-not-compile $name ($expected)"
+        fi
+    done
+    return "$failures"
+}
+
+# The programs build_must_not_compile left for zero-bitcode (ZERO019), on the
+# host. Same output and exit code.
+check_must_not_compile_bitcode() {
+    local file name expected out failures=0
+    build_bitcode_tool
+    for file in tests/must-not-compile/*.cs; do
+        name=$(basename "$file" .cs)
+        expected=$(sed -n '1s|^// expect: ||p' "$file")
+        [[ "$expected" == ZERO019 ]] || continue
+        [ -f "bin/must-not-compile/$name.dll" ] || continue    # reported already
+        if out=$(zero_bitcode check-volatile "bin/must-not-compile/$name.dll" 2>&1); then
+            echo "FAIL must-not-compile $name: it compiled"
+            failures=$((failures + 1))
+        elif [[ "$out" != *"error $expected"* ]]; then
+            echo "FAIL must-not-compile $name: not refused with $expected"
+            echo "$out" | head -2 | sed 's/^/       /'
             failures=$((failures + 1))
         else
             echo "ok   must-not-compile $name ($expected)"
@@ -1945,7 +1987,9 @@ case "$TARGET" in
         exit 0 ;;
     must-not-compile)
         status=0
+        rm -rf bin/must-not-compile
         if [ "$(uname -s)" = Darwin ]; then in_container --native-must-not-compile || status=$?; else build_must_not_compile || status=$?; fi
+        check_must_not_compile_bitcode || status=$((status + $?))
         exit "$status" ;;
     wasm)   run wasm "$@" ;;
     native)

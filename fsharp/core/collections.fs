@@ -12,6 +12,9 @@ namespace Microsoft.FSharp.Collections
     open Microsoft.FSharp.Core.CompilerServices
     open Microsoft.FSharp.Primitives.Basics
 
+    /// <summary>FSharp.Core's name for <c>System.Collections.Generic.List&lt;'T&gt;</c>.</summary>
+    type ResizeArray<'T> = List<'T>
+
     [<CompilationRepresentation(CompilationRepresentationFlags.ModuleSuffix)>]
     [<RequireQualifiedAccess>]
     module Array =

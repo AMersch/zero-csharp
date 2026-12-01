@@ -19,6 +19,7 @@ namespace System
     public class Exception
     {
         private readonly string _message;
+        private readonly Exception _innerException;
 
         public Exception() : this("Exception") { }
 
@@ -27,13 +28,30 @@ namespace System
             _message = message;
         }
 
+        // The exception this one wraps, as .NET's: lib's XmlSerializer, for
+        // one, throws InvalidOperationException around what went wrong.
+        public Exception(string message, Exception innerException)
+        {
+            _message = message;
+            _innerException = innerException;
+        }
+
         public virtual string Message => _message;
+
+        public Exception InnerException => _innerException;
     }
 
     public class InvalidOperationException : Exception
     {
         public InvalidOperationException() : base("InvalidOperationException") { }
         public InvalidOperationException(string message) : base(message) { }
+        public InvalidOperationException(string message, Exception innerException) : base(message, innerException) { }
+    }
+
+    public class InvalidCastException : Exception
+    {
+        public InvalidCastException() : base("Specified cast is not valid.") { }
+        public InvalidCastException(string message) : base(message) { }
     }
 
     public class NotSupportedException : Exception

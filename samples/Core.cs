@@ -708,6 +708,14 @@ public static class Program
         Check("Debug.Assert without DEBUG is removed", evaluated == 0);
         Section("caller info");
 
+        // Exceptions carry the exception that caused them.
+        var inner = new FormatException("bad digits");
+        var outer = new InvalidOperationException("could not read", inner);
+        Check("InnerException", outer.InnerException == inner && outer.Message == "could not read");
+        Check("no InnerException", new InvalidOperationException("x").InnerException == null);
+        Check("InvalidCastException", new InvalidCastException("cast").Message == "cast");
+        Section("inner exceptions");
+
         // docs:index-range
         int[] numbers = { 10, 20, 30, 40, 50 };
         Span<int> span = numbers;

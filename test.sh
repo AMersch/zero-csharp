@@ -341,6 +341,7 @@ ARM_SAMPLES=(
     JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
+    Registers
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and

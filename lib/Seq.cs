@@ -57,7 +57,8 @@
 // arena, like ToList, and builds the groups there: a list of (key, items)
 // pairs, in the order the keys first appear. It's freed with the arena. Keys
 // are compared by their bytes, as in Dict. Query syntax's `group ... by` can't
-// pass an arena, so call GroupBy as a method.
+// pass an arena, so call GroupBy as a method. CountBy and AggregateBy take
+// an arena too, but keep only one running result per key, not the items.
 //
 // A query reads its span as it runs, so the span must stay valid until it
 // ends, and a query can't be stored in a field (it's a ref struct).
@@ -234,6 +235,160 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
         while (_source.MoveNext())
             result = combine(result, _source.Current);
         return result;
+    }
+
+    /// <summary>
+    /// Combines the items, starting from <paramref name="seed"/>, and turns
+    /// the result into the answer with <paramref name="resultSelector"/>.
+    /// </summary>
+    public TResult Aggregate<TAccumulate, TResult>(TAccumulate seed, Func<TAccumulate, T, TAccumulate> combine, Func<TAccumulate, TResult> resultSelector)
+        => resultSelector(Aggregate(seed, combine));
+
+    /// <summary>
+    /// Combines the items, starting from the first: Aggregate(static (a, b) => a * b).
+    /// Throws an InvalidOperationException if there are none, as .NET's does
+    /// (F#'s reduce).
+    /// </summary>
+    public T Aggregate(Func<T, T, T> combine)
+    {
+        if (!_source.MoveNext())
+            Seq.ThrowNoElements();
+        T result = _source.Current;
+        while (_source.MoveNext())
+            result = combine(result, _source.Current);
+        return result;
+    }
+
+    /// <summary>The number of items <paramref name="predicate"/> accepts.</summary>
+    public int Count(Func<T, bool> predicate)
+    {
+        int count = 0;
+        while (_source.MoveNext())
+        {
+            if (predicate(_source.Current))
+            {
+                // As .NET's checked count.
+                if (count == int.MaxValue)
+                    Seq.ThrowOverflow();
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>The number of items, as a long.</summary>
+    public long LongCount()
+    {
+        if (_source.TryGetCount(out int known))
+            return known;
+        long count = 0;
+        while (_source.MoveNext())
+            count++;
+        return count;
+    }
+
+    /// <summary>The number of items <paramref name="predicate"/> accepts, as a long.</summary>
+    public long LongCount(Func<T, bool> predicate)
+    {
+        long count = 0;
+        while (_source.MoveNext())
+        {
+            if (predicate(_source.Current))
+                count++;
+        }
+        return count;
+    }
+
+    // The selector overloads run the selector on every item, one at a time,
+    // as .NET's do (no vectors: the items aren't in a span of numbers).
+
+    /// <summary>The sum of what <paramref name="selector"/> gives for each item. Throws an OverflowException if it doesn't fit in an int.</summary>
+    public int Sum(Func<T, int> selector) => Select(selector).Sum();
+
+    /// <summary>The sum of what <paramref name="selector"/> gives for each item. Throws an OverflowException if it doesn't fit in a long.</summary>
+    public long Sum(Func<T, long> selector) => Select(selector).Sum();
+
+    /// <summary>The sum of what <paramref name="selector"/> gives for each item.</summary>
+    public double Sum(Func<T, double> selector) => Select(selector).Sum();
+
+    /// <summary>The smallest of what <paramref name="selector"/> gives. Throws an InvalidOperationException if there are no items.</summary>
+    public int Min(Func<T, int> selector) => Select(selector).Min();
+
+    /// <summary>The smallest of what <paramref name="selector"/> gives. Throws an InvalidOperationException if there are no items.</summary>
+    public long Min(Func<T, long> selector) => Select(selector).Min();
+
+    /// <summary>The smallest of what <paramref name="selector"/> gives, NaN if any is NaN. Throws an InvalidOperationException if there are no items.</summary>
+    public double Min(Func<T, double> selector) => Select(selector).Min();
+
+    /// <summary>The largest of what <paramref name="selector"/> gives. Throws an InvalidOperationException if there are no items.</summary>
+    public int Max(Func<T, int> selector) => Select(selector).Max();
+
+    /// <summary>The largest of what <paramref name="selector"/> gives. Throws an InvalidOperationException if there are no items.</summary>
+    public long Max(Func<T, long> selector) => Select(selector).Max();
+
+    /// <summary>The largest of what <paramref name="selector"/> gives, leaving out NaN unless all are. Throws an InvalidOperationException if there are no items.</summary>
+    public double Max(Func<T, double> selector) => Select(selector).Max();
+
+    /// <summary>The average of what <paramref name="selector"/> gives. Throws an InvalidOperationException if there are no items.</summary>
+    public double Average(Func<T, int> selector) => Select(selector).Average();
+
+    /// <summary>The average of what <paramref name="selector"/> gives. Throws an InvalidOperationException if there are no items.</summary>
+    public double Average(Func<T, long> selector) => Select(selector).Average();
+
+    /// <summary>The average of what <paramref name="selector"/> gives. Throws an InvalidOperationException if there are no items.</summary>
+    public double Average(Func<T, double> selector) => Select(selector).Average();
+
+    /// <summary>
+    /// The item whose key, from <paramref name="keySelector"/>, is smallest
+    /// (the first of those, on a tie), compared with Comparer&lt;TKey&gt;.Default.
+    /// As .NET's: items with a null key are left out, and with no items it
+    /// throws an InvalidOperationException, or gives null if T can be null.
+    /// </summary>
+    public T MinBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, -1);
+
+    /// <summary>
+    /// The item whose key, from <paramref name="keySelector"/>, is largest
+    /// (the first of those, on a tie); see MinBy.
+    /// </summary>
+    public T MaxBy<TKey>(Func<T, TKey> keySelector) => By(keySelector, 1);
+
+    // MinBy (sign -1) and MaxBy (sign 1), as .NET's: the first item with a
+    // non-null key starts, and an item replaces it only if strictly better.
+    T By<TKey>(Func<T, TKey> keySelector, int sign)
+    {
+        if (!_source.MoveNext())
+        {
+            if (default(T) is null)
+                return default;
+            Seq.ThrowNoElements();
+        }
+        T value = _source.Current;
+        TKey key = keySelector(value);
+        if (default(TKey) is null && key is null)
+        {
+            // With only null keys, the first item.
+            T first = value;
+            do
+            {
+                if (!_source.MoveNext())
+                    return first;
+                value = _source.Current;
+                key = keySelector(value);
+            }
+            while (key is null);
+        }
+        Comparer<TKey> comparer = Comparer<TKey>.Default;
+        while (_source.MoveNext())
+        {
+            T next = _source.Current;
+            TKey nextKey = keySelector(next);
+            if ((default(TKey) is not null || nextKey is not null) && comparer.Compare(nextKey, key) * sign > 0)
+            {
+                key = nextKey;
+                value = next;
+            }
+        }
+        return value;
     }
 
     /// <summary>Runs the query in a foreach loop.</summary>
@@ -1413,6 +1568,120 @@ public static partial class Seq
                 return default;
         }
         return groups;
+    }
+
+    /// <summary>
+    /// How many items have each key <paramref name="keySelector"/> gives, as
+    /// a list in <paramref name="arena"/> of (key, count) pairs, in the order
+    /// the keys first appear, as .NET's CountBy. Unlike GroupBy it keeps no
+    /// items. A not-created list if the arena is out of memory.
+    /// </summary>
+    public static ArenaList<KeyValuePair<TKey, int>> CountBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
+        where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => query.AggregateBy(arena, keySelector, 0, static (count, _) => count + 1);
+
+    /// <summary>
+    /// The items of each key <paramref name="keySelector"/> gives, combined
+    /// by <paramref name="combine"/> starting from <paramref name="seed"/>, as
+    /// a list in <paramref name="arena"/> of (key, result) pairs, in the order
+    /// the keys first appear, as .NET's AggregateBy. Only the running results
+    /// are kept, not the items. A not-created list if the arena is out of memory.
+    /// </summary>
+    public static ArenaList<KeyValuePair<TKey, TAccumulate>> AggregateBy<T, TKey, TAccumulate, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, TAccumulate seed, Func<TAccumulate, T, TAccumulate> combine)
+        where TKey : unmanaged where TAccumulate : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => query.AggregateBy(arena, keySelector, seed, static (start, _) => start, combine);
+
+    /// <summary>
+    /// As the other AggregateBy, with each key's starting value from
+    /// <paramref name="seedSelector"/>, called the first time the key appears.
+    /// </summary>
+    public static ArenaList<KeyValuePair<TKey, TAccumulate>> AggregateBy<T, TKey, TAccumulate, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, Func<TKey, TAccumulate> seedSelector, Func<TAccumulate, T, TAccumulate> combine)
+        where TKey : unmanaged where TAccumulate : unmanaged where TSource : ISeqSource<T>, allows ref struct
+        => query.AggregateBy(arena, keySelector, seedSelector, static (select, key) => select(key), combine);
+
+    static ArenaList<KeyValuePair<TKey, TAccumulate>> AggregateBy<T, TKey, TAccumulate, TState, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, TState state, Func<TState, TKey, TAccumulate> seed, Func<TAccumulate, T, TAccumulate> combine)
+        where TKey : unmanaged where TAccumulate : unmanaged where TSource : ISeqSource<T>, allows ref struct
+    {
+        ArenaList<KeyValuePair<TKey, TAccumulate>> results = ArenaList<KeyValuePair<TKey, TAccumulate>>.Create(arena);
+        Dict<TKey, int> indexOf = Dict<TKey, int>.Create(arena);
+        foreach (T item in query)
+        {
+            TKey key = keySelector(item);
+            TAccumulate value;
+            if (indexOf.TryGet(key, out int index))
+            {
+                value = results.Get(index).Value;
+            }
+            else
+            {
+                index = results.Count;
+                value = seed(state, key);
+                if (!results.Add(new KeyValuePair<TKey, TAccumulate>(key, value)) || !indexOf.Set(key, index))
+                    return default;
+            }
+            results.Set(index, new KeyValuePair<TKey, TAccumulate>(key, combine(value, item)));
+        }
+        return results;
+    }
+
+    /// <summary>The average of the items. Throws an InvalidOperationException if there are none, as .NET's Average does.</summary>
+    public static double Average<TSource>(this Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
+    {
+        // As .NET: the sum in a long, so it can't overflow.
+        long sum = 0;
+        long count = 0;
+        foreach (int item in query)
+        {
+            sum += item;
+            count++;
+        }
+        if (count == 0)
+            ThrowNoElements();
+        return (double)sum / count;
+    }
+
+    /// <summary>
+    /// The average of the items. Throws an InvalidOperationException if there
+    /// are none, and an OverflowException if their sum doesn't fit in a long,
+    /// as .NET's Average does.
+    /// </summary>
+    public static double Average<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
+    {
+        // Straight over a span, .NET adds in vector lanes, as Sum does.
+        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+        {
+            if (span.Length == 0)
+                ThrowNoElements();
+            return (double)SeqSimd.SumLongs(span) / span.Length;
+        }
+        long sum = 0;
+        long count = 0;
+        foreach (long item in query)
+        {
+            long next = sum + item;
+            if (((sum ^ next) & (item ^ next)) < 0)
+                ThrowOverflow();
+            sum = next;
+            count++;
+        }
+        if (count == 0)
+            ThrowNoElements();
+        return (double)sum / count;
+    }
+
+    /// <summary>The average of the items. Throws an InvalidOperationException if there are none, as .NET's Average does.</summary>
+    public static double Average<TSource>(this Query<double, TSource> query) where TSource : ISeqSource<double>, allows ref struct
+    {
+        double sum = 0;
+        long count = 0;
+        foreach (double item in query)
+        {
+            sum += item;
+            count++;
+        }
+        if (count == 0)
+            ThrowNoElements();
+        return sum / count;
     }
 
     /// <summary>The items of <paramref name="span"/> grouped by key; see the other GroupBy.</summary>

@@ -112,7 +112,9 @@ public static class Program
         // A handler reading a pair inside the lock while the program changes
         // it inside the lock.
         unsafe { Board.StartTicks(2000, &ReadPair); } // SAFETY: as above.
-        for (int i = 0; i < 3000 || Volatile.Read(ref s_ticks) < 20; i++)
+        // 200 ticks: enough for some to come while the lock is free between
+        // two scopes, and many to wait for one to end.
+        for (int i = 0; i < 3000 || Volatile.Read(ref s_ticks) < 200; i++)
         {
             using (s_lock.EnterScope())
             {
@@ -121,7 +123,7 @@ public static class Program
             }
         }
         Board.StopTicks();
-        Check("the handler never saw the pair half changed", s_torn == 0 && s_ticks >= 20);
+        Check("the handler never saw the pair half changed", s_torn == 0 && s_ticks >= 200);
 
         // Without the lock it does, when interrupts can come between any
         // two instructions (test.sh's run with "control", one instruction
@@ -130,7 +132,10 @@ public static class Program
         {
             s_ticks = 0;
             unsafe { Board.StartTicks(2000, &ReadPairUnlocked); } // SAFETY: as above.
-            for (int i = 0; i < 3000 || Volatile.Read(ref s_ticks) < 20; i++)
+            // Until a tick has landed between the two writes (an instruction
+            // or two of the loop's dozen: with only 20 ticks, 1 run in 25
+            // saw none), or 2000 ticks have come.
+            for (int i = 0; Volatile.Read(ref s_tornUnlocked) == 0 && Volatile.Read(ref s_ticks) < 2000; i++)
             {
                 Volatile.Write(ref s_left, i);
                 Volatile.Write(ref s_right, i);

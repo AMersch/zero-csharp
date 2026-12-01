@@ -52,6 +52,11 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern int clock_gettime(int clock, long* timespec);
 
+        // Which system this is, for OperatingSystem and RuntimeInformation:
+        // the numbers there. native/*.S and the runtime.c files define it.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int ZeroSystem();
+
         // Gives the processor to another thread: a thread waiting for another
         // one's static constructor (ClassConstructorRunner) calls it between
         // checks. Windows and DOS get it from their runtime.c.

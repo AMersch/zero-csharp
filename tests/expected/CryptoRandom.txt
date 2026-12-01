@@ -1,2 +1,3 @@
 PASS RandomNumberGenerator (5 checks)
 PASS X25519 with fresh keys (4 checks)
+PASS Guid.NewGuid and CreateVersion7 (6 checks)

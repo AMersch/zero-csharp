@@ -48,12 +48,6 @@ namespace System
         public InvalidOperationException(string message, Exception innerException) : base(message, innerException) { }
     }
 
-    public class InvalidCastException : Exception
-    {
-        public InvalidCastException() : base("Specified cast is not valid.") { }
-        public InvalidCastException(string message) : base(message) { }
-    }
-
     public class NotSupportedException : Exception
     {
         public NotSupportedException() : base("NotSupportedException") { }
@@ -80,7 +74,10 @@ namespace System
 
     public class ObjectDisposedException : InvalidOperationException
     {
-        public ObjectDisposedException(string objectName) : base("Cannot access a disposed object. Object name: '" + objectName + "'.") { }
+        // .NET's message: the object's name on a line of its own, when there is one.
+        public ObjectDisposedException(string objectName)
+            : base(string.IsNullOrEmpty(objectName) ? "Cannot access a disposed object."
+                : "Cannot access a disposed object." + Environment.NewLine + "Object name: '" + objectName + "'.") { }
         public ObjectDisposedException(string objectName, string message) : base(message) { }
     }
 
@@ -127,6 +124,11 @@ namespace System
 
         // .NET's checks (generic over INumberBase there), for the integer types.
         public static void ThrowIfNegative(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        {
+            if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
+        }
+
+        public static void ThrowIfNegative(long value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
             if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
         }
@@ -181,6 +183,13 @@ namespace System
         public ArrayTypeMismatchException(string message) : base(message) { }
     }
 
+    // Convert's, for a conversion that never works (Convert.ToChar(1.5m)).
+    public class InvalidCastException : Exception
+    {
+        public InvalidCastException() : base("Specified cast is not valid.") { }
+        public InvalidCastException(string message) : base(message) { }
+    }
+
     // decimal's (Decimal.cs).
     public class ArithmeticException : Exception
     {
@@ -202,7 +211,7 @@ namespace System
 
     public class FormatException : Exception
     {
-        public FormatException() : base("FormatException") { }
+        public FormatException() : base("One of the identified items was in an invalid format.") { }
         public FormatException(string message) : base(message) { }
     }
 }
@@ -213,5 +222,16 @@ namespace System.Collections.Generic
     {
         public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
         public KeyNotFoundException(string message) : base(message) { }
+    }
+}
+
+namespace System.Security.Cryptography
+{
+    // In .NET's CoreLib too: Guid.NewGuid throws it when the system has no
+    // random bytes to give. ../lib's cryptography throws it as well.
+    public class CryptographicException : Exception
+    {
+        public CryptographicException() : base("Error occurred during a cryptographic operation.") { }
+        public CryptographicException(string message) : base(message) { }
     }
 }

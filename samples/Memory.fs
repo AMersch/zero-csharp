@@ -171,6 +171,20 @@ let kept = Arena.Scratch(results, squaresTable)
 // docs:end
 check "cloned" (kept.Count = 99 && not (kept.ContainsKey 50) && kept.TryGet(9) = (true, 81))
 
+// docs:list-clone
+// Clone copies a scratch list into an arena of yours: the items to keep,
+// without the scratch list's spare room.
+let squaresList =
+    ScratchFuncIn<Arena, ArenaList<int>>(fun scratch target ->
+        let squares = scratch.List<int>()
+        for i in 1 .. 5 do
+            squares.Add(i * i)
+        squares.Clone(target))
+
+let keptList = Arena.Scratch(results, squaresList)
+// docs:end
+check "list cloned" (keptList.Count = 5 && keptList.Get(0) = 1 && keptList.Get(4) = 25)
+
 // docs:scratch-pool
 // A job that waits for another: items in a pool point at each other with
 // handles, which are plain structs too.

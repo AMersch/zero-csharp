@@ -1,0 +1,10 @@
+Waiting for a terminal on the USB port...
+Hello over USB, from C#. Type a line and press Enter:
+hello
+You typed: hello
+1
+2
+3
+4
+5
+Done.

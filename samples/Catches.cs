@@ -133,6 +133,18 @@ public static class Program
         e = Catch.Run(() => Deep(1, "no result"), out answer);
         Check(e != null && answer == 0, "a function that throws gives default");
 
+        // What the library throws is .NET's exception, with .NET's message.
+        byte[] four = { 1, 2, 3, 4 };
+        e = Catch.Run(() => Convert.ToHexString(four, 3, 2));
+        Check(e is ArgumentOutOfRangeException && e.Message == "offset ('3') must be less than or equal to '2'. (Parameter 'offset')\nActual value was 3.",
+            "Convert.ToHexString past the end names offset, as .NET does");
+        e = Catch.Run(() => Convert.ToHexStringLower(four, 0, -1));
+        Check(e is ArgumentOutOfRangeException && e.Message == "length ('-1') must be a non-negative value. (Parameter 'length')\nActual value was -1.",
+            "and a negative length");
+        e = Catch.Run(() => Convert.ToHexString((byte[])null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'inArray')",
+            "and a null array");
+
         // A Lazy whose factory throws is as it was: the next read tries again.
         int tries = 0;
         var lazy = new Lazy<int>(() => ++tries == 1 ? throw new IOException("not yet") : 42);

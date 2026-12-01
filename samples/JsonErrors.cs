@@ -70,6 +70,10 @@ public static class Program
     static string Kind(Exception e) =>
         e is JsonException ? "JsonException"
         : e is FormatException ? "FormatException"
+        : e is System.Collections.Generic.KeyNotFoundException ? "KeyNotFoundException"
+        : e is IndexOutOfRangeException ? "IndexOutOfRangeException"
+        : e is ObjectDisposedException ? "ObjectDisposedException"
+        : e is ArgumentOutOfRangeException ? "ArgumentOutOfRangeException"
         : e is ArgumentException ? "ArgumentException"
         : e is InvalidOperationException ? "InvalidOperationException"
         : "Exception";
@@ -92,7 +96,47 @@ public static class Program
         Reader();
         Values();
         Writer();
+        Documents();
         return s_failures;
+    }
+
+    // What a JsonDocument throws: text it can't read, and values asked for as what they aren't.
+    static string Doc(string text, Action<JsonElement> act)
+    {
+        Exception error = Catch.Run(() =>
+        {
+            using JsonDocument document = JsonDocument.Parse(text);
+            act(document.RootElement);
+        });
+        return error == null ? "ok" : Kind(error) + ": " + error.Message;
+    }
+
+    static void Documents()
+    {
+        Same("trailing comma", "JsonException: The JSON object contains a trailing comma at the end which is not supported in this mode. Change the reader options. LineNumber: 0 | BytePositionInLine: 7.",
+            Doc("{\"a\":1,}", _ => { }));
+        Same("nothing", "JsonException: The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true. LineNumber: 0 | BytePositionInLine: 0.",
+            Doc("", _ => { }));
+        Same("two values", "JsonException: '2' is invalid after a single JSON value. Expected end of data. LineNumber: 0 | BytePositionInLine: 2.",
+            Doc("1 2", _ => { }));
+        Same("no such property", "KeyNotFoundException: The given key 'x' was not present in the dictionary.",
+            Doc("{\"a\":1}", e => e.GetProperty("x")));
+        Same("an object as a string", "InvalidOperationException: The requested operation requires an element of type 'String', but the target element has type 'Object'.",
+            Doc("{}", e => e.GetString()));
+        Same("a number as an array", "InvalidOperationException: The requested operation requires an element of type 'Array', but the target element has type 'Number'.",
+            Doc("5", e => e.GetArrayLength()));
+        Same("past the end", "IndexOutOfRangeException: Index was outside the bounds of the array.",
+            Doc("[1,2]", e => { JsonElement third = e[2]; }));
+        Same("not an int", "FormatException: One of the identified items was in an invalid format.",
+            Doc("1.5", e => e.GetInt32()));
+        Same("a default element", "InvalidOperationException: Operation is not valid due to the current state of the object.",
+            Doc("1", e => default(JsonElement).GetRawText()));
+        JsonElement stale = default;
+        Same("after Dispose", "ObjectDisposedException: Cannot access a disposed object.\nObject name: 'JsonDocument'.",
+            Doc("[1]", e => { stale = e; }) == "ok" ? Doc("2", _ => stale.GetArrayLength()) : "the first Parse failed");
+        Same("comments kept", "ArgumentOutOfRangeException: Comments cannot be stored in a JsonDocument, only the Skip and Disallow comment handling modes are supported. (Parameter 'value')",
+            Doc("1", _ => new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Allow }));
+        Section("documents");
     }
 
     // The example of docs/how-to/read-and-write-json.md.
@@ -138,6 +182,11 @@ public static class Program
         Reads("\uFEFF[1]", "'0xEF' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 0.");
         Reads("[1]//c", "'/' is invalid after a single JSON value. Expected end of data. LineNumber: 0 | BytePositionInLine: 3.");
         Reads("[1]/*c", "Expected end of comment, but instead reached end of data. LineNumber: 0 | BytePositionInLine: 3.", new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+        // A second comma after a comment: the usual message, not the one for a
+        // comma right after a comment.
+        var allow = new JsonReaderOptions { CommentHandling = JsonCommentHandling.Allow };
+        Reads("[{}/*c*/,,1]", "',' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 9.", allow);
+        Reads("{\"a\":1/*c*/,,\"b\":2}", "',' is an invalid start of a property name. Expected a '\"'. LineNumber: 0 | BytePositionInLine: 12.", allow);
         Reads(new string('[', 65), "The maximum configured depth of 64 has been exceeded. Cannot read next JSON array. LineNumber: 0 | BytePositionInLine: 64.");
         Reads("[{}]", "The maximum configured depth of 1 has been exceeded. Cannot read next JSON object. LineNumber: 0 | BytePositionInLine: 1.", new JsonReaderOptions { MaxDepth = 1 });
 
@@ -167,6 +216,14 @@ public static class Program
             First("true", b => { var r = new Utf8JsonReader(b); r.Read(); r.ValueTextEquals("true"); }));
         Same("not Base64", "FormatException: Cannot decode JSON text that is not encoded as valid Base64 to bytes.",
             First("\"*\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetBytesFromBase64(); }));
+        Same("not a Guid", "FormatException: The JSON value is not in a supported Guid format.",
+            First("\"{ca761232-ed42-11ce-bacd-00aa0057b223}\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
+        Same("not a date", "FormatException: The JSON value is not in a supported DateTime format.",
+            First("\"2026-02-30\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetDateTime(); }));
+        Same("not a date with an offset", "FormatException: The JSON value is not in a supported DateTimeOffset format.",
+            First("\"2026-12-01T09:30+15:00\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetDateTimeOffset(); }));
+        Same("a number as a Guid", "InvalidOperationException: Cannot get the value of a token type 'Number' as a string.",
+            First("1", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
         Same("a lone escaped surrogate", "InvalidOperationException: Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.",
             First("\"\\ud800\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetString(); }));
         Same("a lone low surrogate", "InvalidOperationException: Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0xDC00'.",

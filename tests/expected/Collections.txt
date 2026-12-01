@@ -8,6 +8,13 @@ After RemoveAt(5):
 After AddMore(numbers, 3) in another method, Count: 12
 Add on default(List) returns False
 
+--- ArenaList AddRange ---
+AddRange grows to fit: True, Count 6, last 6
+AddRange of its own items: True, Count 12, [6] 1, [11] 6
+AddRange of nothing: True, Count 12
+AddRange on default(List): False
+AddRange past a full arena: False, Count 0
+
 --- ArenaList<Point> ---
 [0] (1, 2)
 [1] (10, 20)
@@ -79,7 +86,7 @@ Clones unchanged: snapshot[0] = 10, scoresCopy[2] = 250
 Clone capacity fits its 12 items: 12
 Clone of default(List) is not created: True
 
-Arena used: 164056 bytes
+Arena used: 164188 bytes
 StrDict clone, keys copied: the = 3, dog = 1, Count 6
 After destroying the first arena, clones still work: 13 items, last = 1234, scoresCopy[-42] = 999
 Done!

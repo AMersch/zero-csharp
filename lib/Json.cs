@@ -36,16 +36,17 @@
 // - The reader takes the whole document as one span: no ReadOnlySequence, no
 //   reading in pieces (isFinalBlock, JsonReaderState).
 // - The writer writes to a Stream or an IBufferWriter<byte>; there is no
-//   FlushAsync or DisposeAsync, no JsonEncodedText, and no DateTime or Guid
-//   values yet.
+//   FlushAsync or DisposeAsync, and no JsonEncodedText. Guids are read and
+//   written as .NET does (the "D" format only), and so are DateTime and
+//   DateTimeOffset (ISO 8601, trimmed "O" when written).
 // - JavaScriptEncoder has .NET's two ready-made encoders, Default and
 //   UnsafeRelaxedJsonEscaping, but no way to make another.
 // - A comment (WriteCommentValue) with a lone surrogate names that surrogate
 //   in its ArgumentException. .NET looks it up by its UTF-8 offset, so after
 //   non-ASCII text it names another character, or throws
 //   IndexOutOfRangeException instead.
-// - JsonDocument and JsonNode aren't here yet. JsonSerializer is in
-//   lib/JsonSerializer.cs.
+// - JsonNode isn't here yet. JsonDocument is in lib/JsonDocument.cs,
+//   JsonSerializer in lib/JsonSerializer.cs.
 
 using System;
 using System.Globalization;

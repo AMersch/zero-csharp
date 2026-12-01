@@ -142,14 +142,15 @@ SAMPLES=(
     Json
     JsonErrors
     XmlWriting
+    XmlReading
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors, Cultures, JsonErrors and XmlWriting catch exceptions, which Catch.Run can't do there.
+# and Catches, CryptoErrors, Cultures, JsonErrors, XmlWriting and XmlReading catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors XmlWriting SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors XmlWriting XmlReading SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network Processes "
@@ -219,6 +220,7 @@ DOS_SAMPLES=(
     Json
     JsonErrors
     XmlWriting
+    XmlReading
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -335,6 +337,7 @@ ARM_SAMPLES=(
     Json
     JsonErrors
     XmlWriting
+    XmlReading
     "${SMALL_SAMPLES[@]}"
     Blink
 )

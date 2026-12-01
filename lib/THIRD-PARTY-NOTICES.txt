@@ -37,7 +37,11 @@ dotnet/runtime (https://github.com/dotnet/runtime), MIT license
 
 Code ported from .NET's System.Private.Xml: XmlWriter.cs (XmlWellFormedWriter's
 state tables, namespace and attribute handling, and XmlEncodedRawTextWriter's
-escaping and indentation). Programs that use XmlWriter contain it.
+escaping and indentation, and XmlWriter's WriteAttributes and WriteNode);
+XmlReader.cs (XmlReader, XmlReaderSettings, NameTable, XmlNamespaceManager);
+XmlReaderImpl.cs (XmlTextReaderImpl, XmlCharType, the UTF-16 and UCS-4
+decoders, XmlTextWriter and XmlTextEncoder, and the messages of Strings.resx).
+Programs that use XmlWriter or XmlReader contain it.
 
 The MIT License (MIT)
 

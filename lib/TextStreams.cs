@@ -489,3 +489,125 @@ public class StreamWriter : TextWriter
             _stream.Dispose();
     }
 }
+
+/// <summary>Reads characters from a string.</summary>
+public class StringReader : TextReader
+{
+    private string? _s;
+    private int _pos;
+
+    /// <summary>A reader of <paramref name="s"/>.</summary>
+    public StringReader(string s)
+    {
+        if (s == null)
+            throw new ArgumentNullException(nameof(s));
+        _s = s;
+    }
+
+    public override int Peek()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        return _pos == s.Length ? -1 : s[_pos];
+    }
+
+    public override int Read()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        return _pos == s.Length ? -1 : s[_pos++];
+    }
+
+    public override int Read(Span<char> buffer)
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        int n = Math.Min(buffer.Length, s.Length - _pos);
+        s.AsSpan(_pos, n).CopyTo(buffer);
+        _pos += n;
+        return n;
+    }
+
+    public override int Read(char[] buffer, int index, int count)
+    {
+        if (buffer == null)
+            throw new ArgumentNullException(nameof(buffer), "Buffer cannot be null.");
+        if (index < 0)
+            throw new ArgumentOutOfRangeException(nameof(index), "Non-negative number required.");
+        if (count < 0)
+            throw new ArgumentOutOfRangeException(nameof(count), "Non-negative number required.");
+        if (buffer.Length - index < count)
+            throw new ArgumentException("Offset and length were out of bounds for the array or count is greater than the number of elements from index to the end of the source collection.");
+        return Read(new Span<char>(buffer, index, count));
+    }
+
+    public override string? ReadLine()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        if (_pos == s.Length)
+            return null;
+        int start = _pos;
+        while (_pos < s.Length && s[_pos] != '\r' && s[_pos] != '\n')
+            _pos++;
+        string line = s.Substring(start, _pos - start);
+        if (_pos < s.Length)
+        {
+            if (s[_pos] == '\r' && _pos + 1 < s.Length && s[_pos + 1] == '\n')
+                _pos++;
+            _pos++;
+        }
+        return line;
+    }
+
+    public override string ReadToEnd()
+    {
+        string s = _s ?? throw new ObjectDisposedException(null, "Cannot read from a closed TextReader.");
+        string rest = _pos == 0 ? s : s.Substring(_pos);
+        _pos = s.Length;
+        return rest;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        _s = null;
+        _pos = 0;
+    }
+}
+
+/// <summary>Writes characters to a StringBuilder.</summary>
+public class StringWriter : TextWriter
+{
+    private readonly Text.StringBuilder _sb;
+    private readonly IFormatProvider? _formatProvider;
+
+    /// <summary>A writer to a new StringBuilder.</summary>
+    public StringWriter() : this(new Text.StringBuilder()) { }
+
+    /// <summary>A writer to a new StringBuilder, formatting with <paramref name="formatProvider"/>.</summary>
+    public StringWriter(IFormatProvider? formatProvider) : this(new Text.StringBuilder(), formatProvider) { }
+
+    /// <summary>A writer to <paramref name="sb"/>.</summary>
+    public StringWriter(Text.StringBuilder sb) : this(sb, null) { }
+
+    /// <summary>A writer to <paramref name="sb"/>, formatting with <paramref name="formatProvider"/>.</summary>
+    public StringWriter(Text.StringBuilder sb, IFormatProvider? formatProvider)
+    {
+        _sb = sb ?? throw new ArgumentNullException(nameof(sb));
+        _formatProvider = formatProvider;
+    }
+
+    /// <summary>UTF-16, as .NET's: a string's encoding.</summary>
+    public override Text.Encoding Encoding => Text.Encoding.Unicode;
+
+    /// <summary>The StringBuilder written to.</summary>
+    public virtual Text.StringBuilder GetStringBuilder() => _sb;
+
+    public override void Write(char value) => _sb.Append(value);
+
+    public override void Write(ReadOnlySpan<char> buffer) => _sb.Append(buffer);
+
+    public override void Write(string? value)
+    {
+        if (value != null)
+            _sb.Append(value);
+    }
+
+    public override string ToString() => _sb.ToString();
+}

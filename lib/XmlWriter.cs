@@ -305,6 +305,100 @@ namespace System.Xml
             WriteString(localName);
         }
 
+        /// <summary>Writes the attributes at the reader's position: all of an element's or
+        /// XML declaration's, or the current attribute and those after it.</summary>
+        public virtual void WriteAttributes(XmlReader reader, bool defattr)
+        {
+            ArgumentNullException.ThrowIfNull(reader);
+
+            if (reader.NodeType is XmlNodeType.Element or XmlNodeType.XmlDeclaration)
+            {
+                if (reader.MoveToFirstAttribute())
+                {
+                    WriteAttributes(reader, defattr);
+                    reader.MoveToElement();
+                }
+            }
+            else if (reader.NodeType != XmlNodeType.Attribute)
+            {
+                throw new XmlException("The current position on the Reader is neither an element nor an attribute.");
+            }
+            else
+            {
+                do
+                {
+                    if (defattr || !reader.IsDefault)
+                    {
+                        WriteStartAttribute(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+                        while (reader.ReadAttributeValue())
+                        {
+                            if (reader.NodeType == XmlNodeType.EntityReference)
+                            {
+                                WriteEntityRef(reader.Name);
+                            }
+                            else
+                            {
+                                WriteString(reader.Value);
+                            }
+                        }
+                        WriteEndAttribute();
+                    }
+                }
+                while (reader.MoveToNextAttribute());
+            }
+        }
+
+        /// <summary>Copies the reader's current node, with its children, and moves the
+        /// reader past it.</summary>
+        public virtual void WriteNode(XmlReader reader, bool defattr)
+        {
+            ArgumentNullException.ThrowIfNull(reader);
+
+            int d = reader.NodeType == XmlNodeType.None ? -1 : reader.Depth;
+            do
+            {
+                switch (reader.NodeType)
+                {
+                    case XmlNodeType.Element:
+                        WriteStartElement(reader.Prefix, reader.LocalName, reader.NamespaceURI);
+                        WriteAttributes(reader, defattr);
+                        if (reader.IsEmptyElement)
+                        {
+                            WriteEndElement();
+                        }
+                        break;
+                    case XmlNodeType.Text:
+                        // .NET reads XmlReader.Create's reader in chunks here, which
+                        // leaves it as ValueForWriteNode does
+                        WriteString(reader is XmlTextReaderImpl impl ? impl.ValueForWriteNode() : reader.Value);
+                        break;
+                    case XmlNodeType.Whitespace:
+                    case XmlNodeType.SignificantWhitespace:
+                        WriteWhitespace(reader.Value);
+                        break;
+                    case XmlNodeType.CDATA:
+                        WriteCData(reader.Value);
+                        break;
+                    case XmlNodeType.EntityReference:
+                        WriteEntityRef(reader.Name);
+                        break;
+                    case XmlNodeType.XmlDeclaration:
+                    case XmlNodeType.ProcessingInstruction:
+                        WriteProcessingInstruction(reader.Name, reader.Value);
+                        break;
+                    case XmlNodeType.DocumentType:
+                        WriteDocType(reader.Name, reader.GetAttribute("PUBLIC"), reader.GetAttribute("SYSTEM"), reader.Value);
+                        break;
+                    case XmlNodeType.Comment:
+                        WriteComment(reader.Value);
+                        break;
+                    case XmlNodeType.EndElement:
+                        WriteFullEndElement();
+                        break;
+                }
+            } while (reader.Read() && (d < reader.Depth || (d == reader.Depth && reader.NodeType == XmlNodeType.EndElement)));
+        }
+
         public virtual void WriteValue(string value) { if (value != null) WriteString(value); }
         public virtual void WriteValue(bool value) => WriteString(value ? "true" : "false");
         public virtual void WriteValue(int value) => WriteString(value.ToString(CultureInfo.InvariantCulture));
@@ -335,12 +429,59 @@ namespace System.Xml
         public XmlException() : base("An XML error has occurred.") { }
         public XmlException(string message) : base(message ?? "An XML error has occurred.") { }
 
+        public XmlException(string message, Exception innerException)
+            : this(message, innerException, 0, 0) { }
+
+        // .NET's FormatUserMessage: the position is added when there is one.
         public XmlException(string message, Exception innerException, int lineNumber, int linePosition)
-            : base(lineNumber > 0 ? message + " Line " + lineNumber.ToString(CultureInfo.InvariantCulture) + ", position " + linePosition.ToString(CultureInfo.InvariantCulture) + "." : message)
+            : base(message == null ? CreateMessage("An XML error has occurred.", null, lineNumber, linePosition)
+                : lineNumber == 0 && linePosition == 0 ? message : CreateMessage("{0}", new[] { message }, lineNumber, linePosition))
         {
             LineNumber = lineNumber;
             LinePosition = linePosition;
         }
+
+        // .NET's internal constructors: a resource string and its arguments,
+        // formatted by CreateMessage, which adds the position when the line isn't 0.
+        internal XmlException(string res, string arg) : this(res, new[] { arg }, null, 0, 0, null) { }
+        internal XmlException(string res, string arg, string sourceUri) : this(res, new[] { arg }, null, 0, 0, sourceUri) { }
+        internal XmlException(string res, string[] args) : this(res, args, null, 0, 0, null) { }
+        internal XmlException(string res, string arg, int lineNumber, int linePosition, string sourceUri)
+            : this(res, new[] { arg }, null, lineNumber, linePosition, sourceUri) { }
+        internal XmlException(string res, string[] args, int lineNumber, int linePosition, string sourceUri)
+            : this(res, args, null, lineNumber, linePosition, sourceUri) { }
+        internal XmlException(string res, string arg, IXmlLineInfo lineInfo) : this(res, new[] { arg }, lineInfo) { }
+        internal XmlException(string res, string[] args, IXmlLineInfo lineInfo)
+            : this(res, args, null, lineInfo == null ? 0 : lineInfo.LineNumber, lineInfo == null ? 0 : lineInfo.LinePosition, null) { }
+        internal XmlException(string res, string arg, Exception innerException, IXmlLineInfo lineInfo)
+            : this(res, new[] { arg }, innerException, lineInfo == null ? 0 : lineInfo.LineNumber, lineInfo == null ? 0 : lineInfo.LinePosition, null) { }
+
+        internal XmlException(string res, string[] args, Exception innerException, int lineNumber, int linePosition, string sourceUri)
+            : base(CreateMessage(res, args, lineNumber, linePosition))
+        {
+            LineNumber = lineNumber;
+            LinePosition = linePosition;
+            SourceUri = sourceUri;
+        }
+
+        /// <summary>Where the XML came from; "" for a stream or a TextReader.</summary>
+        public string SourceUri { get; }
+
+        private static string CreateMessage(string res, string[] args, int lineNumber, int linePosition)
+        {
+            string message = args == null ? res : XmlChars.Format(res, args);
+            if (lineNumber != 0)
+                message = message + " Line " + lineNumber.ToString(CultureInfo.InvariantCulture) + ", position " + linePosition.ToString(CultureInfo.InvariantCulture) + ".";
+            return message;
+        }
+
+        internal static string[] BuildCharExceptionArgs(string data, int invCharIndex) =>
+            BuildCharExceptionArgs(data[invCharIndex], invCharIndex + 1 < data.Length ? data[invCharIndex + 1] : '\0');
+
+        internal static string[] BuildCharExceptionArgs(char[] data, int length, int invCharIndex) =>
+            BuildCharExceptionArgs(data[invCharIndex], invCharIndex + 1 < length ? data[invCharIndex + 1] : '\0');
+
+        internal static string[] BuildCharExceptionArgs(char invChar, char nextChar) => XmlChars.CharArgs(invChar, nextChar);
 
         /// <summary>The line of the error, from 1; 0 if none.</summary>
         public int LineNumber { get; }
@@ -447,7 +588,9 @@ namespace System.Xml
         {
             if (char.IsHighSurrogate(invChar) && nextChar != 0)
             {
-                int combined = ((invChar - 0xD800) << 10) + (nextChar - 0xDC00) + 0x10000;
+                // as .NET's XmlCharType.CombineSurrogateChar: '|', not '+', so a
+                // next char that isn't a low surrogate gives what .NET's gives
+                int combined = (nextChar - 0xDC00) | (((invChar - 0xD800) << 10) + 0x10000);
                 return new[] { new string(new[] { invChar, nextChar }), "0x" + combined.ToString("X2", CultureInfo.InvariantCulture) };
             }
             return new[] { invChar == 0 ? "." : invChar.ToString(), "0x" + ((int)invChar).ToString("X2", CultureInfo.InvariantCulture) };
@@ -1545,18 +1688,50 @@ namespace System.Xml
             Whitespace,
         }
 
-        private static readonly string[] s_stateName =
+        // A switch, not a static string[]: ILC can't build arrays of references
+        // while compiling, and the static constructor would run at startup.
+        private static string StateNameAt(int index) => index switch
         {
-            "Start", "TopLevel", "Document", "Element Start Tag", "Element Content", "Element Content",
-            "Attribute", "EndRootElement", "Attribute", "Special Attribute", "End Document",
-            "Root Level Attribute Value", "Root Level Special Attribute Value", "Root Level Base64 Attribute Value",
-            "After Root Level Attribute", "Closed", "Error",
+            0 => "Start",
+            1 => "TopLevel",
+            2 => "Document",
+            3 => "Element Start Tag",
+            4 => "Element Content",
+            5 => "Element Content",
+            6 => "Attribute",
+            7 => "EndRootElement",
+            8 => "Attribute",
+            9 => "Special Attribute",
+            10 => "End Document",
+            11 => "Root Level Attribute Value",
+            12 => "Root Level Special Attribute Value",
+            13 => "Root Level Base64 Attribute Value",
+            14 => "After Root Level Attribute",
+            15 => "Closed",
+            16 => "Error",
+            _ => "",
         };
 
-        private static readonly string[] s_tokenName =
+        // A switch, not a static string[]: ILC can't build arrays of references
+        // while compiling, and the static constructor would run at startup.
+        private static string TokenNameAt(int index) => index switch
         {
-            "StartDocument", "EndDocument", "PI", "Comment", "DTD", "StartElement", "EndElement", "StartAttribute",
-            "EndAttribute", "Text", "CDATA", "Atomic value", "Base64", "RawData", "Whitespace",
+            0 => "StartDocument",
+            1 => "EndDocument",
+            2 => "PI",
+            3 => "Comment",
+            4 => "DTD",
+            5 => "StartElement",
+            6 => "EndElement",
+            7 => "StartAttribute",
+            8 => "EndAttribute",
+            9 => "Text",
+            10 => "CDATA",
+            11 => "Atomic value",
+            12 => "Base64",
+            13 => "RawData",
+            14 => "Whitespace",
+            _ => "",
         };
 
         private static readonly WriteState[] s_state2WriteState =
@@ -2378,7 +2553,7 @@ namespace System.Xml
             {
                 if (_currentState == State.Closed || _currentState == State.Error)
                     throw new InvalidOperationException("The Writer is closed or in error state.");
-                throw Fail(new InvalidOperationException("Token " + s_tokenName[(int)token] + " in state " + StateName(_currentState) + " would result in an invalid XML document."));
+                throw Fail(new InvalidOperationException("Token " + TokenNameAt((int)token) + " in state " + StateName(_currentState) + " would result in an invalid XML document."));
             }
             while (true)
             {
@@ -2472,7 +2647,7 @@ namespace System.Xml
             _rawWriter.StartElementContent();
         }
 
-        private static string StateName(State state) => (int)state >= (int)State.Error ? "Error" : s_stateName[(int)state];
+        private static string StateName(State state) => (int)state >= (int)State.Error ? "Error" : StateNameAt((int)state);
 
         internal string LookupNamespace(string prefix)
         {
@@ -2520,7 +2695,7 @@ namespace System.Xml
 
         private void ThrowInvalidStateTransition(Token token, State currentState)
         {
-            string message = "Token " + s_tokenName[(int)token] + " in state " + StateName(currentState) + " would result in an invalid XML document.";
+            string message = "Token " + TokenNameAt((int)token) + " in state " + StateName(currentState) + " would result in an invalid XML document.";
             if ((currentState == State.AfterRootEle || currentState == State.Start) && _conformanceLevel == ConformanceLevel.Document)
                 throw Fail(new InvalidOperationException(message + " Make sure that the ConformanceLevel setting is set to ConformanceLevel.Fragment or ConformanceLevel.Auto if you want to write an XML fragment. "));
             throw Fail(new InvalidOperationException(message));

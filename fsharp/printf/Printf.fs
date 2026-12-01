@@ -16,36 +16,11 @@ namespace Microsoft.FSharp.Core
     open Microsoft.FSharp.Core
     open Microsoft.FSharp.Core.PrintfImpl
 
-    /// Where printf's text goes that lib/'s Out doesn't take: standard error.
+    /// Where printf's text goes that lib/'s Out doesn't take: standard error,
+    /// through Console.Error (lib/Console.cs), after what Out holds.
     module PrintfOutput =
-        [<System.Runtime.InteropServices.DllImport("libc")>]
-        extern nativeint write(int fd, byte* buffer, unativeint count)
-
-        /// Standard error, as UTF-8, after what Out holds.
-        let writeError (text: string) =
-            Out.Flush()
-            let bytes = (Array.zeroCreate (text.Length * 3 + 1) : byte array)
-            let mutable n = 0
-            let mutable i = 0
-            while i < text.Length do
-                let c = int (text.Chars(i))
-                if c < 0x80 then
-                    bytes.[n] <- byte c; n <- n + 1
-                elif c < 0x800 then
-                    bytes.[n] <- byte (0xC0 ||| (c >>> 6)); bytes.[n + 1] <- byte (0x80 ||| (c &&& 0x3F)); n <- n + 2
-                elif c >= 0xD800 && c <= 0xDBFF && i + 1 < text.Length && int (text.Chars(i + 1)) >= 0xDC00 && int (text.Chars(i + 1)) <= 0xDFFF then
-                    let cp = 0x10000 + ((c - 0xD800) <<< 10) + (int (text.Chars(i + 1)) - 0xDC00)
-                    bytes.[n] <- byte (0xF0 ||| (cp >>> 18)); bytes.[n + 1] <- byte (0x80 ||| ((cp >>> 12) &&& 0x3F))
-                    bytes.[n + 2] <- byte (0x80 ||| ((cp >>> 6) &&& 0x3F)); bytes.[n + 3] <- byte (0x80 ||| (cp &&& 0x3F))
-                    n <- n + 4
-                    i <- i + 1
-                else
-                    bytes.[n] <- byte (0xE0 ||| (c >>> 12)); bytes.[n + 1] <- byte (0x80 ||| ((c >>> 6) &&& 0x3F))
-                    bytes.[n + 2] <- byte (0x80 ||| (c &&& 0x3F)); n <- n + 3
-                i <- i + 1
-            if n > 0 then
-                use p = fixed bytes
-                write(2, p, unativeint n) |> ignore
+        let writeError (text: string) = Console.Error.Write(text)
+        let writeErrorLine (text: string) = Console.Error.WriteLine(text)
 
     /// Where a printf's text goes. Each is a struct type that PrintfSink
     /// carries as a type argument, so the compiler makes code only for the
@@ -89,8 +64,7 @@ namespace Microsoft.FSharp.Core
         interface IPrintfTarget with
             member _.CopiesOut = false
             member _.Write(text, _) =
-                PrintfOutput.writeError text
-                PrintfOutput.writeError "\n"
+                PrintfOutput.writeErrorLine text
                 null
 
     [<Struct; NoEquality; NoComparison>]
@@ -469,7 +443,7 @@ namespace Microsoft.FSharp.Core
         /// Standard error, as UTF-8, after what Out holds.
         let writeError (text: string) = PrintfOutput.writeError text
 
-        let writeErrorLine (text: string) = writeError (text + "\n")
+        let writeErrorLine (text: string) = PrintfOutput.writeErrorLine text
 
         [<CompiledName("PrintFormatToConsole")>]
         let inline printf (format: PrintfFormat< ^T, unit, unit, unit, ^U>) : ^T =

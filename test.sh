@@ -70,6 +70,8 @@ SMALL_SAMPLES=(
     SmallDoubleFormats
     SmallDecimalFormats
     SmallParsing
+    SmallGuids
+    SmallGuidParsing
     SmallKeys
     SmallFibers
     SmallChannels
@@ -78,6 +80,7 @@ SMALL_SAMPLES=(
     SmallScratchBuffer
     SmallDot
     SmallStack
+    SmallConsoleError
 )
 SAMPLES=(
     Tiny
@@ -481,6 +484,14 @@ run_all() {
         # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
         # nothing grows in place, so the bytes an arena used differ: those
         # lines (Collections prints one) are left out of the comparison.
+        # On UEFI the shell can't send standard output and standard error to
+        # one file, so efi/run.sh prints the program's OUT.TXT, then its
+        # ERR.TXT: SmallConsoleError's "out" lines come first, each stream
+        # still in its own order.
+        if [ "$target" = uefi ] && [ "$name" = SmallConsoleError ] && [ "$mode" != update ]; then
+            expected=$(mktemp)
+            { grep '^out ' "$EXPECTED/$name.txt"; grep -v '^out ' "$EXPECTED/$name.txt"; } > "$expected"
+        fi
         if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
             out=$(echo "$out" | grep -v '^Arena used:' || true)
             expected=$(mktemp)
@@ -588,6 +599,27 @@ run_all() {
         fi
     done < "$EXPECTED/Guards.fail"
 
+    # Console.Error writes to standard error, not standard output: with it
+    # thrown away, only SmallConsoleError's "out" lines are left. (Where the
+    # runner joins the two, or the system has no standard error, as DOS and
+    # the C64, the sample's expected output above is the whole check.)
+    if [[ " ${samples[*]} " == *" SmallConsoleError "* ]]; then
+        case "$target" in
+            native|mac|win|wasm)
+                status=0
+                out=$("${run[@]}" SmallConsoleError < /dev/null 2> /dev/null) || status=$?
+                [ "$target" = win ] && out=${out//$'\r'/}
+                expected=$(grep '^out ' "$EXPECTED/SmallConsoleError.txt")
+                if [ "$status" != 0 ] || [ "$out" != "$expected" ]; then
+                    echo "FAIL SmallConsoleError without standard error (exit code $status)"
+                    diff <(echo "$expected") <(echo "$out") | head -5 | sed 's/^/       /'
+                    failures=$((failures + 1))
+                else
+                    echo "ok   SmallConsoleError without standard error"
+                fi
+                ;;
+        esac
+    fi
 
     # A file name outside ASCII must reach the system as it was written: Files
     # makes one and leaves it, and it must be here under exactly that name.
@@ -675,6 +707,51 @@ run_all() {
             failures=$((failures + 1))
         else
             echo "ok   Blink throw (stopped, as it must be)"
+        fi
+
+        # Interlocked's additions must survive an interrupt handler adding
+        # to the same counter. QEMU runs this one instruction at a time, so
+        # that interrupts come in anywhere; the plain counter beside it must
+        # lose additions, or the run proved nothing.
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Blink atomic < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" != *"Interlocked: no addition lost"* ]]; then
+            echo "FAIL Blink atomic: Interlocked lost additions to an interrupt (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        elif [[ "$out" != *"read, add, write: additions lost"* ]]; then
+            echo "FAIL Blink atomic: no interrupt came between a read and a write, so nothing was tested"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink atomic (Interlocked kept every addition; plain code lost some)"
+        fi
+
+        # Data written before a Volatile.Write flag is there when a handler
+        # sees the flag with Volatile.Read.
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Blink order < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" != *"data never older than the flag"* ]]; then
+            echo "FAIL Blink order: a handler saw the flag before the data (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink order (release/acquire: data before flag)"
+        fi
+
+        # And the orderings arm-ir gives them, in the code clang compiled:
+        # acquire loads, release stores, seq_cst read-modify-writes, and no
+        # call to the functions left.
+        ir=bin/$target/obj/Blink
+        if ! grep -q "load atomic volatile i32, ptr .* acquire" "$ir"/*.ll \
+            || ! grep -q "store atomic volatile i32 .* release" "$ir"/*.ll \
+            || ! grep -q "atomicrmw add ptr .* seq_cst" "$ir"/*.ll \
+            || ! grep -q "^ *fence seq_cst" "$ir"/*.ll \
+            || grep -q "@cell\.Zero\(Register\|Volatile\|Atomic[A-Za-z]*\)\(8\|16\|32\)\b.*= load\|call .*@Zero\(Register\|Volatile\)[A-Za-z]*\(8\|16\|32\)(" "$ir"/*.ll; then
+            echo "FAIL Blink IR: Volatile/Interlocked not lowered to acquire/release/seq_cst (see $ir/*.ll)"
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink IR (acquire loads, release stores, seq_cst read-modify-writes)"
         fi
     fi
 

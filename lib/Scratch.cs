@@ -153,7 +153,8 @@ public ref struct ScratchScope
 
 /// <summary>
 /// A growable list from <see cref="ScratchScope.List{T}"/>, freed when the
-/// Arena.Scratch callback returns. Copies share the same items.
+/// Arena.Scratch callback returns. Clone copies it into an arena you keep.
+/// Copies share the same items.
 /// </summary>
 public ref struct ScratchList<T> where T : unmanaged
 {
@@ -194,8 +195,7 @@ public ref struct ScratchList<T> where T : unmanaged
     public void AddRange(ReadOnlySpan<T> items)
     {
         CheckInnermost();
-        foreach (T item in items)
-            _list.Add(item);
+        _list.AddRange(items); // the scratch arena stops the program rather than fail
     }
 
     /// <summary>Removes the item at <paramref name="index"/>, moving the later ones down. False if out of range.</summary>
@@ -217,6 +217,9 @@ public ref struct ScratchList<T> where T : unmanaged
 
     /// <summary>For foreach: the items, as AsSpan shows them.</summary>
     public Span<T>.Enumerator GetEnumerator() => AsSpan().GetEnumerator();
+
+    /// <summary>A copy in <paramref name="target"/>, an arena you keep: how the result leaves the callback.</summary>
+    public ArenaList<T> Clone(Arena target) => _list.Clone(target);
 
     void CheckInnermost() => ScratchThread.CheckInnermost(_thread, _depth,
         "Arena.Scratch: a ScratchList added to inside a nested Arena.Scratch, which would free its memory early");

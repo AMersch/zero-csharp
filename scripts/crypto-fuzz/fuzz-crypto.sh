@@ -38,6 +38,10 @@ for source in "$root"/lib/{CryptoHashes,CryptoChaCha,CryptoX25519,CryptoAes,Encr
         "$source" > "$work/$(basename "$source")"
 done
 cat > "$work/Shims.cs" <<'SHIM'
+// CryptographicException is zerocore's (System.Security.Cryptography, as
+// in .NET's CoreLib), which these files no longer name: .NET's is the same.
+global using CryptographicException = System.Security.Cryptography.CryptographicException;
+
 namespace ZeroTest
 {
     // lib/CryptoRandom.cs calls the C library; .NET has its own.

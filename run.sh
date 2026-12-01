@@ -26,6 +26,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
 
+# When standard output and standard error are one file (test.sh's 2>&1), a
+# program run in a container joins them there too: docker carries the two as
+# separate streams, and the order of their lines between each other is lost.
+joined=()
+if [ /dev/stdout -ef /dev/stderr ]; then
+    joined=(sh -c 'exec "$@" 2>&1' sh)
+fi
+
 if [ "${1:-}" = --dos ]; then
     shift
     exec dos/run.sh "$@"
@@ -112,7 +120,7 @@ if [ "${1:-}" = --win ]; then
     # container's bytes in its locale; without a UTF-8 one, "é" becomes "?".
     # --init: as PID 1, wine64 would ignore the signal test.sh's time limit
     # sends (docker passes it on), and a hung program would run on.
-    exec docker run --rm -i --init --platform linux/amd64 -e LANG=C.UTF-8 -v "$PWD:/w" -w /w "$WIN_IMAGE" wine64 "bin/win/$name.exe" "$@"
+    exec docker run --rm -i --init --platform linux/amd64 -e LANG=C.UTF-8 -v "$PWD:/w" -w /w "$WIN_IMAGE" ${joined[@]+"${joined[@]}"} wine64 "bin/win/$name.exe" "$@"
 fi
 
 wasm=0
@@ -145,9 +153,9 @@ if [ "$(uname -s)" = Darwin ]; then
             x64)   platform=linux/amd64 ;;
             arm64) platform=linux/arm64 ;;
         esac
-        exec docker run --rm -i --init --platform "$platform" -v "$PWD:/w" -w /w ubuntu:22.04 "${command[@]}"
+        exec docker run --rm -i --init --platform "$platform" -v "$PWD:/w" -w /w ubuntu:22.04 ${joined[@]+"${joined[@]}"} "${command[@]}"
     fi
     ensure_image
-    exec docker run --rm -i --init --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w "$IMAGE" "${command[@]}"
+    exec docker run --rm -i --init --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w "$IMAGE" ${joined[@]+"${joined[@]}"} "${command[@]}"
 fi
 exec "${command[@]}"

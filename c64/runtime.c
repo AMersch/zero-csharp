@@ -597,6 +597,11 @@ static u32 jiffies(void)
     return ((u32)high << 16) | ((u32)middle << 8) | low;
 }
 
+// getentropy for Guid.NewGuid and lib/CryptoRandom.cs: a C64 has nothing a key
+// could come from, so it always fails, and they throw CryptographicException
+// rather than hand out bytes that only look random (as on DOS).
+i32 cs_getentropy(void *buffer, u32 length) { (void)buffer; (void)length; return -1; }
+
 // clock_gettime and usleep (Clock, Stopwatch, Environment.TickCount64,
 // Fiber.Sleep, the timers) count those sixtieths too. A program that turns
 // the KERNAL's interrupt off (C64.KernalInterrupt) turns on keep_time

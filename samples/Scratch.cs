@@ -327,8 +327,14 @@ public static class Program
                 items.Add(i);
             return Address(items.AsSpan());
         });
+        // Reused, not leaked: the second list lies at least partly where the
+        // first was. A list this long outgrows the first block, and the next
+        // ones come from malloc, which needn't hand back the same address
+        // (Ubuntu's picolibc puts it 32 bytes on); a leak can't overlap.
         // (Not with Arena.GuardPages on, which never hands an address out twice.)
-        Check("their memory is reused", firstList == secondList || Arena.GuardPages);
+        const int listBytes = 1000 * sizeof(int);
+        Check("their memory is reused",
+            (firstList < secondList + listBytes && secondList < firstList + listBytes) || Arena.GuardPages);
         // An outer list can be read and changed in a nested call, though not
         // added to there.
         int nested = Arena.Scratch(static (scoped ScratchScope scratch) =>

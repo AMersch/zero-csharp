@@ -31,7 +31,8 @@
 #   SIZE_WAIT=<seconds>   how long to wait for the sizes of the master commit
 #                         this build is based on while CI on master is still
 #                         making them (default 1200 on CI, else 0)
-#   SIZE_CREEP=<bytes>    growth allowed against the oldest sizes CI keeps
+#   SIZE_CREEP=<bytes>    growth allowed against the oldest sizes CI keeps, or
+#                         master's just after the last size-ok merge (below)
 #                         (default 2048)
 #   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards, which
 #                         grows by design with every guard case added; it
@@ -110,6 +111,28 @@ if [ -z "${SIZE_BASELINE:-}" ] && [ "${SIZE_CHECK:-}" != record ] && command -v 
     fetch_sizes ".[-1]" "$oldest" || { rm -f "$oldest"; oldest=; }
 fi
 
+# Growth a pull request was let through with (size-ok) isn't counted again
+# against the ones after it: for each program the oldest size is raised to
+# its size on master just after the newest such pull request merged, when CI
+# still keeps those sizes. That pull request's check showed every program's
+# growth over the oldest sizes, and someone said it was worth it.
+accepted=
+if [ -n "$oldest" ]; then
+    accepted=$dir/sizes-accepted.txt
+    rm -f "$accepted"
+    merges=$(gh pr list --state merged --label size-ok --limit 20 --json mergeCommit,mergedAt \
+               --jq 'sort_by(.mergedAt) | reverse | .[].mergeCommit.oid' 2> /dev/null || true)
+    found=no
+    for merge in $merges; do
+        if fetch_sizes "map(select(.workflow_run.head_sha == \"$merge\")) | .[0]" "$accepted"; then
+            found=yes
+            echo "     sizes ($target): growth over the oldest sizes allowed up to master at ${merge:0:7} (size-ok)"
+            break
+        fi
+    done
+    [ "$found" = yes ] || { rm -f "$accepted"; accepted=; }
+fi
+
 # The label that lets a pull request grow programs, read now, not from the
 # event that started the run.
 allowed=no
@@ -118,10 +141,10 @@ if [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev/null; then
     grep -qx size-ok <<< "$labels" && allowed=yes
 fi
 
-python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" "${SIZE_CREEP_SKIP-Guards}" "$nearby" <<'PY'
+python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" "${SIZE_CREEP_SKIP-Guards}" "$nearby" "${accepted:-}" <<'PY'
 import os, struct, sys
 
-target, folder, ext, baseline, mode, slack, allowed, oldest, creep, creep_skip, nearby = sys.argv[1:12]
+target, folder, ext, baseline, mode, slack, allowed, oldest, creep, creep_skip, nearby, accepted = sys.argv[1:13]
 slack, creep = int(slack), int(creep)
 
 def elf_sizes(path):
@@ -192,12 +215,19 @@ if baseline and os.path.exists(baseline):
 if oldest and os.path.exists(oldest):
     checked = True
     then = load(oldest)
+    since = "the oldest sizes CI keeps"
+    if accepted and os.path.exists(accepted):
+        later = load(accepted)
+        for name, sizes in later.items():
+            if name in then:
+                then[name] = [max(a, b) for a, b in zip(then[name], sizes)]
+        since += " or the last size-ok merge"
     for name in built:
         if name in creep_skip.split():
             continue
         for label, was, size in zip(what, then.get(name, []), now[name]):
             if size > was + creep:
-                print(f"{word} size of {name} ({target}): {size} {label}, {size - was} more than in the oldest sizes CI keeps ({was}), over the {creep} allowed")
+                print(f"{word} size of {name} ({target}): {size} {label}, {size - was} more than in {since} ({was}), over the {creep} allowed")
                 grew = True
 
 if not checked:

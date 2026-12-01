@@ -163,7 +163,8 @@ time it is created, which in a loop is memory never given back;
 `throw` compiles, and so does `catch`. But nothing unwinds: a `throw` prints the exception's message
 and ends the program, like Rust's `panic!`. No `catch` block ever runs, and neither do the `finally`
 blocks between the `throw` and `Main`. A failed cast, an index out of range or an overflow in `checked`
-code ends the program the same way; a null dereference is a segmentation fault.
+code throws the exception .NET throws, with the same result; a null dereference is a segmentation
+fault.
 
 To get past a failure that comes as an exception, such as an `IOException` from a file or a socket,
 run the code in [`Catch.Run`](../how-to/recover-from-errors.html): the `throw` comes back there as a

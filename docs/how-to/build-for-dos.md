@@ -112,7 +112,7 @@ without a coprocessor isn't supported.
 ## What's different
 
 - **Failure messages go to standard output,** since DOS's command line can't redirect anything else. A
-  failed cast or an index out of range ends the program with exit code 134.
+  failed cast or an index out of range that no `Catch.Run` catches ends the program with exit code 134.
 - **Floating point is the 387's,** set to 53-bit precision. `+ - * /` and `Sqrt` on doubles match other
   targets. A `long` above 2^53 converted to `double`, `float` arithmetic, and `Exp`, `Log`, `Pow`,
   `Sin` and the like can differ in the last digits.

@@ -41,8 +41,8 @@ public static class Program
 ```
 
 The price is what the runtime used to do. Nothing collects garbage, so memory is your job (see
-[Memory without a GC](memory.html)). Nothing catches exceptions, so a `throw`, a failed cast or an
-index out of range prints a message and ends the program. And most library types you know from .NET
+[Memory without a GC](memory.html)). Nothing unwinds, so a `throw`, a failed cast or an index out
+of range prints a message and ends the program, unless a `Catch.Run` is waiting for it. And most library types you know from .NET
 are not there; `lib/` supplies the ones these programs need. The same program also builds for
 macOS, Windows, Android, WebAssembly, DOS, UEFI, the Commodore 64 and microcontrollers, and as an
 ordinary .NET program (see [Targets](targets.html)).

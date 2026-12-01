@@ -112,7 +112,7 @@ NullReferenceException
 ```
 
 On the C64's own screen (`--window`, or a real machine) they stay addresses, `at $0A80 $19AF $089B
-...`, the first two being the helpers that stopped the program. `llvm-nm -n bin/c64/<Sample>.prg.elf`
+...`, the first two or three being the helpers that stopped the program. `llvm-nm -n bin/c64/<Sample>.prg.elf`
 lists where each method starts: an address belongs to the last method that starts before it.
 
 ## Memory
@@ -661,8 +661,8 @@ that `c64/runtime.c` defines with 32-bit parameters: C#'s `calloc` is `cs_calloc
   `Log` and the like come from musl, at the [cost in size](#memory) above.
 - **The clock starts when the machine is switched on** and counts sixtieths of a second. There is no
   date.
-- **Failure messages go to the screen.** A failed cast or an index out of range ends the program with
-  exit code 134, which only an emulator sees.
+- **Failure messages go to the screen.** A failed cast or an index out of range that no `Catch.Run`
+  catches ends the program with exit code 134, which only an emulator sees.
 - **C# can call only the C functions `c64/runtime.c` defines,** as `cs_<name>`, and a project's own
   ([`ZeroC64Source`](#c-and-assembly-of-your-own)).
 

@@ -232,7 +232,7 @@ What the DOS target needs, and how it stays honest:
 - **Bochs for testing.** Its `i386` processor model refuses instructions a 386 doesn't have. QEMU's
   `486` model runs the 486's own instructions, so it can't tell a 386 program from a 486 one.
 - **Failure messages on standard output**, since DOS's command line can't redirect anything else. A
-  failed cast or an index out of range ends the program with exit code 134.
+  failed cast or an index out of range that no `Catch.Run` catches ends the program with exit code 134.
 - **One thread**, and the same exact-compiler-version caveat as WebAssembly.
 
 ```bash

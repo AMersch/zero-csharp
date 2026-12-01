@@ -1,0 +1,6 @@
+ok   PIO0: words given back inverted
+ok   a second program in PIO0, at offset 3, its jump moved there: 100 - 1
+ok   PIO1 drives GP15 high, then low
+ok   DMA copies 1000 words
+ok   DMA: 64 words into the echo, 64 inverted answers out
+PASS

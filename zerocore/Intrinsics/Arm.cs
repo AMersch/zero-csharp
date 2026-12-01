@@ -36,6 +36,15 @@ namespace System.Runtime.Intrinsics.Arm
         public static Vector128<float> CompareLessThan(Vector128<float> left, Vector128<float> right) => CompareLessThan(left, right);
         public static Vector128<float> BitwiseSelect(Vector128<float> select, Vector128<float> left, Vector128<float> right) => BitwiseSelect(select, left, right);
 
+        // Seq's Sum, Min and Max (lib/SeqSimd.cs).
+        public static Vector128<long> LoadVector128(long* address) => LoadVector128(address);
+        public static Vector128<int> Xor(Vector128<int> left, Vector128<int> right) => Xor(left, right);
+        public static Vector128<int> And(Vector128<int> left, Vector128<int> right) => And(left, right);
+        public static Vector128<int> Or(Vector128<int> left, Vector128<int> right) => Or(left, right);
+        public static Vector128<int> Min(Vector128<int> left, Vector128<int> right) => Min(left, right);
+        public static Vector128<int> Max(Vector128<int> left, Vector128<int> right) => Max(left, right);
+        public static Vector128<long> BitwiseSelect(Vector128<long> select, Vector128<long> left, Vector128<long> right) => BitwiseSelect(select, left, right);
+
         [Intrinsic]
         public abstract class Arm64
         {
@@ -46,6 +55,9 @@ namespace System.Runtime.Intrinsics.Arm
             public static Vector64<int> AddAcross(Vector128<int> value) => AddAcross(value);
             public static Vector64<float> MaxAcross(Vector128<float> value) => MaxAcross(value);
             public static Vector64<ushort> AddAcross(Vector64<byte> value) => AddAcross(value);
+            public static Vector64<int> MinAcross(Vector128<int> value) => MinAcross(value);
+            public static Vector64<int> MaxAcross(Vector128<int> value) => MaxAcross(value);
+            public static Vector128<long> CompareGreaterThan(Vector128<long> left, Vector128<long> right) => CompareGreaterThan(left, right);
         }
     }
 

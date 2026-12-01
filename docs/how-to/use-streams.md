@@ -184,7 +184,7 @@ let opened, _, error =
 ```
 
 On DOS, UEFI and microcontrollers the reason is always `Other`. `FileShare` is accepted, but no system
-here enforces it. `SetLength` isn't there yet.
+here enforces it. `FileStream.SetLength` isn't there yet.
 
 ## Memory from an arena
 
@@ -256,8 +256,16 @@ depends on the stream:
 - **A pipe's stream:** in a fiber, the wait lets the other fibers run.
 - **`NetworkStream`:** the wait blocks nothing at all (see
   [Use the network](use-the-network.html#async-methods)).
- A subclass can override `ReadAsync(Memory<byte>,
-CancellationToken)` and `WriteAsync(ReadOnlyMemory<byte>, CancellationToken)` with ones that truly wait.
+
+A subclass can override `ReadAsync(Memory<byte>, CancellationToken)` and
+`WriteAsync(ReadOnlyMemory<byte>, CancellationToken)` with ones that truly wait.
+
+## Text
+
+`StreamReader` and `StreamWriter` (`lib/TextStreams.cs`) read and write text over any `Stream`, as in
+.NET: `ReadLine`, `ReadToEnd`, `WriteLine`, `AutoFlush`. They work in UTF-8 only. A reader skips a
+UTF-8 byte order mark at the start, and a writer writes none, as .NET's do by default. A program's
+standard streams are these too (see [Start programs](start-programs.html)).
 
 ## What isn't here
 
@@ -265,8 +273,7 @@ CancellationToken)` and `WriteAsync(ReadOnlyMemory<byte>, CancellationToken)` wi
   [`Catch.Run`](recover-from-errors.html), which closes the files opened inside it without writing
   out what their streams still held. Check `CanRead`, `CanWrite` and `CanSeek`, and open files with
   `TryOpen`, where failing is expected.
-- **`BufferedStream`, `StreamReader` and `StreamWriter`:** for text, `File.TryReadAllText`,
-  `File.Write(text)` and `Pipe.Write(text)` handle UTF-8.
+- **`BufferedStream`:** `FileStream` has a buffer of its own.
 
 See also: [Read and write files](read-and-write-files.html), and the
 [`Stream`](../reference/stream.html) reference.

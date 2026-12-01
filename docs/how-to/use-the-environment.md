@@ -6,7 +6,8 @@ index: 20
 # Read environment variables and exit
 
 `System.Environment` has the members of .NET's that make sense without a runtime:
-`GetEnvironmentVariable`, `Exit`, `ProcessorCount`, `TickCount64` and `NewLine`. It is part of zerocore,
+`GetEnvironmentVariable`, `Exit`, `ProcessorCount`, `TickCount64`, `ProcessPath` and `NewLine`. It is
+part of zerocore,
 so it works in every program, on every target. `samples/Env.cs` runs the examples below.
 
 ## Read an environment variable
@@ -29,11 +30,12 @@ What a program sees on each target:
 
 | Target | Variables |
 |---|---|
-| Linux, macOS | The process's environment |
+| Linux, macOS, Android | The process's environment |
 | Windows | The process's environment, read as UTF-16, so any character comes through |
 | WebAssembly | Only what the runtime passes: none under `./run.sh --wasm`; `wasmtime run --env NAME=value` passes one |
 | DOS | DOS's environment (`SET NAME=value`), in the code page, so only ASCII is reliable |
 | UEFI | The UEFI Shell's variables (`set name value`); none without the shell |
+| C64, microcontrollers | None |
 
 ## End the program from anywhere
 
@@ -52,12 +54,15 @@ is fine when the process is about to end anyway. Exit codes are 0 to 255 everywh
 
 ## The rest
 
-- **`Environment.ProcessorCount`**: the number of processors, at least 1; 1 on DOS and UEFI. It isn't
+- **`Environment.ProcessorCount`**: the number of processors, at least 1; 1 on DOS, UEFI, the C64 and
+  microcontrollers. It isn't
   capped, unlike `Parallel.ProcessorCount`, which is the number of threads `Parallel.For` uses.
 - **`Environment.TickCount64`**: milliseconds from the monotonic clock, counted from an arbitrary
   start: use it for differences only. Under wasmtime the clock starts with the program, so it can read
   0 at first, where .NET counts from boot. For finer durations, use
   `Clock.Monotonic`, in nanoseconds ([Use the clock](use-the-clock-and-random-numbers.html)).
+- **`Environment.ProcessPath`**: the full path of the program's executable, as in .NET, or `null`
+  where the system can't say, such as on DOS, UEFI, the C64 and microcontrollers.
 - **`Environment.NewLine`**: `"\n"` on every target, the line ending `Console.WriteLine` writes. In .NET it is
   `"\r\n"` on Windows; here a program writes the same bytes everywhere, and Windows programs and consoles
   read `"\n"` fine.

@@ -6,6 +6,7 @@
 //                                               and functions, for the 6502
 //   zero-bitcode wasm2i386 IN.o OUT             the same, for the 386 (DOS)
 //   zero-bitcode wasm2arm IN.o OUT              the same, for Cortex-M
+//   zero-bitcode wasm2riscv IN.o OUT            the same, for 32-bit RISC-V
 //   zero-bitcode elf2uf2 IN.elf OUT.uf2         a Pico 2 program as a UF2 file (Uf2.cs)
 //   zero-bitcode ll2air OUT.ll ASSEMBLY IN.ll... an assembly's [RuntimeExport] methods
 //                                               as Metal kernels (Air.cs)
@@ -48,11 +49,15 @@ static class Program
                zero-bitcode wasm2mos IN.o OUT MODULE.ll...
                zero-bitcode wasm2i386 IN.o OUT
                zero-bitcode wasm2arm IN.o OUT
+               zero-bitcode wasm2riscv IN.o OUT
                zero-bitcode elf2uf2 IN.elf OUT.uf2
                zero-bitcode c64-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
+               zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
+               zero-bitcode arm-ir FILE.ll...
+               zero-bitcode check-volatile ASSEMBLY.dll...
                zero-bitcode tools ilc|llvm-mos|arm
                zero-bitcode ll2air OUT.ll ASSEMBLY IN.ll...
                zero-bitcode ll2ptx OUT.ll ASSEMBLY IN.ll...
@@ -81,6 +86,9 @@ static class Program
                 case "wasm2arm" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Arm());
                     return 0;
+                case "wasm2riscv" when args.Length == 3:
+                    Wasm.Convert(args[1], args[2], new RiscV());
+                    return 0;
                 case "elf2uf2" when args.Length == 3:
                     Uf2.Run(args[1], args[2]);
                     return 0;
@@ -93,11 +101,20 @@ static class Program
                 case "c64-link":
                     C64.Link(args[1..]);
                     return 0;
+                case "cx16-link":
+                    C64.Link(args[1..], new X16Target());
+                    return 0;
                 case "arm-bitcode":
                     ArmTarget.Bitcode(args[1..]);
                     return 0;
                 case "arm-link":
                     ArmTarget.Link(args[1..]);
+                    return 0;
+                case "arm-ir":
+                    ArmIr.Run(args[1..]);
+                    return 0;
+                case "check-volatile" when args.Length >= 2:
+                    VolatileFields.Check(args[1..]);
                     return 0;
                 case "ll2air" when args.Length >= 4:
                     Air.Run(args[1], args[2], args[3..]);

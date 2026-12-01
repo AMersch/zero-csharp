@@ -10,8 +10,9 @@
 // Universal CRT also has are linked with /wrap:, as fopen is, and take UTF-8.
 //
 // Directories, file information, moving and copying work on Linux, macOS,
-// Windows, Android and WebAssembly (under wasmtime, inside the directories given with
-// --dir). Path's functions work everywhere: they only look at text.
+// Windows, Android, WebAssembly (under wasmtime, inside the directories given with
+// --dir) and the Commander X16. Path's functions work everywhere: they only look
+// at text.
 // ZeroSystem(), in each target's assembly or runtime file, says which system
 // this is.
 
@@ -56,6 +57,7 @@ enum SystemKind
     Microcontroller = 8,
     C64 = 9,
     Android = 10,
+    CX16 = 11,
 }
 
 static class FileSystem
@@ -85,12 +87,24 @@ static class FileSystem
     // The longest path, in UTF-8 bytes with its '\0', that these functions take.
     internal const int MaxPath = 4096;
 
+    // Buffers on the stack: a Commodore 64 or an X16 has no kilobytes to spare
+    // there (their paths and names are short), so they get small ones.
+    internal static bool Small => System == SystemKind.C64 || System == SystemKind.CX16;
+
+    internal static int PathBytes => Small ? 128 : MaxPath;
+
+    internal static int ChunkBytes => Small ? 256 : 4096;
+
     // Room for a path as a C string: its UTF-8 (at most 3 bytes a char) and
     // the 0, up to `max`; a longer one doesn't fit, and ToC says so. A fiber
     // on a microcontroller has 4 KB of stack in all, so a stackalloc of
     // MaxPath there would overflow it.
     internal static int PathRoom(ReadOnlySpan<char> path, int max = MaxPath)
-        => path.Length < max / 3 ? path.Length * 3 + 1 : max;
+    {
+        if (max > PathBytes)
+            max = PathBytes;
+        return path.Length < max / 3 ? path.Length * 3 + 1 : max;
+    }
 
     static int s_system;
 
@@ -115,13 +129,15 @@ static class FileSystem
     }
 
     // Whether the system has stat, directories and rename: Linux, macOS,
-    // Windows, WebAssembly, Android. Elsewhere those imports are placeholders that fail.
+    // Windows, WebAssembly, Android, the Commander X16. Elsewhere those imports
+    // are placeholders that fail.
     internal static bool HasCalls
     {
         get
         {
             SystemKind system = System;
-            return system <= SystemKind.Windows || system == SystemKind.Wasi || system == SystemKind.Android;
+            return system <= SystemKind.Windows || system == SystemKind.Wasi || system == SystemKind.Android
+                || system == SystemKind.CX16;
         }
     }
 

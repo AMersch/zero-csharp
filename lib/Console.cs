@@ -13,8 +13,20 @@
 // object or a format string ("{0,8:F2}") build one, which is never freed, as
 // do ReadLine's strings. In a loop, read with In.ReadLine into a span.
 //
-// Not here: Console.Out and SetOut, Error, colors, the cursor and the window,
-// Beep, and the encodings (input and output are UTF-8).
+// Console.Error writes to standard error, after what Out holds, so the two
+// keep their order on a shared terminal:
+//
+//   Console.Error.Write("cannot open ");
+//   Console.Error.WriteLine(path);
+//
+// (.NET's TextWriter has no interpolated string handler: $"..." given to
+// Console.Error builds a string, never freed.) Console.Out is a TextWriter
+// over Out, for code that takes a writer. The writers and their classes are
+// in a program only when it uses them.
+//
+// Not here: SetOut (Write and WriteLine would go through a writer then),
+// SetIn, colors, the cursor and the window, Beep, and the encodings (input
+// and output are UTF-8).
 
 using System.Runtime.CompilerServices;
 
@@ -140,6 +152,181 @@ namespace System
 
         /// <summary>Whether a key waits for ReadKey, without waiting for one.</summary>
         public static bool KeyAvailable => global::In.KeyAvailable();
+
+        /// <summary>
+        /// Standard error, as a writer. Each Write and WriteLine goes out at once,
+        /// after what Console.Write and Out hold, so the two stay in order when
+        /// they share a terminal. SetError puts another writer in its place.
+        /// </summary>
+        public static IO.TextWriter Error => s_error ?? ErrorHolder.Value;
+
+        /// <summary>
+        /// Standard output, as a writer: the same output Console.Write and
+        /// WriteLine write, and each of its writes goes out at once, as theirs.
+        /// </summary>
+        public static IO.TextWriter Out => OutHolder.Value;
+
+        /// <summary>Makes Console.Error the given writer.</summary>
+        public static void SetError(IO.TextWriter newError)
+            => s_error = newError ?? throw new ArgumentNullException(nameof(newError));
+
+        /// <summary>Standard error, as a stream of bytes: written as they are, at once, after what Out holds.</summary>
+        public static IO.Stream OpenStandardError() => new StandardStream(2);
+
+        /// <summary>Standard output, as a stream of bytes: written as they are, at once, after what Out holds.</summary>
+        public static IO.Stream OpenStandardOutput() => new StandardStream(1);
+
+        static IO.TextWriter s_error; // set by SetError
+
+        // Built at compile time (ILC preinitialization: TextWriter's
+        // constructor does nothing), so they live outside any object scope
+        // (lib/Arena.cs) and cost no allocator; only in a program that uses them.
+        static class ErrorHolder { internal static readonly IO.TextWriter Value = new ErrorWriter(); }
+        static class OutHolder { internal static readonly IO.TextWriter Value = new OutWriter(); }
+
+        // Text to standard error (fd 2), or bytes when utf8 is set: after what
+        // Out holds, through Out's buffer and encoder, so a program that
+        // prints to both carries one UTF-8 encoder, not two. Every target
+        // takes fd 2: where there is no standard error of its own (DOS, the
+        // Commodore 64), it is the screen, as standard output.
+        static void ToError(ReadOnlySpan<char> text, ReadOnlySpan<char> end, ReadOnlySpan<byte> utf8)
+        {
+            global::Out.Flush();
+            global::Out.s_toError = true;
+            global::Out.Write(text);
+            global::Out.Write(end);
+            global::Out.WriteUtf8(utf8);
+            global::Out.Flush();
+            global::Out.s_toError = false;
+        }
+
+        // Console.Error and Console.Out write whole numbers as Console.WriteLine
+        // does (Fmt, lib/Str.cs): with a plain '-', whatever the culture, and
+        // without the culture's formatting code, which is big on a C64.
+        abstract class ConsoleWriter : IO.TextWriter
+        {
+            /// <summary>UTF-8, without a byte order mark.</summary>
+            public override Text.Encoding Encoding => Text.Encoding.Default;
+
+            public override void Write(int value) => Whole(value, false);
+            public override void Write(uint value) => Whole(value, false);
+            public override void Write(long value) => Whole(value, false);
+            public override void Write(ulong value) => Whole(value, false);
+            public override void WriteLine(int value) => Whole(value, true);
+            public override void WriteLine(uint value) => Whole(value, true);
+            public override void WriteLine(long value) => Whole(value, true);
+            public override void WriteLine(ulong value) => Whole(value, true);
+
+            void Whole(long value, bool line)
+            {
+                Span<char> buffer = stackalloc char[Fmt.MaxChars];
+                WriteText(buffer.Slice(0, Fmt.Int(value, buffer)), line);
+            }
+
+            void Whole(ulong value, bool line)
+            {
+                Span<char> buffer = stackalloc char[Fmt.MaxChars];
+                WriteText(buffer.Slice(0, Fmt.UInt(value, buffer)), line);
+            }
+        }
+
+        // Console.Error. A line and its NewLine go out in one write() when
+        // they fit Out's buffer, so lines from two programs sharing a
+        // terminal don't mix inside a line.
+        sealed class ErrorWriter : ConsoleWriter
+        {
+            char _highSurrogate; // the first half of a pair, waiting for its second
+
+            public override void Write(char value)
+            {
+                Span<char> one = stackalloc char[1];
+                one[0] = value;
+                Send(one, false);
+            }
+
+            public override void Write(ReadOnlySpan<char> buffer) => Send(buffer, false);
+            public override void Write(string value) => Send(value, false);
+            public override void Write(char[] buffer, int index, int count) => Send(new ReadOnlySpan<char>(buffer, index, count), false);
+            public override void WriteLine() => Send(default, true);
+            public override void WriteLine(string value) => Send(value, true);
+            public override void WriteLine(ReadOnlySpan<char> buffer) => Send(buffer, true);
+
+            void Send(ReadOnlySpan<char> text, bool line)
+            {
+                // A pair split over two writes is still one character.
+                Span<char> pair = stackalloc char[2];
+                int paired = 0;
+                if (_highSurrogate != 0 && (text.Length > 0 || line))
+                {
+                    pair[paired++] = _highSurrogate;
+                    _highSurrogate = '\0';
+                    if (text.Length > 0 && char.IsLowSurrogate(text[0]))
+                    {
+                        pair[paired++] = text[0];
+                        text = text.Slice(1);
+                    }
+                }
+                if (!line && text.Length > 0 && char.IsHighSurrogate(text[text.Length - 1]))
+                {
+                    _highSurrogate = text[text.Length - 1];
+                    text = text.Slice(0, text.Length - 1);
+                }
+                if (paired > 0)
+                    ToError(pair.Slice(0, paired), default, default); // alone: U+FFFD
+                if (text.Length > 0 || line)
+                    ToError(text, line ? NewLine : default, default);
+            }
+        }
+
+        // Console.Out: through Out's buffer, flushed after each write.
+        sealed class OutWriter : ConsoleWriter
+        {
+            public override void Write(char value) { global::Out.Write(value); global::Out.Flush(); }
+            public override void Write(ReadOnlySpan<char> buffer) { global::Out.Write(buffer); global::Out.Flush(); }
+            public override void Write(string value) => Write((ReadOnlySpan<char>)value);
+            public override void Write(char[] buffer, int index, int count) => Write(new ReadOnlySpan<char>(buffer, index, count));
+            public override void WriteLine() => WriteLine(default(ReadOnlySpan<char>));
+            public override void WriteLine(string value) => WriteLine((ReadOnlySpan<char>)value);
+
+            public override void WriteLine(ReadOnlySpan<char> buffer)
+            {
+                global::Out.Write(buffer);
+                global::Out.Write(NewLine);
+                global::Out.Flush();
+            }
+
+            public override void Flush() => global::Out.Flush();
+        }
+
+        // OpenStandardError and OpenStandardOutput: bytes as they are, unbuffered.
+        sealed class StandardStream(int fd) : IO.Stream
+        {
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException("Stream does not support seeking.");
+            public override long Position
+            {
+                get => throw new NotSupportedException("Stream does not support seeking.");
+                set => throw new NotSupportedException("Stream does not support seeking.");
+            }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Stream does not support reading.");
+            public override long Seek(long offset, IO.SeekOrigin origin) => throw new NotSupportedException("Stream does not support seeking.");
+            public override void SetLength(long value) => throw new NotSupportedException("Stream does not support seeking.");
+            public override void Write(byte[] buffer, int offset, int count) => Write(new ReadOnlySpan<byte>(buffer, offset, count));
+
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                if (fd == 2)
+                {
+                    ToError(default, default, buffer);
+                    return;
+                }
+                global::Out.WriteUtf8(buffer);
+                global::Out.Flush();
+            }
+        }
 
         static void Formatted<T>(T value) where T : ISpanFormattable
         {

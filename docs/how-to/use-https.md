@@ -120,5 +120,8 @@ connection inside one is fine.
 
 Only the client side is here: a program can connect to a TLS server but can't be one.
 
+On .NET (`ZeroTarget=dotnet`, see [Build for .NET](build-for-dotnet.html)), `SslStream` is .NET's
+own TLS, running over lib/'s sockets: it speaks TLS 1.2 as well as 1.3.
+
 `SslStream` was checked against RFC 8448's recorded handshake byte for byte, against OpenSSL's
 server with each cipher suite and key type (`scripts/tls-interop.sh`), and against real sites.

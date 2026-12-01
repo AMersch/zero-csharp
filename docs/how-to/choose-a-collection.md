@@ -33,8 +33,8 @@ collections:
 
 | You store | You find it by | Use | Notes |
 |---|---|---|---|
-| numbers, structs (unmanaged) | position | `ArenaList<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
-| strings, objects, arrays | position | `RefList<T>` | same API as `ArenaList`, plus `foreach` |
+| numbers, structs (unmanaged) | position | `ArenaList<T>` | `Add`, `AddRange`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
+| strings, objects, arrays | position | `RefList<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, plus `foreach` |
 | unmanaged values | an unmanaged key | `Dict<TKey, TValue>` | keys compared as .NET's `Dictionary` does |
 | unmanaged values | whether it's there | `ArenaHashSet<T>` | `Add`, `Contains`, `UnionWith`, `IntersectWith`, `ExceptWith` |
 | unmanaged values | first in, first out | `ArenaQueue<T>` | `Enqueue`, `TryDequeue`, `TryPeek` |
@@ -74,16 +74,16 @@ scores.Set(3, 175) |> ignore
 scores.Set(-42, 999) |> ignore
 ```
 
-The same rules hold for all five:
+The same rules hold for every arena collection:
 
 - **A handle.** A collection is one pointer to a header in its arena. `var b = a` shares the contents,
   and so does passing it to a method: the callee's `Add`s are visible to the caller.
 - **`default` is "not created".** Reads see an empty collection, lookups miss, and `Add` or `Set`
   return false. `IsCreated` tells you which you have.
-- **Out of memory returns false.** `Add` and `Set` return false when the arena is full, unless the
+- **Out of memory returns false.** `Add`, and `Set` on a map, return false when the arena is full, unless the
   arena was created with `stopOnOutOfMemory: true`.
 - **Out of range stops the program.** `Get` and `Set` on an `ArenaList` or `RefList` with a bad index end it
-  with `List: index out of range`. `RemoveAt` returns false instead.
+  with `ArenaList: index out of range`. `RemoveAt` returns false instead.
 - **Freed with the arena.** `Reset`, `Restore` or `Destroy` on the arena frees the collection.
 
 ## Link items to each other
@@ -893,9 +893,10 @@ would be needed.
 
 ## Key by an id, not by an object
 
-`Dict` and `RefDict` keys must be unmanaged, and zerocore's `object` has no `Equals` or `GetHashCode`,
-so an object can't be a key. Give the class an `int Id` and key by that: `RefDict<int, T>` to find
-the object from its id, `Dict<int, TValue>` for data you keep about it.
+`Dict` and `RefDict` keys must be unmanaged, so an object can't be a key there (.NET's
+`Dictionary<TKey, TValue>` takes one, compared by reference unless its class overrides `Equals`).
+Give the class an `int Id` and key by that: `RefDict<int, T>` to find the object from its id,
+`Dict<int, TValue>` for data you keep about it.
 
 <!-- sample: samples/Collections.cs refdict -->
 ```csharp
@@ -1128,9 +1129,10 @@ printfn ""
   static method (`list.Sort(&Compare)`) works too, at the cost of an indirect call per comparison.
 - All of them are a heapsort: no extra memory, and not stable. On a sorted span, `BinarySearch`
   finds an item, or the bitwise complement of where it would go.
-- `foreach` works on `RefList`, `Dict`, `StrDict` and `RefDict`. Maps yield their pairs in no
-  particular order. Don't `Set` or `Remove` during the loop: entries move, so some may be skipped or
-  seen twice. For an `ArenaList`, loop over `Count` with `Get`, or over `AsSpan()`.
+- `foreach` works on every arena collection but `ArenaList` and `ArenaPriorityQueue`. Maps and
+  sets yield their items in no particular order. Don't `Set` or `Remove` in a map during the loop:
+  entries move, so some may be skipped or seen twice (a `Pool` allows `Remove`). For an
+  `ArenaList`, loop over `Count` with `Get`, or over `AsSpan()`.
 
 <!-- sample: samples/Collections.cs descending -->
 ```csharp

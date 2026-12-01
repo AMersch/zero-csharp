@@ -98,6 +98,7 @@ public partial struct Arena
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
         public nuint PeakCapacity; // Reset and Restore don't lower them
+        public nint Busy;          // under DebugChecks: 0, or the thread an operation runs on (Claim)
         public nuint MaxCapacity;  // 0: no limit
         public nint Name;          // address of the name string, or 0
 #if ZERO_DOTNET
@@ -161,7 +162,16 @@ public partial struct Arena
     ///   grew after a Save() (into a new buffer or in place) and was used after
     ///   the Restore().
     /// - For an arena an object scope has used, Reset, Restore and Destroy
-    ///   first check that no static field points into what they free.
+    ///   first check that no static field points into what they free, and
+    ///   that no async work made in it is still queued: an async method
+    ///   waiting to resume, a Task.Delay still pending.
+    /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
+    ///   arena, ArenaList or Dict used by two threads at once stops the
+    ///   program: allocating, adding, setting, removing or clearing while
+    ///   another thread does the same to the same one. It finds that only when
+    ///   the two overlap, which a loop sharing one between Parallel.For's
+    ///   threads does soon; handing one from a thread to another, one after the
+    ///   other, is fine. (StrBuilder and the other collections aren't checked.)
     /// It can't catch everything: once freed memory has been handed out again,
     /// a stale pointer into it looks valid. And it costs time: a fill on every
     /// free, a check on every collection operation.
@@ -202,7 +212,9 @@ public partial struct Arena
     // its size. A byte buffer then ends exactly at the guard page.
     nuint OwnAlign<T>(nuint align) where T : unmanaged
     {
-        if (align != DefaultAlign || _state == null)
+        // Never on a 32-bit or smaller machine (Overruns): there the call
+        // folds to align, instead of a function per T.
+        if (sizeof(nuint) != 8 || align != DefaultAlign || _state == null)
             return align;
         unsafe
         {
@@ -532,6 +544,10 @@ public partial struct Arena
     /// <summary>Returns <paramref name="size"/> bytes aligned to <paramref name="align"/>, or null.</summary>
     public void* Alloc(nuint size, nuint align = DefaultAlign, bool zero = true)
     {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+            return AllocClaimed(size, align, zero);
         State* state = _state;
         if (state == null || align == 0 || (align & (align - 1)) != 0)
             return null;
@@ -591,6 +607,17 @@ public partial struct Arena
         }
     }
 
+    void* AllocClaimed(nuint size, nuint align, bool zero)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        void* result = Alloc(size, align, zero); // sees this thread holding it: runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
+        return result;
+    }
+
     public T* Alloc<T>(nuint align = DefaultAlign) where T : unmanaged
         => (T*)Alloc((nuint)sizeof(T), OwnAlign<T>(align));
 
@@ -626,6 +653,10 @@ public partial struct Arena
     /// <remarks>Lets a buffer that is still last in the arena grow without leaving its old copy behind.</remarks>
     public bool TryExtend(void* allocation, nuint oldSize, nuint newSize)
     {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+            return TryExtendClaimed(allocation, oldSize, newSize);
         State* state = _state;
         if (state == null || allocation == null || newSize < oldSize)
             return false;
@@ -644,6 +675,17 @@ public partial struct Arena
                 state->PeakUsed = state->Used;
         }
         return true;
+    }
+
+    bool TryExtendClaimed(void* allocation, nuint oldSize, nuint newSize)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        bool result = TryExtend(allocation, oldSize, newSize); // sees this thread holding it: runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
+        return result;
     }
 
     /// <summary>
@@ -703,6 +745,10 @@ public partial struct Arena
     /// <summary>Remembers the arena's current position, for Restore().</summary>
     public Mark Save()
     {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+            return SaveClaimed();
         State* state = _state;
         if (state == null)
             return default;
@@ -731,6 +777,17 @@ public partial struct Arena
         }
     }
 
+    Mark SaveClaimed()
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        Mark result = Save(); // sees this thread holding it: runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
+        return result;
+    }
+
     /// <summary>
     /// Frees everything allocated since <paramref name="mark"/> was saved, and
     /// nothing from before it. Marks must be restored newest first: restoring a
@@ -751,6 +808,13 @@ public partial struct Arena
     /// </safety>
     public unsafe void Restore(Mark mark)
     {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+        {
+            unsafe { RestoreClaimed(mark); } // SAFETY: the caller's promise, passed on
+            return;
+        }
         State* state = _state;
         if (state == null)
             return;
@@ -796,6 +860,16 @@ public partial struct Arena
             state->LastNormal = mark.LastNormal;
             state->PrevNormal = mark.PrevNormal;
         }
+    }
+
+    unsafe void RestoreClaimed(Mark mark)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        unsafe { Restore(mark); } // SAFETY: the caller's promise, passed on; sees this thread holding it, so runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
     }
 
     /// <summary>
@@ -896,7 +970,9 @@ public partial struct Arena
     /// anything created inside may outlive the block (not in a static field,
     /// not in an object or closure from outside, not a C# lambda run
     /// for the first time inside), and no collection created
-    /// before the scope may grow inside it.
+    /// before the scope may grow inside it. Async work started inside (an
+    /// async method that awaits, Task.Delay, Task.Run) must be awaited before
+    /// the block ends: the library keeps it on a queue until it runs.
     /// </safety>
     public unsafe ObjectScope OpenObjectScope()
     {
@@ -1112,6 +1188,18 @@ public partial struct Arena
         }
     }
 
+    // Set by lib/Tasks.cs the first time it queues work, so programs without
+    // async code don't link the check: what of this thread's queued async
+    // work (a resumed or yielded async method, a pending Task.Delay) lies in
+    // [start, end), or null. In a class of its own: a static of Arena is laid
+    // out in every program that uses Arena, and on the C64 statics sit in
+    // front of the heap (SmallScratch has almost none to spare, #216). Where
+    // nothing sets it, the reads fold to null and the class drops out.
+    internal static class QueuedWork
+    {
+        internal static delegate*<byte*, byte*, string> s_into;
+    }
+
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
@@ -1143,6 +1231,9 @@ public partial struct Arena
                 if (start < end && System.Runtime.ObjectAllocator.StaticsReferInto(start, end))
                     Fail(state, name + ": a static field points at an object it is about to free. "
                         + "A C# lambda that captures nothing probably ran for the first time inside an object scope; run it once before.");
+                string work = start < end && QueuedWork.s_into != null ? QueuedWork.s_into(start, end) : null;
+                if (work != null)
+                    Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");
             }
         }
     }
@@ -1225,6 +1316,13 @@ public partial struct Arena
     /// <safety>Every pointer, span and collection that points into the arena becomes dangling.</safety>
     public unsafe void Reset(bool keepCapacity = true)
     {
+        // Under DebugChecks, on targets with threads: claimed for this
+        // operation (see NeedsClaim). Elsewhere a constant false: nothing.
+        if (ThreadsChecked && NeedsClaim())
+        {
+            unsafe { ResetClaimed(keepCapacity); } // SAFETY: the caller's promise, passed on
+            return;
+        }
         State* state = _state;
         if (state == null)
             return;
@@ -1278,6 +1376,16 @@ public partial struct Arena
         }
     }
 
+    unsafe void ResetClaimed(bool keepCapacity)
+    {
+        State* state = _state;
+        bool mine;
+        unsafe { mine = Claim(&state->Busy, state, ArenaTwoThreads); } // SAFETY: NeedsClaim saw a live state
+        unsafe { Reset(keepCapacity); } // SAFETY: the caller's promise, passed on; sees this thread holding it, so runs the body
+        if (mine)
+            unsafe { Unclaim(&state->Busy); } // SAFETY: as above
+    }
+
     /// <summary>Returns all memory to the system. This handle becomes not-created.</summary>
     /// <safety>
     /// Every pointer, span and collection that points into the arena becomes
@@ -1288,6 +1396,14 @@ public partial struct Arena
         State* state = _state;
         if (state == null)
             return;
+        // Under DebugChecks: no other thread may be inside. Not released:
+        // the state is freed below.
+        unsafe
+        {
+            // SAFETY: a non-null state is live.
+            if (ThreadsChecked && state->Poison)
+                Claim(&state->Busy, state, ArenaTwoThreads);
+        }
 
         unsafe
         {
@@ -1568,6 +1684,127 @@ public partial struct Arena
         }
         return null;
     }
+
+    // Under DebugChecks: an operation on an arena or a collection, which
+    // stops the program if another thread is inside one on the same thing.
+    // busy holds 0, or the thread inside (ThreadIdentity). It
+    // doesn't wait, so it finds two threads only when their operations
+    // overlap; a hot loop over a shared arena or list does that soon.
+    // Handing one from a thread to another, one after the other, is fine,
+    // and so is the same thread coming back in (a failure message that
+    // allocates in an object scope's arena). Returns whether this call
+    // claimed it, and so must Unclaim. message: a constant string, as
+    // making one would allocate, maybe in this very arena.
+    static bool Claim(nint* busy, State* state, string message)
+    {
+        nint me = ThreadIdentity();
+        nint seen;
+        unsafe { seen = System.Threading.Interlocked.CompareExchange(ref *busy, me, 0); } // SAFETY: busy points into live bookkeeping
+        if (seen == 0)
+            return true;
+        if (seen != me)
+            unsafe { StopTwoThreads(state, message); } // SAFETY: as Claim's state
+        return false;
+    }
+
+    // Ends the program for two threads at once. More than one thread can
+    // find it at once (each that came in while another was inside): only the
+    // first reports, or their reports run into each other
+    // ("Arena "ssharedred":"). The others wait for it to end the program.
+    static void StopTwoThreads(State* state, string message)
+    {
+        int stopping;
+        unsafe { stopping = System.Threading.Interlocked.CompareExchange(ref TwoThreadsStop.s_set, 1, 0); } // SAFETY: a static field
+        if (stopping != 0)
+            while (true) { }
+        if (state == null || (nuint)state == PoisonPointer)
+            Environment.FailFast(message);
+        unsafe { Fail(state, message); } // SAFETY: a live arena
+    }
+
+    /// <summary>
+    /// CheckLive for a collection that also has a two-threads claim: a buffer
+    /// found freed while another thread holds <paramref name="busy"/>, or
+    /// after the collection's buffer pointer (<paramref name="current"/>)
+    /// moved on, was freed by that thread growing it: two threads at once,
+    /// which is what gets reported, not a stale buffer. Where ThreadsChecked
+    /// is a constant false this is CheckLive.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void CheckLive(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
+    {
+        if (ThreadsChecked && DebugChecks)
+            unsafe { CheckGrownByOther(arena, buffer, size, busy, current, twoThreads); } // SAFETY: the caller's live header
+        CheckLive(arena, buffer, size);
+    }
+
+    static void CheckGrownByOther(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
+    {
+        if (arena._state == null || (nuint)arena._state == PoisonPointer || arena.IsLive(buffer, size))
+            return;
+        nint holder;
+        unsafe { holder = System.Threading.Volatile.Read(ref *busy); } // SAFETY: busy points into the live header
+        void* now;
+        unsafe { now = (void*)System.Threading.Volatile.Read(ref *(nint*)current); } // SAFETY: as busy
+        if ((holder != 0 && holder != ThreadIdentity()) || now != buffer)
+            unsafe { StopTwoThreads(arena._state, twoThreads); } // SAFETY: a live state
+    }
+
+    // Set by the first thread that finds two threads at once (Claim). In a
+    // class of its own: a static of Arena would be laid out in every program
+    // that uses Arena, and on the C64 statics sit in front of the heap, where
+    // 4 bytes were enough to run SmallScratch out of memory. Here it is only
+    // in programs that can reach the 64-bit branch above.
+    static class TwoThreadsStop
+    {
+        internal static int s_set;
+    }
+
+    // Whether DebugChecks looks for two threads at once: only on 64-bit
+    // targets, which are the ones with threads (Linux, macOS, Windows,
+    // Android, iOS). Everywhere else (WebAssembly, DOS, UEFI,
+    // microcontrollers, the C64) there is one thread, fibers taking turns on
+    // it, and this is a constant false: the checks compile to nothing.
+    internal static bool ThreadsChecked => sizeof(nuint) == 8;
+
+    // Whether an operation must claim this arena first: DebugChecks is on
+    // for it and this thread doesn't hold it already. The Claimed methods
+    // (AllocClaimed and the rest) claim it, call the operation again, which
+    // finds it held and runs its body, and release it. So each operation's
+    // body is written once, and where ThreadsChecked is a constant false it
+    // is all the method is.
+    bool NeedsClaim()
+    {
+        State* state = _state;
+        unsafe { return state != null && state->Poison && state->Busy != ThreadIdentity(); } // SAFETY: a non-null state is live
+    }
+
+    // Claim for a collection in `arena`: the message names the arena.
+    internal static bool ClaimFor(nint* busy, Arena arena, string message)
+    {
+        unsafe { return Claim(busy, arena._state, message); } // SAFETY: Claim reads the state only to name it
+    }
+
+    internal static void Unclaim(nint* busy)
+    {
+        unsafe { System.Threading.Volatile.Write(ref *busy, 0); } // SAFETY: as in Claim
+    }
+
+    // Something different for each thread running, never 0, for Claim.
+    // Not a [ThreadStatic]: zerocore makes those the first time a thread
+    // uses them, and in an object scope that allocation would be counted
+    // against the scope (and go in its arena). zerocore's record of the
+    // thread is calloc'd once and kept.
+    static nint ThreadIdentity()
+    {
+#if ZERO_DOTNET
+        return Environment.CurrentManagedThreadId;
+#else
+        unsafe { return (nint)System.Runtime.ObjectAllocator.CurrentThreadRecord(); } // SAFETY: only its address is kept
+#endif
+    }
+
+    const string ArenaTwoThreads = "Arena.DebugChecks: the arena was used by two threads at once. Give each thread its own arena, or take a lock around it.";
 
     // Ends the program, saying first which arena it was if that one has a name.
     static unsafe void Fail(State* state, string message)

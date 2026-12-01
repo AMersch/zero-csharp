@@ -159,6 +159,11 @@ let image (model: FloatModel) (tokenizer: FloatTokenizer) (seqLen: int) =
         let x = float (i - 128) / 16.0
         addI16 out (int (Math.Round(32768.0 / (1.0 + Math.Exp -x))))
 
+    mark Image.Noise
+    for i in 0 .. Image.NoiseEntries - 1 do
+        let u = (float i + 0.5) / float Image.NoiseEntries
+        addInt out (q16 (-Math.Log(-Math.Log u) / 10.0))
+
     // The tokenizer (layout: Model.Tokenizer).
     mark Image.Tokenizer
     let vocab = model.Vocab

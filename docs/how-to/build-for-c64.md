@@ -234,6 +234,10 @@ The `char` methods know every Unicode character, so they bring tables. For text 
 ASCII ones do the same job for free: `char.IsAsciiDigit`, `IsAsciiLetter`, `IsAsciiLetterUpper` and the
 rest are plain comparisons, and so are `IsWhiteSpace` and `IsControl`.
 
+`Console.Write` of a string or a `char` converts UTF-16 to UTF-8 on the way, about 1 KB of code. A
+program that prints only ASCII and is short of room can write bytes with `Out.WriteUtf8` instead, and
+call `Out.Flush()` where the text must show at once (the language model below does).
+
 So keep to whole numbers where you can, and to `float` where you can't; share collection types, and
 keep arenas small: 1 KB blocks instead of the default 4 KB. Memory really does run out here;
 `Arena.Create(..., stopOnOutOfMemory: true)` says so when it does (see [Catch arena
@@ -582,7 +586,8 @@ with a winner, that nothing left the field, and that playing allocated nothing.
 [`samples/C64Llm`](https://github.com/OnurGumus/zero-csharp/tree/master/samples/C64Llm) runs Karpathy's
 stories260K, a language model of 260,000 parameters, on a C64 with a RAM Expansion Unit. It is all
 F#, in integers only, on `C64.Reu`, `C64.KernalRom` and `Kernels.DotI8`. You type the start of a
-story and it goes on with it, about a minute a token:
+story and it goes on with it, about a minute a token, drawing each token by its probability, so that
+each story is a new one:
 
 <video controls preload="none" poster="../img/c64-llm.jpg" style="width:100%;max-width:720px;border-radius:8px" aria-label="An F# language model telling a story on a Commodore 64, in VICE, sped up">
   <source src="../img/c64-llm.mp4" type="video/mp4" />

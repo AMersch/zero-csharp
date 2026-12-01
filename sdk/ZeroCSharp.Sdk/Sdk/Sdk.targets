@@ -651,6 +651,12 @@
       <_ZeroLibraryImports Remove="@(_ZeroLibraryImports)" Condition="!Exists('%(FullPath)')" />
       <ZeroNativeInput Include="@(_ZeroLibraryImports)" />
       <_ZeroArg Include="@(_ZeroLibraryImports->'&quot;%(FullPath)&quot;')" />
+      <!-- The [JsonSerializable] contexts' code, from the SDK's generator (Sdk.props). -->
+      <_ZeroJsonContexts Include="$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(CompilerGeneratedFilesOutputPath)', 'ZeroCSharp.Json', 'ZeroCSharp.Json.JsonGenerator', 'JsonContexts.g.cs'))"
+                         Condition="'$(ZeroLanguage)' == 'CSharp' and '$(CompilerGeneratedFilesOutputPath)' != ''" />
+      <_ZeroJsonContexts Remove="@(_ZeroJsonContexts)" Condition="!Exists('%(FullPath)')" />
+      <ZeroNativeInput Include="@(_ZeroJsonContexts)" />
+      <_ZeroArg Include="@(_ZeroJsonContexts->'&quot;%(FullPath)&quot;')" />
       <!-- F#: the C# entry program, the F# IL, and zerocore under its own name. -->
       <_ZeroArg Include="&quot;$([System.IO.Path]::GetFullPath('$(ZeroFSharpEntrySource)'))&quot;" Condition="'$(ZeroLanguage)' == 'FSharp'" />
       <_ZeroArg Include="@(IntermediateAssembly->'-r &quot;%(FullPath)&quot;')" Condition="'$(ZeroLanguage)' == 'FSharp'" />

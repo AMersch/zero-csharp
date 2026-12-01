@@ -45,7 +45,8 @@
 //   in its ArgumentException. .NET looks it up by its UTF-8 offset, so after
 //   non-ASCII text it names another character, or throws
 //   IndexOutOfRangeException instead.
-// - JsonDocument, JsonNode and JsonSerializer aren't here yet.
+// - JsonDocument and JsonNode aren't here yet. JsonSerializer is in
+//   lib/JsonSerializer.cs.
 
 using System;
 using System.Globalization;
@@ -199,6 +200,13 @@ namespace System.Text.Json
     }
 
     /// <summary>Text that isn't JSON, or JSON that doesn't fit what was asked of it.</summary>
+    // Where JsonSerializer is in what it reads (JsonReadState): a reader that
+    // has one puts the JSONPath in its exceptions, as .NET's serializer does.
+    internal interface IJsonPath
+    {
+        string Path();
+    }
+
     public class JsonException : Exception
     {
         /// <summary>A JsonException with .NET's default message.</summary>

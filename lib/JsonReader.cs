@@ -35,6 +35,7 @@ namespace System.Text.Json
         private bool _escaped;
         private bool _afterComma; // a comma was read, then a comment (CommentHandling.Allow)
         private bool _commaAfterName; // the comma followed a property name and a comment
+        private bool _commaRead; // ReadComma read a comma since the last token
         private int _extraLines;      // line breaks that aren't \n: a // comment's lone \r, U+2028 or U+2029
         private int _extraLineStart;  // where the line after the last of them starts
 
@@ -60,6 +61,7 @@ namespace System.Text.Json
             _escaped = false;
             _afterComma = false;
             _commaAfterName = false;
+            _commaRead = false;
             _extraLines = 0;
             _extraLineStart = 0;
             _depth = 0;
@@ -193,7 +195,10 @@ namespace System.Text.Json
                 _afterComma = true;
                 return ReadComment();
             }
-            return AfterComma(next);
+            _commaRead = true;
+            bool read = AfterComma(next);
+            _commaRead = false;
+            return read;
         }
 
         /// <summary>Skips the children of the current object or array (or the value of the current property name): afterwards the token is its end (or the value).</summary>
@@ -240,10 +245,11 @@ namespace System.Text.Json
                 return ReadEnd(b);
             // A comma that followed a property name and a comment, and came
             // before another comment ({"a":/*c*/,/*d*/): .NET then takes a value
-            // where a name would be.
+            // where a name would be, a string too ({"a":/*c*/,/*d*/"b","c":1}
+            // reads "b" as a value).
             bool afterName = _commaAfterName;
             _commaAfterName = false;
-            if (afterName && commentAfterComma && _inObject && b != '"' && b != '}')
+            if (afterName && commentAfterComma && _inObject && b != '}')
                 return ReadValue(b);
             if (_inObject)
             {
@@ -556,10 +562,11 @@ namespace System.Text.Json
             throw Error("'" + Printable(kind) + "' is invalid after '/' at the beginning of the comment. Expected either '/' or '*'.", start);
         }
 
-        // The message for a byte that can't start what comes next: after a
-        // comment token .NET says so, in a message of its own.
+        // The message for a byte that can't start what comes next: right after
+        // a comment token .NET says so, in a message of its own; once a comma
+        // has followed the comment ([{}/*c*/,,), the usual message.
         private readonly string AfterCommentOr(byte b, string rest) =>
-            _tokenType == JsonTokenType.Comment && b == (byte)',' && _previous != JsonTokenType.PropertyName && (_depth > 0 || _previous == JsonTokenType.None)
+            _tokenType == JsonTokenType.Comment && !_commaRead && b == (byte)',' && _previous != JsonTokenType.PropertyName && (_depth > 0 || _previous == JsonTokenType.None)
                 ? "'" + Printable(b) + "' is an invalid start of a property name or value, after a comment."
                 : "'" + Printable(b) + rest;
 
@@ -947,6 +954,278 @@ namespace System.Text.Json
             }
             value = bytes;
             return true;
+        }
+
+        /// <summary>The string as a Guid; FormatException unless it is one in the "D" format (dddddddd-dddd-dddd-dddd-dddddddddddd).</summary>
+        public readonly Guid GetGuid()
+        {
+            if (!TryGetGuid(out Guid value))
+                throw new FormatException("The JSON value is not in a supported Guid format.");
+            return value;
+        }
+
+        /// <summary>The string as a Guid, if it is one in the "D" format: 32 hex digits, either case, with the four dashes.</summary>
+        public readonly bool TryGetGuid(out Guid value)
+        {
+            if (_tokenType != JsonTokenType.String)
+                throw new InvalidOperationException("Cannot get the value of a token type '" + JsonHelpers.TokenName(_tokenType) + "' as a string.");
+            value = default;
+            scoped ReadOnlySpan<byte> text = ValueSpan;
+            // .NET's limit: 36 characters, each escaped as \uXXXX at most.
+            if (text.Length > 6 * 36)
+                return false;
+            Span<byte> unescaped = stackalloc byte[6 * 36];
+            if (_escaped)
+            {
+                // Surrogates are checked, as in GetString.
+                if (!TryUnescapeUtf8(text, unescaped, out int count, out string error, checkUtf8: false))
+                    throw new InvalidOperationException(error);
+                text = unescaped.Slice(0, count);
+            }
+            // Only "D", strictly (as .NET's Utf8Parser): none of Guid.Parse's
+            // other formats or leniencies.
+            if (text.Length != 36)
+                return false;
+            Span<byte> bytes = stackalloc byte[16];
+            int at = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                if (at == 8 || at == 13 || at == 18 || at == 23)
+                {
+                    if (text[at] != '-')
+                        return false;
+                    at++;
+                }
+                int high = HexDigit(text[at]), low = HexDigit(text[at + 1]);
+                if ((high | low) < 0)
+                    return false;
+                bytes[i] = (byte)(high << 4 | low);
+                at += 2;
+            }
+            value = new Guid(bytes, bigEndian: true);
+            return true;
+        }
+
+        /// <summary>The string as a DateTime; FormatException unless it is an ISO 8601 date (and time) as .NET reads one.</summary>
+        public readonly DateTime GetDateTime()
+        {
+            if (!TryGetDateTime(out DateTime value))
+                throw new FormatException("The JSON value is not in a supported DateTime format.");
+            return value;
+        }
+
+        /// <summary>The string as a DateTimeOffset; FormatException unless it is an ISO 8601 date (and time) as .NET reads one.</summary>
+        public readonly DateTimeOffset GetDateTimeOffset()
+        {
+            if (!TryGetDateTimeOffset(out DateTimeOffset value))
+                throw new FormatException("The JSON value is not in a supported DateTimeOffset format.");
+            return value;
+        }
+
+        /// <summary>
+        /// The string as a DateTime, if it is an ISO 8601 date and time as .NET reads one:
+        /// YYYY-MM-DD, then optionally Thh:mm, :ss, a fraction of up to 16 digits (7 kept), and Z or
+        /// an offset (+|-)hh[:mm]. With Z it's UTC; with an offset, converted to local time; else Unspecified.
+        /// </summary>
+        public readonly bool TryGetDateTime(out DateTime value)
+        {
+            value = default;
+            if (!IsoDate.TryRead(this, out IsoDate date))
+                return false;
+            if (date.OffsetToken == 'Z')
+                return date.TryCreateDateTime(DateTimeKind.Utc, out value);
+            if (date.OffsetToken == 0)
+                return date.TryCreateDateTime(DateTimeKind.Unspecified, out value);
+            if (!date.TryCreateDateTimeOffset(out DateTimeOffset withOffset))
+                return false;
+            value = withOffset.LocalDateTime;
+            return true;
+        }
+
+        /// <summary>The string as a DateTimeOffset, if it is an ISO 8601 date and time (see TryGetDateTime); without Z or an offset, it is local time.</summary>
+        public readonly bool TryGetDateTimeOffset(out DateTimeOffset value)
+        {
+            value = default;
+            if (!IsoDate.TryRead(this, out IsoDate date))
+                return false;
+            if (date.OffsetToken != 0)
+                return date.TryCreateDateTimeOffset(out value);
+            // Local time, with the zone's offset at that time.
+            if (!date.TryCreateDateTime(DateTimeKind.Local, out DateTime local))
+                return false;
+            return IsoDate.TryCreate(local.Ticks, TimeZoneInfo.Local.GetUtcOffset(local).Ticks, out value);
+        }
+
+        // An ISO 8601-1:2019 date and time as .NET's JsonHelpers.Date.cs reads
+        // it (dotnet/runtime, MIT), checked here before anything is made
+        // where .NET catches DateTimeOffset's ArgumentOutOfRangeException.
+        private struct IsoDate
+        {
+            // The longest .NET reads: 'O' for a DateTimeOffset (33) with up to
+            // 16 fraction digits instead of 7.
+            private const int MaxLength = 33 + 16 - 7;
+
+            private int _year, _month, _day, _hour, _minute, _second, _fraction, _offsetHours, _offsetMinutes;
+            public byte OffsetToken;
+
+            public static bool TryRead(in Utf8JsonReader reader, out IsoDate date)
+            {
+                date = default;
+                if (reader._tokenType != JsonTokenType.String)
+                    throw new InvalidOperationException("Cannot get the value of a token type '" + JsonHelpers.TokenName(reader._tokenType) + "' as a string.");
+                ReadOnlySpan<byte> text = reader.ValueSpan;
+                if (text.Length < 10 || text.Length > 6 * MaxLength)
+                    return false;
+                if (reader._escaped)
+                {
+                    Span<byte> unescaped = stackalloc byte[6 * MaxLength];
+                    // Surrogates are checked, as in GetString.
+                    if (!TryUnescapeUtf8(text, unescaped, out int count, out string error, checkUtf8: false))
+                        throw new InvalidOperationException(error);
+                    return count >= 10 && count <= MaxLength && date.Parse(unescaped.Slice(0, count));
+                }
+                return date.Parse(text);
+            }
+
+            private bool Parse(ReadOnlySpan<byte> s)
+            {
+                // YYYY-MM-DD
+                if (!Digits(s, 0, out int high) || !Digits(s, 2, out int low))
+                    return false;
+                _year = high * 100 + low;
+                if (s[4] != '-' || !Digits(s, 5, out _month) || s[7] != '-' || !Digits(s, 8, out _day))
+                    return false;
+                if (s.Length == 10)
+                    return true;
+                // Thh:mm
+                if (s.Length < 16 || s[10] != 'T' || s[13] != ':' || !Digits(s, 11, out _hour) || !Digits(s, 14, out _minute))
+                    return false;
+                if (s.Length == 16)
+                    return true;
+                int at = 17;
+                byte c = s[16];
+                if (c != ':')
+                    return Offset(s, c, at);
+                // :ss
+                if (s.Length < 19 || !Digits(s, 17, out _second))
+                    return false;
+                if (s.Length == 19)
+                    return true;
+                c = s[19];
+                at = 20;
+                if (c != '.')
+                    return Offset(s, c, at);
+                // .s: up to 16 digits, the first 7 kept.
+                if (s.Length < 21)
+                    return false;
+                int kept = 0, end = Math.Min(at + 16, s.Length);
+                while (at < end && (uint)(s[at] - '0') <= 9)
+                {
+                    if (kept < 7)
+                    {
+                        _fraction = _fraction * 10 + (s[at] - '0');
+                        kept++;
+                    }
+                    at++;
+                }
+                if (_fraction != 0)
+                    for (; kept < 7; kept++)
+                        _fraction *= 10;
+                if (at == s.Length)
+                    return true;
+                c = s[at++];
+                return Offset(s, c, at);
+            }
+
+            // Z, or (+|-)hh, or (+|-)hh:mm, ending the text.
+            private bool Offset(ReadOnlySpan<byte> s, byte c, int at)
+            {
+                if (c == 'Z')
+                {
+                    OffsetToken = c;
+                    return at == s.Length;
+                }
+                if (c != '+' && c != '-')
+                    return false;
+                OffsetToken = c;
+                ReadOnlySpan<byte> o = s.Slice(at);
+                if (o.Length < 2 || !Digits(o, 0, out _offsetHours))
+                    return false;
+                if (o.Length == 2)
+                    return true;
+                return o.Length == 5 && o[2] == ':' && Digits(o, 3, out _offsetMinutes);
+            }
+
+            private static bool Digits(ReadOnlySpan<byte> s, int at, out int value)
+            {
+                uint high = (uint)(s[at] - '0'), low = (uint)(s[at + 1] - '0');
+                value = (int)(high * 10 + low);
+                return high <= 9 && low <= 9;
+            }
+
+            public readonly bool TryCreateDateTime(DateTimeKind kind, out DateTime value)
+            {
+                value = default;
+                if (_year == 0 || (uint)(_month - 1) >= 12)
+                    return false;
+                if ((uint)(_day - 1) >= 28 && (uint)(_day - 1) >= DateTime.DaysInMonth(_year, _month))
+                    return false;
+                // 24:00:00 is the end of the day: the next one's 00:00:00.
+                int hour = _hour;
+                bool endOfDay = false;
+                if (hour == 24)
+                {
+                    if (_minute != 0 || _second != 0 || _fraction != 0)
+                        return false;
+                    hour = 0;
+                    endOfDay = true;
+                }
+                if ((uint)hour > 23 || (uint)_minute > 59 || (uint)_second > 59)
+                    return false;
+                long ticks = new DateTime(_year, _month, _day).Ticks
+                    + (hour * 3600L + _minute * 60 + _second) * TimeSpan.TicksPerSecond + _fraction;
+                if (endOfDay)
+                {
+                    ticks += TimeSpan.TicksPerDay;
+                    if ((ulong)ticks > (ulong)DateTime.MaxValue.Ticks)
+                        return false;
+                }
+                value = new DateTime(ticks, kind);
+                return true;
+            }
+
+            public readonly bool TryCreateDateTimeOffset(out DateTimeOffset value)
+            {
+                value = default;
+                if (!TryCreateDateTime(DateTimeKind.Unspecified, out DateTime dateTime))
+                    return false;
+                if ((uint)_offsetHours > 14 || (uint)_offsetMinutes > 59 || (_offsetHours == 14 && _offsetMinutes != 0))
+                    return false;
+                long offset = (_offsetHours * 3600L + _offsetMinutes * 60) * TimeSpan.TicksPerSecond;
+                return TryCreate(dateTime.Ticks, OffsetToken == '-' ? -offset : offset, out value);
+            }
+
+            // A DateTimeOffset, if its UTC time is within DateTime's range
+            // (where .NET's constructor would throw).
+            public static bool TryCreate(long ticks, long offsetTicks, out DateTimeOffset value)
+            {
+                long utc = ticks - offsetTicks;
+                if (utc < 0 || utc > DateTime.MaxValue.Ticks)
+                {
+                    value = default;
+                    return false;
+                }
+                value = new DateTimeOffset(ticks, new TimeSpan(offsetTicks));
+                return true;
+            }
+        }
+
+        private static int HexDigit(byte b)
+        {
+            if ((uint)(b - '0') <= 9)
+                return b - '0';
+            uint letter = (uint)((b | 0x20) - 'a');
+            return letter <= 5 ? (int)letter + 10 : -1;
         }
 
         /// <summary>The number as an int; FormatException if it has a fraction or exponent, or doesn't fit.</summary>

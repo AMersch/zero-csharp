@@ -1,0 +1,12 @@
+ok   an input with a pull-down reads Low
+ok   with a pull-up, High
+ok   an output driven Low reads Low
+ok   driven High, High
+ok   Toggle: Low again
+ok   Write(High)
+ok   5 rising edges, 5 falling, each its handler call
+ok   Rising only: the falling edge not passed on
+ok   None: no more calls
+clock: 150 MHz
+ok   the processor runs at 150 MHz
+PASS

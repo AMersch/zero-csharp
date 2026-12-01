@@ -11,7 +11,8 @@
 # There is no ledger in the repository: every pull request that touched lib/
 # changed the same lines of one, and each merge made the others conflict.
 # Instead, CI on master saves the sizes it built as the artifact
-# sizes-<target>, and a pull request is checked against the newest one.
+# sizes-<target>, and a pull request is checked against those of the master
+# it is based on.
 #
 #   bin/c64/sizes.txt  <sample> <bytes of the .prg>
 #   bin/r4/sizes.txt   <sample> <flash bytes> <RAM bytes before the heap>
@@ -27,11 +28,15 @@
 #   SIZE_BASELINE=<file>  compare with this file instead of master's artifact
 #   SIZE_BASE=<commit>    compare with the sizes of this master commit
 #   SIZE_CHECK=record     only write bin/<target>/sizes.txt (CI on master)
+#   SIZE_WAIT=<seconds>   how long to wait for the sizes of the master commit
+#                         this build is based on while CI on master is still
+#                         making them (default 1200 on CI, else 0)
 #   SIZE_CREEP=<bytes>    growth allowed against the oldest sizes CI keeps
 #                         (default 2048)
-#   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards, which
-#                         grows by design with every guard case added; it
-#                         still has the slack against its master)
+#   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards and
+#                         Blink, which grow by design with every check added:
+#                         guard cases, the atomic and ordering tests; they
+#                         still have the slack against their master)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -44,9 +49,11 @@ esac
 
 # Master's sizes: those of the master commit this build is based on (CI on
 # a pull request builds a merge commit, whose first parent is master; here,
-# the merge base with origin/master), else the newest from a run on master.
-# Comparing with a newer master would count what master gained since as
-# this build's growth, or hide what it lost.
+# the merge base with origin/master). A pull request updated just after a
+# merge can get here before CI on that master has saved them, so wait while
+# it runs. Without them the newest master's are shown, but don't fail the
+# check: what master gained since would count as this build's growth (#218
+# failed for that), or hide what it lost.
 fetch_sizes() { # $1: a jq filter picking one artifact, $2: where to put sizes.txt
     local url
     url=$(gh api "repos/{owner}/{repo}/actions/artifacts?name=sizes-$target&per_page=100" \
@@ -59,6 +66,7 @@ z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
 sys.stdout.write(z.read("sizes.txt").decode())' > "$2" 2> /dev/null || { rm -f "$2"; return 1; }
 }
 baseline=${SIZE_BASELINE:-}
+nearby=no
 if [ -z "$baseline" ] && [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev/null; then
     baseline=$dir/sizes-master.txt
     rm -f "$baseline"
@@ -69,10 +77,27 @@ if [ -z "$baseline" ] && [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev
     else
         base=$(git merge-base HEAD origin/master 2> /dev/null || true)
     fi
-    if [ -n "$base" ] && fetch_sizes "map(select(.workflow_run.head_sha == \"$base\")) | .[0]" "$baseline"; then
+    wait=${SIZE_WAIT:-$([ -n "${GITHUB_ACTIONS:-}" ] && echo 1200 || echo 0)}
+    waited=0
+    found=no
+    while [ -n "$base" ]; do
+        if fetch_sizes "map(select(.workflow_run.head_sha == \"$base\")) | .[0]" "$baseline"; then
+            found=yes
+            break
+        fi
+        running=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$base&event=push" \
+                    --jq '[.workflow_runs[] | select(.path == ".github/workflows/test.yml" and .status != "completed")] | length' \
+                    2> /dev/null || echo 0)
+        [ "$running" != 0 ] && [ "$waited" -lt "$wait" ] || break
+        [ "$waited" = 0 ] && echo "     sizes ($target): waiting for CI on master at ${base:0:7} to save its sizes"
+        sleep 30
+        waited=$((waited + 30))
+    done
+    if [ "$found" = yes ]; then
         echo "     sizes ($target): against master at ${base:0:7}"
     elif fetch_sizes ".[0]" "$baseline"; then
-        echo "note sizes ($target): no sizes for master at ${base:0:7}; against the newest master's"
+        nearby=yes
+        echo "note sizes ($target): no sizes for master at ${base:0:7}; against the newest master's, only reported"
     fi
 fi
 
@@ -94,10 +119,10 @@ if [ "${SIZE_CHECK:-}" != record ] && command -v gh > /dev/null; then
     grep -qx size-ok <<< "$labels" && allowed=yes
 fi
 
-python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" "${SIZE_CREEP_SKIP-Guards}" <<'PY'
+python3 - "$target" "$dir" "$ext" "${baseline:-}" "${SIZE_CHECK:-check}" "${SIZE_SLACK:-256}" "$allowed" "$oldest" "${SIZE_CREEP:-2048}" "${SIZE_CREEP_SKIP-Guards Blink}" "$nearby" <<'PY'
 import os, struct, sys
 
-target, folder, ext, baseline, mode, slack, allowed, oldest, creep, creep_skip = sys.argv[1:11]
+target, folder, ext, baseline, mode, slack, allowed, oldest, creep, creep_skip, nearby = sys.argv[1:12]
 slack, creep = int(slack), int(creep)
 
 def elf_sizes(path):
@@ -157,7 +182,9 @@ if baseline and os.path.exists(baseline):
             print(f"note size of {name} ({target}): new, {' '.join(map(str, now[name]))}")
             continue
         for label, was, size in zip(what, recorded[name], now[name]):
-            if size > was + slack:
+            if size > was + slack and nearby == "yes":
+                print(f"note size of {name} ({target}): {size} {label}, {size - was} more than on the newest master ({was})")
+            elif size > was + slack:
                 print(f"{word} size of {name} ({target}): {size} {label}, {size - was} more than on master ({was})")
                 grew = True
             elif size < was - slack:
@@ -181,6 +208,8 @@ elif grew and allowed == "yes":
 elif grew:
     print(f"       If the growth is worth it, say why in the pull request and give it the label size-ok.")
     sys.exit(1)
+elif nearby == "yes":
+    print(f"ok   sizes ({target}): {len(built)} programs within {creep} bytes of the oldest sizes; not checked against their master")
 else:
     print(f"ok   sizes ({target}): {len(built)} programs within {slack} bytes of master and {creep} of the oldest sizes")
 PY

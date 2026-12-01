@@ -138,6 +138,11 @@ public static class Program
         Reads("\uFEFF[1]", "'0xEF' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 0.");
         Reads("[1]//c", "'/' is invalid after a single JSON value. Expected end of data. LineNumber: 0 | BytePositionInLine: 3.");
         Reads("[1]/*c", "Expected end of comment, but instead reached end of data. LineNumber: 0 | BytePositionInLine: 3.", new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+        // A second comma after a comment: the usual message, not the one for a
+        // comma right after a comment.
+        var allow = new JsonReaderOptions { CommentHandling = JsonCommentHandling.Allow };
+        Reads("[{}/*c*/,,1]", "',' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 9.", allow);
+        Reads("{\"a\":1/*c*/,,\"b\":2}", "',' is an invalid start of a property name. Expected a '\"'. LineNumber: 0 | BytePositionInLine: 12.", allow);
         Reads(new string('[', 65), "The maximum configured depth of 64 has been exceeded. Cannot read next JSON array. LineNumber: 0 | BytePositionInLine: 64.");
         Reads("[{}]", "The maximum configured depth of 1 has been exceeded. Cannot read next JSON object. LineNumber: 0 | BytePositionInLine: 1.", new JsonReaderOptions { MaxDepth = 1 });
 
@@ -167,6 +172,14 @@ public static class Program
             First("true", b => { var r = new Utf8JsonReader(b); r.Read(); r.ValueTextEquals("true"); }));
         Same("not Base64", "FormatException: Cannot decode JSON text that is not encoded as valid Base64 to bytes.",
             First("\"*\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetBytesFromBase64(); }));
+        Same("not a Guid", "FormatException: The JSON value is not in a supported Guid format.",
+            First("\"{ca761232-ed42-11ce-bacd-00aa0057b223}\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
+        Same("not a date", "FormatException: The JSON value is not in a supported DateTime format.",
+            First("\"2026-02-30\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetDateTime(); }));
+        Same("not a date with an offset", "FormatException: The JSON value is not in a supported DateTimeOffset format.",
+            First("\"2026-12-01T09:30+15:00\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetDateTimeOffset(); }));
+        Same("a number as a Guid", "InvalidOperationException: Cannot get the value of a token type 'Number' as a string.",
+            First("1", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
         Same("a lone escaped surrogate", "InvalidOperationException: Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.",
             First("\"\\ud800\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetString(); }));
         Same("a lone low surrogate", "InvalidOperationException: Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0xDC00'.",

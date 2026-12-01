@@ -137,6 +137,7 @@ public static class Program
             case "scratch-outer-text": ScratchOuterText(); break;
             case "ptr-null": PtrNull(); break;
             case "ptr-after-reset": PtrAfterReset(); break;
+            case "register-index": RegisterIndexOutOfRange(); break;
             case "custom-format": Console.WriteLine(Opaque(1.5).ToString("0.00")); break;
             case "bad-format-item": Console.WriteLine(string.Format("{0:F2", Opaque(1.5))); break;
             case "pool-removed": PoolRemoved(); break;
@@ -586,6 +587,15 @@ public static class Program
         {
             scratch.AllocSpan<byte>(10);
         });
+    }
+
+    // A register set has as many as the chip: GPIO0_CTRL to GPIO47_CTRL.
+    // The address is worked out (and refused) before any access, so this
+    // runs on every target.
+    static void RegisterIndexOutOfRange()
+    {
+        var bank = new Rp2350.IoBank0Block(0);
+        Console.WriteLine((ulong)bank.GpioCtrl(Opaque(48)).Address);
     }
 
     static void PtrNull()

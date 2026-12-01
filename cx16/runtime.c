@@ -43,7 +43,15 @@ i32 __managed__Main(i32 argc, char **argv);
 #define FIXED_RAM __attribute__((noinline))
 
 static char in_emulator;
-static int file_errno;          // what lib/FileSystem.cs reads after a failed call: C's error numbers
+// What lib/FileSystem.cs reads after a failed call: C's error numbers. C# reads and
+// clears it as an int of 4 bytes, where C's has 2, so it has room for 4: the upper
+// two are only ever 0.
+static union { int value; i32 csharp; } error_number;
+#define file_errno error_number.value
+static unsigned char program_device;    // the device the program was loaded from (set in main)
+#ifdef CX16_FILES
+static void files_shutdown(void);
+#endif
 
 // Leaves the program: back to BASIC's READY (the build links llvm-mos's
 // save-basic.o, which puts back the memory BASIC needs). The exit code has
@@ -52,6 +60,9 @@ static int file_errno;          // what lib/FileSystem.cs reads after a failed c
 // and ends the emulator.
 static void leave(int code)
 {
+#ifdef CX16_FILES
+    files_shutdown();
+#endif
     if (in_emulator)
         EMU_DEBUG1 = (unsigned char)code;
     exit(code);
@@ -59,7 +70,7 @@ static void leave(int code)
 
 #ifdef CX16_CODE_BANKS
 // A program with more code than fixed RAM holds has some of its functions in
-// RAM banks 1 to CX16_CODE_BANKS (see sdk/ZeroCSharp.Bitcode/Banking.cs). They
+// RAM banks 1 to CX16_CODE_BANKS (see sdk/ZeroCSharp.Bitcode/X16.cs). They
 // are in a file next to the program, which one KERNAL LOAD into $A000 reads:
 // it carries on into the next bank when one is full, and leaves the last one
 // selected.
@@ -84,6 +95,7 @@ static void load_code_banks(void)
 int main(void)
 {
     in_emulator = EMU_ID_1 == 0x31 && EMU_ID_2 == 0x36;
+    program_device = *(volatile unsigned char *)0x00BA ? *(volatile unsigned char *)0x00BA : 8;   // before anything else opens
 #ifdef CX16_CODE_BANKS
     load_code_banks();
 #endif
@@ -552,6 +564,11 @@ static void read_wall_clock(void)
     wall_jiffies = jiffies();
     wall_known = 1;
 }
+
+// getentropy for Guid.NewGuid and lib/CryptoRandom.cs: a Commander X16 has nothing a key
+// could come from, so it always fails, and they throw CryptographicException
+// rather than hand out bytes that only look random (as on DOS).
+i32 cs_getentropy(void *buffer, u32 length) { (void)buffer; (void)length; return -1; }
 
 i32 cs_clock_gettime(i32 clock, i64 *timespec)
 {
@@ -1857,6 +1874,1113 @@ float cs_truncf(float x) { return truncf(x); }
 float cs_rintf(float x) { return roundevenf(x); }
 #endif
 
+#ifdef CX16_FILES
+// ---- files, for lib/File.cs and lib/Disk.cs ------------------------------------------
+//
+// Only in a program that uses them (the build defines CX16_FILES then).
+//
+// The KERNAL's file calls, used directly: llvm-mos's stdio is made for the old Commodore
+// drives. It sends "name,R" without a file type, which CMDR-DOS (the SD card's) doesn't
+// take for reading (a missing file then opens, and an existing one is refused as "FILE
+// EXISTS"), and it allows 16 characters of a name.
+//
+// A file is on the disk device the program came from (8: the SD card, or an IEC drive).
+// A path may start with "#" and a device number and a colon ("#9:notes.txt") to name
+// another. The rest is CBM DOS's: "name", or "//folder/:name".
+//
+// What the KERNAL can't do is move around in a file. So a file is a handle (1 to
+// MAX_FILES) and this keeps the position itself. A file opened for reading can be moved
+// anywhere: forward by reading and throwing the bytes away, backward by opening it again,
+// and the end by reading to it. That is slow (File.Length reads a file through twice) but
+// it works. A file opened for writing or appending can only "move" to where it is, which is
+// its end.
+//
+// Every file is read and written byte for byte. CBM DOS won't write over a file, so one
+// that is written is removed first. Logical file numbers and secondary addresses: 2 to 5
+// for the files, 7 for a directory, 15 for the command channel, whose answer says
+// whether an open worked.
+
+#define MAX_FILES 4
+#define MAX_NAME 80
+#define DIR_FILE 7
+
+i32 cs_cx16_bank_count(void);
+
+static struct {
+    unsigned long position;
+    unsigned long size;         // of a file that is read and written ('m')
+    char path[MAX_NAME];
+    unsigned char device;
+    char mode;          // 'r', 'w', 'a' or 'm' (read and written); 0: the slot is free
+    char ended;         // the last byte has been read
+    char moved;         // 'm': the drive's position isn't this one
+} files[MAX_FILES];
+
+static u32 command_channels;            // a bit for each drive whose command channel is open
+
+// The path without a "#9:" in front of it, and the device that said: the
+// program's if nothing did. 0 if the device is not a number from 8 to 30.
+static const char *take_device(const char *path, unsigned char *device)
+{
+    *device = program_device;
+    if (path[0] != '#')
+        return path;
+    unsigned number = 0;
+    const char *p = path + 1;
+    while (*p >= '0' && *p <= '9' && number < 100)
+        number = number * 10 + (unsigned)(*p++ - '0');
+    if (p == path + 1 || *p != ':' || number < 8 || number > 30)
+        return 0;
+    *device = (unsigned char)number;
+    return p + 1;
+}
+
+// take_device, and the path as a plain one, "folder/name" or "/folder/name". CBM DOS's own
+// forms ("//folder/:name" from the root, "/folder/:name", "0:name") are put that way, since
+// the emulator's host folder takes no folder in them: removing "folder/:name" there would
+// remove the root's "name". Two results can be held at a time. 0 for a path that is too long.
+static const char *take_path(const char *given, unsigned char *device)
+{
+    static char plain[2][MAX_NAME];
+    static unsigned char turn;
+    const char *path = take_device(given, device);
+    if (path == 0 || strlen(path) >= MAX_NAME)
+        return 0;
+    const char *colon = strchr(path, ':');
+    if (colon == 0)
+        return path;
+    char *into = plain[turn ^= 1];
+    const char *folder = path;
+    while (folder < colon && *folder >= '0' && *folder <= '9')
+        folder++;                           // a drive number
+    unsigned length = (unsigned)(colon - folder);
+    if (length && folder[0] == '/')
+        folder++, length--;                 // the slash that starts a folder; a second one is the root
+    memcpy(into, folder, length);
+    strcpy(into + length, colon + 1);
+    return into;
+}
+
+// The RAM bank, which a call to the KERNAL must not lose: the caller may be code in a bank
+// (see load_code_banks). ROM R47 comes back with bank 0 from a device that isn't there (R49
+// doesn't), and the program would go on in the KERNAL's data. So every function here that
+// talks to a drive puts back the bank it was called with.
+static void put_back_bank(const unsigned char *bank) { RAM_BANK = *bank; }
+#define KEEP_RAM_BANK __attribute__((cleanup(put_back_bank), unused)) unsigned char bank_kept = RAM_BANK
+
+// Opening anything on a device that isn't there leaves the KERNAL unable to open
+// anything, on any device, until it has closed everything. So that is what
+// happens: every open file of the program is closed too.
+static void forget_everything(void)
+{
+    cbm_k_clrch();
+    cbm_k_clall();
+    for (int i = 0; i < MAX_FILES; i++)
+        files[i].mode = 0;
+    command_channels = 0;
+}
+
+// The command channel of a drive (logical file 90 + its number) is opened when first
+// needed and stays open: on CBM drives, closing it closes every file on the drive.
+
+// Sends a command to the drive (an empty one just asks) and reads its answer: the code,
+// 0 for "OK", 62 for "FILE NOT FOUND", ... -1: no such device.
+static unsigned dos_count;      // the number after the message: how many files a scratch removed
+
+static int dos_command(unsigned char device, const char *command)
+{
+    unsigned char lfn = (unsigned char)(90 + device);
+    if (!(command_channels & (1ul << device))) {
+        cbm_k_setnam("");
+        cbm_k_setlfs(lfn, device, 15);
+        if (cbm_k_open() || (cbm_k_readst() & 0x80)) {
+            forget_everything();
+            return -1;
+        }
+        command_channels |= 1ul << device;
+    }
+    if (*command) {
+        if (cbm_k_ckout(lfn) || (cbm_k_readst() & 0x80)) {
+            forget_everything();
+            return -1;
+        }
+        while (*command)
+            cbm_k_chrout((unsigned char)*command++);
+        cbm_k_clrch();                      // the end of it: the drive does it now
+    }
+    if (cbm_k_chkin(lfn) || (cbm_k_readst() & 0x80)) {
+        forget_everything();
+        return -1;
+    }
+    int code = 0;
+    unsigned char digits = 0, commas = 0;
+    dos_count = 0;
+    for (unsigned char i = 0; i < 64; i++) {            // "62, FILE NOT FOUND,00,00" and a CR
+        unsigned char c = cbm_k_chrin();
+        unsigned char status = cbm_k_readst();
+        if (status & 0x82) {
+            forget_everything();
+            return -1;
+        }
+        if (digits < 2 && c >= '0' && c <= '9') {
+            code = code * 10 + (c - '0');
+            digits++;
+        } else {
+            digits = 2;
+        }
+        if (c == ',')
+            commas++;
+        else if (commas == 2 && c >= '0' && c <= '9')
+            dos_count = dos_count * 10 + (c - '0');
+        if (c == 13 || status)
+            break;
+    }
+    cbm_k_clrch();
+    return code;
+}
+
+// "0:name,S,R" for the drive (the letters of commands, types and modes are capitals for it); 0 if it doesn't fit. A name that has a colon of its own
+// (a folder: "//folder/:name") gets no "0:".
+static char dos_name(char *into, const char *prefix, const char *path, const char *suffix)
+{
+    if (strlen(path) == 0 || strlen(path) >= MAX_NAME - 8 || strchr(path, ',') != 0)
+        return 0;
+    strcpy(into, prefix);
+    if (strchr(path, ':') == 0)
+        strcat(into, "0:");
+    strcat(into, path);
+    strcat(into, suffix);
+    return 1;
+}
+
+// A path in the form commands and listings need, appended to `into`: ":name" for the
+// current folder (the emulator's host folder knows no other), else "/folder/:name" from
+// there and "//folder/:name" from the root ("//:name" for the root itself). (To open a
+// file, the drive takes "folder/name" as it is.) 0 if it doesn't fit.
+static char dos_form(char *into, unsigned room, const char *path)
+{
+    const char *slash = strrchr(path, '/');
+    unsigned used = strlen(into);
+    unsigned folder = slash ? (unsigned)(slash - path) : 0;
+    const char *name = slash ? slash + 1 : path;
+    if (used + folder + strlen(name) + 5 >= room || strchr(path, ',') != 0 || strchr(path, ':') != 0)
+        return 0;
+    char *p = into + used;
+    if (slash) {
+        *p++ = '/';
+        if (folder) {                   // "/folder" is from the root: it has its own slash
+            memcpy(p, path, folder);
+            p += folder;
+            *p++ = '/';
+        } else {
+            *p++ = '/';
+        }
+    }
+    *p++ = ':';
+    strcpy(p, name);
+    return 1;
+}
+
+// Opens slot's data channel; 1 if the drive says OK.
+static char open_channel(int slot, unsigned char device, const char *path, char mode)
+{
+    char name[MAX_NAME + 8];
+    if (!dos_name(name, "", path, mode == 'r' ? ",S,R" : mode == 'w' ? ",S,W" : mode == 'a' ? ",S,A" : ",S,M"))
+        return 0;
+    unsigned char lfn = (unsigned char)(2 + slot);
+    cbm_k_setnam(name);
+    cbm_k_setlfs(lfn, device, lfn);
+    if (cbm_k_open() || (cbm_k_readst() & 0x80)) {
+        forget_everything();
+        return 0;
+    }
+    int code = dos_command(device, "");
+    if (code < 0)
+        return 0;
+    if (code >= 20) {
+        cbm_k_close(lfn);
+        // CBM DOS's numbers as C's: not found, there already, write protected, disk full.
+        file_errno = code == 62 ? 2 : code == 63 ? 17 : code == 26 ? 30 : code == 72 ? 28 : 5;
+        return 0;
+    }
+    return 1;
+}
+
+static int file_slot(i32 handle)
+{
+    return handle >= 1 && handle <= MAX_FILES && files[handle - 1].mode ? (int)handle - 1 : -1;
+}
+
+static char look_up(unsigned char device, const char *given, u32 *size, long long *seconds);
+
+static char kind_of(unsigned char device, const char *path)
+{
+    u32 size;
+    long long seconds;
+    return look_up(device, path, &size, &seconds);
+}
+
+// Sends a command that removes `path`, which was seen to be there; whether it went. The
+// answers alone don't say: the SD card answers "01" with the number that went, also when
+// that is 0; the emulator's host folder says "01" with 0 for what did go.
+static char remove_with(unsigned char device, const char *command, const char *path)
+{
+    int code = dos_command(device, command);
+    return code >= 0 && code <= 1 && (dos_count != 0 || kind_of(device, path) == 0);
+}
+
+// A command with a plain path, which both the SD card and the host folder follow.
+static char path_command(char *into, unsigned room, const char *verb, const char *path)
+{
+    if (strlen(verb) + strlen(path) >= room || strchr(path, ',') != 0)
+        return 0;
+    strcpy(into, verb);
+    strcat(into, path);
+    return 1;
+}
+
+// Removes a file; whether one went.
+static char scratch(unsigned char device, const char *path)
+{
+    char command[MAX_NAME + 8];
+    return path_command(command, sizeof command, "S0:", path) && kind_of(device, path) == 1 && remove_with(device, command, path);
+}
+
+static long file_size(unsigned char device, const char *path);
+
+FIXED_RAM i32 cs_fopen(const char *given, const char *mode)
+{
+    KEEP_RAM_BANK;
+    unsigned char device;
+    file_errno = 22;                        // a path or a mode that won't do
+    const char *path = take_path(given, &device);
+    if (path == 0 || strlen(path) >= MAX_NAME - 8)
+        return 0;
+    char how = mode[0];
+    // "r+" and "w+" (what FileStream asks for any file it makes) are CMDR-DOS's ",M":
+    // read and written at will. A drive on the serial bus has no such thing.
+    char both = strchr(mode, '+') != 0 && how != 'a';
+    int slot = 0;
+    while (slot < MAX_FILES && files[slot].mode)
+        slot++;
+    if (slot == MAX_FILES || (how != 'r' && how != 'w' && how != 'a'))
+        return 0;
+    long size = 0;
+    if (how == 'w')
+        scratch(device, path);
+    // A file that is appended to is at its end, which only its folder's listing knows.
+    long length = how == 'a' ? file_size(device, path) : 0;
+    if (both) {
+        // ",M" makes a file that isn't there, which "r+" must not do; "w+" makes it first.
+        if (!open_channel(slot, device, path, how))
+            return 0;
+        cbm_k_close((unsigned char)(2 + slot));
+        if (how == 'r' && (size = file_size(device, path)) < 0)
+            return 0;
+        how = 'm';
+    }
+    if (!open_channel(slot, device, path, how)) {
+        // Appending to a file that isn't there makes it.
+        if (how != 'a' || !open_channel(slot, device, path, 'w'))
+            return 0;
+    }
+    files[slot].device = device;
+    files[slot].mode = how;
+    files[slot].position = length > 0 ? (unsigned long)length : 0;     // -1: it is a new file
+    files[slot].size = (unsigned long)size;
+    files[slot].ended = 0;
+    files[slot].moved = 0;
+    strcpy(files[slot].path, path);
+    return slot + 1;
+}
+
+// Before a file that is read and written is used: the drive's position put where ours is.
+// Once its end has been read the channel is dead, so it is opened again. 0 on failure.
+static char settle(int slot)
+{
+    unsigned char lfn = (unsigned char)(2 + slot);
+    if (files[slot].ended) {
+        cbm_k_close(lfn);
+        if (!open_channel(slot, files[slot].device, files[slot].path, 'm')) {
+            files[slot].mode = 0;
+            return 0;
+        }
+        files[slot].ended = 0;
+        files[slot].moved = 1;
+    }
+    if (files[slot].moved) {
+        // "P", the channel (the secondary address), and the position, low byte first.
+        unsigned long at = files[slot].position;
+        if (cbm_k_ckout((unsigned char)(90 + files[slot].device)))
+            return 0;
+        cbm_k_chrout('P');
+        cbm_k_chrout(lfn);
+        for (unsigned char i = 0; i < 4; i++, at >>= 8)
+            cbm_k_chrout((unsigned char)at);
+        cbm_k_clrch();
+        if (dos_command(files[slot].device, "") > 1)
+            return 0;
+        files[slot].moved = 0;
+    }
+    return 1;
+}
+
+// Up to count bytes from slot's file; what was read.
+static unsigned read_bytes(int slot, unsigned char *buffer, unsigned count)
+{
+    if (files[slot].mode == 'm') {
+        if (files[slot].position >= files[slot].size)
+            return 0;
+        unsigned long left = files[slot].size - files[slot].position;
+        if (count > left)
+            count = (unsigned)left;
+        if (!settle(slot))
+            return 0;
+    } else if (files[slot].mode != 'r' || files[slot].ended) {
+        return 0;
+    }
+    if (count == 0 || cbm_k_chkin((unsigned char)(2 + slot)))
+        return 0;
+    unsigned n = 0;
+    while (n < count) {
+        unsigned char c = cbm_k_chrin();
+        unsigned char status = cbm_k_readst();
+        if (status & 0x82) {                // no byte: the end of an empty file, or an error
+            files[slot].ended = 1;
+            break;
+        }
+        if (buffer)
+            buffer[n] = c;
+        n++;
+        if (status & 0x40) {                // that was the last byte
+            files[slot].ended = 1;
+            break;
+        }
+    }
+    cbm_k_clrch();
+    files[slot].position += n;
+    return n;
+}
+
+FIXED_RAM u32 cs_fread(void *buffer, u32 size, u32 count, i32 handle)
+{
+    KEEP_RAM_BANK;
+    int slot = file_slot(handle);
+    if (slot < 0 || size == 0 || size > 0xFFFF || count > 0xFFFF || size * count > 0xFFFF)
+        return 0;
+    return read_bytes(slot, (unsigned char *)buffer, (unsigned)(size * count)) / (unsigned)size;
+}
+
+// count bytes (zeros if bytes is 0) to slot's file at its position; what was written.
+static unsigned write_bytes(int slot, const unsigned char *bytes, unsigned count)
+{
+    if (files[slot].mode == 'm' && !settle(slot))
+        return 0;
+    if (cbm_k_ckout((unsigned char)(2 + slot)))
+        return 0;
+    unsigned n = 0;
+    while (n < count) {
+        cbm_k_chrout(bytes ? bytes[n] : 0);
+        if (cbm_k_readst() & 0x82)
+            break;
+        n++;
+    }
+    cbm_k_clrch();
+    files[slot].position += n;
+    if (files[slot].mode == 'm' && files[slot].position > files[slot].size)
+        files[slot].size = files[slot].position;
+    return n;
+}
+
+FIXED_RAM u32 cs_fwrite(const void *buffer, u32 size, u32 count, i32 handle)
+{
+    KEEP_RAM_BANK;
+    int slot = file_slot(handle);
+    if (slot < 0 || files[slot].mode == 'r' || size == 0 || count == 0 || size > 0xFFFF || count > 0xFFFF || size * count > 0xFFFF)
+        return 0;
+    if (files[slot].mode == 'm' && files[slot].position > files[slot].size) {
+        // Past the end: what is between is zeros, as elsewhere.
+        unsigned long to = files[slot].position;
+        files[slot].position = files[slot].size;
+        files[slot].moved = 1;
+        while (files[slot].position < to) {
+            unsigned long left = to - files[slot].position;
+            if (write_bytes(slot, 0, left < 256 ? (unsigned)left : 256) == 0)
+                return 0;
+        }
+    }
+    return write_bytes(slot, (const unsigned char *)buffer, (unsigned)(size * count)) / (unsigned)size;
+}
+
+FIXED_RAM i32 cs_fclose(i32 handle)
+{
+    KEEP_RAM_BANK;
+    int slot = file_slot(handle);
+    if (slot < 0)
+        return -1;
+    cbm_k_close((unsigned char)(2 + slot));
+    files[slot].mode = 0;
+    return 0;
+}
+
+// Reads and drops bytes until the position is `target`, or the file ends.
+static void skip_to(int slot, unsigned long target)
+{
+    while (files[slot].position < target) {
+        unsigned long left = target - files[slot].position;
+        if (read_bytes(slot, 0, left < 256 ? (unsigned)left : 256) == 0)
+            return;
+    }
+}
+
+FIXED_RAM i32 cs_fseeko(i32 handle, long long offset, i32 origin)
+{
+    KEEP_RAM_BANK;
+    int slot = file_slot(handle);
+    if (slot < 0)
+        return -1;
+    if (files[slot].mode == 'm') {
+        long long at = offset + (origin == 1 ? (long long)files[slot].position : origin == 2 ? (long long)files[slot].size : 0);
+        if (at < 0 || at > 0x7FFFFFFFLL)
+            return -1;
+        if ((unsigned long)at != files[slot].position) {
+            files[slot].position = (unsigned long)at;
+            files[slot].moved = 1;
+        }
+        return 0;
+    }
+    if (files[slot].mode != 'r') {
+        // Written front to back: the end is where it is, and there is no other place to be.
+        long long here = (long long)files[slot].position;
+        return offset + (origin == 0 ? 0 : here) == here ? 0 : -1;
+    }
+
+    long long target;
+    if (origin == 2) {      // SEEK_END: the end is where reading stops
+        skip_to(slot, 0xFFFFFFFFul);
+        target = (long long)files[slot].position + offset;
+    } else {
+        target = origin == 1 ? (long long)files[slot].position + offset : offset;
+    }
+    if (target < 0 || target > 0x7FFFFFFFLL)
+        return -1;
+    if ((unsigned long)target < files[slot].position) {     // back: from the start again
+        cbm_k_close((unsigned char)(2 + slot));
+        files[slot].position = 0;
+        files[slot].ended = 0;
+        if (!open_channel(slot, files[slot].device, files[slot].path, 'r')) {
+            files[slot].mode = 0;
+            return -1;
+        }
+    }
+    skip_to(slot, (unsigned long)target);
+    return files[slot].position == (unsigned long)target ? 0 : -1;
+}
+
+long long cs_ftello(i32 handle)
+{
+    int slot = file_slot(handle);
+    return slot < 0 ? -1 : (long long)files[slot].position;
+}
+
+FIXED_RAM i32 cs_remove(const char *given)
+{
+    KEEP_RAM_BANK;
+    unsigned char device;
+    const char *path = take_path(given, &device);
+    file_errno = 22;
+    if (path == 0 || *path == 0 || strchr(path, '*') != 0 || strchr(path, '?') != 0)
+        return -1;                          // (the drive would take those for any name)
+    file_errno = 2;
+    return scratch(device, path) ? 0 : -1;
+}
+
+// A command to the drive, such as "md:folder" or "cd:..": its answer's code (0 and 1 are
+// fine), or -1 if there is no such drive. The word before the colon is made capitals.
+FIXED_RAM i32 cs_cx16_dos(const char *given)
+{
+    KEEP_RAM_BANK;
+    unsigned char device;
+    const char *command = take_device(given, &device);
+    if (command == 0 || *command == 0 || strlen(command) >= MAX_NAME)
+        return -1;
+    char text[MAX_NAME];
+    strcpy(text, command);
+    for (char *p = text; *p && *p != ':'; p++)
+        if (*p >= 'a' && *p <= 'z')
+            *p -= 'a' - 'A';
+    return dos_command(device, text);
+}
+
+// ---- a directory: the listing the drive makes, as a BASIC program ------------------------
+//
+// After two bytes of load address come lines: a link (0 ends them), a number (a file's
+// size in blocks) and text ending in 0. The first line is the volume's name, a file's has
+// its name in quotes and then its type, and the last one says how much is free. The SD
+// card, asked with "$=L", adds the date, an attribute and the exact size in hex.
+
+// CMDR-DOS can't have a listing open while a file is opened or read: it then ends early,
+// gives nonsense or hangs. So the whole listing is read at once, into the topmost RAM bank
+// (which Banks doesn't count in a program that lists folders), and then handed out from
+// there. An entry: the name's length, whether it is a folder, the size, the name.
+
+static char dir_name[MAX_NAME];
+static unsigned char dir_name_length, dir_is_folder, dir_bank, dir_complete = 1;
+static u32 dir_size;
+static unsigned dir_used, dir_at;       // bytes of entries in the bank; the next one
+
+static int dir_byte(void)
+{
+    unsigned char c = cbm_k_chrin();
+    return cbm_k_readst() & 0x82 ? -1 : c;
+}
+
+// One line's number and text; 0 at the end.
+static char dir_line(unsigned *number, char *text, unsigned char room)
+{
+    int low = dir_byte(), high = dir_byte();
+    if (low < 0 || high < 0 || (low | high) == 0)
+        return 0;
+    low = dir_byte();
+    high = dir_byte();
+    if (low < 0 || high < 0)
+        return 0;
+    *number = (unsigned)low | (unsigned)high << 8;
+    unsigned char n = 0;
+    for (;;) {
+        int c = dir_byte();
+        if (c <= 0)
+            break;
+        if (n < room - 1)
+            text[n++] = (char)c;
+    }
+    text[n] = 0;
+    return 1;
+}
+
+// Copies to or from the bank of entries, with interrupts off: a handler must find the
+// bank it left.
+FIXED_RAM static void dir_copy(unsigned at, unsigned char *bytes, unsigned char count, char store)
+{
+    unsigned char saved = RAM_BANK;
+    volatile unsigned char *window = (volatile unsigned char *)(0xA000u + at);
+    __asm__ volatile("sei" ::: "memory");
+    RAM_BANK = dir_bank;
+    for (unsigned char i = 0; i < count; i++) {
+        if (store)
+            window[i] = bytes[i];
+        else
+            bytes[i] = window[i];
+    }
+    RAM_BANK = saved;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+// What a line of the listing says about a file or folder.
+typedef struct {
+    char *name;
+    unsigned char length, folder;
+    u32 size;
+    long long seconds;          // since 1970; 0 if the drive doesn't say
+} entry;
+
+// Days from 1970-01-01 to a date of the years 1970 to 2099.
+static long days_before(unsigned year, unsigned month, unsigned day)
+{
+    static const unsigned before[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+    long days = (long)(year - 1970) * 365 + (year - 1969) / 4 + before[(month - 1) % 12] + day - 1;
+    return month > 2 && year % 4 == 0 ? days + 1 : days;
+}
+
+static unsigned digits_at(const char *p, unsigned char n)
+{
+    unsigned value = 0;
+    while (n--)
+        value = value * 10 + (unsigned)(*p++ - '0');
+    return value;
+}
+
+// 0 for a line without a name: the one about free space. text is cut after the name.
+static char parse_line(unsigned blocks, char *text, entry *found)
+{
+    char *first = strchr(text, '"');
+    char *last = first ? strchr(first + 1, '"') : 0;
+    if (last == 0)
+        return 0;
+    *last = 0;
+    found->name = first + 1;
+    found->length = 0;
+    while (found->name[found->length] && found->length < MAX_NAME - 1)
+        found->length++;
+    const char *p = last + 1;
+    while (*p == ' ')
+        p++;
+    found->folder = (p[0] & 0xDF) == 'D' && (p[1] & 0xDF) == 'I' && (p[2] & 0xDF) == 'R';
+    found->seconds = 0;
+    const char *date = strchr(p, '-');                  // "2026-11-26 07:42:52"
+    if (date && date - p >= 4 && strlen(date) >= 15 && date[-4] >= '1' && date[-4] <= '2')
+        found->seconds = (long long)days_before(digits_at(date - 4, 4), digits_at(date + 1, 2), digits_at(date + 4, 2)) * 86400
+            + digits_at(date + 7, 2) * 3600L + digits_at(date + 10, 2) * 60 + digits_at(date + 13, 2);
+    // The exact size: eight hex digits at the end of an "$=L" line. Else the blocks.
+    const char *end = p + strlen(p);
+    while (end > p && end[-1] == ' ')
+        end--;
+    u32 size = 0;
+    unsigned char digits = 0;
+    const char *h = end;
+    while (h > p && h[-1] != ' ')
+        h--;
+    if (end - h == 8) {
+        for (; h < end; h++, digits++) {
+            unsigned char c = (unsigned char)*h;
+            unsigned char value = c >= '0' && c <= '9' ? c - '0' : (c & 0xDF) >= 'A' && (c & 0xDF) <= 'F' ? (c & 0xDF) - 'A' + 10 : 255;
+            if (value == 255)
+                break;
+            size = size << 4 | value;
+        }
+    }
+    found->size = found->folder ? 0 : digits == 8 ? size : (u32)blocks * 254;
+    return 1;
+}
+
+// Starts reading the listing of a folder ("" for the current one), only of `name` if that
+// isn't 0: its channel is then read with dir_line, and ended with end_listing.
+static char start_listing(unsigned char device, const char *folder, const char *name)
+{
+    char listing[MAX_NAME + 12];
+    strcpy(listing, device == 8 ? "$=L" : "$");         // the exact sizes, from CMDR-DOS
+    if (folder[0] || name) {
+        char path[MAX_NAME + 4];
+        if (strlen(folder) + (name ? strlen(name) : 1) + 2 >= sizeof path)
+            return 0;
+        strcpy(path, folder);
+        if (folder[0] && folder[strlen(folder) - 1] != '/')
+            strcat(path, "/");
+        strcat(path, name ? name : "*");
+        if (!dos_form(listing, sizeof listing, path))
+            return 0;
+    }
+    cbm_k_setnam(listing);
+    cbm_k_setlfs(DIR_FILE, device, 0);
+    if (cbm_k_open() || (cbm_k_readst() & 0x80)) {
+        forget_everything();
+        return 0;
+    }
+    int code = dos_command(device, "");                 // a folder that isn't there: don't read, it never ends
+    if (code < 0)
+        return 0;
+    if (code >= 20) {
+        cbm_k_close(DIR_FILE);
+        return 0;
+    }
+    if (cbm_k_chkin(DIR_FILE) || (cbm_k_readst() & 0x80)) {
+        forget_everything();
+        return 0;
+    }
+    char volume[8];
+    unsigned number;
+    int low = dir_byte(), high = dir_byte();            // the load address
+    if (low < 0 || high < 0 || !dir_line(&number, volume, sizeof volume)) {
+        cbm_k_clrch();
+        cbm_k_close(DIR_FILE);
+        return 0;
+    }
+    return 1;
+}
+
+static void end_listing(void)
+{
+    cbm_k_clrch();
+    cbm_k_close(DIR_FILE);
+}
+
+// A line of the listing as an entry in the bank; 0 for the line about free space.
+static char dir_keep(unsigned blocks, char *text)
+{
+    entry found;
+    if (!parse_line(blocks, text, &found))
+        return 0;
+    if (strcmp(found.name, ".") == 0 || strcmp(found.name, "..") == 0)
+        return 1;
+    if (dir_used + 6u + found.length > 0x2000u) {
+        dir_complete = 0;                               // the bank is full
+        return 1;
+    }
+    u32 size = found.size;
+    unsigned char head[6] = { found.length, found.folder, (unsigned char)size, (unsigned char)(size >> 8), (unsigned char)(size >> 16), (unsigned char)(size >> 24) };
+    dir_copy(dir_used, head, 6, 1);
+    dir_copy(dir_used + 6, (unsigned char *)found.name, found.length, 1);
+    dir_used += 6u + found.length;
+    return 1;
+}
+
+// Appends the entries of a folder to the bank. 0 if the folder can't be read.
+static char read_folder(unsigned char device, const char *folder)
+{
+    if (!start_listing(device, folder, 0))
+        return 0;
+    dir_bank = (unsigned char)(cs_cx16_bank_count() + CODE_BANKS);     // the topmost bank
+    char text[MAX_NAME + 48];
+    unsigned number;
+    while (dir_line(&number, text, sizeof text) && dir_keep(number, text)) {
+    }
+    end_listing();
+    return 1;
+}
+
+void cs_cx16_dir_close(void)
+{
+    dir_used = dir_at = 0;
+}
+
+// given: "" for the current folder, "folder", "#9:". 1 if the folder was read.
+FIXED_RAM i32 cs_cx16_dir_open(const char *given)
+{
+    KEEP_RAM_BANK;
+    unsigned char device;
+    const char *path = take_path(given, &device);
+    cs_cx16_dir_close();
+    dir_complete = 1;
+    return path != 0 && strlen(path) < MAX_NAME - 12 && read_folder(device, path);
+}
+
+// Hands out the next file or folder; 0 when there are no more.
+i32 cs_cx16_dir_next(void)
+{
+    if (dir_at >= dir_used) {
+        dir_name_length = 0;
+        return 0;
+    }
+    unsigned char head[6];
+    dir_copy(dir_at, head, 6, 0);
+    dir_name_length = head[0];
+    dir_is_folder = head[1];
+    dir_size = head[2] | (u32)head[3] << 8 | (u32)head[4] << 16 | (u32)head[5] << 24;
+    dir_copy(dir_at + 6, (unsigned char *)dir_name, dir_name_length, 0);
+    dir_at += 6u + dir_name_length;
+    return 1;
+}
+
+i32 cs_cx16_dir_is_complete(void) { return dir_complete; }
+
+i32 cs_cx16_dir_name_length(void) { return dir_name_length; }
+i32 cs_cx16_dir_name_char(i32 i) { return i >= 0 && i < dir_name_length ? (unsigned char)dir_name[i] : 0; }
+i32 cs_cx16_dir_size(void) { return (i32)dir_size; }
+i32 cs_cx16_dir_is_folder(void) { return dir_is_folder; }
+
+// At the program's end: files that are written aren't whole until they are closed.
+static void files_shutdown(void)
+{
+    cbm_k_clrch();
+    for (int i = 0; i < MAX_FILES; i++)
+        if (files[i].mode)
+            cbm_k_close((unsigned char)(2 + i));
+    for (unsigned char device = 8; device <= 30; device++)
+        if (command_channels & (1ul << device))
+            cbm_k_close((unsigned char)(90 + device));
+}
+
+// ---- what lib/FileSystem.cs calls, with glibc's names and layouts ------------------------
+//
+// The drive has no stat: a file's size and date come from the listing of its folder. The
+// errors are C's numbers.
+
+static char same_name(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++) {                        // FAT32 doesn't tell capitals apart
+        char x = *a >= 'a' && *a <= 'z' ? *a - 32 : *a, y = *b >= 'a' && *b <= 'z' ? *b - 32 : *b;
+        if (x != y)
+            return 0;
+    }
+    return *a == *b;
+}
+
+// What is at a path: 0 nothing, 1 a file, 2 a folder.
+static char look_up(unsigned char device, const char *given, u32 *size, long long *seconds)
+{
+    char path[MAX_NAME];
+    unsigned length = strlen(given);
+    *size = 0;
+    *seconds = 0;
+    if (length == 0 || length >= sizeof path)
+        return 0;
+    strcpy(path, given);
+    while (length > 1 && path[length - 1] == '/')
+        path[--length] = 0;
+    char *slash = strrchr(path, '/');
+    char *name = slash ? slash + 1 : path;
+    if (strcmp(path, "/") == 0 || strcmp(name, ".") == 0 || strcmp(name, "..") == 0)
+        return 2;
+    char folder[MAX_NAME] = "";
+    if (slash) {
+        unsigned n = slash == path ? 1 : (unsigned)(slash - path);
+        memcpy(folder, path, n);
+        folder[n] = 0;
+    }
+    if (strchr(name, '*') != 0 || strchr(name, '?') != 0 || !start_listing(device, folder, name))
+        return 0;
+    char text[MAX_NAME + 48];
+    unsigned blocks;
+    char kind = 0;
+    entry found;
+    while (dir_line(&blocks, text, sizeof text) && parse_line(blocks, text, &found)) {
+        found.name[found.length] = 0;
+        if (!kind && same_name(found.name, name)) {
+            kind = found.folder ? 2 : 1;
+            *size = found.size;
+            *seconds = found.seconds;
+        }
+    }
+    end_listing();
+    if (folder[0] && kind != 2) {
+        // The emulator's host folder lists its root for any folder, so what the listing
+        // says of a file in one is checked: it is there if it opens.
+        char open_name[MAX_NAME + 8];
+        char opens = 0;
+        if (dos_name(open_name, "", given, ",S,R")) {
+            cbm_k_setnam(open_name);
+            cbm_k_setlfs(DIR_FILE, device, DIR_FILE);
+            if (!cbm_k_open() && !(cbm_k_readst() & 0x80)) {
+                int code = dos_command(device, "");
+                opens = code >= 0 && code < 20;
+                cbm_k_close(DIR_FILE);
+            }
+        }
+        kind = opens;
+    }
+    return kind;
+}
+
+__attribute__((noinline)) static long file_size(unsigned char device, const char *path)
+{
+    u32 size;
+    long long seconds;
+    if (look_up(device, path, &size, &seconds) != 1) {
+        file_errno = 2;
+        return -1;
+    }
+    return (long)size;
+}
+
+// As glibc's struct stat on arm64, which lib/FileSystem.cs reads: the mode at 16, the size
+// at 48, the time at 88 (seconds) and 96 (nanoseconds).
+FIXED_RAM i32 cs___xstat64(i32 version, const char *given, unsigned char *status)
+{
+    KEEP_RAM_BANK;
+    (void)version;
+    unsigned char device;
+    const char *path = take_path(given, &device);
+    u32 size;
+    long long seconds;
+    char kind = path == 0 ? 0 : *path == 0 ? 2 : look_up(device, path, &size, &seconds);
+    if (path != 0 && *path == 0)
+        size = 0, seconds = 0;
+    if (!kind) {
+        file_errno = 2;
+        return -1;
+    }
+    memset(status, 0, 112);
+    u32 mode = kind == 2 ? 0x4000 : 0x8000;
+    long long bytes = size;
+    memcpy(status + 16, &mode, 4);
+    memcpy(status + 48, &bytes, 8);
+    memcpy(status + 88, &seconds, 8);
+    return 0;
+}
+
+i32 cs___lxstat64(i32 version, const char *given, unsigned char *status)
+{
+    return cs___xstat64(version, given, status);        // there are no links
+}
+
+// "MD", "RD" or "CD" with a path.
+static int folder_command(const char *verb, const char *given, unsigned char *device, const char **path)
+{
+    *path = take_path(given, device);
+    file_errno = 22;
+    if (*path == 0 || **path == 0 || strlen(*path) >= MAX_NAME - 8)
+        return -1;
+    char command[MAX_NAME + 8];
+    if (!path_command(command, sizeof command, verb, *path))
+        return -1;
+    int code = dos_command(*device, command);
+    file_errno = code == 63 ? 17 : code == 62 || code == 39 ? 2 : code == 26 ? 30 : code == 72 ? 28 : 5;
+    return code;
+}
+
+FIXED_RAM i32 cs_mkdir(const char *given, u32 mode)
+{
+    KEEP_RAM_BANK;
+    (void)mode;
+    unsigned char device;
+    const char *path;
+    int code = folder_command("MD:", given, &device, &path);
+    return code >= 0 && code <= 1 ? 0 : -1;
+}
+
+FIXED_RAM i32 cs_rmdir(const char *given)
+{
+    KEEP_RAM_BANK;
+    unsigned char device;
+    const char *path = take_path(given, &device);
+    char command[MAX_NAME + 8];
+    file_errno = 22;
+    if (path == 0 || *path == 0 || !path_command(command, sizeof command, "RD:", path))
+        return -1;
+    char kind = kind_of(device, path);
+    file_errno = kind == 1 ? 20 : 2;
+    if (kind != 2)
+        return -1;
+    file_errno = 39;                    // it is there and doesn't go: it has something in it
+    return remove_with(device, command, path) ? 0 : -1;
+}
+
+FIXED_RAM i32 cs_chdir(const char *given)
+{
+    KEEP_RAM_BANK;
+    unsigned char device;
+    const char *path;
+    int code = folder_command("CD:", given, &device, &path);
+    return code >= 0 && code <= 1 ? 0 : -1;
+}
+
+// "R0:new=old". As rename(2), it replaces a file that has the new name.
+FIXED_RAM i32 cs_rename(const char *from_given, const char *to_given)
+{
+    KEEP_RAM_BANK;
+    unsigned char device, to_device;
+    const char *from = take_path(from_given, &device), *to = take_path(to_given, &to_device);
+    file_errno = 22;
+    if (from == 0 || to == 0 || device != to_device || strchr(from, ',') != 0 || strchr(to, ',') != 0)
+        return -1;
+    char command[2 * MAX_NAME + 12] = "R0:";
+    if (strlen(from) + strlen(to) + 5 >= sizeof command)
+        return -1;
+    strcat(command, to);
+    strcat(command, "=");
+    strcat(command, from);
+    int code = dos_command(device, command);
+    if (code == 63) {
+        u32 size;
+        long long seconds;
+        if (look_up(device, to, &size, &seconds) == 1 && !same_name(from, to) && scratch(device, to))
+            code = dos_command(device, command);
+    }
+    file_errno = code == 63 ? 17 : code == 62 || code == 39 ? 2 : code == 26 ? 30 : 5;
+    return code >= 0 && code <= 1 ? 0 : -1;
+}
+
+// "$=C" lists the current folder, its parent, and so on up to "/".
+FIXED_RAM char *cs_getcwd(char *buffer, u32 room)
+{
+    KEEP_RAM_BANK;
+    file_errno = 5;
+    cbm_k_setnam("$=C");
+    cbm_k_setlfs(DIR_FILE, program_device, 0);
+    if (cbm_k_open() || (cbm_k_readst() & 0x80)) {
+        forget_everything();
+        return 0;
+    }
+    if (cbm_k_chkin(DIR_FILE)) {
+        cbm_k_close(DIR_FILE);
+        return 0;
+    }
+    char path[MAX_NAME] = "";
+    char text[MAX_NAME + 48];
+    unsigned number;
+    entry found;
+    dir_byte();
+    dir_byte();                                         // the load address
+    if (dir_line(&number, text, sizeof text)) {
+        while (dir_line(&number, text, sizeof text) && parse_line(number, text, &found)) {
+            found.name[found.length] = 0;
+            if (strcmp(found.name, "/") == 0 || strlen(path) + found.length + 2 >= sizeof path)
+                break;
+            memmove(path + found.length + 1, path, strlen(path) + 1);     // the parent goes in front
+            path[0] = '/';
+            memcpy(path + 1, found.name, found.length);
+        }
+    }
+    end_listing();
+    if (path[0] == 0)
+        strcpy(path, "/");
+    if (strlen(path) >= room) {
+        file_errno = 36;
+        return 0;
+    }
+    strcpy(buffer, path);
+    return buffer;
+}
+
+#ifdef CX16_DIR
+// A directory for Directory.Enumerate: its entries in a block of the heap, gathered with
+// the bank that Disk uses (what Disk holds there stays).
+typedef struct {
+    unsigned char *entries;
+    unsigned size, at;
+    unsigned char current[19 + MAX_NAME];       // struct dirent64: the type at 18, the name from 19
+} folder_list;
+
+FIXED_RAM void *cs_opendir(const char *given)
+{
+    KEEP_RAM_BANK;
+    unsigned char device;
+    const char *path = take_path(given, &device);
+    file_errno = 22;
+    if (path == 0 || strlen(path) >= MAX_NAME - 12)
+        return 0;
+    if (strcmp(path, ".") == 0)
+        path = "";
+    if (*path) {
+        u32 size;
+        long long seconds;
+        char kind = look_up(device, path, &size, &seconds);
+        file_errno = kind == 1 ? 20 : 2;
+        if (kind != 2)
+            return 0;
+    }
+    unsigned kept = dir_used, start = dir_used;
+    char complete = dir_complete;
+    char ok = read_folder(device, path);
+    unsigned length = dir_used - start;
+    dir_used = kept;
+    dir_complete = complete;
+    if (!ok)
+        return 0;
+    file_errno = 12;
+    folder_list *list = (folder_list *)malloc(sizeof *list + length);
+    if (list == 0)
+        return 0;
+    list->entries = (unsigned char *)(list + 1);
+    list->size = length;
+    list->at = 0;
+    for (unsigned done = 0; done < length; done += 128)
+        dir_copy(start + done, list->entries + done, (unsigned char)(length - done < 128 ? length - done : 128), 0);
+    return list;
+}
+
+void *cs_readdir64(void *opened)
+{
+    folder_list *list = (folder_list *)opened;
+    if (list->at >= list->size)
+        return 0;
+    const unsigned char *at = list->entries + list->at;
+    unsigned char length = at[0];
+    memset(list->current, 0, sizeof list->current);
+    list->current[18] = at[1] ? 4 : 8;          // DT_DIR, DT_REG
+    memcpy(list->current + 19, at + 6, length);
+    list->at += 6u + length;
+    return list->current;
+}
+
+i32 cs_closedir(void *opened)
+{
+    free(opened);
+    return 0;
+}
+#endif
+#endif // CX16_FILES
+
 // ---- fibers (lib/Fibers.cs) ---------------------------------------------------------
 //
 // As on the C64 (c64/runtime.c), with the RAM bank as well: a fiber may switch away while
@@ -2058,7 +3182,7 @@ __asm__(
 
 // lib/FileSystem.cs asks which system this is: 11, the Commander X16.
 i32 cs_ZeroSystem(void) { return 11; }
-void *cs___errno_location(void) { return &file_errno; }
+void *cs___errno_location(void) { return &error_number; }
 // FileStream buffers in C#: nothing to switch off or write out here.
 i32 cs_setvbuf(i32 stream, void *buffer, i32 how, u32 size) { (void)stream; (void)buffer; (void)how; (void)size; return 0; }
 i32 cs_fflush(i32 stream) { (void)stream; return 0; }
@@ -2081,8 +3205,15 @@ i32 cs_cx16_bank_count(void)
         __asm__ volatile("sec\n\tjsr $FF99" : "=a"(banks) : : "x", "y", "c", "memory");
         count = banks == 0 ? 256 : banks;
     }
+#ifdef CX16_DIR
+    return (i32)count - CODE_BANKS - 1;     // nor is the topmost one, for a folder's list (below)
+#else
     return (i32)count - CODE_BANKS;     // the code's banks are not the program's
+#endif
 }
+
+// A byte of the processor's memory: the disk tests read the bank register with it.
+i32 cs_cx16_peek(i32 address) { return *(volatile unsigned char *)(unsigned)address; }
 
 #define WITH_BANK(bank, body) do { \
     unsigned char saved = RAM_BANK; \
@@ -2106,4 +3237,38 @@ FIXED_RAM void cs_cx16_bank_write(i32 bank, i32 offset, const void *source, i32 
 FIXED_RAM void cs_cx16_bank_fill(i32 bank, i32 offset, i32 value, i32 count)
 {
     WITH_BANK(bank, memset((void *)(0xA000u + (unsigned)offset), (int)value, (size_t)count));
+}
+
+// A file straight into the banks, for Banks.Load: the KERNAL's headerless LOAD
+// (secondary address 2: every byte of the file counts), which carries on into
+// the next bank when one is full. None of the file functions (CX16_FILES) are
+// needed for it, so a program that only loads stays small. The number of bytes
+// read, or -1.
+FIXED_RAM i32 cs_cx16_bank_load(i32 bank, i32 offset, const unsigned short *name, i32 length)
+{
+    char text[80];
+    if (length <= 0 || length >= (i32)sizeof text)
+        return -1;
+    unsigned char count = (unsigned char)length;
+    for (unsigned char i = 0; i < count; i++) {
+        unsigned short c = name[i];
+        if (c < ' ' || c > '~')
+            return -1;                  // the card's names are ASCII
+        text[i] = (char)c;
+    }
+    text[count] = 0;
+    unsigned char saved = RAM_BANK;
+    unsigned char first = (unsigned char)(bank + CODE_BANKS);
+    unsigned start = 0xA000u + (unsigned)offset;
+    RAM_BANK = first;
+    cbm_k_setnam(text);
+    cbm_k_setlfs(0, program_device, 2);
+    unsigned end = (unsigned)cbm_k_load(0, (void *)start);
+    unsigned char status = cbm_k_readst();
+    unsigned char last = RAM_BANK;
+    RAM_BANK = saved;                   // R47 comes back with bank 0 from a device that isn't there
+    // A load that failed returns the KERNAL's error number, which is no address.
+    if (end < 0xA000u || (status & 0xBF) != 0)
+        return -1;
+    return (i32)(unsigned char)(last - first) * 0x2000 + (i32)end - (i32)start;
 }

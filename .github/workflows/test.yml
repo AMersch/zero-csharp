@@ -14,23 +14,10 @@ name: Test
 on:
   push:
     branches: [master]
-  # A pull request that changes only what no job here reads (the docs site,
-  # Markdown, the SDK's packaging and its tests) doesn't start this workflow.
-  # Of sdk/, the build uses ZeroCSharp.Bitcode and ZeroCSharp.LibraryImport.
+  # Every pull request starts it, as master requires its last job (all
+  # tests); one that changes only what no job reads skips the rest (see
+  # changes).
   pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
-      - 'sdk/test/**'
-      - 'sdk/ZeroCSharp.Sdk/**'
-      - 'sdk/ZeroCSharp.Templates/**'
-      - 'sdk/ZeroCSharp.SDL3/**'
-      - 'sdk/ZeroCSharp.Stories260K/**'
-      - 'sdk/ZeroCSharp.Bflat/**'
-      - 'sdk/*.sh'
-      - 'sdk/version.props'
-      - '.github/workflows/sdk*.yml'
-      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 permissions:
@@ -46,7 +33,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether the tests have anything to look at: on a pull request that changes
+  # only the docs site, Markdown, the SDK's packaging and its tests (of sdk/,
+  # the build uses ZeroCSharp.Bitcode and ZeroCSharp.LibraryImport), or the
+  # SDK's and docs' workflows, they don't, and the jobs below skip (bflat and
+  # dotnet, which everything else waits for). On master, always.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ -z "$PR" ]; then
+              echo "code=true" >> "$GITHUB_OUTPUT"
+              exit 0
+          fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              --jq '.[] | .filename, (.previous_filename // empty)' > files.txt
+          python3 - files.txt >> "$GITHUB_OUTPUT" <<'PY'
+          import re, sys
+          ignored = [r"docs/.*", r"(.*/)?[^/]*\.md", r"sdk/test/.*",
+                     r"sdk/ZeroCSharp\.(Sdk|Templates|SDL3|Stories260K|Bflat)/.*",
+                     r"sdk/[^/]*\.sh", r"sdk/version\.props",
+                     r"\.github/workflows/sdk[^/]*\.yml", r"\.github/workflows/docs\.yml"]
+          files = open(sys.argv[1]).read().splitlines()
+          code = [f for f in files if not any(re.fullmatch(p, f) for p in ignored)]
+          print("code=" + ("true" if code or not files else "false"), flush=True)
+          print(f"{len(code)} of {len(files)} changed files are read by the tests", file=sys.stderr)
+          PY
+
   bflat:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-22.04
     outputs:
       key: ${{ steps.fork.outputs.key }}
@@ -188,6 +210,13 @@ jobs:
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/static-stores/check.sh
+      # lib/Rp2350Registers.cs is what scripts/svd2cs/generate.sh writes from
+      # the pinned SVD, and every block address, register offset and field
+      # in it matches the pico-sdk's hardware/regs headers.
+      - name: RP2350 registers against the pico-sdk's headers
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/svd2cs/check.sh
       # Every C function zerocore and lib/ call, against what each target's
       # runtime files and C library have, with argument sizes for the ones
       # the runtime files define (scripts/shim-coverage). Linux, macOS,
@@ -270,7 +299,7 @@ jobs:
   # (it doesn't reset a connection closed with linger 0, for one).
   windows-native:
     needs: windows
-    if: always()
+    if: always() && needs.windows.result != 'skipped'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -573,6 +602,8 @@ jobs:
   # that keeps an object's address shows there. And TLS, which is .NET's over
   # lib/'s sockets, against OpenSSL's server. Needs no bflat.
   dotnet:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -592,6 +623,11 @@ jobs:
         run: |
           dotnet build dotnet/Faithful -c Release -p:Sample=Https -v q
           scripts/tls-interop.sh --dotnet
+      # zerocore's decimal (with the number parsing and Math.Round it uses)
+      # against .NET 11's on random values (scripts/decimal-fuzz): a short
+      # run, which also keeps the harness building.
+      - name: decimal against .NET
+        run: scripts/decimal-fuzz/fuzz-decimal.sh 20000
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.
@@ -656,3 +692,65 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
           ZERO_STACK_CHECK: 1
         run: ./test.sh --r4
+
+  # 32-bit RISC-V, the Pico 2's Hazard3 cores, on QEMU's empty machine
+  # (riscv/qemu.ld.in): the Cortex-M bitcode, compiled and linked with clang
+  # and picolibc in the zero-riscv-tools image (docker/riscv.Dockerfile).
+  riscv:
+    needs: bflat
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            bflat/layouts/linux-glibc-x64
+            bflat/layouts/linux-glibc-arm64
+          key: ${{ needs.bflat.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Restore NativeAOT-LLVM
+        uses: actions/cache@v4
+        with:
+          path: zero-csharp/tools/wasm
+          key: riscv-tools-${{ hashFiles('zero-csharp/env.sh') }}
+      - name: Install QEMU and what bflat needs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-misc binutils
+      # For zero-bitcode (sdk/ZeroCSharp.Bitcode), which build.sh builds.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Set up
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./setup.sh --riscv
+      - name: Test
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./test.sh --riscv
+      # Again with the stack check: the machine stack is 16 KB.
+      - name: Test with the stack check
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          ZERO_STACK_CHECK: 1
+        run: ./test.sh --riscv
+
+  # The one check master requires before a pull request merges: passes when
+  # every job above passed or was skipped (nothing to test), fails when any
+  # failed or was cancelled, or when changes couldn't tell.
+  all-tests:
+    name: all tests
+    needs: [changes, bflat, linux, windows, windows-native, uefi, mac-objects, macos, wasm, c64, dotnet, microcontrollers, riscv]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.value.result)\t\(.key)"'
+          echo "$NEEDS" | jq -e '.changes.result == "success"
+              and ([.[] | select(.result == "failure" or .result == "cancelled")] | length == 0)' > /dev/null

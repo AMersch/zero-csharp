@@ -51,6 +51,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -2008,6 +2009,7 @@ namespace System.Xml
         public override string LocalName => Name;
 
         // Gets or sets the value of the node.
+        [AllowNull]
         public override string Value
         {
             get => _data;
@@ -3313,6 +3315,7 @@ namespace System.Xml
         }
 
         // Gets or sets the value of the node.
+        [AllowNull]
         public override string Value
         {
             get { return InnerText; }

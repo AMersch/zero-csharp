@@ -2,9 +2,10 @@
 // point, which a 6502 doesn't have (llvm-mos's software floats would cost
 // 20 KB of the C64's 50).
 //
-// The model is Karpathy's stories260K (models/): 5 layers, 64 channels,
-// 8 attention heads sharing 4 key/value heads, a 172-channel SwiGLU
-// feed-forward block and a 512-token vocabulary. The host tool (tool/)
+// The model is Karpathy's stories260K (models/), or answers290K, trained
+// for questions in its shape (answers/): 5 layers, 64 channels, 8 attention
+// heads sharing 4 key/value heads, a 172-channel SwiGLU feed-forward block,
+// and a vocabulary of 512 tokens (stories) or 1,024. The host tool (tool/)
 // turns it into an REU image (Image below); the C64 copies a row of weights
 // at a time into its RAM, as it needs it.
 //
@@ -29,11 +30,12 @@ open Llm64.Machine
 
 /// The REU image: a header of int32 fields at REU address 0.
 module Image =
-    /// "LL67". (Older images, which this program would misread: "LL66",
-    /// without the noise table, "LL65", with a scale m / 2^k per row, and
-    /// "LL64", with each weight stored plus 128.)
+    /// "LL68". (Older images, which this program would misread: "LL67",
+    /// without the greeting, the suffix and the temperature, "LL66", without
+    /// the noise table, "LL65", with a scale m / 2^k per row, and "LL64",
+    /// with each weight stored plus 128.)
     [<Literal>]
-    let Magic = 0x37364C4C
+    let Magic = 0x38364C4C
 
     // Field numbers in the header.
     [<Literal>]
@@ -84,12 +86,24 @@ module Image =
     let TokenizerLength = 23
     [<Literal>]
     let Noise = 24
+    /// What the program says first: a length byte, then ASCII.
     [<Literal>]
-    let KvCache = 25
+    let Greeting = 25
+    /// What the program adds to each typed line before the model reads it:
+    /// a length byte (0..SuffixMost), then ASCII. A question-answering model
+    /// learned "\n" as the end of a question.
     [<Literal>]
-    let End = 26
+    let Suffix = 26
+    /// The temperature the noise table is for, in tenths: 0, the likeliest
+    /// token every time (no noise is drawn).
     [<Literal>]
-    let Fields = 27
+    let Temperature = 27
+    [<Literal>]
+    let KvCache = 28
+    [<Literal>]
+    let End = 29
+    [<Literal>]
+    let Fields = 30
 
     /// A weight row: k (the row's scale is 2^-k), then the int8 weights.
     [<Literal>]
@@ -101,18 +115,25 @@ module Image =
     /// sigmoid((i - 128) / 16) for i in 0..256, as Q1.15.
     [<Literal>]
     let SigmoidEntries = 257
-    /// Gumbel noise for drawing tokens: -ln(-ln u) / 10 for u = (i + 0.5)
-    /// / 1024, i in 0..1023, as Q16.16 (int32). Machine.classify says why.
+    /// Gumbel noise for drawing tokens: the temperature times -ln(-ln u)
+    /// for u = (i + 0.5) / 1024, i in 0..1023, as Q16.16 (int32).
+    /// Machine.classify says why.
     [<Literal>]
     let NoiseEntries = 1024
+    /// The longest suffix, and the longest greeting.
+    [<Literal>]
+    let SuffixMost = 4
+    [<Literal>]
+    let GreetingMost = 127
 
     /// The tokenizer's lookup table: piece bytes -> id + 1 (0: empty).
     [<Literal>]
-    let HashSize = 1024
+    let HashSize = 2048
 
-/// stories260K's shape. The program is built for it (constant loop bounds
+/// The models' shape. The program is built for it (constant loop bounds
 /// are much less 6502 code than numbers read at run time); Llm.load checks
-/// that the image has the same shape.
+/// that the image has the same shape. Only the vocabulary's size is read
+/// from the image.
 module Shape =
     [<Literal>]
     let Dim = 64
@@ -124,8 +145,10 @@ module Shape =
     let Heads = 8
     [<Literal>]
     let KvHeads = 4
+    /// The most tokens a vocabulary may have (the image says how many):
+    /// stories260K has 512, answers290K 1,024.
     [<Literal>]
-    let Vocab = 512
+    let VocabMost = 1024
     /// The context: the prompt and the story, in tokens.
     [<Literal>]
     let SeqLen = 128
@@ -213,7 +236,7 @@ module Llm =
         let ok =
             field 0 = Image.Magic && field Image.Dim = Dim && field Image.Hidden = Hidden
             && field Image.Layers = Layers && field Image.Heads = Heads && field Image.KvHeads = KvHeads
-            && field Image.Vocab = Vocab && field Image.SeqLen = SeqLen
+            && field Image.Vocab <= VocabMost && field Image.SeqLen = SeqLen
         if ok then
             set shape 0 Heads
             set shape 1 KvMul
@@ -281,6 +304,7 @@ module Llm =
     /// SeqLen) and returns the next token: one drawn at random by its
     /// probability (draw true: Machine.classify says how), or the
     /// likeliest.
+    [<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)>]
     let next (token: int) (position: int) (draw: bool) =
         embed (address Image.Embedding +. token * (Dim + Image.RowHeader)) x Dim
         // This position's rotations: cos, sin as Q1.14 per pair of channels.
@@ -290,7 +314,7 @@ module Llm =
         rmsNorm x x (address Image.RmsFinal) Dim
         // The classifier is the embedding table; only its largest result
         // (with the noise, if any) is kept.
-        classify (address Image.Embedding) Vocab Dim xq (quantize x Dim xq) (address Image.Noise) draw
+        classify (address Image.Embedding) (field Image.Vocab) Dim xq (quantize x Dim xq) (address Image.Noise) draw
 
 /// The tokenizer: llama2.c's, with its scores turned into ranks. Its block
 /// in the image (Image.Tokenizer):
@@ -302,19 +326,17 @@ module Llm =
 /// All of it stays in the REU and is read as it is needed. The work is
 /// Machine.fs's (kernels.c on the C64).
 module Tokenizer =
-    let mutable private start = 0<reu>
-
     /// Finds the tokenizer in the image (after Llm.load).
-    let load () = start <- Llm.address Image.Tokenizer
+    let load () = Machine.tokenizer (Llm.address Image.Tokenizer) (Llm.field Image.Vocab)
 
     /// Text (length bytes) to ids, as llama2.c's encode: BOS, a space piece,
     /// a piece per byte (or the byte + 3), then repeatedly the adjacent pair
     /// whose joined piece ranks highest is merged. ids needs room for
     /// length + 2. Returns the count. (llama2.c takes a UTF-8 character at
     /// a time; the same for ASCII, which is all a C64 types.)
-    let encode (text: nativeptr<byte>) (length: int) (ids: nativeptr<int>) = Machine.encode start text length ids
+    let encode (text: nativeptr<byte>) (length: int) (ids: nativeptr<int>) = Machine.encode text length ids
 
     /// The text of token (after previous) into out, which needs room for
-    /// 32 bytes; returns its length. No leading space right after BOS, and
-    /// the byte itself for a piece like "<0x0A>".
-    let decode (previous: int) (token: int) (out: nativeptr<byte>) = Machine.decode start previous token out
+    /// 32 bytes; returns its length. No leading space at the start of a
+    /// line, and the byte itself for a piece like "<0x0A>".
+    let decode (previous: int) (token: int) (out: nativeptr<byte>) = Machine.decode previous token out

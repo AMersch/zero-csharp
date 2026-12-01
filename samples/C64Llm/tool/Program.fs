@@ -1,7 +1,9 @@
 // The C64 language model's host tool.
 //
-//   pack    <model.bin> <tokenizer.bin> <out.reu>
-//           the REU image
+//   pack    <model.bin> <tokenizer.bin> <out.reu> [--temperature N]
+//           [--greeting TEXT] [--suffix TEXT]
+//           the REU image; the options (\n in TEXT is a new line) are
+//           stories260K's unless given
 //   run     <image.reu> <prompt> [steps [seed]]
 //           runs the integer model as the C64 will (Model.fs, with
 //           Machine.fs's F# kernels), printing its story and token ids;
@@ -9,6 +11,9 @@
 //           the C64 draws them, without one the likeliest each time
 //   compare <model.bin> <tokenizer.bin> <image.reu> [steps]
 //           measures the integer model against the float one
+//   ask     <image.reu> <questions.tsv>
+//           answers each question (a line: set, tab, question, tab, the
+//           answer expected) as the C64 will, and counts the right ones
 module Llm64.Tool
 
 #nowarn "9" // native pointers
@@ -51,7 +56,10 @@ let encode (prompt: string) =
 /// once the prompt is read.
 let generateWith (prompt: string) (steps: int) (draw: bool) (seed: int) =
     Machine.seed seed
-    let ids = encode prompt
+    // The image's suffix, as the C64 program adds it.
+    let suffix = Llm.field Image.Suffix
+    let ids = encode (prompt + Text.Encoding.ASCII.GetString(Machine.image, suffix + 1, int Machine.image.[suffix]))
+    let draw = draw && Llm.field Image.Temperature > 0
     let out = ResizeArray<int>()
     let mutable token = 1
     let mutable pos = 0
@@ -90,10 +98,17 @@ let floatArgmax (logits: float32[]) =
 [<EntryPoint>]
 let main argv =
     match List.ofArray argv with
-    | "pack" :: model :: tokenizer :: out :: _ ->
+    | "pack" :: model :: tokenizer :: out :: rest ->
         let m = readModel model
         let t = readTokenizer tokenizer m.Vocab
-        let bytes = image m t Shape.SeqLen
+        let rec options o args =
+            match args with
+            | "--temperature" :: n :: more -> options { o with Temperature = int n } more
+            | "--greeting" :: s :: more -> options { o with Greeting = s.Replace("\\n", "\n") } more
+            | "--suffix" :: s :: more -> options { o with Suffix = s.Replace("\\n", "\n") } more
+            | [] -> o
+            | other :: _ -> failwithf "pack: what is %s?" other
+        let bytes = image m t Shape.SeqLen (options stories rest)
         File.WriteAllBytes(out, bytes)
         let field i = BitConverter.ToInt32(bytes, i * 4)
         printfn "%s: for a %d KB REU (the model %d KB, then the key/value cache at $%06X)"
@@ -141,6 +156,20 @@ let main argv =
             printfn "  integer: %s" (decode intStory)
         printfn "same next token: %d of %d (%.1f%%)" agree total (100.0 * float agree / float total)
         0
+    | "ask" :: path :: questions :: _ ->
+        loadImage path
+        let counts = Collections.Generic.Dictionary<string, int * int>()
+        for line in File.ReadAllLines questions do
+            match line.Split '\t' with
+            | [| set; question; expected |] ->
+                let answer = (decode (generate question Shape.SeqLen)).Substring(question.Length).Trim()
+                let right, total = match counts.TryGetValue set with | true, c -> c | _ -> (0, 0)
+                counts.[set] <- ((if answer = expected then right + 1 else right), total + 1)
+                if answer <> expected then printfn "%s\t%s\t%s\t(expected %s)" set question answer expected
+            | _ -> failwithf "ask: not set, question, answer: %s" line
+        for KeyValue(set, (right, total)) in counts do
+            printfn "%s: %d of %d (%.1f%%)" set right total (100.0 * float right / float total)
+        0
     | _ ->
-        eprintfn "usage: pack <model> <tokenizer> <out.reu> | run <image> <prompt> [steps [seed]] | compare <model> <tokenizer> <image> [steps]"
+        eprintfn "usage: pack <model> <tokenizer> <out.reu> | run <image> <prompt> [steps [seed]] | ask <image> <questions.tsv> | compare <model> <tokenizer> <image> [steps]"
         2

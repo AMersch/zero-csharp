@@ -1,20 +1,24 @@
 // Example: a language model on the Commodore 64, in F#. Type the start of a
 // story and the model goes on with it, a token at a time; an empty line lets
-// it begin one of its own.
+// it begin one of its own. Or, with the other model, ask it a question.
 //
-// The model is stories260K (about 260,000 parameters, trained on children's
-// stories), in an REU: Model.fs says how it runs in integers only, and
-// tool/ makes the REU image and checks the C64's arithmetic on the host.
+// The models have about 260,000 parameters each: stories260K, trained on
+// children's stories, and answers260K, trained on questions (answers/). One
+// is in an REU: Model.fs says how it runs in integers only, and tool/ makes
+// the REU image and checks the C64's arithmetic on the host. The image also
+// holds what differs between the two for this program: the greeting, what
+// to add to a typed line ("\n" ends a question), the temperature.
 // Build and run: samples/C64Llm/README.md.
 //
 // A line like /20 sets how many tokens a story has at most, the prompt's
 // included (default: 128, all the model can hold). Each story starts afresh.
 //
-// The model doesn't always take the likeliest token: it draws one by its
-// probability (Machine.classify), so the same start tells other stories.
+// The story model doesn't always take the likeliest token: it draws one by
+// its probability (Machine.classify), so the same start tells other stories.
 // After a story the program says the seed its random numbers started from;
 // /s42 makes the next story start from 42, which tells that story again
-// (and the host tool's run with that seed tells it too).
+// (and the host tool's run with that seed tells it too). The answer model
+// takes the likeliest token, always.
 //
 // The unions here are structs: a value of one lives in registers and on the
 // stack, never on the heap, which on a C64 has a few KB to spare. The
@@ -38,7 +42,8 @@ let LineLength = 40
 let Bos = 1
 
 // The program's buffers, after the model's in the RAM under the KERNAL ROM:
-// a typed line, its bytes, its tokens, and a token's text.
+// a typed line, its bytes (and the image's suffix), its tokens, and a
+// token's text.
 [<Literal>]
 let private Line = Layout.End
 
@@ -46,10 +51,10 @@ let private Line = Layout.End
 let private Text = Line + LineLength * 2
 
 [<Literal>]
-let private Ids = Text + LineLength
+let private Ids = Text + LineLength + Image.SuffixMost
 
 [<Literal>]
-let private Piece = Ids + (LineLength + 2) * 4
+let private Piece = Ids + (LineLength + Image.SuffixMost + 2) * 4
 
 /// The next story's seed, which /s sets (-1: one from the clock). In memory,
 /// not passed from function to function: arguments the 6502 has to keep
@@ -61,12 +66,17 @@ let private Seed = Piece + 32
 [<Literal>]
 let private One = Seed + 4
 
+/// The greeting, from the image.
+[<Literal>]
+let private Greeting = One + 1
+
 let line: nativeptr<char> = high Line
 let text: nativeptr<byte> = high Text
 let ids: nativeptr<int> = high Ids
 let piece: nativeptr<byte> = high Piece
 let nextSeed: nativeptr<int> = high Seed
 let one: nativeptr<byte> = high One
+let greeting: nativeptr<byte> = high Greeting
 
 // The program prints only ASCII, so it writes bytes as they are: Console.Write,
 // of a string or of a char, converts UTF-16 to UTF-8 on the way, which takes
@@ -80,6 +90,18 @@ let inline write (p: nativeptr<byte>) (length: int) =
 let put (b: byte) =
     set one 0 b
     write one 1
+
+/// Copies the text in field i of the image (a length byte, then the bytes)
+/// to p; returns its length. Not inlined: the two REU copies would be
+/// copied into each caller.
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
+let textOf i (p: nativeptr<byte>) =
+    let at = Llm.address i
+    fetch at p 1
+    let n = int (get p 0)
+    // (The REU copies 64 KB when asked for 0 bytes.)
+    if n > 0 then fetch (at +. 1) p n
+    n
 
 let print (s: string) =
     for c in s do
@@ -152,7 +174,7 @@ type Next =
 /// random numbers spent on a choice it won't make), then the model's.
 let inline next count token position =
     let reading = position + 1 < count
-    let chosen = Llm.next token position (not reading)
+    let chosen = Llm.next token position (not reading && Llm.field Image.Temperature > 0)
     if reading then FromPrompt(get ids (position + 1))
     else
         match chosen with
@@ -179,6 +201,8 @@ let rec tell count limit token position said =
 
 /// Tells a story from the length bytes in text, up to limit tokens.
 let story length limit =
+    // The image's suffix after the typed line.
+    let added = textOf Image.Suffix (NativePtr.add text length)
     let seed =
         match get nextSeed 0 with
         | -1 -> entropy () &&& 0xFFFF
@@ -186,14 +210,16 @@ let story length limit =
     set nextSeed 0 -1
     Machine.seed seed
     let started = clock ()
-    let said = tell (Tokenizer.encode text length ids) limit Bos 0 0
+    let said = tell (Tokenizer.encode text (length + added) ids) limit Bos 0 0
     let tenths = clock () - started
     print "\n("
     printNumber said
     print " tokens, "
     printNumber (tenths / 10)
-    print " s, seed "
-    printNumber seed
+    print " s"
+    if Llm.field Image.Temperature > 0 then
+        print ", seed "
+        printNumber seed
     print ")\n"
 
 // ---- the session -------------------------------------------------------------
@@ -221,13 +247,12 @@ let main _ =
     // The buffers, put's byte too, are in the RAM under the KERNAL ROM,
     // which reads as the ROM until it is switched out.
     init ()
-    print "STORIES260K ON A C64\n"
     // With no REU, or another image in it, load says false.
     if Llm.load () then
         Tokenizer.load ()
-        print "Type the start of a story.\n"
+        write greeting (textOf Image.Greeting greeting)
         set nextSeed 0 -1
         session Shape.SeqLen
     else
-        print "This needs an REU (512 KB or more) holding\nstories260K.reu, packed by this version\nof tool/.\n"
+        print "This needs an REU (512 KB or more) holding\na model packed by this version of tool/.\n"
         1

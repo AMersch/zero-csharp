@@ -594,7 +594,9 @@ each story is a new one:
 </video>
 
 A 23-token story, 28 minutes of C64 time, recorded in VICE and sped up, with the program's F# along the
-way. Its README says how to build and run it.
+way. The same program answers questions with another model of the same shape, trained for it, and
+says "I don't know." to what it can't know, about 15 minutes a question. Its README says how to build
+and run both.
 
 ## C and assembly of your own
 

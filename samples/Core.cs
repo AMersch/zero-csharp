@@ -716,6 +716,13 @@ public static class Program
         Check("InvalidCastException", new InvalidCastException("cast").Message == "cast");
         Section("inner exceptions");
 
+        // Tuples of more than seven items: the eighth goes into Rest, a ValueTuple<T1>.
+        var eight = (Opaque(1), 2, 3, 4, 5, 6, 7, Opaque(8));
+        Check("tuple of 8", eight.Item1 == 1 && eight.Item8 == 8 && eight.Rest.Item1 == 8);
+        var nine = (1, 2, 3, 4, 5, 6, 7, 8, Opaque(9));
+        Check("tuple of 9", nine.Item9 == 9 && nine.Rest.Item2 == 9);
+        Section("tuples");
+
         // docs:index-range
         int[] numbers = { 10, 20, 30, 40, 50 };
         Span<int> span = numbers;

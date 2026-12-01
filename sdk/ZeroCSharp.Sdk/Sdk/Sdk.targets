@@ -88,6 +88,10 @@
     <!-- async, task and MailboxProcessor (fsharp/control/Control.fs); next to
          BflatLib, which its signatures name (see fsharp/build-core.sh). -->
     <Reference Include="$(ZeroRefDir)FSharp.Control.dll" Private="false" ZeroFramework="true" />
+    <!-- Thoth.Json (fsharp/thoth/), on lib/'s JsonDocument; nothing in a
+         program that doesn't use it. On ZeroTarget=dotnet, the Thoth.Json
+         packages do the same. -->
+    <Reference Include="$(ZeroRefDir)Thoth.Json.dll" Private="false" ZeroFramework="true" />
   </ItemGroup>
   <ItemGroup Condition="'$(_ZeroDotnet)' != 'true'">
     <Reference Include="$(ZeroRefDir)BflatLib.dll" Private="false" ZeroFramework="true" />

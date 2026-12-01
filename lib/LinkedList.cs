@@ -199,7 +199,7 @@ public struct ArenaLinkedList<T> where T : unmanaged
     }
 
     // A not-created list has a not-created pool: lookups in it are refused.
-    Pool<ArenaLinkedListNode<T>> Nodes
+    internal Pool<ArenaLinkedListNode<T>> Nodes
     {
         get
         {

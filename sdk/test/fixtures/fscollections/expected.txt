@@ -166,3 +166,4 @@ sorted: 1a,1z,2b
 sorted arrays: 1,1,2
 Result: Some(4) [] true false
 Result: 0 6 13 true false
+ResizeArray: 2 1 4

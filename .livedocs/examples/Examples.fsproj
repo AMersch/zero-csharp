@@ -10,4 +10,10 @@
   <ItemGroup>
     <Compile Include="Empty.fs" />
   </ItemGroup>
+  <!-- The F# guide's Thoth.Json examples build on .NET with Thoth's packages,
+       as the SDK's Thoth.Json.dll (fsharp/thoth/) builds them in zero mode. -->
+  <ItemGroup>
+    <PackageReference Include="Thoth.Json.Core" Version="0.10.1" />
+    <PackageReference Include="Thoth.Json.System.Text.Json" Version="0.5.0" />
+  </ItemGroup>
 </Project>

@@ -1,0 +1,102 @@
+{"id":1,"name":"Ada","email":"ada@example.org","tags":["math","poetry"],"scores":{"chess":3,"go":5},"origin":{"x":1,"y":-2}}
+{
+  "id": 1,
+  "name": "Ada",
+  "email": null,
+  "tags": [
+    "math",
+    "poetry"
+  ],
+  "scores": {
+    "chess": 3,
+    "go": 5
+  },
+  "origin": {
+    "x": 1,
+    "y": -2
+  }
+}
+user: Ok Ada 2 {1,-2} 5 ada@example.org
+no email: Ok True
+int: Ok 42
+int too big: Error Error at: `$`
+Expecting an int but instead got: 2147483648
+Reason: Value was either too large or too small for an int
+int from string: Ok 7
+float: Ok 1.5
+bool: Ok True
+string: Ok a
+b
+char: Ok x
+char too long: Error Error at: `$`
+Expecting a single character string but instead got: "xy"
+int64: Ok 9007199254740993
+uint32: Error Error at: `$`
+Expecting an uint32 but instead got: -1
+Reason: Value was either too large or too small for an uint32
+decimal: Ok 1.50
+unit: Ok ()
+array: Ok 3
+list bad: Ok 1,2,3
+field missing: Error Error at: `$`
+Expecting an object with a field named `x` but instead got:
+{
+    "y": 1
+}
+at: Ok 7
+at missing: Error Error at: `$.a.c`
+Expecting an object with path `a.c` but instead got:
+{
+    "a": {
+        "b": 7
+    }
+}
+Node `c` is unknown.
+index: Ok b
+index too far: Error Error at: `$.[5]`
+Expecting a longer array. Need index `5` but there are only `2` entries.
+[
+    "a",
+    "b"
+]
+optional: Ok None
+optional null: Ok None
+optional bad: Error Error at: `$.x`
+Expecting an int but instead got: true
+keyValuePairs: Ok a=1,b=2
+tuple2: Ok 1,a
+oneOf: Ok s
+oneOf none: Error The following errors were found:
+
+Error at: `$`
+Expecting an int but instead got: []
+
+Error at: `$`
+Expecting a boolean but instead got: []
+shape: Ok rect 2x3
+shape unknown: Error Error at: `$`
+The following `failure` occurred with the decoder: Unknown shape: hex
+nested error: Error Error at: `$.tags.[1]`
+Expecting a string but instead got: 3
+The following errors were found:
+
+Error at: `$.x`
+Expecting an int but instead got: "one"
+
+Error at: `$`
+Expecting an object with a field named `y` but instead got:
+{
+    "x": "one"
+}
+invalid json: Error Given an invalid JSON: 'x' is an invalid start of a property name. Expected a '"'. LineNumber: 0 | BytePositionInLine: 1.
+nil: Ok 5
+value: Ok {"a":[1,true]}
+decoder { }: Ok {3,4}
+[0.1,1E+21,"9007199254740993",4294967295,"1.50",null,false,"é","<\"quoted\">"]
+{
+    "a": [
+        1
+    ],
+    "b": {}
+}
+[1,"a"]

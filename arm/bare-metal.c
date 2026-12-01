@@ -408,7 +408,9 @@ void RhpHandleUnhandledException(void *a, void *b)
 
 void RhpAssignRef(void **destination, void *reference) { *destination = reference; }
 void RhpCheckedAssignRef(void **destination, void *reference) { *destination = reference; }
-void RhpInitialDynamicInterfaceDispatch(void) { abort(); }
+// Says so, as every other way out does: an exit code 134 with nothing printed
+// is then the emulator's, not the program's.
+void RhpInitialDynamicInterfaceDispatch(void) { fatal("zero mode: an interface call no type answers\n"); }
 
 // ---- memory: no pages (fibers, lib/ArenaGuard.cs) --------------------------------
 //

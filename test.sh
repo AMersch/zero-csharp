@@ -765,7 +765,13 @@ run_all() {
         fi
         status=0
         out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Shared control < /dev/null 2>&1) || status=$?
-        if [ "$status" != 0 ] || [[ "$out" != *"PASS"* ]]; then
+        if [ "$status" = 134 ] && [ -z "${out//[[:space:]]/}" ]; then
+            # Every way the program stops prints first (arm/bare-metal.c), and
+            # picolibc's fault handler prints the registers and exits with 1:
+            # a SIGABRT with nothing printed is QEMU's own.
+            echo "FAIL Shared control: QEMU itself stopped (exit code 134, nothing printed by the program)"
+            failures=$((failures + 1))
+        elif [ "$status" != 0 ] || [[ "$out" != *"PASS"* ]]; then
             echo "FAIL Shared control: checks failed with interrupts between any two instructions (exit code $status)"
             echo "$out" | grep -E '^ *FAIL' | head -5 | sed 's/^/       /'
             echo "$out" | tail -5 | sed 's/^/       /'

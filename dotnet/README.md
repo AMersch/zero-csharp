@@ -80,8 +80,8 @@ and output, and the TLS cases. In short:
   measures "0 bytes on the heap", and the checks for objects used after their scope find nothing.
 - **A throw unwinds.** Catch and finally blocks and `using` disposals between the throw and
   `Catch.Run` run on .NET; zero mode jumps over them.
-- **`Catch.Run` catches more.** .NET can't tell `throw null` from a null dereference, so what
-  zero mode ends the program for (a bad index, a failed cast) comes back as an exception.
+- **`Catch.Run` catches more.** .NET turns a null dereference into a NullReferenceException,
+  which comes back; in zero mode it ends the program.
 - **`Arena.GuardPages` stays off.** Its fault handler would take page faults from .NET's runtime,
   which turns null dereferences into exceptions with them; setting it does nothing.
 - **Memory problems don't show.** Zero mode never frees an object outside an arena, and on .NET

@@ -151,6 +151,7 @@ SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     XmlWriting
@@ -237,6 +238,7 @@ DOS_SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     XmlWriting
@@ -370,6 +372,7 @@ ARM_SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     XmlWriting

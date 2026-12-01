@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
 
@@ -75,7 +76,7 @@ namespace System.Runtime
         internal static ref byte RhUnbox2(MethodTable* type, object obj)
         {
             if (obj == null)
-                Environment.FailFast("NullReferenceException");
+                ThrowHelpers.Fail(RuntimeFailure.NullReference, "NullReferenceException");
             RhUnboxTypeTest(type, obj.m_pEEType);
             return ref Unsafe.As<RawData>(obj).Data;
         }
@@ -83,7 +84,7 @@ namespace System.Runtime
         internal static void RhUnboxTypeTest(MethodTable* type, MethodTable* boxType)
         {
             if (type != boxType)
-                Environment.FailFast("InvalidCastException");
+                TypeCast.ThrowInvalidCast();
         }
 
         internal static void RhUnboxNullable(ref byte data, MethodTable* type, object obj)

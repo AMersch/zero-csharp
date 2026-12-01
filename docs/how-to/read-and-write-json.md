@@ -10,7 +10,7 @@ strings together goes wrong at the first quote or newline inside a value, and ta
 `IndexOf` breaks on the first document laid out differently. `lib/Json.cs` has .NET's
 `System.Text.Json` reader and writer, `Utf8JsonReader` and `Utf8JsonWriter`, which get both right.
 Code written against them compiles here and on .NET alike, with `using System.Text.Json;`.
-`samples/Json.cs` and `samples/JsonDocuments.cs` run every example below, and
+`samples/Json.cs`, `samples/JsonDocuments.cs` and `samples/JsonNodes.cs` run every example below, and
 `samples/JsonErrors.cs` the errors. For XML, see [Read and write XML](read-and-write-xml.html).
 
 Both work on UTF-8 bytes, one token at a time. Neither builds the document in memory first:
@@ -33,9 +33,9 @@ Both work on UTF-8 bytes, one token at a time. Neither builds the document in me
 
 The writer is called once per token, and the reader returns one per `Read`. When the code wants to
 look at the document in its own order instead, `JsonDocument` reads it once and keeps it
-([Look at a whole document](#look-at-a-whole-document)). To turn whole objects into JSON and back,
-see [Turn objects into JSON and back](serialize-json.html) (`JsonSerializer`). `JsonNode` isn't here
-yet.
+([Look at a whole document](#look-at-a-whole-document)), and `JsonNode` lets the code change it
+([Change a document](#change-a-document-jsonnode)). To turn whole objects into JSON and back,
+see [Turn objects into JSON and back](serialize-json.html) (`JsonSerializer`).
 
 ## Write
 
@@ -306,6 +306,89 @@ document. The document's bytes and rows come from wherever objects come from, wh
 so `Dispose` gives nothing back: it is there so the same code runs on .NET, where it returns pooled
 memory.
 
+## Change a document: JsonNode
+
+A `JsonDocument` can't be changed: it is the text, read. To change a document, or to build one in
+code without a writer's start and end calls, `JsonNode` parses it into objects that can be edited:
+a `JsonObject` for each object, a `JsonArray` for each array and a `JsonValue` for the rest. Each
+knows its parent, so a change is just an assignment, and `ToJsonString` writes the tree again:
+
+<!-- sample: samples/JsonNodes.cs parse -->
+```csharp
+JsonNode root = JsonNode.Parse("""
+    {"name": "Ada", "born": 1815, "tags": ["math"],
+     "home": {"city": "London"}}
+    """);
+root["born"] = 1816;
+root["tags"].AsArray().Add("poetry");
+root["home"]["street"] = "St James's Square";
+root.AsObject().Remove("name");
+root["name"] = "Ada Lovelace";
+Console.WriteLine(root.ToJsonString());
+```
+
+```text
+{"born":1816,"tags":["math","poetry"],"home":{"city":"London","street":"St James\u0027s Square"},"name":"Ada Lovelace"}
+```
+
+A property that isn't there reads as null rather than throwing, values convert with a cast (or
+`GetValue<T>`), and `GetPath` says where a node is:
+
+<!-- sample: samples/JsonNodes.cs read -->
+```csharp
+string city = (string)root["home"]["city"];
+int born = (int)root["born"];
+int tags = root["tags"].AsArray().Count;
+Console.WriteLine($"{city} {born} {tags}");
+Console.WriteLine(root["missing"] is null);
+Console.WriteLine(root["tags"][1].GetPath());
+Console.WriteLine(root["home"]["street"].GetPath());
+```
+
+```text
+London 1816 2
+True
+$.tags[1]
+$.home.street
+```
+
+Building a document in code is a collection initializer. Numbers, strings and `bool` become
+`JsonValue`s by themselves:
+
+<!-- sample: samples/JsonNodes.cs build -->
+```csharp
+var book = new JsonObject
+{
+    ["title"] = "Dune",
+    ["year"] = 1965,
+    ["price"] = 9.5,
+    ["tags"] = new JsonArray("sf", "classic"),
+    ["sequel"] = null,
+};
+book["tags"].AsArray().Insert(0, "novel");
+var indented = new JsonSerializerOptions { WriteIndented = true };
+Console.WriteLine(book.ToJsonString(indented));
+```
+
+```text
+{
+  "title": "Dune",
+  "year": 1965,
+  "price": 9.5,
+  "tags": [
+    "novel",
+    "sf",
+    "classic"
+  ],
+  "sequel": null
+}
+```
+
+A node has one parent: to move it, take it out first (`Remove`, `RemoveAt`), or copy it with
+`DeepClone`. `JsonNode.DeepEquals` compares two trees by what they mean, as `JsonElement.DeepEquals`
+does. Parsed nodes keep the document's text until they are changed: a parsed `5` converts to any
+number type that holds it, while `JsonValue.Create(5)` holds an `int` and converts only to `int`,
+as on .NET.
 ## Guids
 
 A `Guid` goes in as a string in the "D" format, and comes back out of one with `GetGuid`, as in .NET:
@@ -406,9 +489,12 @@ there text that isn't JSON always ends the program.
 - The reader takes the whole document as one span, not a `ReadOnlySequence`, and not in pieces.
 - The writer has no `FlushAsync`, `DisposeAsync` or `JsonEncodedText`.
 - `JavaScriptEncoder` has .NET's two ready-made encoders but no way to make another.
-- `JsonDocument`'s `Dispose` frees
-  nothing (see above). `JsonElement.ValueEquals` with a span on a `null` value is false; .NET answers
-  true for a `default` span, which zerocore can't tell from an empty one.
+- `JsonNode`'s `JsonValue.Create<T>`, `Add<T>` and `ReplaceWith<T>` take numbers, strings, `bool`,
+  `char`, `JsonElement` and nodes; .NET serializes any other type, which needs reflection here. No
+  `DateTime`, `DateTimeOffset` or `Guid` conversions, and no `ParseAsync`.
+- `JsonDocument`'s `Dispose` frees nothing (see above). `JsonElement.ValueEquals` with a span on a
+  `null` value is false; .NET answers true for a `default` span, which zerocore can't tell from an
+  empty one.
 - On .NET, the reader's exception is a `JsonReaderException`, an internal type derived from
   `JsonException`, with the same message.
 

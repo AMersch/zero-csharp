@@ -679,9 +679,10 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   it prints the exception's message and ends the program, unless a
   [`Catch.Run`](../how-to/recover-from-errors.html) is waiting for it, in which case it jumps back
   there. Nothing unwinds either way, so no `catch` block runs, and neither do the `finally` blocks
-  and `using` disposals between the `throw` and `Main` (or `Catch.Run`). A failure that would throw
-  in .NET, such as a failed cast, an index out of range or an overflow in `checked` code, ends the
-  program at once, even inside `Catch.Run`. A null dereference is a plain segmentation fault. `lib/`
+  and `using` disposals between the `throw` and `Main` (or `Catch.Run`). A failed cast, an index out
+  of range or an overflow in `checked` code throws what .NET throws, so `Catch.Run` gets it back. A
+  null dereference is a plain segmentation fault, and so is an integer division by zero on x64.
+  `lib/`
   follows the same rule: a mistake ends the program with a message, and a failure of the outside
   world (a missing file, a dropped connection) throws. Return errors you expect as values, for
   example with a union (see above).

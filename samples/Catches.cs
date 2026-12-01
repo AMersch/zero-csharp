@@ -8,6 +8,7 @@
 // and puts the object allocator back.
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
 
@@ -35,6 +36,21 @@ public static class Program
             s_failed++;
         }
     }
+
+    static readonly int[] Numbers = [1, 2, 3];
+    static readonly string[] Words = ["a"];
+
+    // Opaque to the compiler, so the checks happen when the program runs.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Opaque(int value) => value;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object Boxed(object value) => value;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object[] Objects() => Words;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int[] NoNumbers() => null;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static string NoText() => null;
 
     static int s_after;
 
@@ -126,6 +142,46 @@ public static class Program
         e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfGreaterThan(big, 3));
         Check(e is ArgumentOutOfRangeException && e.Message == "big ('5') must be less than or equal to '3'. (Parameter 'big')" + Environment.NewLine + "Actual value was 5.",
             "ArgumentOutOfRangeException.ThrowIfGreaterThan");
+
+        // What the compiler's own checks throw: .NET's exception types. (The
+        // message is zero mode's short line, not .NET's wording.)
+        e = Catch.Run(static () => Numbers[Opaque(3)]++);
+        Check(e is IndexOutOfRangeException, "an index past an array's end throws IndexOutOfRangeException");
+        e = Catch.Run(static () => { Words[Opaque(-1)] = "x"; });
+        Check(e is IndexOutOfRangeException, "and so does one before a string[]'s start");
+        e = Catch.Run(static () => { Span<int> span = Numbers; span[Opaque(3)]++; });
+        Check(e is IndexOutOfRangeException, "and one past a Span's end");
+        e = Catch.Run(static () => { ReadOnlySpan<int> span = Numbers; Numbers[0] = span[Opaque(-1)]; });
+        Check(e is IndexOutOfRangeException, "and one before a ReadOnlySpan's start");
+        e = Catch.Run(static () => { Span<int> span = Numbers; Numbers[0] = span.Slice(Opaque(2), 2)[0]; });
+        Check(e is ArgumentOutOfRangeException, "a slice past a Span's end throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { ReadOnlySpan<int> span = Numbers; Numbers[0] = span[Opaque(4)..][0]; });
+        Check(e is ArgumentOutOfRangeException, "and so does a range past a ReadOnlySpan's end");
+        e = Catch.Run(static () => { Numbers[0] = new Span<int>(Numbers, Opaque(1), 3)[0]; });
+        Check(e is ArgumentOutOfRangeException, "and a Span made over more than its array");
+        e = Catch.Run(static () => { Numbers[0] = Numbers[1..Opaque(4)][0]; });
+        Check(e is ArgumentOutOfRangeException, "and a range past an array's end");
+        e = Catch.Run(static () => { ReadOnlySpan<int> all = Numbers; all.CopyTo(stackalloc int[Opaque(2)]); });
+        Check(e is ArgumentException, "a CopyTo into a shorter span throws ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = NoNumbers()[0..1].Length; });
+        Check(e is ArgumentNullException, "a range of a null array throws ArgumentNullException");
+
+        // Null arguments, as .NET.
+        e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });
+        Check(e is ArgumentNullException, "Convert.FromHexString(null) throws ArgumentNullException");
+        e = Catch.Run(static () => { Numbers[0] = Convert.FromBase64String(NoText()).Length; });
+        Check(e is ArgumentNullException, "and so does Convert.FromBase64String(null)");
+        e = Catch.Run(static () => { Words[0] = Environment.GetEnvironmentVariable(NoText()); });
+        Check(e is ArgumentNullException, "and Environment.GetEnvironmentVariable(null)");
+        e = Catch.Run(static () => { Numbers[0] = Comparer<int>.Create(null).Compare(1, 2); });
+        Check(e is ArgumentNullException, "and Comparer.Create(null)");
+        e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
+        Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });
+        Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
+        e = Catch.Run(static () => Words[0] = (string)Boxed(1));
+        Check(e is InvalidCastException, "a cast to the wrong type throws InvalidCastException");
+        Check(Numbers[0] == 1 && Numbers[1] == 2 && Words[0] == "a", "and none of them changed what they would have");
 
         // A function: its result, or default when it throws.
         e = Catch.Run(() => 6 * 7, out int answer);

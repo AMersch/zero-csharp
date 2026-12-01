@@ -120,8 +120,8 @@ every sample check that comes out differently, and why.
   slowly run out of memory natively. On .NET the collector frees those objects and hides the
   problem. Check memory on the native targets, not here.
 - **A throw unwinds.** `catch` and `finally` blocks and `using` disposals between a throw and
-  `Catch.Run` run on .NET; zero mode jumps over them. `Catch.Run` also catches what zero mode ends the
-  program for, such as an index out of range.
+  `Catch.Run` run on .NET; zero mode jumps over them. `Catch.Run` also catches a null dereference,
+  which ends a zero program.
 - **Fibers are threads.** Each fiber is a system thread, and only one runs at a time, so the
   program behaves the same. A switch costs about a microsecond, and a call that blocks in .NET or the
   system (`Thread.Sleep`) holds up the other fibers.

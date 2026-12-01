@@ -106,6 +106,16 @@ public static class Program
         foreach (var pair in named)
             Console.Write($" {pair.Key}={pair.Value}");
         Console.WriteLine();
+
+        // A query made before a Clear reads only what was added since: the
+        // entries it would have read are gone.
+        var before = map.AsQuery();
+        map.Clear();
+        map.Set(8, 80);
+        int seen = 0;
+        foreach (var pair in before)
+            seen++;
+        Console.WriteLine($"A query from before a Clear sees {seen} item, as many as the map holds: {map.Count}");
         unsafe { order.Destroy(); } // SAFETY: nothing from it is used after this.
     }
 

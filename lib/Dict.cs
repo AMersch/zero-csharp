@@ -326,11 +326,12 @@ public struct Dict<TKey, TValue, TComparer>
         unsafe
         {
             // SAFETY: slot is below a SlotCount read earlier, and the
-            // entries only grow.
+            // entries only grow. One at or past Used now was cleared (Clear
+            // zeroes them, and a zeroed Next would look in use).
             Entry* entry = &_header->Entries[slot];
             key = entry->Key;
             value = entry->Value;
-            return entry->Next >= -1;
+            return slot < _header->Used && entry->Next >= -1;
         }
     }
 

@@ -276,7 +276,7 @@ public struct StrDict<TValue>
             // entries only grow.
             ref Entry entry = ref At(_header, slot);
             pair = new Pair { Key = entry.Key, Value = entry.Value };
-            return entry.Next >= -1;
+            return slot < _header->Used && entry.Next >= -1; // as in Dict
         }
     }
 

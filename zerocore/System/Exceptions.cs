@@ -89,6 +89,14 @@ namespace System
         public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string message) : base(message) { }
         public ArgumentException(string message, string paramName) : base(paramName == null ? message : message + " (Parameter '" + paramName + "')") { }
+
+        public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
+        {
+            if (argument == null)
+                throw new ArgumentNullException(paramName);
+            if (argument.Length == 0)
+                throw new ArgumentException("The value cannot be an empty string.", paramName);
+        }
     }
 
     public class ArgumentNullException : ArgumentException
@@ -136,6 +144,11 @@ namespace System
         public static void ThrowIfNotEqual(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
             if (value != other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be equal to '" + other.ToString() + "'.");
+        }
+
+        public static void ThrowIfGreaterThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        {
+            if (value > other) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be less than or equal to '" + other.ToString() + "'.");
         }
 
         public static void ThrowIfLessThan(int value, int other, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)

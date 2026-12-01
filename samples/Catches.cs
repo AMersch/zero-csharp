@@ -117,6 +117,16 @@ public static class Program
         e = Catch.Run(static () => throw null);
         Check(e is NullReferenceException, "throw null throws a NullReferenceException");
 
+        // .NET's argument checks, with its messages.
+        string empty = "";
+        e = Catch.Run(() => ArgumentException.ThrowIfNullOrEmpty(empty));
+        Check(e is ArgumentException && e is not ArgumentNullException && e.Message == "The value cannot be an empty string. (Parameter 'empty')",
+            "ArgumentException.ThrowIfNullOrEmpty");
+        int big = 5;
+        e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfGreaterThan(big, 3));
+        Check(e is ArgumentOutOfRangeException && e.Message == "big ('5') must be less than or equal to '3'. (Parameter 'big')" + Environment.NewLine + "Actual value was 5.",
+            "ArgumentOutOfRangeException.ThrowIfGreaterThan");
+
         // A function: its result, or default when it throws.
         e = Catch.Run(() => 6 * 7, out int answer);
         Check(e == null && answer == 42, "a function's result comes back");

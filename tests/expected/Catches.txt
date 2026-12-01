@@ -3,6 +3,8 @@ ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
 ok   throw null throws a NullReferenceException
+ok   ArgumentException.ThrowIfNullOrEmpty
+ok   ArgumentOutOfRangeException.ThrowIfGreaterThan
 ok   a function's result comes back
 ok   a function that throws gives default
 ok   a Lazy whose factory threw has no value

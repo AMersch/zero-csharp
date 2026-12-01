@@ -492,7 +492,7 @@ test_cx16_target() {
         cp "$out/native.prg" bin/cx16/SdkSmallMathFunctions.prg
         cp "$out/NATIVE.BNK" bin/cx16/NATIVE.BNK
         LOG=$WORK/cx16-run.log
-        if ! cx16/run.sh SdkSmallMathFunctions < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
+        if ! X16_SDCARD= cx16/run.sh SdkSmallMathFunctions < /dev/null > "$WORK/cx16.out" 2> "$LOG"; then
             fail "$name" "SmallMathFunctions failed in x16emu: $(tail -3 "$WORK/cx16.out" | tr '\n' ' ')"; return
         fi
         rm -f bin/cx16/SdkSmallMathFunctions.prg bin/cx16/NATIVE.BNK

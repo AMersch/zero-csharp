@@ -290,10 +290,16 @@ CX16_SAMPLES=(
     BanksFill
     BankedDemo
     BankedListDemo
+    BankLoad
     BanksWithCode
+    DiskFiles
     SmallMath
     SmallTrig
     SmallMathFunctions
+    DiskList
+    DiskFolders
+    DiskChange
+    DiskInfo
     SmallFibers
     SmallChannels
     SmallScratch

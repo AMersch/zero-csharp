@@ -254,8 +254,8 @@ public static class Path
 
     /// <summary>
     /// The path made absolute: combined with the current directory unless it's
-    /// rooted, then normalized. Linux, macOS, Windows and WebAssembly; on
-    /// Windows a path rooted only by its drive ("C:x") or a '\' ("\x") is
+    /// rooted, then normalized. Linux, macOS, Windows, WebAssembly and the
+    /// Commander X16; on Windows a path rooted only by its drive ("C:x") or a '\' ("\x") is
     /// normalized as it is.
     /// </summary>
     public static string GetFullPath(ReadOnlySpan<char> path)

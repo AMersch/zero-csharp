@@ -365,10 +365,11 @@ public abstract class TextWriter : IDisposable
     protected virtual void Dispose(bool disposing) { }
 }
 
-/// <summary>Writes UTF-8 text to a <see cref="Stream"/>.</summary>
+/// <summary>Writes text to a <see cref="Stream"/>, in UTF-8 unless told otherwise.</summary>
 public class StreamWriter : TextWriter
 {
     readonly Stream _stream;
+    readonly Text.Encoding _encoding;
     readonly bool _leaveOpen;
     readonly byte[] _buffer;
     int _count;
@@ -379,21 +380,31 @@ public class StreamWriter : TextWriter
     public StreamWriter(Stream stream) : this(stream, null, -1, false) { }
 
     /// <summary>
-    /// A writer to the stream. Only UTF-8 is written (encoding null or UTF-8, no
-    /// byte order mark); leaveOpen keeps the stream open when the writer is disposed.
+    /// A writer to the stream, in the encoding given (UTF-8 without a byte order
+    /// mark if null). As on .NET, the encoding's byte order mark (its preamble)
+    /// comes first, unless the stream is already past its start. leaveOpen keeps
+    /// the stream open when the writer is disposed.
     /// </summary>
     public StreamWriter(Stream stream, Text.Encoding? encoding = null, int bufferSize = -1, bool leaveOpen = false)
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
+        _encoding = encoding ?? s_utf8;
         _leaveOpen = leaveOpen;
         _buffer = new byte[bufferSize <= 0 ? 4096 : Math.Max(bufferSize, 16)];
+        // .NET writes the preamble at the first flush; it waits in the buffer
+        ReadOnlySpan<byte> preamble = _encoding.Preamble;
+        if (preamble.Length > 0 && !(stream.CanSeek && stream.Position > 0))
+        {
+            preamble.CopyTo(_buffer);
+            _count = preamble.Length;
+        }
     }
 
     /// <summary>The stream it writes to.</summary>
     public virtual Stream BaseStream => _stream;
 
-    /// <summary>UTF-8 without a byte order mark: all it writes.</summary>
-    public override Text.Encoding Encoding => s_utf8;
+    /// <summary>The encoding it writes in.</summary>
+    public override Text.Encoding Encoding => _encoding;
 
     static readonly Text.Encoding s_utf8 = new Text.UTF8Encoding(false);
 
@@ -443,12 +454,43 @@ public class StreamWriter : TextWriter
 
     void Encode(ReadOnlySpan<char> text)
     {
+        if (_encoding.CodePage != 65001)
+        {
+            EncodeOther(text);
+            return;
+        }
         int next = 0;
         while (next < text.Length)
         {
             _count += Utf8.Encode(text, ref next, new Span<byte>(_buffer, _count, _buffer.Length - _count));
             if (next < text.Length)
                 Flush(flushStream: false);
+        }
+    }
+
+    // An encoding other than UTF-8: in pieces that leave surrogate pairs whole.
+    void EncodeOther(ReadOnlySpan<char> text)
+    {
+        while (text.Length > 0)
+        {
+            int n = Math.Min(text.Length, 256);
+            if (n < text.Length && char.IsHighSurrogate(text[n - 1]))
+                n--;
+            ReadOnlySpan<char> piece = text.Slice(0, n);
+            int need = _encoding.GetByteCount(piece);
+            if (need > _buffer.Length - _count)
+                Flush(flushStream: false);
+            if (need > _buffer.Length - _count)
+            {
+                byte[] bytes = new byte[need];
+                _encoding.GetBytes(piece, bytes);
+                _stream.Write(bytes, 0, need);
+            }
+            else
+            {
+                _count += _encoding.GetBytes(piece, new Span<byte>(_buffer, _count, _buffer.Length - _count));
+            }
+            text = text.Slice(n);
         }
     }
 

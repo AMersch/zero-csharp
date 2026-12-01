@@ -73,6 +73,23 @@ public static class Program
         return same;
     }
 
+    // What a StreamWriter writes of "hé" in an encoding (null: its default), in hex.
+    static string Written(System.Text.Encoding encoding)
+    {
+        var stream = new MemoryStream();
+        using (var writer = encoding == null ? new StreamWriter(stream) : new StreamWriter(stream, encoding))
+            writer.Write("h\u00E9");
+        byte[] bytes = stream.ToArray();
+        var text = new System.Text.StringBuilder();
+        foreach (byte b in bytes)
+        {
+            if (text.Length > 0)
+                text.Append(' ');
+            text.Append(b.ToString("X2"));
+        }
+        return text.ToString();
+    }
+
     public static int Main()
     {
         File.Delete(Name);
@@ -230,6 +247,14 @@ public static class Program
         File.Delete(Log);
         Check("cleaned up", !File.Exists(Name) && !File.Exists(Log));
         Section("Stream");
+
+        // StreamWriter writes in its encoding, with that encoding's byte order
+        // mark at the start of an empty stream (none for new StreamWriter(s)).
+        Check("StreamWriter: UTF-8 without a mark by default", Written(null) == "68 C3 A9");
+        Check("StreamWriter: Encoding.UTF8 marks", Written(System.Text.Encoding.UTF8) == "EF BB BF 68 C3 A9");
+        Check("StreamWriter: UTF8Encoding(false) doesn't", Written(new System.Text.UTF8Encoding(false)) == "68 C3 A9");
+        Check("StreamWriter: UTF-16", Written(System.Text.Encoding.Unicode) == "FF FE 68 00 E9 00");
+        Section("StreamWriter");
 
         return s_failures;
     }

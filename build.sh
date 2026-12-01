@@ -61,7 +61,8 @@
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
+#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS),
+#         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -321,7 +322,14 @@ CX16_SAMPLES=(
     SmallScratch
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
-# for microcontrollers only (lib/Board.cs: the LED, registers, a timer). The Uno R4
+# for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
+# so is Registers (the RP2350's registers as types, lib/Registers.cs; not on
+# the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
+# NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
+# SPI driver on QEMU's PL022: Pico 2 only), PioAsm (the PIO assembler: Pico
+# 2 only), and Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
+# buses, second core, PIO, DMA and USB: Pico 2 only, and run only on the
+# chip: test.sh leaves them out). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -378,6 +386,16 @@ ARM_SAMPLES=(
     JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
+    Registers
+    Interrupts
+    Pins
+    Spi
+    Buses
+    Shared
+    Cores
+    PioAsm
+    Pio
+    UsbConsole
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -407,10 +425,15 @@ R4_SAMPLES=(
     CustomFormats
     "${SMALL_SAMPLES[@]}"
     Blink
+    Interrupts
+    Shared
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
-# these: Blink checks Cortex-M's SysTick registers.
-NOT_RISCV=" Blink "
+# these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
+# Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
+# Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
+# UsbConsole attaches its handler to the NVIC.
+NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")
@@ -1041,7 +1064,7 @@ build_arm_programs() {
     # and arm/rp2350.c instead of semihosting.
     if [ "$board" = pico2 ]; then
         mkdir -p "bin/$board/board"
-        "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/rp2350.c -o "bin/$board/obj/rp2350.o"
+        "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/rp2350.c -o "bin/$board/obj/rp2350.o"
         "$clang" "${ARM_TARGET[@]}" -c arm/rp2350.S -o "bin/$board/obj/rp2350-boot.o"
         "$clang" -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld arm/rp2350.ld.in -o "bin/$board/obj/rp2350.ld"
     fi
@@ -1886,6 +1909,7 @@ in_container() {
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
         -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e PICO2_CLOCK="${PICO2_CLOCK:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 

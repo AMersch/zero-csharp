@@ -208,6 +208,13 @@ jobs:
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/static-stores/check.sh
+      # lib/Rp2350Registers.cs is what scripts/svd2cs/generate.sh writes from
+      # the pinned SVD, and every block address, register offset and field
+      # in it matches the pico-sdk's hardware/regs headers.
+      - name: RP2350 registers against the pico-sdk's headers
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/svd2cs/check.sh
       # Every C function zerocore and lib/ call, against what each target's
       # runtime files and C library have, with argument sizes for the ones
       # the runtime files define (scripts/shim-coverage). Linux, macOS,

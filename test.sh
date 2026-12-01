@@ -307,8 +307,11 @@ CX16_SAMPLES=(
     SmallChannels
     SmallScratch
 )
-# Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink is
-# theirs only, and checks itself. The Uno R4
+# Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
+# Registers, Interrupts, Spi, Shared and PioAsm are theirs only, and check
+# themselves (Pins, Buses, Cores and Pio too, but they need the real chip:
+# ./run.sh --pico2 --board Pins).
+# The Uno R4
 # has 32 KB of RAM for a program's data, stacks and heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -365,14 +368,21 @@ ARM_SAMPLES=(
     JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
+    Registers
+    Interrupts
+    Spi
+    Shared
+    PioAsm
 )
+# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
+# these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
+# interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
+# Shared uses the Cortex-M's interrupt masking (CriticalSection).
+NOT_RISCV=" Blink Interrupts Spi Shared "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
-# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
-# these: Blink checks Cortex-M's SysTick registers.
-NOT_RISCV=" Blink "
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
     Tiny
@@ -398,6 +408,8 @@ R4_SAMPLES=(
     CustomFormats
     "${SMALL_SAMPLES[@]}"
     Blink
+    Interrupts
+    Shared
 )
 
 EXPECTED=tests/expected
@@ -773,6 +785,58 @@ run_all() {
             failures=$((failures + 1))
         else
             echo "ok   Blink IR (acquire loads, release stores, seq_cst read-modify-writes)"
+        fi
+    fi
+
+    # A C# handler interrupting another (priorities changed behind
+    # Interrupts' back) and a line enabled without a handler must stop the
+    # program, saying so (arm/runtime.c).
+    if [[ " ${samples[*]} " == *" Interrupts "* ]]; then
+        for mode in "nested:interrupted another" "unattached:has no handler"; do
+            status=0
+            out=$("${run[@]}" Interrupts "${mode%%:*}" < /dev/null 2>&1) || status=$?
+            if [ "$status" = 0 ] || [[ "$out" != *"${mode#*:}"* ]]; then
+                echo "FAIL Interrupts ${mode%%:*}: not stopped with the message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Interrupts ${mode%%:*} (stopped, as it must be)"
+            fi
+        done
+    fi
+
+    # A critical section entered inside itself must stop the program; and
+    # with QEMU taking one instruction at a time, a pair the ticks' handler
+    # reads inside the lock is never half changed, while without the lock
+    # it is (the control: interrupts really came in between).
+    if [[ " ${samples[*]} " == *" Shared "* ]]; then
+        status=0
+        out=$("${run[@]}" Shared reenter < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"already inside the critical section"* ]]; then
+            echo "FAIL Shared reenter: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared reenter (stopped, as it must be)"
+        fi
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Shared control < /dev/null 2>&1) || status=$?
+        if [ "$status" = 134 ] && [ -z "${out//[[:space:]]/}" ]; then
+            # Every way the program stops prints first (arm/bare-metal.c), and
+            # picolibc's fault handler prints the registers and exits with 1:
+            # a SIGABRT with nothing printed is QEMU's own.
+            echo "FAIL Shared control: QEMU itself stopped (exit code 134, nothing printed by the program)"
+            failures=$((failures + 1))
+        elif [ "$status" != 0 ] || [[ "$out" != *"PASS"* ]]; then
+            echo "FAIL Shared control: checks failed with interrupts between any two instructions (exit code $status)"
+            echo "$out" | grep -E '^ *FAIL' | head -5 | sed 's/^/       /'
+            echo "$out" | tail -5 | sed 's/^/       /'
+            failures=$((failures + 1))
+        elif [[ "$out" != *"without the lock: seen half changed"* ]]; then
+            echo "FAIL Shared control: no interrupt came between two writes, so nothing was tested"
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared control (the lock held; without it, the pair was seen half changed)"
         fi
     fi
 

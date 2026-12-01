@@ -86,17 +86,40 @@ static void protect_flash(void)
 
 // For bare-metal.c's 64-bit Volatile and Interlocked operations, which no
 // Cortex-M has an instruction for: interrupts held off (PRIMASK), with a
-// barrier on each side.
+// barrier on each side, and a lock the other core takes too (the RP2350's
+// second core: exclusive loads and stores work between its cores, as the
+// pico-sdk's software spinlocks rely on). On one core it is never held by
+// anyone else.
+static uint32_t atomic64_lock;
+
 static uint32_t interrupts_off(void)
 {
     uint32_t primask;
     __asm__ volatile("mrs %0, primask\n\tcpsid i\n\tdmb" : "=r"(primask) :: "memory");
+    while (__atomic_exchange_n(&atomic64_lock, 1u, __ATOMIC_ACQUIRE))
+        ;
     return primask;
 }
 
 static void interrupts_restore(uint32_t primask)
 {
+    __atomic_store_n(&atomic64_lock, 0u, __ATOMIC_RELEASE);
     __asm__ volatile("dmb\n\tmsr primask, %0" :: "r"(primask) : "memory");
+}
+
+// Hardware.CriticalSection (lib/CriticalSection.cs): interrupts off on this
+// core, returning how they were, and back. Its lock between the cores is
+// its own.
+uint32_t zero_irq_save(void)
+{
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+    return primask;
+}
+
+void zero_irq_restore(uint32_t primask)
+{
+    __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
 }
 
 #include "bare-metal.c"
@@ -112,6 +135,28 @@ static void interrupts_restore(uint32_t primask)
 
 uint32_t zero_cpu_hz(void);
 static void (*volatile tick_handler)(void);
+
+// One shadow stack for every C# handler (entry_shadow_stack, below) holds
+// only while none interrupts another: they all keep the same priority
+// (lib/Interrupts.cs has no way to change it). A program that changes one
+// anyway (NVIC_IPR) is stopped rather than have two handlers share it.
+// ICSR's RETTOBASE is 0 when another exception was interrupted to run this
+// one. Only programs that can have two handlers (ticks, Interrupts.Attach)
+// set the pointer (zero_nesting_check, which bare-metal.c's
+// entry_shadow_stack calls), and so link the check and its message.
+#define nesting_check zero_nesting_check
+
+// In a section of its own: string literals share one, which --gc-sections
+// keeps whole.
+__attribute__((section(".rodata.zero_nested_message")))
+static const char nested_message[] =
+    "zero mode: an interrupt handler in C# interrupted another; keep their priorities the same\n";
+
+static void check_not_nested(void)
+{
+    if (!(*(volatile uint32_t *)0xE000ED04 & (1u << 11)))
+        fatal(nested_message);
+}
 
 void arm_systick_isr(void)
 {
@@ -129,6 +174,7 @@ int zero_tick_start(int32_t hz, void (*handler)(void))
     if (reload < 2 || reload > (1u << 24))
         return -1;
     SYST_CSR = 0;
+    nesting_check = check_not_nested;
     tick_handler = handler;
     SYST_RVR = reload - 1;
     SYST_CVR = 0;
@@ -140,6 +186,79 @@ void zero_tick_stop(void)
 {
     SYST_CSR = 0;
     tick_handler = 0;
+}
+
+// The chip's own interrupts (lib/Interrupts.cs). picolibc's vector table in
+// flash has only the processor's 16 exceptions, so the first handler
+// attached moves the table to RAM: a copy of those 16, then one entry per
+// interrupt line, which the processor jumps through straight into the C#
+// method ([UnmanagedCallersOnly]; RhpReversePInvoke gives it the interrupt
+// shadow stack). A program that attaches nothing doesn't have the copy:
+// --gc-sections drops it with this function.
+//
+// ZERO_IRQ_COUNT: the chip's lines (env.sh): the RP2350 has 52, the Uno R4's
+// RA4M1 32.
+#ifndef ZERO_IRQ_COUNT
+#define ZERO_IRQ_COUNT 52
+#endif
+
+
+// An interrupt that was enabled without a handler.
+__attribute__((section(".rodata.zero_unattached_message")))
+static const char unattached_message[] =
+    "zero mode: an interrupt came that has no handler (Interrupts.Attach)\n";
+
+static void irq_unattached(void)
+{
+    fatal(unattached_message);
+}
+
+// VTOR wants the table aligned to its size, rounded up to a power of 2.
+static void (*ram_vectors[16 + ZERO_IRQ_COUNT])(void) __attribute__((aligned(512)));
+
+static void use_ram_vectors(void)
+{
+    if (SCB_VTOR != (uint32_t)ram_vectors) {
+        void (**flash)(void) = (void (**)(void))__interrupt_vector;
+        for (int i = 0; i < 16; i++)
+            ram_vectors[i] = flash[i];
+        for (int i = 16; i < 16 + ZERO_IRQ_COUNT; i++)
+            ram_vectors[i] = irq_unattached;
+        __asm__ volatile("dsb" ::: "memory");
+        SCB_VTOR = (uint32_t)ram_vectors;
+        __asm__ volatile("dsb\n\tisb" ::: "memory");
+    }
+}
+
+// 0, or -1 if there is no such line.
+int zero_irq_attach(int32_t irq, void (*handler)(void))
+{
+    if (irq < 0 || irq >= ZERO_IRQ_COUNT)
+        return -1;
+    use_ram_vectors();
+    nesting_check = check_not_nested;
+    ram_vectors[16 + irq] = handler ? handler : irq_unattached;
+    __asm__ volatile("dsb" ::: "memory");
+    return 0;
+}
+
+// Enables a line (NVIC_ISER), with the table in RAM first: the one in flash
+// ends after the processor's own 16, and a line enabled without a handler
+// must reach irq_unattached, not whatever follows it. -1: no such line.
+int zero_irq_enable(int32_t irq)
+{
+    if (irq < 0 || irq >= ZERO_IRQ_COUNT)
+        return -1;
+    use_ram_vectors();
+    ((volatile uint32_t *)0xE000E100)[(uint32_t)irq >> 5] = 1u << (irq & 31);
+    return 0;
+}
+
+// Disables a line (NVIC_ICER); done once the dsb and isb are.
+void zero_irq_disable(int32_t irq)
+{
+    ((volatile uint32_t *)0xE000E180)[(uint32_t)irq >> 5] = 1u << (irq & 31);
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
 }
 
 // ---- fibers (lib/Fibers.cs) ------------------------------------------------------

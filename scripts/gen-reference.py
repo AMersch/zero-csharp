@@ -68,6 +68,23 @@ PAGES = [
     ('Dos.cs', ['Dos'], 'dos', 'DOS only: VGA graphics, keyboard, mouse, speaker, files, clock.'),
     ('Uefi.cs', ['Uefi'], 'uefi', 'UEFI only: the same members as Dos, plus Shutdown and Reboot.'),
     ('C64.cs', ['C64'], 'c64', 'Commodore 64 only: the screen and its colors, sprites, the raster line, keyboard, joystick, clock.'),
+    ('Registers.cs', ['Register', 'AtomicRegister', 'ReadOnlyRegister', 'WriteOnlyRegister', 'WordRegister', 'ReadOnlyWordRegister', 'WriteOnlyWordRegister', 'RegisterIndex', 'IRegisterValue'], 'registers', 'Microcontrollers: hardware registers as types, for the code scripts/svd2cs generates (the RP2350\'s, in the Rp2350 namespace).'),
+    ('Interrupts.cs', ['Interrupts'], 'interrupts', 'Microcontrollers: a chip\'s interrupts handled by C# methods, through Arm\'s interrupt controller.'),
+    ('Gpio.cs', ['Pin', 'PinMode', 'PinValue', 'PinEventTypes'], 'gpio', 'Pico 2: the RP2350\'s pins, set, read and watched from C#, with System.Device.Gpio\'s words.'),
+    ('I2c.cs', ['I2cController', 'I2cTarget', 'I2cError'], 'i2c', 'Pico 2: I2C buses and the devices on them, with System.Device.I2c\'s method names.'),
+    ('Uart.cs', ['Uart', 'Parity', 'StopBits'], 'uart', 'Pico 2: serial lines (any Arm PL011), with System.IO.Ports\' words.'),
+    ('Spi.cs', ['SpiController', 'SpiMode', 'DataFlow'], 'spi', 'Pico 2: SPI devices (any Arm PL022), with System.Device.Spi\'s method names.'),
+    ('Pwm.cs', ['PwmChannel'], 'pwm', 'Pico 2: pins switched by PWM, with System.Device.Pwm\'s words.'),
+    ('Adc.cs', ['Adc'], 'adc', 'Pico 2: pin voltages and the chip\'s temperature.'),
+    ('CriticalSection.cs', ['CriticalSection'], 'critical-section', 'Microcontrollers: a lock against interrupt handlers and the other core.'),
+    ('RingBuffer.cs', ['RingBuffer'], 'ring-buffer', 'A lock-free queue for one writer and one reader: a handler and the program, or two cores.'),
+    ('Multicore.cs', ['Multicore'], 'multicore', 'Pico 2: a C# method on the second core.'),
+    ('PioAssembler.cs', ['PioProgram'], 'pio-program', 'PIO programs assembled from pioasm text, as the pico-sdk writes them.'),
+    ('Pio.cs', ['PioStateMachine', 'PioConfig', 'PioFifoJoin'], 'pio', 'Pico 2: PIO state machines running programs on the pins.'),
+    ('Dma.cs', ['DmaChannel'], 'dma', 'Pico 2: DMA channels moving data between memory and peripherals.'),
+    ('UsbSerial.cs', ['UsbSerial'], 'usb-serial', 'Pico 2: the board\'s USB port as a serial port, carrying the console.'),
+    ('SystemDeviceI2c.cs', ['I2cConnectionSettings', 'I2cDevice', 'I2cBus', 'I2cTargetExtensions'], 'system-device-i2c', 'Pico 2: dotnet/iot\'s I2C types, for its device bindings.'),
+    ('SystemDeviceSpi.cs', ['SpiConnectionSettings', 'SpiDevice', 'SpiControllerExtensions'], 'system-device-spi', 'Pico 2: dotnet/iot\'s SPI types, for its device bindings.'),
 ]
 # Public nested types that are compiler plumbing: readers never name them.
 PLUMBING = {'Enumerator', 'InterpolatedHandler'}

@@ -164,6 +164,7 @@ ALL_SAMPLES=(
     JsonErrors
     XmlWriting
     XmlReading
+    XDocuments
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
@@ -232,6 +233,7 @@ DOS_SAMPLES=(
     JsonErrors
     XmlWriting
     XmlReading
+    XDocuments
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -351,6 +353,7 @@ ARM_SAMPLES=(
     JsonErrors
     XmlWriting
     XmlReading
+    XDocuments
     "${SMALL_SAMPLES[@]}"
     Blink
 )

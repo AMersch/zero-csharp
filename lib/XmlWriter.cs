@@ -27,8 +27,7 @@
 //
 // What differs from .NET:
 // - Output goes to a Stream, a TextWriter or a StringBuilder; no file
-//   names, no async methods, no XmlWriter over an XmlWriter, no
-//   NamespaceHandling.OmitDuplicates, no WriteNode/WriteAttributes.
+//   names, no async methods, no XmlWriter over an XmlWriter.
 // - The text is handed to the output when it passes 6 KB, at the start of
 //   a call, not in the middle of one as .NET's buffer fills: an element
 //   whose start tag straddles that point may be written <a></a> where .NET
@@ -85,9 +84,18 @@ namespace System.Xml
         Preserve = 2,
     }
 
+    /// <summary>Whether a writer leaves out namespace declarations already in scope.</summary>
+    [Flags]
+    public enum NamespaceHandling
+    {
+        Default = 0,
+        OmitDuplicates = 1,
+    }
+
     /// <summary>How XmlWriter.Create's writer writes.</summary>
     public sealed class XmlWriterSettings
     {
+        private NamespaceHandling _namespaceHandling;
         private string _indentChars = "  ";
         private string _newLineChars = Environment.NewLine;
         private NewLineHandling _newLineHandling = NewLineHandling.Replace;
@@ -154,6 +162,18 @@ namespace System.Xml
         /// <summary>Whether disposing the writer ends the elements still open.</summary>
         public bool WriteEndDocumentOnClose { get; set; } = true;
 
+        /// <summary>Whether namespace declarations already in scope are left out.</summary>
+        public NamespaceHandling NamespaceHandling
+        {
+            get => _namespaceHandling;
+            set
+            {
+                if ((uint)value > (uint)NamespaceHandling.OmitDuplicates)
+                    throw new ArgumentOutOfRangeException(nameof(value));
+                _namespaceHandling = value;
+            }
+        }
+
         /// <summary>A copy.</summary>
         public XmlWriterSettings Clone() => new XmlWriterSettings
         {
@@ -168,6 +188,7 @@ namespace System.Xml
             CheckCharacters = CheckCharacters,
             CloseOutput = CloseOutput,
             WriteEndDocumentOnClose = WriteEndDocumentOnClose,
+            _namespaceHandling = _namespaceHandling,
         };
     }
 
@@ -1825,6 +1846,7 @@ namespace System.Xml
         private State _currentState;
         private readonly bool _checkCharacters;
         private readonly bool _writeEndDocumentOnClose;
+        private readonly bool _omitDuplNamespaces;
         private ConformanceLevel _conformanceLevel;
         private bool _dtdWritten;
         private bool _xmlDeclFollows;
@@ -1836,6 +1858,7 @@ namespace System.Xml
             _settings = settings.Clone();
             _checkCharacters = settings.CheckCharacters;
             _writeEndDocumentOnClose = settings.WriteEndDocumentOnClose;
+            _omitDuplNamespaces = (settings.NamespaceHandling & NamespaceHandling.OmitDuplicates) != 0;
             _conformanceLevel = settings.ConformanceLevel;
             _stateTable = _conformanceLevel == ConformanceLevel.Document ? s_stateTableDocument : s_stateTableAuto;
             _currentState = State.Start;
@@ -2501,11 +2524,14 @@ namespace System.Xml
             {
                 if (_nsStack[existing].NamespaceUri != ns)
                     throw Fail(new XmlException("The prefix '" + prefix + "' cannot be redefined from '" + _nsStack[existing].NamespaceUri + "' to '" + ns + "' within the same start element tag."));
-                if (_nsStack[existing].Kind == NamespaceKind.Written)
+                NamespaceKind existingKind = _nsStack[existing].Kind;
+                if (existingKind == NamespaceKind.Written)
                     throw Fail(DupAttrException(prefix.Length == 0 ? "" : "xmlns", prefix.Length == 0 ? "xmlns" : prefix));
                 _nsStack[existing].Kind = NamespaceKind.Written;
-                return true;
+                // NamespaceHandling.OmitDuplicates: a declaration already in effect isn't written.
+                return !(_omitDuplNamespaces && existingKind != NamespaceKind.NeedToWrite);
             }
+            bool writeItOut = !(existing != -1 && _nsStack[existing].NamespaceUri == ns && _omitDuplNamespaces);
             if ((ns == XmlChars.NsXml && prefix != "xml") || (ns == XmlChars.NsXmlNs && prefix != "xmlns"))
                 throw Fail(new ArgumentException("Prefix '" + prefix + "' cannot be mapped to namespace name reserved for \"xml\" or \"xmlns\"."));
             if (prefix.Length > 0 && prefix[0] == 'x')
@@ -2521,7 +2547,7 @@ namespace System.Xml
                 }
             }
             AddNamespace(prefix, ns, NamespaceKind.Written);
-            return true;
+            return writeItOut;
         }
 
         private void AddNamespace(string prefix, string ns, NamespaceKind kind)

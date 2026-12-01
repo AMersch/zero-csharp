@@ -40,8 +40,11 @@ state tables, namespace and attribute handling, and XmlEncodedRawTextWriter's
 escaping and indentation, and XmlWriter's WriteAttributes and WriteNode);
 XmlReader.cs (XmlReader, XmlReaderSettings, NameTable, XmlNamespaceManager);
 XmlReaderImpl.cs (XmlTextReaderImpl, XmlCharType, the UTF-16 and UCS-4
-decoders, XmlTextWriter and XmlTextEncoder, and the messages of Strings.resx).
-Programs that use XmlWriter or XmlReader contain it.
+decoders, XmlTextWriter and XmlTextEncoder, and the messages of Strings.resx);
+and from System.Private.Xml.Linq: XDocument.cs (XObject, XNode, XContainer,
+XElement, XDocument, XAttribute and the other node types, XName and
+XNamespace, the Extensions class, and the messages of Strings.resx).
+Programs that use XmlWriter, XmlReader or LINQ to XML contain it.
 
 The MIT License (MIT)
 

@@ -74,30 +74,52 @@ public static class Program
             "</library>";
 
         // Every node, with its depth and line position.
+        // docs:nodes
         using (XmlReader reader = XmlReader.Create(new StringReader(library)))
         {
             var lines = (IXmlLineInfo)reader;
             while (reader.Read())
             {
-                string value = reader.HasValue ? " = \"" + Show(reader.Value) + "\"" : "";
+                string indent = new string(' ', reader.Depth * 2);
+                string value = reader.HasValue
+                    ? " = \"" + Show(reader.Value) + "\"" : "";
                 string empty = reader.IsEmptyElement ? " (empty)" : "";
-                Console.WriteLine($"{new string(' ', reader.Depth * 2)}{Kind(reader.NodeType)} {reader.Name}{value}{empty} at {lines.LineNumber}:{lines.LinePosition}");
-                if (reader.NodeType == XmlNodeType.Element && reader.HasAttributes)
+                string at = $"{lines.LineNumber}:{lines.LinePosition}";
+                string kind = Kind(reader.NodeType);
+                string name = reader.Name;
+                Console.WriteLine($"{indent}{kind} {name}{value}{empty} at {at}");
+                bool element = reader.NodeType == XmlNodeType.Element;
+                if (element && reader.HasAttributes)
                 {
                     while (reader.MoveToNextAttribute())
-                        Console.WriteLine($"{new string(' ', reader.Depth * 2)}@{reader.LocalName} prefix '{reader.Prefix}' ns '{reader.NamespaceURI}' = {reader.Value}");
+                    {
+                        // An attribute is one deeper than its element.
+                        string inner = new string(' ', reader.Depth * 2);
+                        string ns = reader.NamespaceURI;
+                        Console.WriteLine($"{inner}@{reader.LocalName} prefix " +
+                            $"'{reader.Prefix}' ns '{ns}' = {reader.Value}");
+                    }
                     reader.MoveToElement();
                 }
             }
             Console.WriteLine($"EOF {reader.EOF}");
         }
+        // docs:end
 
         // Typed content, skipping whitespace and comments.
-        var settings = new XmlReaderSettings { IgnoreWhitespace = true, IgnoreComments = true };
-        using (XmlReader reader = XmlReader.Create(new StringReader(library), settings))
+        // docs:typed
+        var settings = new XmlReaderSettings
+        {
+            IgnoreWhitespace = true,
+            IgnoreComments = true,
+        };
+        using (var reader = XmlReader.Create(new StringReader(library), settings))
         {
             reader.ReadToFollowing("book");
-            Console.WriteLine($"book {reader.GetAttribute("id")}, format {reader.GetAttribute("format", "urn:media")}, m is {reader.LookupNamespace("m")}");
+            string id = reader.GetAttribute("id");
+            string format = reader.GetAttribute("format", "urn:media");
+            string m = reader.LookupNamespace("m");
+            Console.WriteLine($"book {id}, format {format}, m is {m}");
             reader.ReadStartElement("book");
             string title = reader.ReadElementContentAsString();
             int year = reader.ReadElementContentAsInt();
@@ -109,6 +131,7 @@ public static class Program
             reader.Skip();
             Console.WriteLine($"after Skip: {Kind(reader.NodeType)} {reader.Name}");
         }
+        // docs:end
 
         // Inner and outer XML, and the siblings after a node.
         using (XmlReader reader = XmlReader.Create(new StringReader("<r><a x='1'>one<b/></a><a>two</a><c>three</c></r>")))

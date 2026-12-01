@@ -42,9 +42,39 @@ static class Program
             CheckWriter(i);
         for (int i = 0; i < iterations && s_failures < 30; i++)
             CheckReader(i);
+        // XLINQ_ONLY=n prints the two traces of the LINQ to XML check's run n.
+        string linqOnly = Environment.GetEnvironmentVariable("XLINQ_ONLY");
+        for (int i = 0; i < iterations && s_failures < 30; i++)
+        {
+            if (linqOnly != null && i != int.Parse(linqOnly))
+                continue;
+            CheckLinq(i, linqOnly != null);
+        }
         Console.WriteLine($"reader: {s_readerDocs} documents, {s_readerSteps} calls, {s_readerEof} read to the end, {s_readerErrors} ended in an exception");
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
+    }
+
+    // ---- LINQ to XML ----
+
+    static void CheckLinq(int iteration, bool print)
+    {
+        int seed = s_seed * 7919 + iteration;
+        string a = LinqCheckNet.Run(seed);
+        string b = LinqCheckZero.Run(seed);
+        if (print)
+            Console.WriteLine(".NET:\n" + a + "\nzero:\n" + b);
+        string[] la = a.Split('\n'), lb = b.Split('\n');
+        s_checks += la.Length;
+        for (int i = 0; i < Math.Max(la.Length, lb.Length); i++)
+        {
+            string x = i < la.Length ? la[i] : "(end)", y = i < lb.Length ? lb[i] : "(end)";
+            if (x != y)
+            {
+                Fail($"linq #{iteration} step {i}:\n  .NET {x}\n  zero {y}" + (i > 0 ? $"\n  before: {la[0]}" : ""));
+                return;
+            }
+        }
     }
 
     static string Show(string s)

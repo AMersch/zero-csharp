@@ -127,6 +127,15 @@ public static class Program
             }
         }
 
+        // Guids and dates in strings.
+        using (JsonDocument typed = JsonDocument.Parse("[\"58bd4436-7583-40e2-bd3c-aa3c5d0b4286\",\"2026-12-01T09:30:00Z\",\"2026-12-01T09:30:00+03:00\"]"))
+        {
+            JsonElement t = typed.RootElement;
+            DateTime utc = t[1].GetDateTime();
+            DateTimeOffset offset = t[2].GetDateTimeOffset();
+            Console.WriteLine($"{t[0].GetGuid() == new Guid("58bd4436-7583-40e2-bd3c-aa3c5d0b4286")} {utc.Year} {utc.Hour} {(int)utc.Kind} {offset.Offset.Hours} {t[0].TryGetDateTime(out DateTime _)}");
+        }
+
         // A default JsonElement is Undefined.
         JsonElement none = default;
         Console.WriteLine($"{(int)none.ValueKind} [{none}]");

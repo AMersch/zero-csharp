@@ -35,13 +35,6 @@ using System.Runtime.CompilerServices;
 
 namespace System.Security.Cryptography;
 
-/// <summary>A failure in a cryptographic operation. Thrown, it ends the program unless a Catch.Run is waiting for it.</summary>
-public class CryptographicException : Exception
-{
-    public CryptographicException() : base("A cryptographic operation failed.") { }
-    public CryptographicException(string message) : base(message) { }
-}
-
 /// <summary>Which hash: SHA256, SHA384 or SHA512 are the ones here.</summary>
 public readonly struct HashAlgorithmName
 {

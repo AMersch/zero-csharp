@@ -2,10 +2,10 @@
 // secure state): no host to lean on, so this file drives the chip itself.
 // See arm/runtime.c for the rest.
 //
-//   clocks   the 12 MHz crystal (XOSC) for the reference and system clocks,
-//            and the peripherals. The chip can run at 150 MHz from its PLL;
-//            that also needs the flash interface's timing changed, and comes
-//            once this much is proven on a board.
+//   clocks   the 12 MHz crystal (XOSC) for the reference clock and the
+//            timer's ticks; the system clock and the peripherals at
+//            150 MHz, from PLL_SYS, with the flash's clock slowed to match
+//            (PICO2_CLOCK=12 ./build.sh --pico2 keeps them at 12 MHz).
 //   console  UART0 at 115200 baud, 8N1, on GP0 (TX, pin 1) and GP1 (RX,
 //            pin 2): the Raspberry Pi Debug Probe's UART port, or any 3.3 V
 //            USB-serial adapter. Typed lines are echoed and can be edited
@@ -63,6 +63,67 @@
 #define TIMER0_TIMERAWH (TIMER0 + 0x24)
 #define TIMER0_TIMERAWL (TIMER0 + 0x28)
 
+// The flash's clock (QMI M0_TIMING): clk_sys / CLKDIV. The boot ROM leaves
+// it set for 12 MHz and whatever read command it found working; at 150 MHz
+// CLKDIV 4 gives 37.5 MHz, inside what even the plain 03h read allows (50 MHz
+// on the Pico 2's W25Q32). RXDELAY 2 samples the data a 150 MHz cycle later,
+// for the pads and the flash's own delay, and COOLDOWN 1, as the pico-sdk's
+// boot2_w25q080.S (which goes faster, at CLKDIV 2, having set quad reads).
+// Run from RAM (.data), not from the flash whose timing it changes.
+#define QMI_M0_TIMING 0x400d000cu
+#define FLASH_TIMING ((1u << 30) | (2u << 8) | 4u)
+
+__attribute__((section(".data.zero_flash_timing"), noinline))
+static void set_flash_timing(void)
+{
+    REG(QMI_M0_TIMING) = FLASH_TIMING;
+    (void)REG(QMI_M0_TIMING); // done before the next fetch from flash
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+}
+
+// PLL_SYS: 12 MHz / REFDIV 1 * FBDIV 125 = a 1500 MHz oscillator, / 5 / 2 =
+// 150 MHz, the RP2350's rated speed; the pico-sdk's numbers and its pll_init
+// order.
+#define PLL_SYS 0x40050000u
+#define PLL_CS (PLL_SYS + 0x0)
+#define PLL_PWR (PLL_SYS + 0x4)
+#define PLL_FBDIV_INT (PLL_SYS + 0x8)
+#define PLL_PRIM (PLL_SYS + 0xc)
+#define PLL_CS_LOCK (1u << 31)
+#define PLL_PWR_PD (1u << 0)
+#define PLL_PWR_POSTDIVPD (1u << 3)
+#define PLL_PWR_VCOPD (1u << 5)
+#define RESET_PLL_SYS (1u << 14)
+#define CLK_SYS_DIV (CLOCKS + 0x40)
+#define CLK_SYS_SRC_AUX 1u
+#define CLK_SYS_AUXSRC_PLL_SYS (0u << 5)
+
+// ZERO_CLOCK_MHZ (PICO2_CLOCK in env.sh): 150, or 12 to stay on the crystal,
+// leaving the PLL and the flash's timing as the boot ROM had them. For when a
+// board stays silent: if it talks at 12 MHz, the switch to 150 is to blame.
+#ifndef ZERO_CLOCK_MHZ
+#define ZERO_CLOCK_MHZ 150
+#endif
+#if ZERO_CLOCK_MHZ != 150 && ZERO_CLOCK_MHZ != 12
+#error ZERO_CLOCK_MHZ is 150 or 12
+#endif
+#define CLK_SYS_HZ (ZERO_CLOCK_MHZ * 1000000u)
+
+static void start_pll(void)
+{
+    REG(RESETS_RESET + SET) = RESET_PLL_SYS;
+    REG(RESETS_RESET + CLR) = RESET_PLL_SYS;
+    while (!(REG(RESETS_RESET_DONE) & RESET_PLL_SYS))
+        ;
+    REG(PLL_CS) = 1;
+    REG(PLL_FBDIV_INT) = 125;
+    REG(PLL_PWR + CLR) = PLL_PWR_PD | PLL_PWR_VCOPD;
+    while (!(REG(PLL_CS) & PLL_CS_LOCK))
+        ;
+    REG(PLL_PRIM) = (5u << 16) | (2u << 12);
+    REG(PLL_PWR + CLR) = PLL_PWR_POSTDIVPD;
+}
+
 static void start_clocks(void)
 {
     // The crystal, then the reference clock from it, then the system clock
@@ -77,6 +138,20 @@ static void start_clocks(void)
     REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~1u) | CLK_SYS_SRC_CLK_REF;
     while (!(REG(CLK_SYS_SELECTED) & 1u))
         ;
+
+    // Then up to 150 MHz: the flash slowed to match first, the PLL started,
+    // and the system clock moved to it through its auxiliary source (the
+    // glitchless switch is on clk_ref meanwhile), dividing by 1.
+    if (ZERO_CLOCK_MHZ == 150) {
+        set_flash_timing();
+        start_pll();
+        REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~0xe0u) | CLK_SYS_AUXSRC_PLL_SYS;
+        REG(CLK_SYS_DIV) = 1u << 16;
+        REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~1u) | CLK_SYS_SRC_AUX;
+        while (!(REG(CLK_SYS_SELECTED) & (1u << CLK_SYS_SRC_AUX)))
+            ;
+    }
+    // The peripherals (the UART among them) from the system clock too.
     REG(CLK_PERI_CTRL) = CLK_PERI_ENABLE | CLK_PERI_AUXSRC_CLK_SYS;
 
     // Take what this file uses out of reset.
@@ -135,7 +210,7 @@ int clock_gettime(int clock, int64_t *timespec)
 #define UART_FR_RXFE (1u << 4)
 #define UART_FR_TXFF (1u << 5)
 
-#define CLK_PERI_HZ 12000000u
+#define CLK_PERI_HZ CLK_SYS_HZ
 #define BAUD 115200u
 
 static void start_console(void)
@@ -155,31 +230,160 @@ static void start_console(void)
     REG(UART_CR) = (1u << 0) | (1u << 8) | (1u << 9); // UARTEN, TXE, RXE
 }
 
+// ---- the console over USB (lib/UsbSerial.cs) ---------------------------------
+//
+// UsbSerial runs the USB controller from C#, in its interrupt handler. The
+// console's write and read (below) are C, called from C# code that is
+// running: they can't call C# themselves (it would start on the shadow
+// stack under the running code's frames). So they meet through two byte
+// rings here: put adds to one and write raises the USB interrupt line
+// (NVIC_ISPR), and the handler, on its own shadow stack, sends what's there;
+// the handler puts what the host typed in the other, which get takes. Until
+// UsbSerial.Start, none of this runs and the console is the UART alone.
+
+#define USB_RING 512 // a power of two
+#define USBCTRL_IRQ 14
+
+struct usb_ring { uint8_t bytes[USB_RING]; volatile uint32_t written, read; };
+// Not static: clang would see they can only point at zero_usb_console's
+// rings and use those directly, linking them into every program.
+struct usb_ring *zero_usb_out, *zero_usb_in;
+#define usb_out zero_usb_out
+#define usb_in zero_usb_in
+static volatile int32_t usb_console_on, usb_connected;
+
+// From C#: started (its handler attached); whether a program on the host
+// has the port open (DTR), for put to wait for room or drop. The rings are
+// this function's, so only programs that start UsbSerial have them.
+void zero_usb_console(int32_t on)
+{
+    static struct usb_ring out, in;
+    usb_out = &out;
+    usb_in = &in;
+    usb_console_on = on;
+}
+void zero_usb_connected(int32_t connected) { usb_connected = connected; }
+
+static void usb_kick(void) { *(volatile uint32_t *)0xE000E200 = 1u << USBCTRL_IRQ; }
+
+// A byte for the host: waits a while for room while the host listens (the
+// handler empties the ring), dropped when it doesn't, so an unplugged cable
+// never stops the program.
+static void usb_put(uint8_t c)
+{
+    if (!usb_console_on)
+        return;
+    for (int spins = 0; usb_out->written - usb_out->read == USB_RING; spins++) {
+        if (!usb_connected || spins > 1000000)
+            return;
+        usb_kick();
+    }
+    usb_out->bytes[usb_out->written & (USB_RING - 1)] = c;
+    __atomic_store_n(&usb_out->written, usb_out->written + 1, __ATOMIC_RELEASE);
+}
+
+// What the host typed, or -1.
+static int usb_get(void)
+{
+    if (!usb_console_on || usb_in->read == __atomic_load_n(&usb_in->written, __ATOMIC_ACQUIRE))
+        return -1;
+    int c = usb_in->bytes[usb_in->read & (USB_RING - 1)];
+    __atomic_store_n(&usb_in->read, usb_in->read + 1, __ATOMIC_RELEASE);
+    return c;
+}
+
+// The handler sends what has gathered.
+static void usb_flush(void)
+{
+    if (usb_console_on)
+        usb_kick();
+}
+
+// From the handler: up to max bytes for the host; how many.
+int32_t zero_usb_console_take(uint8_t *destination, int32_t max)
+{
+    uint32_t read = usb_out->read, available = __atomic_load_n(&usb_out->written, __ATOMIC_ACQUIRE) - read;
+    int32_t n = (int32_t)available < max ? (int32_t)available : max;
+    for (int32_t i = 0; i < n; i++)
+        destination[i] = usb_out->bytes[(read + i) & (USB_RING - 1)];
+    __atomic_store_n(&usb_out->read, read + n, __ATOMIC_RELEASE);
+    return n;
+}
+
+// From the handler: bytes from the host; how many fitted.
+int32_t zero_usb_console_give(const uint8_t *source, int32_t count)
+{
+    uint32_t written = usb_in->written, room = USB_RING - (written - __atomic_load_n(&usb_in->read, __ATOMIC_ACQUIRE));
+    int32_t n = (int32_t)room < count ? (int32_t)room : count;
+    for (int32_t i = 0; i < n; i++)
+        usb_in->bytes[(written + i) & (USB_RING - 1)] = source[i];
+    __atomic_store_n(&usb_in->written, written + n, __ATOMIC_RELEASE);
+    return n;
+}
+
 static void put(char c)
 {
     while (REG(UART_FR) & UART_FR_TXFF)
         ;
     REG(UART_DR) = (uint8_t)c;
+    usb_put((uint8_t)c);
 }
 
+// A byte typed on the UART or, once UsbSerial runs, over USB. What was put
+// before (an echo, a prompt) goes out first.
 static char get(void)
 {
-    while (REG(UART_FR) & UART_FR_RXFE)
-        ;
-    return (char)REG(UART_DR);
+    usb_flush();
+    for (;;) {
+        if (!(REG(UART_FR) & UART_FR_RXFE))
+            return (char)REG(UART_DR);
+        int c = usb_get();
+        if (c >= 0)
+            return (char)c;
+    }
+}
+
+// Core 1 (lib/Multicore.cs) runs with an interrupt handler's rules: the
+// console and the heap were written for one core. Breaking them stops the
+// program, saying so, rather than garble output or corrupt the heap.
+// zero_core1_stacks is set when core 1 is started (below).
+struct zero_core_stacks { void *shadow, *interrupt_shadow; };
+extern struct zero_core_stacks *zero_core1_stacks;
+#define SIO_CPUID 0xd0000000u
+static int exiting;
+void _exit(int code) __attribute__((noreturn));
+
+static int on_core1(void)
+{
+    return zero_core1_stacks && REG(SIO_CPUID) == 1;
+}
+
+static void core1_broke_rule(const char *what)
+{
+    for (const char *c = "\nzero mode: core 1 "; *c; c++)
+        put(*c);
+    for (const char *c = what; *c; c++)
+        put(*c);
+    put('\r');
+    put('\n');
+    _exit(134);
 }
 
 // Standard output and error. A terminal wants "\r\n" for a new line.
+// Standard error stays open to core 1: a throw there says why on it.
 ssize_t write(int fd, const void *buffer, size_t count)
 {
     if (fd != 1 && fd != 2)
         return -1;
+    if (fd == 1 && !exiting && on_core1())
+        core1_broke_rule("printed (Console): leave that to core 0");
     const char *bytes = buffer;
     for (size_t i = 0; i < count; i++) {
         if (bytes[i] == '\n')
             put('\r');
         put(bytes[i]);
     }
+    usb_flush();
     return (ssize_t)count;
 }
 
@@ -265,11 +469,38 @@ int isatty(int fd) { return fd >= 0 && fd <= 2; }
 struct stat;
 int fstat(int fd, struct stat *status) { (void)fd; (void)status; return -1; }
 
+// picolibc's malloc and free take this lock (its other users, stdio and
+// the environment, aren't used by programs here): the heap is core 0's.
+struct __lock { int unused; };
+struct __lock __lock___libc_recursive_mutex;
+static void heap_lock(void)
+{
+    if (!exiting && on_core1())
+        core1_broke_rule("allocated (new, a string, a list): leave that to core 0");
+}
+void __retarget_lock_init(struct __lock **lock) { (void)lock; }
+void __retarget_lock_init_recursive(struct __lock **lock) { (void)lock; }
+void __retarget_lock_close(struct __lock *lock) { (void)lock; }
+void __retarget_lock_close_recursive(struct __lock *lock) { (void)lock; }
+void __retarget_lock_acquire(struct __lock *lock) { (void)lock; heap_lock(); }
+void __retarget_lock_acquire_recursive(struct __lock *lock) { (void)lock; heap_lock(); }
+int __retarget_lock_try_acquire(struct __lock *lock) { (void)lock; heap_lock(); return 1; }
+int __retarget_lock_try_acquire_recursive(struct __lock *lock) { (void)lock; heap_lock(); return 1; }
+void __retarget_lock_release(struct __lock *lock) { (void)lock; }
+void __retarget_lock_release_recursive(struct __lock *lock) { (void)lock; }
+
+// The end of the program, from either core: the other core is stopped
+// too (the power manager's FRCE_OFF), so nothing runs on after it.
+#define PSM_FRCE_OFF (0x40018000u + 0x4)
+
 void _exit(int code)
 {
     static const char digits[] = "0123456789";
     char text[16];
     int n = 0;
+    exiting = 1;
+    if (zero_core1_stacks)
+        REG(PSM_FRCE_OFF + SET) = REG(SIO_CPUID) == 1 ? (1u << 23) : (1u << 24);
     unsigned value = code < 0 ? (unsigned)-code : (unsigned)code;
     do {
         text[n++] = digits[value % 10];
@@ -321,8 +552,141 @@ static void start_led(void)
 void zero_led(int32_t on) { change_bits(SIO_GPIO_OUT, 1u << LED_PIN, on); }
 int32_t zero_led_is_on(void) { return (int32_t)((REG(SIO_GPIO_OUT) >> LED_PIN) & 1u); }
 
-// The processor runs from the crystal (start_clocks).
-uint32_t zero_cpu_hz(void) { return 12000000u; }
+// The processor runs from PLL_SYS (start_clocks).
+uint32_t zero_cpu_hz(void) { return CLK_SYS_HZ; }
+
+// ---- sleeping -------------------------------------------------------------------
+//
+// usleep (Thread.Sleep, Fiber.Sleep, the timers): the core stops (wfi) until
+// a TIMER0 alarm wakes it, instead of watching the clock. Alarm 3 for core
+// 0, alarm 2 for core 1: programs mustn't use those two themselves.
+//
+// Interrupts are held off around the wfi: a pending interrupt still wakes
+// the core but isn't taken, so the alarm's line needs no handler, and is
+// enabled only meanwhile. Other interrupts (ticks, pins) run each time
+// round the loop.
+
+#define TIMER0_ALARM(n) (TIMER0 + 0x10 + 4 * (n))
+#define TIMER0_ARMED (TIMER0 + 0x20)
+#define TIMER0_INTR (TIMER0 + 0x3c)
+#define TIMER0_INTE (TIMER0 + 0x40)
+#define NVIC_ISER0 0xE000E100u
+#define NVIC_ICER0 0xE000E180u
+#define NVIC_ICPR0 0xE000E280u
+int usleep(unsigned us)
+{
+    uint32_t bit = 1u << (3 - REG(SIO_CPUID));   // the alarm, and its line TIMER0_IRQ_n
+    uint64_t until = microseconds() + us;
+    for (;;) {
+        uint32_t primask;
+        __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+        uint64_t now = microseconds();
+        if (now >= until) {
+            REG(TIMER0_ARMED) = bit;          // write 1 to disarm, if it still is
+            REG(TIMER0_INTR) = bit;
+            REG(NVIC_ICPR0) = bit;
+            __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+            return 0;
+        }
+        // The alarm compares the low 32 bits: at most 2^31 µs at a time,
+        // and the last few by watching the clock. Read and set with
+        // interrupts off, so the target can't be past when it is set.
+        uint64_t left = until - now;
+        if (left >= 20 && !(REG(TIMER0_ARMED) & bit)) {
+            REG(TIMER0_INTR) = bit;           // write 1 to clear the last one
+            REG(NVIC_ICPR0) = bit;
+            REG(TIMER0_INTE + SET) = bit;
+            REG(TIMER0_ALARM(3 - REG(SIO_CPUID))) = (uint32_t)(left > (1u << 31) ? now + (1u << 31) : until);
+        }
+        // One wfi, woken by the alarm or by any other interrupt, which then
+        // runs once interrupts are back on. The line is enabled only
+        // around the wfi: never taken, so it needs no handler.
+        if (REG(TIMER0_ARMED) & bit) {
+            REG(NVIC_ISER0) = bit;
+            __asm__ volatile("wfi" ::: "memory");
+            REG(NVIC_ICER0) = bit;
+            __asm__ volatile("dsb\n\tisb" ::: "memory");
+        }
+        __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+    }
+}
+
+// ---- the second core ------------------------------------------------------------
+//
+// Core 1 waits in the boot ROM for a handshake through SIO's FIFOs (the
+// pico-sdk's multicore_launch_core1_raw): 0, 0, 1, its vector table, its
+// stack, its entry, each echoed back; a wrong echo starts it over. Its
+// entry here sets up the core (the FPU on, as picolibc's start does for core
+// 0) and calls the C# method. Stacks: a machine stack and two shadow stacks
+// (runtime.c's entry_shadow_stack), only in programs that start the core.
+
+#define SIO_FIFO_ST (SIO + 0x50)
+#define SIO_FIFO_WR (SIO + 0x54)
+#define SIO_FIFO_RD (SIO + 0x58)
+#define FIFO_VLD (1u << 0)
+#define FIFO_RDY (1u << 1)
+#define SCB_CPACR (*(volatile uint32_t *)0xE000ED88)
+
+#ifndef CORE1_STACK_SIZE
+#define CORE1_STACK_SIZE (8 << 10)
+#endif
+
+extern char __interrupt_vector[];
+
+static void (*core1_entry)(void);
+
+static void core1_start(void)
+{
+    SCB_CPACR |= 0xfu << 20;   // CP10, CP11: the FPU
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+    core1_entry();
+    for (;;)
+        __asm__ volatile("wfe");
+}
+
+static void fifo_push(uint32_t value)
+{
+    while (!(REG(SIO_FIFO_ST) & FIFO_RDY))
+        ;
+    REG(SIO_FIFO_WR) = value;
+    __asm__ volatile("sev");
+}
+
+static uint32_t fifo_pop(void)
+{
+    while (!(REG(SIO_FIFO_ST) & FIFO_VLD))
+        __asm__ volatile("wfe");
+    return REG(SIO_FIFO_RD);
+}
+
+// 0, or -1 if core 1 was already started.
+int32_t zero_core1_launch(void (*entry)(void))
+{
+    static uint64_t stack[CORE1_STACK_SIZE / 8];
+    static char shadow[SHADOW_STACK_SIZE / 2] __attribute__((aligned(16)));
+    static char interrupt_shadow[SHADOW_STACK_SIZE / 8] __attribute__((aligned(16)));
+    static struct zero_core_stacks stacks = { shadow, interrupt_shadow };
+    if (zero_core1_stacks)
+        return -1;
+    core1_entry = entry;
+    zero_core1_stacks = &stacks;
+    __asm__ volatile("dsb" ::: "memory");
+    // The vector table core 0 uses (in RAM once Interrupts.Attach has run).
+    uint32_t vectors = *(volatile uint32_t *)0xE000ED08;
+    const uint32_t sequence[] = { 0, 0, 1, vectors, (uint32_t)(stack + CORE1_STACK_SIZE / 8), (uint32_t)core1_start };
+    unsigned i = 0;
+    while (i < sizeof sequence / sizeof sequence[0]) {
+        uint32_t command = sequence[i];
+        if (command == 0) {
+            while (REG(SIO_FIFO_ST) & FIFO_VLD)  // drain what core 1 sent before
+                (void)REG(SIO_FIFO_RD);
+            __asm__ volatile("sev");
+        }
+        fifo_push(command);
+        i = fifo_pop() == command ? i + 1 : 0;
+    }
+    return 0;
+}
 
 // ---- start --------------------------------------------------------------------
 

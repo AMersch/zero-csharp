@@ -43,6 +43,43 @@ namespace System
         internal abstract void ClearItems();
         internal abstract void CopyItemsTo(Array destination, int index);
 
+        /// <summary>Sets every element to its default value (0, false, null).</summary>
+        public static void Clear(Array array)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            ClearBytes(array, 0, array._length);
+        }
+
+        /// <summary>Sets <paramref name="length"/> elements from <paramref name="index"/> to their default value.</summary>
+        public static void Clear(Array array, int index, int length)
+        {
+            if (array == null)
+                throw new ArgumentNullException(nameof(array));
+            // .NET throws IndexOutOfRangeException for each of these.
+            if (index < 0 || length < 0 || (uint)index + (uint)length > (uint)array._length)
+                throw new IndexOutOfRangeException();
+            ClearBytes(array, index, length);
+        }
+
+        // Zeroes the elements' bytes: an element's size is in the array's
+        // method table, and zero bytes are every type's default (no garbage
+        // collector to tell about cleared references). Not through the
+        // element type's own code (ClearItems): calling that virtual method
+        // would compile it for every array type in the program.
+        private static void ClearBytes(Array array, int index, int length)
+        {
+            unsafe
+            {
+                nuint size = array.m_pEEType->ComponentSize;
+                // The data starts after the method table and the length,
+                // padded to pointer size (MemoryMarshal.GetArrayDataReference).
+                ref byte data = ref Unsafe.AddByteOffset(ref Unsafe.As<RawData>(array).Data, (nint)sizeof(nint));
+                SpanHelpers.ClearWithoutReferences(ref Unsafe.AddByteOffset(ref data, (nint)((nuint)(uint)index * size)),
+                    (nuint)(uint)length * size);
+            }
+        }
+
         /// <summary>An empty T[]: the same one every time, so asking for it allocates nothing.</summary>
         public static T[] Empty<T>() => EmptyArray<T>.Value;
     }

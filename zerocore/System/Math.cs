@@ -117,6 +117,57 @@ namespace System
         [Intrinsic]
         public static double Round(double value) => Platform.rint(value);
 
+        // As .NET 11's: the exact value rounded to `digits` decimal places,
+        // then the nearest double to that, so Round(2.675, 2) is 2.67 (2.675 is
+        // really 2.67499999...). From 2^52 up (and NaN, infinities) a double has
+        // no fraction to round.
+        public static double Round(double value, int digits) => Round(value, digits, MidpointRounding.ToEven);
+
+        public static double Round(double value, MidpointRounding mode) => mode switch
+        {
+            MidpointRounding.ToEven => Round(value),
+            // 0.5 less a step: 0.49999999999999994 + 0.5 is 1, not 0.
+            MidpointRounding.AwayFromZero => Truncate(value + CopySign(0.49999999999999994, value)),
+            MidpointRounding.ToZero => Truncate(value),
+            MidpointRounding.ToNegativeInfinity => Floor(value),
+            MidpointRounding.ToPositiveInfinity => Ceiling(value),
+            _ => throw InvalidRounding(mode),
+        };
+
+        public static unsafe double Round(double value, int digits, MidpointRounding mode)
+        {
+            if (digits < 0)
+                throw new ArgumentOutOfRangeException(nameof(digits), "Rounding digits must be greater than or equal to 0.");
+            if ((uint)mode > (uint)MidpointRounding.ToPositiveInfinity)
+                throw InvalidRounding(mode);
+            if (digits == 0)
+                return Round(value, mode);
+            if (Abs(value) < 4503599627370496.0)
+            {
+                ulong bits = Number.RoundToDigits(*(ulong*)&value, digits, (int)mode, Number.DoubleFormat);
+                value = *(double*)&bits;
+            }
+            return value;
+        }
+
+        internal static ArgumentException InvalidRounding(MidpointRounding mode) =>
+            new ArgumentException("The value '" + ((int)mode).ToString() + "' is not valid for this usage of the type MidpointRounding.", nameof(mode));
+
+        // ---- decimal, as decimal's own methods ------------------------------
+
+        public static decimal Abs(decimal value) => decimal.Abs(value);
+        public static decimal Max(decimal val1, decimal val2) => decimal.Max(val1, val2);
+        public static decimal Min(decimal val1, decimal val2) => decimal.Min(val1, val2);
+        public static decimal Clamp(decimal value, decimal min, decimal max) => decimal.Clamp(value, min, max);
+        public static decimal Floor(decimal d) => decimal.Floor(d);
+        public static decimal Ceiling(decimal d) => decimal.Ceiling(d);
+        public static decimal Truncate(decimal d) => decimal.Truncate(d);
+        public static decimal Round(decimal d) => decimal.Round(d);
+        public static decimal Round(decimal d, int decimals) => decimal.Round(d, decimals);
+        public static decimal Round(decimal d, MidpointRounding mode) => decimal.Round(d, mode);
+        public static decimal Round(decimal d, int decimals, MidpointRounding mode) => decimal.Round(d, decimals, mode);
+        public static int Sign(decimal value) => decimal.Sign(value);
+
         public static double Pow(double x, double y) => Platform.pow(x, y);
         public static double Exp(double value) => Platform.exp(value);
         public static double Log(double value) => Platform.log(value);
@@ -378,6 +429,35 @@ namespace System
 
         [Intrinsic]
         public static float Round(float value) => Platform.rintf(value);
+
+        // As Math.Round on double, below 2^23.
+        public static float Round(float x, int digits) => Round(x, digits, MidpointRounding.ToEven);
+
+        public static float Round(float x, MidpointRounding mode) => mode switch
+        {
+            MidpointRounding.ToEven => Round(x),
+            MidpointRounding.AwayFromZero => Truncate(x + CopySign(0.49999997f, x)),
+            MidpointRounding.ToZero => Truncate(x),
+            MidpointRounding.ToNegativeInfinity => Floor(x),
+            MidpointRounding.ToPositiveInfinity => Ceiling(x),
+            _ => throw Math.InvalidRounding(mode),
+        };
+
+        public static unsafe float Round(float x, int digits, MidpointRounding mode)
+        {
+            if (digits < 0)
+                throw new ArgumentOutOfRangeException(nameof(digits), "Rounding digits must be greater than or equal to 0.");
+            if ((uint)mode > (uint)MidpointRounding.ToPositiveInfinity)
+                throw Math.InvalidRounding(mode);
+            if (digits == 0)
+                return Round(x, mode);
+            if (Abs(x) < 8388608.0f)
+            {
+                uint bits = (uint)Number.RoundToDigits(*(uint*)&x, digits, (int)mode, Number.SingleFormat);
+                x = *(float*)&bits;
+            }
+            return x;
+        }
 
         public static float Pow(float x, float y) => Platform.powf(x, y);
         public static float Exp(float value) => Platform.expf(value);

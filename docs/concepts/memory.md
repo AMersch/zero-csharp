@@ -369,8 +369,9 @@ check "your list is intact" (growing.Count = 100 && growing.Get(99) = 99)
 ### Scratch collections
 
 Besides spans, the scope makes lists and text that grow as needed, `ScratchList<T>` and
-`ScratchText`. They are `ref struct`s too, so the same rules keep them inside the callback, and a
-string to keep is copied out into an arena of yours:
+`ScratchText`. They are `ref struct`s too, so the same rules keep them inside the callback. What you
+keep is copied out into an arena of yours: a string with `ToArenaString(arena)`, a list with
+`Clone(arena)` (below, with the dictionary):
 
 <!-- sample: samples/Scratch.cs lists -->
 ```csharp
@@ -470,7 +471,9 @@ let rolls = [| 3; 6; 3; 1; 6; 3 |]
 let mostCommon = Arena.Scratch(ReadOnlySpan<int>(rolls), mostCommonOf)
 ```
 
-`Clone(arena)` copies one into an arena of yours, to keep after the callback:
+`Clone(arena)` copies a scratch collection into an arena of yours, to keep after the callback: a
+`ScratchDict` becomes a `Dict`, a `ScratchHashSet` an `ArenaHashSet` and a `ScratchList` an
+`ArenaList`. Only the copy's memory comes from your arena; the scratch one goes as usual:
 
 <!-- sample: samples/Scratch.cs dict-clone -->
 ```csharp
@@ -504,6 +507,38 @@ let squaresTable =
 
 let results = Arena.Create(4096un)
 let kept = Arena.Scratch(results, squaresTable)
+```
+
+A list comes out the same way:
+
+<!-- sample: samples/Scratch.cs list-clone -->
+```csharp
+// Clone copies a scratch list into an arena of yours: the items
+// to keep, without the scratch list's spare room.
+ArenaList<int> squaresKept = Arena.Scratch(ref keep,
+    static (scoped ScratchScope scratch, scoped ref Arena target) =>
+    {
+        ScratchList<int> squares = scratch.List<int>();
+        for (int i = 1; i <= 5; i++)
+            squares.Add(i * i);
+        return squares.Clone(target);
+    });
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Memory.fs list-clone -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Clone copies a scratch list into an arena of yours: the items to keep,
+// without the scratch list's spare room.
+let squaresList =
+    ScratchFuncIn<Arena, ArenaList<int>>(fun scratch target ->
+        let squares = scratch.List<int>()
+        for i in 1 .. 5 do
+            squares.Add(i * i)
+        squares.Clone(target))
+
+let keptList = Arena.Scratch(results, squaresList)
 ```
 
 A `ScratchPool<T>` from `scratch.Pool<T>()` holds items found by handles, as a `Pool<T>` does. Its
@@ -908,7 +943,7 @@ nothing may keep a reference to one. The compiler can break that rule for you in
 // The trap: the lambda captures `limit`, so every call of CountAbove
 // allocates a closure to hold `limit`, and a delegate, never freed.
 static int CountAbove(int[] numbers, int limit)
-    => numbers.Where(x => x > limit).Count();
+    => numbers.AsQuery().Where(x => x > limit).Count();
 ```
 
 </div>

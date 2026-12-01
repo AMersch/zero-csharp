@@ -252,14 +252,14 @@ File.GetInfo("dirs.tmp/notes.txt", &info) |> ignore
 let age = Clock.UnixMilliseconds - info.LastWriteUnixMilliseconds
 ```
 
-The error codes, `Copy`, `Move` and `GetInfo` work on Linux, macOS, Windows, Android and
-WebAssembly, as directories do (see [Work with paths and directories](work-with-paths-and-directories.html)).
+The error codes, `Copy`, `Move` and `GetInfo` work on Linux, macOS, Windows, Android,
+WebAssembly and the Commander X16, as directories do (see [Work with paths and directories](work-with-paths-and-directories.html)).
 
 ## On each target
 
 `File` calls the C library's `fopen`, `fread`, `fwrite`, `fseeko`, `ftello`, `fclose` and `remove`.
-They are the system's own on Linux, macOS, Windows, Android and WebAssembly, and `dos/runtime.c` and
-`efi/machine.c` supply them on DOS and UEFI. What differs:
+They are the system's own on Linux, macOS, Windows, Android and WebAssembly, and `dos/runtime.c`,
+`efi/machine.c` and `cx16/runtime.c` supply them on DOS, UEFI and the Commander X16. What differs:
 
 - **WebAssembly** programs see only the directories the runtime grants. `./run.sh --wasm` runs
   wasmtime with `--dir=.`, the current directory.
@@ -267,6 +267,8 @@ They are the system's own on Linux, macOS, Windows, Android and WebAssembly, and
 - **UEFI** paths start at the root of the volume the program was loaded from; `/` and `\` both work.
 - **Windows** paths go to the system as UTF-16, converted from UTF-8 by `win/runtime.c`, so any name
   works, as on Linux.
+- **Commander X16** files are on its SD card: four open at once, no asynchronous functions, and more in
+  [Build for the Commander X16](build-for-cx16.html#files-on-the-disk).
 
 On DOS and UEFI there is no buffering underneath: each `Read` or `Write` is one call to DOS or the
 firmware, so read and write in large pieces.

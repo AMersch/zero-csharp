@@ -14,8 +14,9 @@ platform. [Build for the Commodore 64](build-for-c64.html) explains the pipeline
 **This target is community-maintained,** by [AMersch](https://github.com/AMersch). CI doesn't wait for it
 (its tests need x16emu and the X16's ROM), and changes to the C64's runtime aren't carried over by themselves.
 
-There so far: C# and `lib/`, the screen and the keyboard as the console, the clock, `Math`, fibers, and the
-banked RAM, for data and for code. Files, graphics, sprites, sound and the mouse are not there yet.
+There so far: C# and `lib/`, the screen and the keyboard as the console, files and folders on the SD card, the
+clock, `Math`, fibers, and the banked RAM, for data and for code. Graphics, sprites, sound and the mouse are
+not there yet.
 
 The X16 has far more memory than a C64 (512 KB of banked RAM as the emulator starts, up to 2 MB), but a
 program's pointers are 16 bits, so what it can address directly is the fixed RAM from $0801 to $9EFF:
@@ -51,8 +52,105 @@ x16emu -prg bin/Debug/zero03/cx16/Hello.prg -run -fsroot bin/Debug/zero03/cx16
 `dotnet run` doesn't start an emulator. The first build downloads NativeAOT-LLVM and llvm-mos into the user's
 cache. On a Mac, NativeAOT-LLVM runs in a container: the `docker` command must be there (Docker Desktop, Colima,
 or a `docker` link to Podman), and the project and the package cache must be in folders it can mount. Calling
-`lib/Banks.cs` in a program built for another target fails at the link. Linux arm64 can't build for the X16
-(llvm-mos has no build for it).
+`lib/Banks.cs` or `lib/Disk.cs` in a program built for another target fails at the link. Linux arm64 can't
+build for the X16 (llvm-mos has no build for it).
+
+## Files on the disk
+
+`File` (`lib/File.cs`) reads and writes the SD card, or a drive on the serial bus. `cx16/runtime.c` uses the
+KERNAL's file calls for it, not llvm-mos's stdio, which is made for the old Commodore drives: it can't open a
+file on the SD card for reading, and allows only 16 characters of a name.
+
+```csharp no-sample
+File.WriteAllText("notes.txt", "hello\n");
+File.AppendAllText("notes.txt", "more\n");
+File.WriteAllBytes("#9:data.bin", bytes);       // on device 9
+// in a folder
+File.TryReadAllText(arena, "//levels/:one.txt", out string text);
+```
+
+- **Names:** long names and spaces are fine, up to about 70 characters with the folder; a comma isn't (the drive
+  takes what follows for the file's type). Upper and lower case find the same file.
+- **Folders:** `"folder/name"` from the current folder, which `Directory.SetCurrentDirectory` (or
+  `Disk.Command("cd:folder")`) changes, and `"/folder/name"` from the root. CBM DOS's own forms work too, where
+  `//folder/:name` is from the root and `/folder/:name` from the current folder.
+- **Device:** a path starting with `#` and a number and a colon is on that device (8 to 30):
+  `"#9:data.bin"`. Without it, a file is on the device the program was loaded from, 8 for the SD
+  card. A device that isn't there closes all the program's open files, because the KERNAL can't open
+  anything else until it has.
+- **Binary:** every file is read and written byte for byte.
+- **Moving about:** a file opened for reading can be moved anywhere with `Seek`, and `Length` and
+  `Position` work, but only by reading (forward) or opening it again (backward): `Length` reads a file
+  through twice. A file opened for writing, or for appending, can only go on from where it is.
+  `File.OpenAppend` adds to a file (it reads the folder's listing to find the end); `File.Create` replaces one. A `FileStream` opened to read and write moves
+  anywhere at no cost (below).
+- **Limits:** four files open at once. `File.Delete` says false for a file that isn't there.
+
+### The other file APIs
+
+The rest of `File`, `Directory`, `Path` and `FileStream` work as on the other systems, through
+`cx16/runtime.c`, except the asynchronous forms (`ReadAllTextAsync` and the like), which need threads: a program
+that calls them doesn't build.
+
+```csharp no-sample
+File.GetInfo("a.txt", out FileInfo info);  // length, date, folder or not
+File.Move("a.txt", "levels/a.txt", overwrite: true);
+Directory.Create("levels/deep");
+foreach (DirectoryEntry entry in Directory.Enumerate("levels")) { }
+using var save = new FileStream("save.bin", FileMode.OpenOrCreate,
+    FileAccess.ReadWrite, FileShare.None, 64);
+```
+
+- **What it costs:** the drive has no "stat", so `File.Exists`, `GetInfo` and what builds on them read the
+  folder's listing. These APIs are much code: expect banks, and leave out what isn't needed.
+- **Read and write at once** is CMDR-DOS's `,M` mode with its position command; a drive on the serial bus
+  hasn't got it.
+- **Memory:** `FileStream` takes a 4 KB buffer from the heap unless given a smaller size, and
+  `Directory.Enumerate` holds the folder's entries on the heap until the loop ends.
+- **No `catch`:** on the 6502 an exception ends the program. Use the forms that return a `FileError`
+  (`FileStream.TryOpen`).
+- **Names** don't tell capitals apart (FAT32), and can't hold a comma, `*` or `?`. A path is at most 127 bytes:
+  the buffers for it are on the stack.
+- **Appending** finds the file's end in the folder's listing. A drive on the serial bus counts in blocks, so
+  there an appended file's `Position` and `Length` are only about right.
+
+### Folders
+
+`Disk` (`lib/Disk.cs`) lists a folder and sends commands to the drive:
+
+```csharp no-sample
+char[] name = new char[80];
+if (Disk.OpenDirectory())  // the current folder; or OpenDirectory("levels")
+{
+    while (Disk.Next())
+    {
+        int length = Disk.CopyName(name);       // and Disk.Size, Disk.IsFolder
+        Out.Line(new ReadOnlySpan<char>(name, 0, length));
+    }
+}
+Disk.Command("md:levels");  // make a folder; "cd:..", "rd:levels", "r:new=old"
+```
+
+- `OpenDirectory` reads the whole folder at once into the topmost bank of the banked RAM (a program that uses it
+  has one bank less for `Banks`), because CMDR-DOS can't have a listing open while files are used: it then ends
+  early, gives nonsense or hangs. So the loop may open, write and delete files, and goes through the folder as
+  it was. The bank holds some 250 entries; `Disk.IsComplete` says false if there were more.
+- It says false for a folder or a device that isn't there.
+- A drive on the serial bus gives sizes in blocks of 254 bytes, not bytes. Nothing here was tried with one.
+- `samples/DiskList.cs` and `DiskFolders.cs` test it. `samples/DiskFiles.cs`, `DiskInfo.cs` and `DiskChange.cs`
+  test the files; `samples/Files.cs` is for the other targets (it wants 64 KB arenas and writes into the middle
+  of files).
+
+### On the emulator and on a card
+
+Without a card image the emulator serves a folder of the computer as the disk (`-fsroot`, which `run.sh` points
+at `bin/cx16/`). That is more forgiving than the SD card's own DOS, and different with folders: a listing of a
+named folder shows the root, so `Directory.Enumerate` and `Disk` can't list one there, and
+`Directory.Delete(path, recursive: true)` fails with `NotFound`. It also takes no folder in
+CBM DOS's `folder/:name` form: the library sends plain paths, and so should `Disk.Command`
+(`"s:folder/name"`), or a file of the same name in the root is removed, which is a file on your computer. `X16_SDCARD=sdcard.img.zip ./run.sh --cx16 Name` runs a program with a copy of a card
+image instead (the emulator's release has an empty one), and where there is one, `./test.sh --cx16` runs the
+samples that use the disk both ways.
 
 ## Time and random numbers
 
@@ -110,6 +208,21 @@ processor sees one bank at a time in a window at $A000, and `Banks` switches the
 $00), copies, and switches back, with interrupts off. Addresses run over the banks without a gap, so a
 copy can cross from one into the next. A copy that doesn't fit in the banks returns false and does
 nothing. The banks hold whatever was in them at startup. `samples/BanksDemo.cs` checks all of it.
+
+### Loading a file into the banks
+
+`Banks.Load` reads a whole file from the card straight into the banks and returns how many bytes it was,
+or -1:
+
+```csharp no-sample
+int length = Banks.Load(0, "level1.bin");     // or "data/level1.bin"
+```
+
+It is one KERNAL `LOAD`, without the code behind `File`: a program that only loads a file came out at
+6 KB, where one that reads it with `File` and writes it to the banks was 24 KB. The name is ASCII, in the
+current folder of the drive the program came from. Leave room: the length isn't known before the file is
+read, and a file longer than the banks from that address on overwrites what is there.
+`samples/BankLoad.cs` checks it.
 
 ### Arrays in the banks
 

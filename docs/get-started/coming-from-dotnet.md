@@ -15,6 +15,7 @@ instead, and lists what compiles as usual but behaves differently.
 | In .NET | Here | More |
 |---|---|---|
 | `Console.Write`, `Console.WriteLine` | The same; `Console.WriteLine($"...")` writes each hole straight to stdout, without building a string | [Format text](../how-to/format-text.html) |
+| `Console.Error`, `Console.SetError`, `Console.Out`, `eprintfn` | The same: standard error, written after what stdout holds so the two stay in order; on DOS and the C64, the screen | [Format text](../how-to/format-text.html#write-to-stderr-console.error) |
 | `Console.ReadLine()` | The same, a new string never freed; in a loop, `In.ReadLine(buffer)` into a `Span<char>` you provide | [Read input](../how-to/read-input.html) |
 | `Console.ReadKey`, `Console.KeyAvailable` | The same, on every target, the C64 and DOS included | [Read input](../how-to/read-input.html#read-keys-one-at-a-time) |
 | `Console.OpenStandardInput().Read` | `In.Read(bytes)` into a `Span<byte>` you provide | [Read input](../how-to/read-input.html#read-bytes-instead-of-lines) |
@@ -35,6 +36,7 @@ instead, and lists what compiles as usual but behaves differently.
 | `Process.Start` | `Process`, with .NET 11's API | [Start programs](../how-to/start-programs.html) |
 | `Utf8JsonReader`, `Utf8JsonWriter` | The same, in `System.Text.Json` | [Read and write JSON](../how-to/read-and-write-json.html) |
 | `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeZoneInfo`, `Stopwatch` | The same, in zerocore; local time from the system's zone, with no time zone database for other zones | [Work with dates and times](../how-to/work-with-dates-and-times.html) |
+| `Guid`, `Guid.NewGuid`, `Guid.CreateVersion7` | The same, in zerocore; new ones need a source of random bytes, which DOS, microcontrollers and the C64 don't have | [Unique identifiers](../how-to/use-cryptography.html#unique-identifiers) |
 | `Random` | `Random`, a struct with .NET's method names: pass it by `ref` | [Use the clock and random numbers](../how-to/use-the-clock-and-random-numbers.html) |
 | `Environment.Exit`, `GetEnvironmentVariable`, `ProcessorCount`, `TickCount64`, `NewLine` | The same, in zerocore; `NewLine` is `"\n"` on every target | [Read environment variables and exit](../how-to/use-the-environment.html) |
 | `Vector128.IsHardwareAccelerated`, `Avx2.IsSupported` at run time | Decided when building, by `ZeroInstructionSet` (`-m`) | [Use SIMD](../how-to/use-simd.html) |
@@ -42,8 +44,9 @@ instead, and lists what compiles as usual but behaves differently.
 | `[DllImport]`, `[LibraryImport]` | Work, bound when linking; `ZeroDllImports` names libraries besides `libc` and `libm.so.6`. No marshalling: numbers, pointers, enums and structs of them | [Install with dotnet](install-with-dotnet.html#call-c-functions) |
 | `[UnmanagedCallersOnly]` exports, NativeAOT's `NativeLib=Shared` | The same | [Build a native library](../how-to/build-a-native-library.html) |
 
-There is no reflection, no `JsonSerializer` or `JsonDocument`, and no `HttpClient`. For anything else
-the C library has, call it yourself with `[DllImport]`.
+There is no reflection: `JsonSerializer` works through its source generator instead
+([Turn objects into JSON and back](../how-to/serialize-json.html)). There is no `HttpClient`. For
+anything else the C library has, call it yourself with `[DllImport]`.
 
 ## Output and input
 
@@ -139,17 +142,20 @@ Their API is smaller than .NET's and shaped by arenas: `Create(arena)` instead o
 
 ## LINQ
 
-`lib/Seq.cs` has LINQ's operators over arrays, spans and lists, with the same names, and
-`from ... where ... select` works too. Each query is a chain of structs, so it allocates nothing:
+`lib/Seq.cs` has LINQ's operators over arrays, spans, lists and the other collections, with the same
+names, and `from ... where ... select` works too. A query starts from `AsQuery()`, which leaves `Where`
+and `Select` on arrays and .NET's collections to .NET's own LINQ: code with `using System.Linq` builds
+for .NET as before. Each query is a chain of structs, so it allocates nothing:
 
 <!-- sample: samples/Queries.cs operators -->
 ```csharp
 // Operators chain like LINQ's. `static` lambdas are allocated once,
 // the first time they run, and reused after that.
-int evenSquares = numbers.Where(static x => x % 2 == 0)
+int evenSquares = numbers.AsQuery()
+                         .Where(static x => x % 2 == 0)
                          .Select(static x => x * x)
                          .Sum();
-int big = numbers.Where(static x => x > 4).Count();
+int big = numbers.AsQuery().Where(static x => x > 4).Count();
 ```
 
 A `static` lambda is allocated once and reused. One that captures a local allocates a closure each

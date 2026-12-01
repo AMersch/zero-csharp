@@ -12,6 +12,7 @@
 #define DEBUG
 
 using System;
+using System.Collections.Generic;
 
 namespace GuardsSample;
 
@@ -54,6 +55,11 @@ public static class Program
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
+            Console.WriteLine("  list-changed         a List changed while a query over it runs");
+            Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
+            Console.WriteLine("  null-string-query    a query over a null string");
+            Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
+            Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
             Console.WriteLine("  bad-base64           Convert.FromBase64String on text that isn't Base64");
             Console.WriteLine("  string-builder-range a StringBuilder.Remove past the end");
             Console.WriteLine("  bad-pattern          Regex.Create with a pattern that isn't valid");
@@ -128,7 +134,28 @@ public static class Program
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
             // A chunk per processor (at least 2048 items each), at most 4: the
             // Uno R4's one processor gets 8 KB of its 32 KB, not 40.
-            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsParallel().Where(static x => x > 0).Min(); break;
+            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsQuery().AsParallel().Where(static x => x > 0).Min(); break;
+            case "list-changed":
+                List<int> items = new() { 1, Opaque(2), 3 };
+                foreach (int item in items.AsQuery().Where(static x => x > 1))
+                    items.Add(item);
+                break;
+            case "null-string-query": NullText().AsQuery().Where(static c => c == 'a').Count(); break;
+            case "set-changed":
+                HashSet<int> seen = new() { 1, Opaque(2), 3 };
+                foreach (int item in seen.AsQuery().Where(static x => x > 1))
+                    seen.Add(item * 10);
+                break;
+            case "list-parallel-grown":
+                List<int> grown = new() { 1, Opaque(2), 3 };
+                // One Add: the list stays in its array of 4, so nothing is freed
+                // under the chunk; the check after the run sees the new Count.
+                grown.AsQuery().AsParallel().Where(x => { if (x == 1) grown.Add(x); return true; }).Count();
+                break;
+            case "dict-parallel-changed":
+                Dictionary<int, int> squares = new() { [1] = 1, [Opaque(2)] = 4 };
+                squares.AsQuery().AsParallel().Where(p => { squares[p.Key + 10] = 0; return true; }).Count();
+                break;
             case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
             case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;
@@ -137,6 +164,7 @@ public static class Program
             case "scratch-outer-text": ScratchOuterText(); break;
             case "ptr-null": PtrNull(); break;
             case "ptr-after-reset": PtrAfterReset(); break;
+            case "register-index": RegisterIndexOutOfRange(); break;
             case "custom-format": Console.WriteLine(Opaque(1.5).ToString("0.00")); break;
             case "bad-format-item": Console.WriteLine(string.Format("{0:F2", Opaque(1.5))); break;
             case "pool-removed": PoolRemoved(); break;
@@ -588,6 +616,15 @@ public static class Program
         });
     }
 
+    // A register set has as many as the chip: GPIO0_CTRL to GPIO47_CTRL.
+    // The address is worked out (and refused) before any access, so this
+    // runs on every target.
+    static void RegisterIndexOutOfRange()
+    {
+        var bank = new Rp2350.IoBank0Block(0);
+        Console.WriteLine((ulong)bank.GpioCtrl(Opaque(48)).Address);
+    }
+
     static void PtrNull()
     {
         Ptr<int> nothing = default;
@@ -863,6 +900,9 @@ public static class Program
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static string NullText() => null;
 
     // int.MaxValue, 1, 0 ..., -1 at 9: only a running total overflows, which
     // Sum in vector lanes doesn't see (Queries checks that side).

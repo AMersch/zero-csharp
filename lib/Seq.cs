@@ -19,8 +19,19 @@
 //   and with every MoveNext inlined the whole query compiles to one loop, as
 //   fast as one written by hand. Its fields hold what a lambda would capture.
 //
-// Queries start from a span (arrays included), an ArenaList<T> (AsQuery) or
-// Seq.Range. Query syntax works too: `from x in numbers where x > 2 select x`.
+// Queries start from a span (arrays included), a string's chars, a List<T>, a
+// Dictionary (or its Keys or Values), a HashSet, a Queue, a Stack, a BitArray,
+// an ArenaList<T> (AsQuery) or Seq.Range. The generic .NET collections are
+// read as .NET reads them: changing one while a query runs throws, as foreach
+// over it does. A BitArray is read by index (its enumerator would box each
+// bit).
+//
+// A query starts from AsQuery(). On a span (and so an array), a string and
+// .NET's collections, Where, Select and AsParallel are left to .NET's LINQ and
+// PLINQ: these would win over Enumerable's (a closer type, or C# 14's array to
+// span conversion), and code using System.Linq on .NET would then get a Query,
+// with no OrderBy or ToList(), and stop compiling. Query syntax works too:
+// `from x in numbers.AsQuery() where x > 2 select x`.
 // ToList(arena) is the way to keep results.
 //
 // Like .NET's, the operators take shortcuts where the source allows: Count of
@@ -44,7 +55,10 @@
 // ends, and a query can't be stored in a field (it's a ref struct).
 
 using System;
+using System.Collections;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 /// <summary>A source of items for a <see cref="Query{T, TSource}"/>, read one at a time.</summary>
 public interface ISeqSource<T>
@@ -108,6 +122,9 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     {
         _source = source;
     }
+
+    // The source, for AsParallel on a query straight from AsQuery (SeqParallel.cs).
+    internal readonly TSource Source => _source;
 
     /// <summary>The items <paramref name="predicate"/> accepts.</summary>
     public Query<T, WhereSource<T, TSource>> Where(Func<T, bool> predicate)
@@ -228,34 +245,119 @@ public static partial class Seq
     public static Query<T, SpanSource<T>> AsQuery<T>(this ReadOnlySpan<T> span)
         => new(new SpanSource<T>(span));
 
-    /// <summary>The items of <paramref name="span"/> that <paramref name="predicate"/> accepts.</summary>
-    public static Query<T, WhereSource<T, SpanSource<T>>> Where<T>(this ReadOnlySpan<T> span, Func<T, bool> predicate)
-        => span.AsQuery().Where(predicate);
-
-    /// <summary>The items of <paramref name="span"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
-    public static Query<T, WhereSource<T, TState, SpanSource<T>>> Where<T, TState>(this ReadOnlySpan<T> span, TState state, Func<TState, T, bool> predicate)
-        => span.AsQuery().Where(state, predicate);
-
-    /// <summary>Each item of <paramref name="span"/> turned into another by <paramref name="selector"/>.</summary>
-    public static Query<TResult, SelectSource<T, TResult, SpanSource<T>>> Select<T, TResult>(this ReadOnlySpan<T> span, Func<T, TResult> selector)
-        => span.AsQuery().Select(selector);
-
-    /// <summary>Each item of <paramref name="span"/> turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
-    public static Query<TResult, SelectSource<T, TResult, TState, SpanSource<T>>> Select<T, TState, TResult>(this ReadOnlySpan<T> span, TState state, Func<TState, T, TResult> selector)
-        => span.AsQuery().Select(state, selector);
-
-    /// <summary>The items of <paramref name="span"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
-    public static Query<T, WhereStructSource<T, TPredicate, SpanSource<T>>> Where<T, TPredicate>(this ReadOnlySpan<T> span, TPredicate predicate)
-        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
-        => span.AsQuery().Where(predicate);
-
-    // No Select with a struct here: C# can't infer its TResult, and with T
-    // to name as well it would read span.Select<int, Square, long>(new()).
-    // span.AsQuery().Select<Square, long>(new()) reads better.
+    // No Where or Select on a span: they'd catch arrays (C# 14 converts an
+    // array to a span for an extension) ahead of .NET's Enumerable, so a
+    // query over a span or an array starts from AsQuery() (see the top).
 
     /// <summary>A query over the items of <paramref name="list"/>, read with Get, so adding to the list while the query runs is safe.</summary>
-    public static Query<T, ListSource<T>> AsQuery<T>(this ArenaList<T> list) where T : unmanaged
+    public static Query<T, ArenaListSource<T>> AsQuery<T>(this ArenaList<T> list) where T : unmanaged
+        => new(new ArenaListSource<T>(list));
+
+    /// <summary>
+    /// A query over the items of <paramref name="list"/>, read with its
+    /// enumerator: as on .NET, changing the list while the query runs throws
+    /// an InvalidOperationException.
+    /// </summary>
+    public static Query<T, ListSource<T>> AsQuery<T>(this List<T> list)
         => new(new ListSource<T>(list));
+
+    // The other collections: read with their enumerators (CollectionSource),
+    // with the same Where and Select shortcuts as a span or a List.
+
+    /// <summary>A query over the pairs of <paramref name="dictionary"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
+    public static Query<KeyValuePair<TKey, TValue>, CollectionSource<KeyValuePair<TKey, TValue>, Dictionary<TKey, TValue>, Dictionary<TKey, TValue>.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue> dictionary)
+    {
+        if (dictionary == null)
+            throw new ArgumentNullException("source");
+        return new(new CollectionSource<KeyValuePair<TKey, TValue>, Dictionary<TKey, TValue>, Dictionary<TKey, TValue>.Enumerator>(dictionary, dictionary.GetEnumerator()));
+    }
+
+    /// <summary>A query over the keys in <paramref name="keys"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
+    public static Query<TKey, CollectionSource<TKey, Dictionary<TKey, TValue>.KeyCollection, Dictionary<TKey, TValue>.KeyCollection.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue>.KeyCollection keys)
+    {
+        if (keys == null)
+            throw new ArgumentNullException("source");
+        return new(new CollectionSource<TKey, Dictionary<TKey, TValue>.KeyCollection, Dictionary<TKey, TValue>.KeyCollection.Enumerator>(keys, keys.GetEnumerator()));
+    }
+
+    /// <summary>A query over the values in <paramref name="values"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
+    public static Query<TValue, CollectionSource<TValue, Dictionary<TKey, TValue>.ValueCollection, Dictionary<TKey, TValue>.ValueCollection.Enumerator>> AsQuery<TKey, TValue>(this Dictionary<TKey, TValue>.ValueCollection values)
+    {
+        if (values == null)
+            throw new ArgumentNullException("source");
+        return new(new CollectionSource<TValue, Dictionary<TKey, TValue>.ValueCollection, Dictionary<TKey, TValue>.ValueCollection.Enumerator>(values, values.GetEnumerator()));
+    }
+
+    /// <summary>A query over the items of <paramref name="set"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
+    public static Query<T, CollectionSource<T, HashSet<T>, HashSet<T>.Enumerator>> AsQuery<T>(this HashSet<T> set)
+    {
+        if (set == null)
+            throw new ArgumentNullException("source");
+        return new(new CollectionSource<T, HashSet<T>, HashSet<T>.Enumerator>(set, set.GetEnumerator()));
+    }
+
+    /// <summary>A query over the items of <paramref name="queue"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
+    public static Query<T, CollectionSource<T, Queue<T>, Queue<T>.Enumerator>> AsQuery<T>(this Queue<T> queue)
+    {
+        if (queue == null)
+            throw new ArgumentNullException("source");
+        return new(new CollectionSource<T, Queue<T>, Queue<T>.Enumerator>(queue, queue.GetEnumerator()));
+    }
+
+    /// <summary>A query over the items of <paramref name="stack"/>, read with its enumerator: changing it while the query runs throws, as on .NET.</summary>
+    public static Query<T, CollectionSource<T, Stack<T>, Stack<T>.Enumerator>> AsQuery<T>(this Stack<T> stack)
+    {
+        if (stack == null)
+            throw new ArgumentNullException("source");
+        return new(new CollectionSource<T, Stack<T>, Stack<T>.Enumerator>(stack, stack.GetEnumerator()));
+    }
+
+    /// <summary>
+    /// A query over the bits of <paramref name="bits"/>, read by index (its
+    /// enumerator would box each bit). .NET's LINQ reads them through
+    /// bits.Cast&lt;bool&gt;(), with the same results.
+    /// </summary>
+    public static Query<bool, BitArraySource> AsQuery(this BitArray bits)
+    {
+        if (bits == null)
+            throw new ArgumentNullException("source");
+        return new(new BitArraySource(bits, 0, int.MaxValue));
+    }
+
+    /// <summary>The bits of <paramref name="bits"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<bool, WhereSource<bool, BitArraySource>> Where(this BitArray bits, Func<bool, bool> predicate)
+        => bits.AsQuery().Where(predicate);
+
+    /// <summary>The bits of <paramref name="bits"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<bool, WhereSource<bool, TState, BitArraySource>> Where<TState>(this BitArray bits, TState state, Func<TState, bool, bool> predicate)
+        => bits.AsQuery().Where(state, predicate);
+
+    /// <summary>Each bit of <paramref name="bits"/> turned into another value by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<bool, TResult, BitArraySource>> Select<TResult>(this BitArray bits, Func<bool, TResult> selector)
+        => bits.AsQuery().Select(selector);
+
+    /// <summary>Each bit of <paramref name="bits"/> turned into another value by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<bool, TResult, TState, BitArraySource>> Select<TState, TResult>(this BitArray bits, TState state, Func<TState, bool, TResult> selector)
+        => bits.AsQuery().Select(state, selector);
+
+    /// <summary>The bits of <paramref name="bits"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<bool, WhereStructSource<bool, TPredicate, BitArraySource>> Where<TPredicate>(this BitArray bits, TPredicate predicate)
+        where TPredicate : struct, ISeqPredicate<bool>, allows ref struct
+        => bits.AsQuery().Where(predicate);
+
+    // A string's chars, over its span, so a query straight over it gets
+    // vectors. A null string throws, as .NET's LINQ does.
+
+    /// <summary>A query over the chars of <paramref name="text"/>.</summary>
+    public static Query<char, SpanSource<char>> AsQuery(this string text)
+        => NotNullText(text).AsSpan().AsQuery();
+
+    internal static string NotNullText(string text)
+    {
+        if (text == null)
+            throw new ArgumentNullException("source");
+        return text;
+    }
 
     /// <summary>The <paramref name="count"/> numbers from <paramref name="start"/> up.</summary>
     public static Query<int, RangeSource> Range(int start, int count)
@@ -475,13 +577,13 @@ public struct Group<TKey, T> where TKey : unmanaged where T : unmanaged
     public ArenaList<T> Items;
 }
 
-/// <summary>The items of an ArenaList, in order.</summary>
-public struct ListSource<T> : ISeqSource<T> where T : unmanaged
+/// <summary>The items of an ArenaList, in order, read with Get.</summary>
+public struct ArenaListSource<T> : ISeqSource<T> where T : unmanaged
 {
     readonly ArenaList<T> _list;
     int _index;
 
-    internal ListSource(ArenaList<T> list)
+    internal ArenaListSource(ArenaList<T> list)
     {
         _list = list;
         _index = -1;
@@ -514,6 +616,177 @@ public struct ListSource<T> : ISeqSource<T> where T : unmanaged
     public bool TrySkip(int count)
     {
         _index += Math.Min(count, Seq.Left(_list.Count, _index));
+        return true;
+    }
+}
+
+/// <summary>
+/// The items of a List, in order, read with the list's enumerator, so a
+/// change to the list stops the query with .NET's InvalidOperationException.
+/// </summary>
+public struct ListSource<T> : ISeqSource<T>
+{
+    readonly List<T> _list;
+    List<T>.Enumerator _items;
+    int _read;
+
+    internal List<T> List => _list; // for AsParallel
+
+    internal ListSource(List<T> list)
+    {
+        if (list == null)
+            throw new ArgumentNullException("source");
+        _list = list;
+        _items = list.GetEnumerator();
+        _read = 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        if (!_items.MoveNext())
+            return false;
+        _read++;
+        return true;
+    }
+
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _items.Current;
+    }
+
+    // As .NET's Sum, Min and Max over a List: its array, not checked for
+    // changes, since they run none of the caller's code while they read.
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        ReadOnlySpan<T> all = CollectionsMarshal.AsSpan(_list);
+        span = all.Slice(Math.Min(_read, all.Length));
+        return true;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = Math.Max(_list.Count - _read, 0);
+        return true;
+    }
+
+    // Past the items through the enumerator, keeping its check for changes,
+    // but running no lambda on them: Skip over a Select doesn't run the
+    // selector for the items it skips, as on .NET.
+    public bool TrySkip(int count)
+    {
+        while (count-- > 0 && _items.MoveNext())
+            _read++;
+        return true;
+    }
+}
+
+/// <summary>
+/// The items of a collection that can only be enumerated (a Dictionary, its
+/// Keys or Values, a HashSet, a Queue, a Stack), read with its enumerator, so
+/// a change to it stops the query with .NET's InvalidOperationException.
+/// </summary>
+public struct CollectionSource<T, TCollection, TEnumerator> : ISeqSource<T>
+    where TCollection : class, IReadOnlyCollection<T>
+    where TEnumerator : struct, IEnumerator<T>
+{
+    readonly TCollection _collection;
+    TEnumerator _items;
+    int _read;
+
+    internal TCollection Collection => _collection; // for AsParallel
+    internal TEnumerator Items => _items;
+
+    internal CollectionSource(TCollection collection, TEnumerator items)
+    {
+        _collection = collection;
+        _items = items;
+        _read = 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext()
+    {
+        if (!_items.MoveNext())
+            return false;
+        _read++;
+        return true;
+    }
+
+    public T Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _items.Current;
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        span = default;
+        return false;
+    }
+
+    // The collection's Count, as .NET's Count() of one.
+    public bool TryGetCount(out int count)
+    {
+        count = Math.Max(_collection.Count - _read, 0);
+        return true;
+    }
+
+    // As on .NET, Skip over a Select of one of these runs the selector for
+    // the items it skips (unlike over a List), so Skip moves item by item.
+    public bool TrySkip(int count) => false;
+}
+
+/// <summary>
+/// The bits of a BitArray, in order, read with Get. Each read checks the
+/// index against the array's Length then, so a bit set meanwhile is read as
+/// it is, and a shorter array ends the query early.
+/// </summary>
+public struct BitArraySource : ISeqSource<bool>
+{
+    readonly BitArray _bits;
+    readonly int _end; // int.MaxValue: up to the array's Length
+
+    internal BitArray Bits => _bits; // for AsParallel
+    int _index;
+
+    internal BitArraySource(BitArray bits, int start, int end)
+    {
+        _bits = bits;
+        _index = start - 1;
+        _end = end;
+    }
+
+    int End => Math.Min(_end, _bits.Length);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool MoveNext() => ++_index < End;
+
+    public bool Current
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _bits.Get(_index);
+    }
+
+    public bool TryGetSpan(out ReadOnlySpan<bool> span)
+    {
+        span = default;
+        return false;
+    }
+
+    // The array's Count, as .NET's Count() of bits.Cast<bool>().
+    public bool TryGetCount(out int count)
+    {
+        count = Math.Max(End - (_index + 1), 0);
+        return true;
+    }
+
+    // As .NET 11's bits.Cast<bool>(): Skip over a Select doesn't run the
+    // selector for the bits it skips.
+    public bool TrySkip(int count)
+    {
+        _index += Math.Min(count, Math.Max(End - (_index + 1), 0));
         return true;
     }
 }

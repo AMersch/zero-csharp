@@ -805,6 +805,19 @@ public static class Program
             allSeven &= item == 7;
         sevens.Slice(10, 280).Clear();
         Check("big Fill and Clear", allSeven && sevens[9] == 7 && sevens[10] == 0 && sevens[289] == 0 && sevens[290] == 7);
+        // Array.Clear zeroes the elements' bytes, by the element size the
+        // array's type records: 3-byte structs and references too.
+        Three[] threes = [new Three { A = 1, B = 2, C = 3 }, new Three { A = 4, B = 5, C = 6 }, new Three { A = 7, B = 8, C = 9 }];
+        Array.Clear(threes, Opaque(1), 1);
+        Check("Array.Clear(array, index, length)",
+            threes[0].C == 3 && threes[1].A == 0 && threes[1].C == 0 && threes[2].A == 7);
+        string[] words = ["a", "b"];
+        Array.Clear(words);
+        Check("Array.Clear(array)", words[0] == null && words[1] == null);
+        // SequenceEqual<T>: by T's equality, length first.
+        long[] threeSevens = [7, 7, 7];
+        Check("SequenceEqual<T>", sevens.Slice(0, 3).SequenceEqual(threeSevens)
+            && !sevens.Slice(8, 3).SequenceEqual(threeSevens) && !sevens.Slice(0, 2).SequenceEqual(threeSevens));
         Section("span copy and fill");
 
         Check("Alloc, then Free", AllocatesAndFrees(Opaque(1000)));

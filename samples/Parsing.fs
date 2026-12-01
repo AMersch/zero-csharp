@@ -45,5 +45,21 @@ check "TryParse" (Double.TryParse("2.5") = (true, 2.5))
 check "not a number" (not (fst (Double.TryParse("2.5.1"))))
 // docs:end
 
+// docs:decimals
+let price = Decimal.Parse("1,234.50")
+check "Decimal.Parse" (price = 1234.50M)
+check "keeps the scale" (string price = "1234.50")
+check "trailing sign" (Decimal.Parse("5-") = -5M)
+check "no exponent by default" (not (fst (Decimal.TryParse("1e3"))))
+check "exponent with Float"
+    (Decimal.Parse("1e3", NumberStyles.Float) = 1000M)
+// Past 28 places, rounded half to even.
+check "rounded"
+    (Decimal.Parse("0.12345678901234567890123456785") =
+        0.1234567890123456789012345678M)
+check "too large"
+    (not (fst (Decimal.TryParse("1e29", NumberStyles.Float, null))))
+// docs:end
+
 printfn "%s" (if failures = 0 then "All checks passed." else sprintf "%d checks FAILED." failures)
 exit failures

@@ -22,7 +22,7 @@ cd "$root"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-for dll in bin/System.Private.CoreLib.dll bin/wasm/System.Private.CoreLib.dll bin/dos/System.Private.CoreLib.dll bin/c64/System.Private.CoreLib.dll bin/BflatLib.dll; do
+for dll in bin/System.Private.CoreLib.dll bin/llp64/System.Private.CoreLib.dll bin/wasm/System.Private.CoreLib.dll bin/dos/System.Private.CoreLib.dll bin/c64/System.Private.CoreLib.dll bin/BflatLib.dll; do
     [ -f "$dll" ] || { echo "Error: no $dll: run ./build.sh --il first." >&2; exit 2; }
 done
 
@@ -73,7 +73,7 @@ for target in "${targets[@]}"; do
             for l in kernel32 ws2_32 advapi32 bcrypt crypt32 ncrypt mswsock iphlpapi shell32 user32 ntdll; do
                 libs+=("$layout/lib/windows/x64/$l.lib")
             done
-            check win 8 4 4 - "$core" --sources win/*.c zerocore/native/win-x64.S --libs "${libs[@]}" ;;
+            check win 8 4 4 - bin/llp64/System.Private.CoreLib.dll --sources win/*.c zerocore/native/win-x64.S --libs "${libs[@]}" ;;
         android)
             check android 8 8 4 - "$core" --sources android/runtime.c zerocore/native/arm64.S \
                 --libs android/sysroot/system/lib64/libc.so android/sysroot/system/lib64/libm.so android/sysroot/system/lib64/libdl.so ;;
@@ -83,7 +83,7 @@ for target in "${targets[@]}"; do
         dos)
             check dos 4 4 4 - bin/dos/System.Private.CoreLib.dll --sources dos/runtime.c ;;
         uefi)
-            check uefi 8 4 4 - "$core" --sources efi/*.c efi/*.S efi/libm/*.c zerocore/native/win-x64.S ;;
+            check uefi 8 4 4 - bin/llp64/System.Private.CoreLib.dll --sources efi/*.c efi/*.S efi/libm/*.c zerocore/native/win-x64.S ;;
         arm)
             if [ -z "$picolibc" ]; then skip arm "no Arm toolchain: ./setup.sh --arm"; continue; fi
             check arm 4 4 4 - bin/dos/System.Private.CoreLib.dll --sources arm/*.c arm/*.S \

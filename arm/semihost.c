@@ -1,4 +1,4 @@
-// A Cortex-M program in QEMU (arm/run.sh), or on a board with a debugger
+// A Cortex-M or RISC-V program in QEMU (arm/run.sh, riscv/run.sh), or on a board with a debugger
 // attached: everything outside the chip is done by the host, over
 // semihosting. Linked with picolibc's crt0-semihost, which gets the command
 // line from the host, and libsemihost, which gives read, write, open and the
@@ -9,6 +9,25 @@
 #include <stdint.h>
 #include <unistd.h>
 
+#ifdef __riscv
+// 32-bit RISC-V too (riscv/runtime.c): the same operations, asked with an
+// ebreak between two instructions that do nothing, which the debugger (or
+// QEMU) recognizes. The three must stay uncompressed and on one page: a
+// function of their own, aligned to 16 bytes, keeps them so (a .balign in
+// the middle of another function's code is more than the linker's
+// relaxation can keep). The operation is already in a0, its argument in a1.
+__attribute__((naked, noinline, aligned(16))) static int semihost(int operation, void *argument)
+{
+    __asm__ volatile(
+        ".option push\n"
+        ".option norvc\n"
+        "slli    zero, zero, 0x1f\n"
+        "ebreak\n"
+        "srai    zero, zero, 7\n"
+        ".option pop\n"
+        "ret\n");
+}
+#else
 // A "bkpt 0xab" with an operation in r0 and its argument in r1: the debugger
 // (or QEMU) does it and puts the result in r0.
 static int semihost(int operation, void *argument)
@@ -18,6 +37,7 @@ static int semihost(int operation, void *argument)
     __asm__ volatile("bkpt 0xab" : "+r"(r0) : "r"(r1) : "memory");
     return r0;
 }
+#endif
 
 #define SYS_OPEN 0x01
 #define SYS_READ 0x06
@@ -74,7 +94,8 @@ ssize_t __wrap_read(int fd, void *buffer, size_t count)
 // ---- the board ------------------------------------------------------------------
 //
 // QEMU's MPS2 boards have LEDs in their FPGA's registers (LED0, bit 0 is the
-// first), and a fixed processor clock. env.sh says where and how fast.
+// first), and a fixed processor clock. env.sh says where and how fast. Its
+// RISC-V board has no LED, so a word of RAM nothing else uses stands in.
 
 #if !defined(ZERO_LED_REGISTER) || !defined(ZERO_CPU_HZ)
 #error ZERO_LED_REGISTER and ZERO_CPU_HZ come from env.sh (arm_board)
@@ -89,6 +110,17 @@ void zero_led(int32_t on)
 int32_t zero_led_is_on(void) { return (int32_t)(*(volatile uint32_t *)ZERO_LED_REGISTER & 1u); }
 
 uint32_t zero_cpu_hz(void) { return ZERO_CPU_HZ; }
+
+// QEMU's boards run one core: Multicore.LaunchCore1 (lib/Multicore.cs)
+// says so. arm/rp2350.c starts the real second one.
+int32_t zero_core1_launch(void (*entry)(void)) { (void)entry; return -2; }
+
+// The console over USB (lib/UsbSerial.cs, arm/rp2350.c): QEMU's boards have
+// no RP2350 USB controller; these let a program that uses it link.
+void zero_usb_console(int32_t on) { (void)on; }
+void zero_usb_connected(int32_t connected) { (void)connected; }
+int32_t zero_usb_console_take(uint8_t *destination, int32_t max) { (void)destination; (void)max; return 0; }
+int32_t zero_usb_console_give(const uint8_t *source, int32_t count) { (void)source; return count; }
 
 // ---- the arguments ------------------------------------------------------------
 

@@ -726,7 +726,7 @@ namespace Microsoft.FSharp.Core
         [<CompiledName("ToDecimal")>]
         let inline decimal (value: ^T) : decimal =
              raise (NotSupportedException("ExplicitDynamic"))
-             when ^T : string     = Decimal.Parse(castToString value)
+             when ^T : string     = Decimal.Parse(castToString value, System.Globalization.NumberStyles.Float, System.Globalization.NumberFormatInfo.InvariantInfo)
              when ^T : float      = Decimal((# "" value : float #))
              when ^T : float32    = Decimal((# "" value : float32 #))
              when ^T : int64      = Decimal((# "" value : int64 #))

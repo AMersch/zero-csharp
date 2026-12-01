@@ -23,8 +23,13 @@ using System.Runtime.InteropServices;
 
 public static class Board
 {
-    [DllImport("libc")] static safe extern uint zero_read32(nuint address);
-    [DllImport("libc")] static safe extern void zero_write32(nuint address, uint value);
+    // Bound at link time and called without ceremony; the build then puts a
+    // volatile load or store in place of each call (zero-bitcode's arm-ir):
+    // one ldr or str, never merged, moved past another register access, or
+    // removed. Unlike Volatile.Read and Write it orders nothing else: the
+    // registers are device memory, which the processor keeps in order itself.
+    [DllImport("*"), SuppressGCTransition] static safe extern uint ZeroRegisterRead32(nuint address);
+    [DllImport("*"), SuppressGCTransition] static safe extern void ZeroRegisterWrite32(nuint address, uint value);
     [DllImport("libc")] static safe extern void zero_led(int on);
     [DllImport("libc")] static safe extern int zero_led_is_on();
     [DllImport("libc")] static safe extern uint zero_cpu_hz();
@@ -44,10 +49,10 @@ public static class Board
     /// right here: the compiler never merges, moves or skips the read, as it
     /// may with a read through a pointer.
     /// </summary>
-    public static uint Read(nuint address) => zero_read32(address);
+    public static uint Read(nuint address) => ZeroRegisterRead32(address);
 
     /// <summary>Writes a 32-bit hardware register, once, right here.</summary>
-    public static void Write(nuint address, uint value) => zero_write32(address, value);
+    public static void Write(nuint address, uint value) => ZeroRegisterWrite32(address, value);
 
     /// <summary>The processor's clock, in cycles per second.</summary>
     public static uint ClockHz => zero_cpu_hz();

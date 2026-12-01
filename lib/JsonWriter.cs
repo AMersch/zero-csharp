@@ -399,6 +399,57 @@ namespace System.Text.Json
             AfterValue(JsonTokenType.String);
         }
 
+        /// <summary>Writes a Guid as a string in the "D" format, as .NET does.</summary>
+        public void WriteStringValue(Guid value)
+        {
+            Span<char> text = stackalloc char[36];
+            value.TryFormat(text, out _);
+            WriteQuotedAscii(text);
+        }
+
+        /// <summary>Writes a DateTime as an ISO 8601 string, as .NET does: the "O" format with the fraction's trailing zeros left out.</summary>
+        public void WriteStringValue(DateTime value)
+        {
+            Span<char> chars = stackalloc char[33];
+            value.TryFormat(chars, out int length, "O", CultureInfo.InvariantCulture);
+            WriteTrimmedDate(chars.Slice(0, length));
+        }
+
+        /// <summary>Writes a DateTimeOffset as an ISO 8601 string, as .NET does: the "O" format with the fraction's trailing zeros left out.</summary>
+        public void WriteStringValue(DateTimeOffset value)
+        {
+            Span<char> chars = stackalloc char[33];
+            value.TryFormat(chars, out int length, "O", CultureInfo.InvariantCulture);
+            WriteTrimmedDate(chars.Slice(0, length));
+        }
+
+        // "O" text (YYYY-MM-DDThh:mm:ss.fffffff, then nothing, Z or an
+        // offset) without the fraction's trailing zeros, and without the
+        // point when all seven are: .NET's JsonWriterHelper.TrimDateTimeOffset.
+        private void WriteTrimmedDate(ReadOnlySpan<char> o)
+        {
+            Span<char> text = stackalloc char[33];
+            int end = 27;
+            while (end > 20 && o[end - 1] == '0')
+                end--;
+            if (end == 20)
+                end = 19;
+            o.Slice(0, end).CopyTo(text);
+            o.Slice(27).CopyTo(text.Slice(end));
+            WriteQuotedAscii(text.Slice(0, end + o.Length - 27));
+        }
+
+        // A string value of ASCII that .NET writes as it is, not through the
+        // encoder: a date's "+" stays "+", as in .NET.
+        private void WriteQuotedAscii(ReadOnlySpan<char> text)
+        {
+            StartValue();
+            WriteByte((byte)'"');
+            WriteAscii(text);
+            WriteByte((byte)'"');
+            AfterValue(JsonTokenType.String);
+        }
+
         /// <summary>Writes a string given as UTF-8.</summary>
         public void WriteStringValue(ReadOnlySpan<byte> utf8Value)
         {
@@ -588,6 +639,24 @@ namespace System.Text.Json
         public void WriteString(ReadOnlySpan<byte> utf8PropertyName, ReadOnlySpan<char> value) { WritePropertyName(utf8PropertyName); WriteStringValue(value); }
         /// <summary>Writes "propertyName":"value", both given as UTF-8.</summary>
         public void WriteString(ReadOnlySpan<byte> utf8PropertyName, ReadOnlySpan<byte> utf8Value) { WritePropertyName(utf8PropertyName); WriteStringValue(utf8Value); }
+        /// <summary>Writes "propertyName":"value", the Guid in the "D" format.</summary>
+        public void WriteString(string propertyName, Guid value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the Guid in the "D" format.</summary>
+        public void WriteString(ReadOnlySpan<char> propertyName, Guid value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the Guid in the "D" format.</summary>
+        public void WriteString(ReadOnlySpan<byte> utf8PropertyName, Guid value) { WritePropertyName(utf8PropertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the date in ISO 8601 as WriteStringValue(DateTime) writes it.</summary>
+        public void WriteString(string propertyName, DateTime value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the date in ISO 8601 as WriteStringValue(DateTime) writes it.</summary>
+        public void WriteString(ReadOnlySpan<char> propertyName, DateTime value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the date in ISO 8601 as WriteStringValue(DateTime) writes it.</summary>
+        public void WriteString(ReadOnlySpan<byte> utf8PropertyName, DateTime value) { WritePropertyName(utf8PropertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the date in ISO 8601 as WriteStringValue(DateTimeOffset) writes it.</summary>
+        public void WriteString(string propertyName, DateTimeOffset value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the date in ISO 8601 as WriteStringValue(DateTimeOffset) writes it.</summary>
+        public void WriteString(ReadOnlySpan<char> propertyName, DateTimeOffset value) { WritePropertyName(propertyName); WriteStringValue(value); }
+        /// <summary>Writes "propertyName":"value", the date in ISO 8601 as WriteStringValue(DateTimeOffset) writes it.</summary>
+        public void WriteString(ReadOnlySpan<byte> utf8PropertyName, DateTimeOffset value) { WritePropertyName(utf8PropertyName); WriteStringValue(value); }
 
         /// <summary>Writes "propertyName":number.</summary>
         public void WriteNumber(string propertyName, int value) { WritePropertyName(propertyName); WriteNumberValue(value); }

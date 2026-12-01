@@ -25,7 +25,15 @@ if [ ! -f "$program" ]; then
     exit 1
 fi
 
+# When this script's standard output and standard error are one file, they
+# are joined where the program runs too: docker run and adb shell carry the two
+# separately, which loses the order the program wrote them in.
+joined=0
+[ /dev/stdout -ef /dev/stderr ] && joined=1
+
 if [ "${ANDROID_RUN:-}" = container ]; then
+    run=("/zero/$name")
+    [ "$joined" = 1 ] && run=(sh -c 'exec "$@" 2>&1' sh "/zero/$name")
     # Fetched first, quietly: docker run would report the download in the
     # program's output.
     if ! docker image inspect ubuntu:24.04 > /dev/null 2>&1; then
@@ -36,7 +44,7 @@ if [ "${ANDROID_RUN:-}" = container ]; then
     exec docker run --rm -i ${tty[@]+"${tty[@]}"} --platform linux/arm64 --user "$(id -u):$(id -g)" \
         -v "$PWD/android/sysroot/system:/system:ro" -v "$PWD/android/sysroot/linkerconfig:/linkerconfig:ro" \
         -v "$PWD/bin/android:/zero:ro" -v "$caller:/work" -w /work \
-        ubuntu:24.04 "/zero/$name" "$@"
+        ubuntu:24.04 "${run[@]}" "$@"
 fi
 
 adb=$(sh android/boot.sh < /dev/null)
@@ -55,4 +63,5 @@ command="cd $dir && chmod 755 ./$name && ./$name"
 for argument in "$@"; do
     command+=" '${argument//\'/\'\\\'\'}'"
 done
+[ "$joined" = 1 ] && command+=" 2>&1"
 exec "$adb" shell -T "$command"

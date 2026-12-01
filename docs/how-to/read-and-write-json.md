@@ -31,8 +31,9 @@ Both work on UTF-8 bytes, one token at a time. Neither builds the document in me
 └ StartObject, depth 0
 ```
 
-The writer is called once per token, and the reader returns one per `Read`. `JsonDocument`, `JsonNode`
-and `JsonSerializer`, which do build objects, aren't here yet.
+The writer is called once per token, and the reader returns one per `Read`. To turn whole objects
+into JSON and back, see [Turn objects into JSON and back](serialize-json.html) (`JsonSerializer`).
+`JsonDocument` and `JsonNode`, which build a tree of the document, aren't here yet.
 
 ## Write
 

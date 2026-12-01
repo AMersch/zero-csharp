@@ -17,13 +17,14 @@
 // functions that return one, a FileError saying why.
 //
 // Copy, Move, Remove, GetInfo, CreateNew and the FileError forms of the open
-// functions work on Linux, macOS, Windows and WebAssembly; they use the calls
-// lib/FileSystem.cs describes. The rest works everywhere.
+// functions work on Linux, macOS, Windows, WebAssembly and the Commander X16;
+// they use the calls lib/FileSystem.cs describes. The rest works everywhere.
 //
 // Underneath are the C library's stdio functions (fopen, fread, fwrite,
 // fseeko, ftello, fclose, remove): the system's own on Linux, macOS, Windows
 // and WebAssembly; dos/runtime.c and efi/machine.c supply them on DOS and
-// UEFI. On Windows, win/runtime.c's fopen and remove take the UTF-8 path in
+// UEFI, and cx16/runtime.c on the Commander X16 (see also lib/Disk.cs there).
+// On Windows, win/runtime.c's fopen and remove take the UTF-8 path in
 // place of the Universal CRT's, which would read it in the ANSI code page.
 // On DOS, names are 8.3. Under wasmtime, a program sees only the directories
 // it is given with --dir.
@@ -424,7 +425,7 @@ public partial struct File
             unsafe { source.Close(); } // SAFETY: local, not used again.
             return error;
         }
-        Span<byte> chunk = stackalloc byte[4096];
+        Span<byte> chunk = stackalloc byte[FileSystem.ChunkBytes];
         int n;
         FileSystem.ClearError();
         while ((n = source.Read(chunk)) > 0)

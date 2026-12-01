@@ -314,6 +314,9 @@ public static class Program
             && Convert.TryFromBase64Chars(chars.Slice(8, base64Length), decoded, out _);
         Check("the Try methods allocate nothing",
             converted && hexLength == 8 && GC.GetTotalAllocatedBytes() == before);
+        Check("hex of part of an array", Convert.ToHexString(data, 1, 2) == "ADBE"
+            && Convert.ToHexStringLower(data, 3, 1) == "ef"
+            && Convert.ToHexString(data, 4, 0) == "");
         Section("hex and Base64");
 
         Console.WriteLine();

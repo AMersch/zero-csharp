@@ -167,9 +167,18 @@ void abort(void)
     for (;;) { }
 }
 
+#ifdef ZERO_STACK_CHECK
+static void stack_check_start(void);
+static int stack_check_at_exit(void);
+#endif
+
 // Environment.Exit. Files need no flushing: fwrite here isn't buffered.
 void exit(int code)
 {
+#ifdef ZERO_STACK_CHECK
+    if (stack_check_at_exit())
+        code = 134;
+#endif
     ExitProcess((u32)code);
     for (;;) { }
 }
@@ -290,7 +299,12 @@ void start(void)
     __asm__ volatile("fninit; fldcw %0" : : "m"(control));
 
     int argc = split_command_line(GetCommandLineA());
+#ifdef ZERO_STACK_CHECK
+    stack_check_start();
+    exit(__managed__Main(argc, arguments));
+#else
     ExitProcess((u32)__managed__Main(argc, arguments));
+#endif
 }
 
 // zerocore's startup (Runtime/Startup.cs) needs the module header to set up
@@ -308,6 +322,40 @@ void *ZeroGetModuleHeader(void *shadowStack)
 // 256 KB, and as much again for the ordinary stack (build.sh, /stack): small
 // enough to leave a 2 MB machine room for the program, roomy for recursion.
 static char shadow_stack[256 << 10] __attribute__((aligned(16)));
+
+#ifdef ZERO_STACK_CHECK
+// ZERO_STACK_CHECK (zerocore/native/stack-check.h): the shadow stack above,
+// and the machine stack where HX's thread block says it is (fs:[8] its
+// lowest byte, fs:[4] its top), if it says.
+#define ZERO_STACK_WRITE(text, length) write(2, text, length)
+#include "stack-check.h"
+static unsigned char *machine_bottom, *machine_top;
+
+static int stack_check_at_exit(void)
+{
+    int close = 0;
+    if (machine_bottom)
+        close = zero_stack_check("machine stack",
+            zero_stack_used_down(machine_bottom, machine_top), (unsigned long)(machine_top - machine_bottom));
+    close |= zero_stack_check("shadow stack",
+        zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack),
+        sizeof shadow_stack);
+    return close;
+}
+
+static void stack_check_start(void)
+{
+    unsigned char *top, *bottom, *here = (unsigned char *)__builtin_frame_address(0);
+    __asm__ volatile("movl %%fs:4, %0" : "=r"(top));
+    __asm__ volatile("movl %%fs:8, %0" : "=r"(bottom));
+    if (bottom && bottom < here && here < top) {
+        machine_bottom = bottom;
+        machine_top = top;
+        zero_stack_fill(bottom, here - 64);
+    }
+    zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack);
+}
+#endif
 
 void *RhpReversePInvokeAndPushSparseVirtualUnwindFrame(void *frame, void *a, void *b)
 {
@@ -1156,3 +1204,14 @@ static int file_system_errno;
 int *__errno_location(void) { return &file_system_errno; }
 int __xstat64(int version, const char *path, void *out) { (void)version; (void)path; (void)out; file_system_errno = 38; return -1; }
 int __lxstat64(int version, const char *path, void *out) { (void)version; (void)path; (void)out; file_system_errno = 38; return -1; }
+// Directories, moving and the working directory (Directory, File.Move):
+// there for the link too, so a program that uses them builds here and gets
+// a FileError instead of a link error (scripts/shim-coverage).
+int mkdir(const char *path, u32 mode) { (void)path; (void)mode; file_system_errno = 38; return -1; }
+int rmdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
+int rename(const char *from, const char *to) { (void)from; (void)to; file_system_errno = 38; return -1; }
+char *getcwd(char *buffer, size_t size) { (void)buffer; (void)size; file_system_errno = 38; return 0; }
+// Environment.ProcessPath asks for "/proc/self/exe": no such link here, so it
+// answers null (as UEFI's efi/runtime.c does).
+__INTPTR_TYPE__ readlink(const char *path, char *buffer, size_t size) { (void)path; (void)buffer; (void)size; return -1; }
+int chdir(const char *path) { (void)path; file_system_errno = 38; return -1; }

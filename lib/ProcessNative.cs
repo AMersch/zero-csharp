@@ -32,6 +32,9 @@ using System.Threading;
 
 static class ProcessNative
 {
+    // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
+    static readonly Action<object?> s_cancelIO = static state => Fiber.CancelIO((int)state!);
+
     [DllImport("libc")] static unsafe extern int pipe2(int* fds, int flags);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
@@ -274,7 +277,7 @@ static class ProcessNative
         {
             CancellationTokenRegistration registration = default;
             if (token.CanBeCanceled)
-                registration = token.Register(static state => Fiber.CancelIO((int)state!), fd);
+                registration = token.Register(s_cancelIO, fd);
             short revents = Fiber.WaitForIO(fd, events, deadline);
             registration.Dispose();
             if (revents == Fiber.Cancelled || token.IsCancellationRequested)
@@ -373,7 +376,7 @@ static class ProcessNative
         }
         CancellationTokenRegistration registration = default;
         if (token.CanBeCanceled)
-            registration = token.Register(static state => Fiber.CancelIO((int)state!), a);
+            registration = token.Register(s_cancelIO, a);
         short first = Fiber.WaitForIO(a, POLLIN, deadline);
         registration.Dispose();
         if (second.Waiting)

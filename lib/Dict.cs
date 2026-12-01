@@ -16,6 +16,7 @@
 //   var byLastDigit = Dict<int, int, Modulo>.Create(arena, comparer: new Modulo { By = 10 });
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Collections.Generic;
 
 public struct Dict<TKey, TValue, TComparer>
@@ -37,12 +38,31 @@ public struct Dict<TKey, TValue, TComparer>
     {
         public Arena Arena; // where the map lives and grows
         public Entry* Entries;
+        public nint Busy; // under Arena.DebugChecks: the thread adding or removing (see ArenaList<T>)
         public int Capacity; // always a power of two
         public int Count;
         public TComparer Comparer;
     }
 
     Header* _header;
+
+    const string TwoThreads = "Arena.DebugChecks: a Dict was used by two threads at once. Give each thread its own, or take a lock around it.";
+
+    // As in ArenaList<T>: under Arena.DebugChecks, on targets with threads, stops
+    // the program if another thread is changing this map right now.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    bool Claim()
+    {
+        if (!Arena.ThreadsChecked || !Arena.DebugChecks)
+            return false;
+        unsafe { return Arena.ClaimFor(&_header->Busy, _header->Arena, TwoThreads); } // SAFETY: callers checked the header, and DebugCheck it's live
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void Unclaim()
+    {
+        unsafe { Arena.Unclaim(&_header->Busy); } // SAFETY: as in Claim
+    }
 
 #if ZERO_DOTNET
     // The arena the map lives in (RefDict's GC handles last as long as it holds them).
@@ -91,17 +111,20 @@ public struct Dict<TKey, TValue, TComparer>
         if (_header == null)
             return false;
         DebugCheck();
-
+        bool mine = Claim();
+        bool set = true;
         unsafe
         {
             // SAFETY: _header points at a live header (see ArenaList<T>.Add).
             // Keep the load factor at or below 3/4.
             if ((_header->Count + 1) * 4 > _header->Capacity * 3 && !Grow())
-                return false;
-
-            Insert(_header, key, value, Hash(ref _header->Comparer, key), overwrite: true);
+                set = false;
+            else
+                Insert(_header, key, value, Hash(ref _header->Comparer, key), overwrite: true);
         }
-        return true;
+        if (mine)
+            Unclaim();
+        return set;
     }
 
     /// <summary>
@@ -114,18 +137,21 @@ public struct Dict<TKey, TValue, TComparer>
         if (_header == null)
             return false;
         DebugCheck();
-
+        bool mine = Claim();
+        bool added = false;
         unsafe
         {
             // SAFETY: as in Set.
             uint hash = Hash(ref _header->Comparer, key);
-            if (Find(_header, key, hash) != null)
-                return false;
-            if ((_header->Count + 1) * 4 > _header->Capacity * 3 && !Grow())
-                return false;
-            Insert(_header, key, value, hash, overwrite: false);
+            if (Find(_header, key, hash) == null && ((_header->Count + 1) * 4 <= _header->Capacity * 3 || Grow()))
+            {
+                Insert(_header, key, value, hash, overwrite: false);
+                added = true;
+            }
         }
-        return true;
+        if (mine)
+            Unclaim();
+        return added;
     }
 
     public bool TryGet(TKey key, out TValue value)
@@ -157,7 +183,8 @@ public struct Dict<TKey, TValue, TComparer>
         if (_header == null)
             return false;
         DebugCheck();
-
+        bool mine = Claim();
+        bool removed = false;
         unsafe
         {
             // SAFETY: a live header; every index is masked into [0, Capacity).
@@ -168,7 +195,7 @@ public struct Dict<TKey, TValue, TComparer>
             while (true)
             {
                 if (!entries[hole].Used)
-                    return false;
+                    goto Done;
                 if (entries[hole].Hash == hash && _header->Comparer.Equals(entries[hole].Key, key))
                     break;
                 hole = (hole + 1) & mask;
@@ -196,8 +223,12 @@ public struct Dict<TKey, TValue, TComparer>
 
             entries[hole] = default;
             _header->Count--;
+            removed = true;
         }
-        return true;
+    Done:
+        if (mine)
+            Unclaim();
+        return removed;
     }
 
     /// <summary>Removes every key. The table keeps its capacity.</summary>
@@ -206,6 +237,7 @@ public struct Dict<TKey, TValue, TComparer>
         if (_header == null)
             return;
         DebugCheck();
+        bool mine = Claim();
         unsafe
         {
             // SAFETY: a live header with Capacity entries.
@@ -213,6 +245,8 @@ public struct Dict<TKey, TValue, TComparer>
                 _header->Entries[i] = default;
             _header->Count = 0;
         }
+        if (mine)
+            Unclaim();
     }
 
     // Whether both handles share one table.
@@ -316,7 +350,7 @@ public struct Dict<TKey, TValue, TComparer>
     void DebugCheck()
     {
         if (Arena.DebugChecks)
-            unsafe { Arena.CheckLive(_header->Arena, _header->Entries, (nuint)_header->Capacity * (nuint)sizeof(Entry)); } // SAFETY: callers checked _header != null.
+            unsafe { Arena.CheckLive(_header->Arena, _header->Entries, (nuint)_header->Capacity * (nuint)sizeof(Entry), &_header->Busy, (void**)&_header->Entries, TwoThreads); } // SAFETY: callers checked _header != null.
     }
 
     /// <summary>

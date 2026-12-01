@@ -74,7 +74,7 @@ int __rem_pio2f(float x, double *y)
 	/* scale x into [2^23, 2^24-1] */
 	sign = u.i>>31;
 	e0 = (ix>>23) - (0x7f+23);  /* e0 = ilogb(|x|)-23, positive */
-	u.i = ix - (e0<<23);
+	u.i = ix - ((uint32_t)e0<<23); /* uint32_t: llvm-mos (the C64) has a 16-bit int */
 	tx[0] = u.f;
 	n  =  __rem_pio2_large(tx,ty,e0,1,0);
 	if (sign) {

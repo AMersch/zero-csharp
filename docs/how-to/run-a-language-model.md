@@ -17,9 +17,10 @@ a model file and a tokenizer file. `samples/Llama.cs` uses it with stories260K, 
 ```
 
 The program is about 1.1 MB, of which the model is 1 MB, and it needs no files: `build.sh` compiles
-`models/stories260K.bin` and `models/tok512.bin` into it as byte literals. It runs on every target,
-DOS on a 386 included (64 tokens in a few seconds of an emulated 386), and
-[in your browser](../get-started/browser.html).
+`models/stories260K.bin` and `models/tok512.bin` into it as byte literals. It runs on every target
+but the C64 and the Uno R4, DOS on a 386 included (64 tokens in a few seconds of an emulated 386), and
+[in your browser](../get-started/browser.html). The C64 runs the same model from a RAM Expansion
+Unit, with a program of its own ([Build for the C64](build-for-c64.html#a-language-model)).
 
 ## With the .NET SDK
 

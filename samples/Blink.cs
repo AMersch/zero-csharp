@@ -10,6 +10,7 @@
 
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace BlinkSample;
 
@@ -48,6 +49,28 @@ public static class Program
 
     static int Spill(string x, string y, int depth) =>
         depth == 0 ? x.Length : Spill(y, x, depth - 1) + y.Length;
+
+    // For the third test: a flag the handler sets, and a byte beside it.
+    static int s_flag;
+    static byte s_small;
+
+    [UnmanagedCallersOnly]
+    static void OnFlagTick()
+    {
+        s_flag = 1;
+        s_small = 1;
+    }
+
+    // For the fourth: a counter the handler and Main both add to.
+    static int s_shared;
+    static int s_handlerAdds;
+
+    [UnmanagedCallersOnly]
+    static void OnAddingTick()
+    {
+        Interlocked.Increment(ref s_shared);
+        s_handlerAdds++;
+    }
 
     static int s_failures;
     static readonly string[] s_words = { "alpha", "beta", "gamma" };
@@ -89,6 +112,90 @@ public static class Program
     // A throw in an interrupt handler ends the program, also when the code
     // it interrupted is inside a Catch.Run: jumping from the handler into
     // that code would leave the processor in the interrupt for good.
+    // "Blink atomic": two counters that the handler and Main both add to,
+    // one with Interlocked, one with a read, an addition and a write. The
+    // second loses additions whenever the handler comes between its read
+    // and its write, and so shows that the test could catch the first
+    // losing any. QEMU normally lets interrupts in only between blocks of
+    // instructions, never there: test.sh runs this one instruction at a
+    // time (ARM_QEMU_OPTIONS), where they come in anywhere, as on a chip.
+    static int s_plain;
+
+    [UnmanagedCallersOnly]
+    static void OnBothTick()
+    {
+        Interlocked.Increment(ref s_shared);
+        Volatile.Write(ref s_plain, Volatile.Read(ref s_plain) + 1);
+        s_handlerAdds++;
+    }
+
+    static int AtomicUnderInterrupts()
+    {
+        unsafe { Board.StartTicks(1000, &OnBothTick); }
+        int mainAdds = 0;
+        while (Volatile.Read(ref s_handlerAdds) < 300)
+        {
+            Interlocked.Add(ref s_shared, 3);
+            Volatile.Write(ref s_plain, Volatile.Read(ref s_plain) + 3);
+            mainAdds += 3;
+        }
+        Board.StopTicks();
+        int expected = mainAdds + s_handlerAdds;
+        Console.WriteLine(s_shared == expected ? "Interlocked: no addition lost" : "Interlocked: additions LOST");
+        Console.WriteLine(s_plain == expected ? "read, add, write: no addition lost" : "read, add, write: additions lost");
+        return s_shared == expected ? 0 : 1;
+    }
+
+    // "Blink order": Main writes four words of data, then a flag with
+    // Volatile.Write; the handler reads the flag with Volatile.Read, then the
+    // data. Release and acquire mean data written before the flag is there
+    // whenever the flag is: the handler never finds older data than the flag
+    // says. Run one instruction at a time (test.sh), so the handler comes in
+    // between any two of Main's stores. It can only fail if the compiler
+    // moves the data stores after the flag's; on one core the processor
+    // doesn't reorder what its own interrupts see. The build's IR shows the
+    // orderings themselves (test.sh checks for them).
+    const nuint SysTickReloadRegister = 0xE000E014;
+    static readonly int[] s_data = new int[4];
+    static int s_ready;
+    static int s_seen, s_stale;
+
+    [UnmanagedCallersOnly]
+    static void OnConsumerTick()
+    {
+        int ready = Volatile.Read(ref s_ready);
+        if (ready == 0)
+            return;
+        int[] data = s_data;
+        if (data[0] < ready || data[1] < ready || data[2] < ready || data[3] < ready)
+            s_stale++;
+        s_seen++;
+    }
+
+    static int ProducerConsumer()
+    {
+        int[] data = s_data;
+        unsafe { Board.StartTicks(1000, &OnConsumerTick); }
+        for (int n = 1; Volatile.Read(ref s_seen) < 300; n++)
+        {
+            data[0] = n;
+            data[1] = n;
+            data[2] = n;
+            data[3] = n;
+            Volatile.Write(ref s_ready, n);
+        }
+        // What a driver does before the register write that starts DMA on a
+        // buffer: a full barrier (a fence in the IR, dmb on the chip).
+        data[0] = 0;
+        Interlocked.MemoryBarrier();
+        Board.Write(SysTickReloadRegister, (uint)data[0] + 1);
+        Board.StopTicks();
+        Console.WriteLine(s_stale == 0
+            ? "300 handler runs, data never older than the flag"
+            : "a handler run found data OLDER than the flag");
+        return s_stale == 0 ? 0 : 1;
+    }
+
     static int ThrowInHandler()
     {
         Exception caught = Catch.Run(static () =>
@@ -105,6 +212,10 @@ public static class Program
     {
         if (args.Length > 0 && args[0] == "throw")
             return ThrowInHandler();
+        if (args.Length > 0 && args[0] == "atomic")
+            return AtomicUnderInterrupts();
+        if (args.Length > 0 && args[0] == "order")
+            return ProducerConsumer();
         Console.WriteLine("Blinking for 2.5 seconds...");
         Board.Led(false);
 
@@ -153,6 +264,51 @@ public static class Program
         Console.WriteLine(intact
             ? "200 ticks during C# work, references intact"
             : "200 ticks during C# work, references OVERWRITTEN");
+
+        // Waiting for the handler with nothing but a loop: Volatile.Read
+        // reads the variable again each time round. (A plain read, the
+        // compiler does once, before the loop, which then never ends: this
+        // test fails by running out of time.)
+        unsafe { Check("the timer starts a third time", Board.StartTicks(1000, &OnFlagTick)); }
+        int spins = 0;
+        while (Volatile.Read(ref s_flag) == 0)
+            spins++;
+        while (Volatile.Read(ref s_small) == 0)
+            spins++;
+        Board.StopTicks();
+        Check("Volatile.Read saw the handler's writes", spins > 0 && s_flag == 1);
+
+        // Both sides adding to one counter, and what Interlocked's other
+        // operations return. ("Blink atomic" is the test that an interrupt
+        // can't make an addition go missing.)
+        unsafe { Check("the timer starts a fourth time", Board.StartTicks(1000, &OnAddingTick)); }
+        int mainAdds = 0;
+        while (Volatile.Read(ref s_handlerAdds) < 20)
+        {
+            Interlocked.Add(ref s_shared, 3);
+            mainAdds += 3;
+        }
+        Board.StopTicks();
+        Check("no addition lost", s_shared == mainAdds + s_handlerAdds);
+        Check("Exchange returns the old value", Interlocked.Exchange(ref s_shared, 7) == mainAdds + s_handlerAdds);
+        Check("CompareExchange stores on a match", Interlocked.CompareExchange(ref s_shared, 9, 7) == 7 && s_shared == 9);
+        Check("CompareExchange leaves a mismatch", Interlocked.CompareExchange(ref s_shared, 1, 7) == 9 && s_shared == 9);
+        // Add, Increment and Decrement return the new value (the processor's
+        // instruction gives the old one).
+        Check("Add returns the sum", Interlocked.Add(ref s_shared, 5) == 14 && s_shared == 14);
+        Check("Increment returns the new value", Interlocked.Increment(ref s_shared) == 15);
+        Check("Decrement returns the new value", Interlocked.Decrement(ref s_shared) == 14);
+
+        // 64 bits: interrupts held off around each, as no Cortex-M has a
+        // 64-bit atomic instruction. Values with both halves in use.
+        long big = 0x1_0000_0000L;
+        Check("64-bit Add returns the sum", Interlocked.Add(ref big, 0xFFFF_FFFFL) == 0x1_FFFF_FFFFL);
+        Check("64-bit Increment carries", Interlocked.Increment(ref big) == 0x2_0000_0000L);
+        Check("64-bit Exchange returns the old value", Interlocked.Exchange(ref big, -1L) == 0x2_0000_0000L && big == -1L);
+        Check("64-bit CompareExchange stores on a match", Interlocked.CompareExchange(ref big, 3L, -1L) == -1L && big == 3L);
+        Check("64-bit CompareExchange leaves a mismatch", Interlocked.CompareExchange(ref big, 4L, -1L) == 3L && big == 3L);
+        Volatile.Write(ref big, 0x7FFF_FFFF_0000_0001L);
+        Check("64-bit Volatile reads back", Volatile.Read(ref big) == 0x7FFF_FFFF_0000_0001L);
         Console.WriteLine(s_failures == 0 ? "PASS" : "FAILED");
         return s_failures;
     }

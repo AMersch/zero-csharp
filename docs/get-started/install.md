@@ -45,7 +45,8 @@ elsewhere, set `BFLAT_DIR`.
 ## Prerequisites
 
 - **macOS:** Docker. bflat is a Linux program, so it runs in a Linux container of your Mac's
-  own architecture (native on Apple Silicon), and so do the programs it builds.
+  own architecture (native on Apple Silicon), and so do the programs it builds. `./build.sh --mac`,
+  which builds programs that run on the Mac itself, also needs Xcode or its command line tools.
 - **Linux:** an assembler (`as`, from binutils) for zerocore's assembly routines:
   `sudo apt install binutils`. bflat's linker needs nothing else. (Layouts built before the fork
   switched to LLVM 20's lld, on 2026-11-21, need `libtinfo.so.5`: rebuild them.)
@@ -60,6 +61,10 @@ Then let `setup.sh` check them. On macOS it also builds the container image:
 ```
 
 WebAssembly and DOS need more tools, which `./setup.sh --wasm` and `./setup.sh --dos` download. Their
-pages say what: [WebAssembly](webassembly.html), [DOS](dos.html).
+pages say what: [WebAssembly](webassembly.html), [DOS](dos.html). So do the Commodore 64
+(`./setup.sh --c64`, [Build for the Commodore 64](../how-to/build-for-c64.html)) and the
+microcontrollers (`./setup.sh --arm`,
+[Build for microcontrollers](../how-to/build-for-microcontrollers.html)); the other targets are in
+[Targets](../concepts/targets.html).
 
 Next: [build your first program](first-program.html).

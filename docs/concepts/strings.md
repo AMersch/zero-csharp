@@ -16,7 +16,8 @@ you chose**.
 zerocore's `string` has `Length`, an indexer, `==`, `!=`, `+`, `Equals`, `IsNullOrEmpty`, `switch` on
 strings, and .NET's casing and comparing (see [Change case and compare](#change-case-and-compare)). String literals, static string fields and static string arrays work. `a + b`
 works too, but it allocates with `calloc` and is never freed, like every allocation the core library
-makes. Use it for strings built once; in a loop, use the arena versions below.
+makes outside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena). Use it for
+strings built once; in a loop, use the arena versions below.
 
 `lib/Str.cs`, `lib/StrBuilder.cs` and `lib/Console.cs` add the rest. The
 [Str reference](../reference/str.html) has the full table of .NET calls and their zero-mode
@@ -419,9 +420,12 @@ Check("capitals first", string.Compare("Banana", "apple") < 0);
   ---------------------------------  ----------------------------------------
   Ordinal                            UTF-16 code units
   OrdinalIgnoreCase                  their upper cases
-  CurrentCulture, InvariantCulture   the same as Ordinal, as in .NET's
+  InvariantCulture                   the same as Ordinal, as in .NET's
                                      invariant mode ("Banana" before "apple")
-  ...IgnoreCase                      the same as OrdinalIgnoreCase
+  CurrentCulture                     the same, until the program sets a
+                                     culture; then that culture's collation
+  ...IgnoreCase                      the same as OrdinalIgnoreCase, until
+                                     then
 ```
 
 To change case without allocating, `MemoryExtensions.ToUpperInvariant` and its siblings write into a

@@ -78,6 +78,27 @@ static class Kept
     }
 }
 
+#if ZERO_DOTNET_BCL
+// lib/Console.cs writes what Out holds before its own text, so the two come
+// out in order. The BCL's Console knows nothing of Out: writers in front of
+// its Out and Error do the same. Put there before Main
+// (dotnet/Sample/ZeroStartup.cs), so that a program that keeps Console.Error
+// in a variable early has the writer in front; at the latest, when Out first
+// holds text (ZeroExit.Hook).
+public static class ZeroConsole
+{
+    static int s_done;
+
+    public static void PutOutFirst()
+    {
+        if (System.Threading.Interlocked.Exchange(ref s_done, 1) != 0)
+            return;
+        Console.SetOut(new ZeroExit.OutFirstWriter(Console.Out));
+        Console.SetError(new ZeroExit.OutFirstWriter(Console.Error));
+    }
+}
+#endif
+
 static class ZeroExit
 {
     internal static nint OutBuffer; // byte*
@@ -102,16 +123,12 @@ static class ZeroExit
             WritePendingOutput();
         };
 #if ZERO_DOTNET_BCL
-        // lib/Console.cs writes what Out holds before its own text, so the
-        // two come out in order. The BCL's Console knows nothing of Out:
-        // this writer in front of it does the same.
-        Console.SetOut(new OutFirstWriter(Console.Out));
-        Console.SetError(new OutFirstWriter(Console.Error));
+        ZeroConsole.PutOutFirst();
 #endif
     }
 
 #if ZERO_DOTNET_BCL
-    sealed class OutFirstWriter(System.IO.TextWriter inner) : System.IO.TextWriter
+    internal sealed class OutFirstWriter(System.IO.TextWriter inner) : System.IO.TextWriter
     {
         public override System.Text.Encoding Encoding => inner.Encoding;
         public override void Write(char value) { WritePendingOutput(); inner.Write(value); }
@@ -164,6 +181,32 @@ namespace System.Runtime
         }
 
         public static unsafe bool StaticsReferInto(void* start, void* end) => false;
+
+        // As zerocore's: puts the setting aside until Dispose, so a value
+        // kept in a static isn't made in an object scope. The GC owns every
+        // object here, so only the setting is kept and put back.
+        public static LastingScope Lasting()
+        {
+            var scope = new LastingScope { Allocate = t_allocate, Context = t_context };
+            t_allocate = 0;
+            t_context = 0;
+            return scope;
+        }
+
+        public ref struct LastingScope
+        {
+            internal nint Allocate;
+            internal nint Context;
+
+            public void Dispose()
+            {
+                if (Allocate != 0)
+                {
+                    t_allocate = Allocate;
+                    t_context = Context;
+                }
+            }
+        }
     }
 
     // zerocore/Runtime/Catch.cs: the mark a `throw` comes back to, under

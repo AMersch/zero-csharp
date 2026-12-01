@@ -5,6 +5,9 @@ ok   an inner Catch.Run keeps its exception from the outer
 ok   throw null throws a NullReferenceException
 ok   a function's result comes back
 ok   a function that throws gives default
+ok   Convert.ToHexString past the end names offset, as .NET does
+ok   and a negative length
+ok   and a null array
 ok   a Lazy whose factory threw has no value
 ok   and its next read runs the factory again
 ok   changes to a ref state before the throw stay

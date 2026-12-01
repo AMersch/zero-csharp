@@ -116,12 +116,14 @@ A few properties follow from the design:
 - **An `Arena` is a handle**, one pointer. Passing or storing it is free, and copies refer to the same
   arena. `default(Arena)` is "not created": every allocation from it returns null, and so does
   everything built on it.
-- **Allocation returns null on failure**, and leaves the arena as it was. `List.Add` and the like
+- **Allocation returns null on failure**, and leaves the arena as it was. `ArenaList.Add` and the like
   return false.
 - **Blocks grow as needed.** Normal blocks grow in a Fibonacci sequence from the first block's size (for
   `Create(128)`: 128, 128, 256, 384, 640 and so on), and an allocation too
   big for the next block gets a block of its own. Every allocation picks its alignment.
-- **Not thread-safe.** Use one arena per thread.
+- **Not thread-safe.** Use one arena per thread. With `Arena.DebugChecks` on, an arena that two
+  threads use at the same moment stops the program with a message
+  ([Catch arena mistakes](../how-to/catch-arena-mistakes.html)).
 
 ## Three ways to free
 
@@ -367,8 +369,9 @@ check "your list is intact" (growing.Count = 100 && growing.Get(99) = 99)
 ### Scratch collections
 
 Besides spans, the scope makes lists and text that grow as needed, `ScratchList<T>` and
-`ScratchText`. They are `ref struct`s too, so the same rules keep them inside the callback, and a
-string to keep is copied out into an arena of yours:
+`ScratchText`. They are `ref struct`s too, so the same rules keep them inside the callback. What you
+keep is copied out into an arena of yours: a string with `ToArenaString(arena)`, a list with
+`Clone(arena)` (below, with the dictionary):
 
 <!-- sample: samples/Scratch.cs lists -->
 ```csharp
@@ -468,7 +471,9 @@ let rolls = [| 3; 6; 3; 1; 6; 3 |]
 let mostCommon = Arena.Scratch(ReadOnlySpan<int>(rolls), mostCommonOf)
 ```
 
-`Clone(arena)` copies one into an arena of yours, to keep after the callback:
+`Clone(arena)` copies a scratch collection into an arena of yours, to keep after the callback: a
+`ScratchDict` becomes a `Dict`, a `ScratchHashSet` an `ArenaHashSet` and a `ScratchList` an
+`ArenaList`. Only the copy's memory comes from your arena; the scratch one goes as usual:
 
 <!-- sample: samples/Scratch.cs dict-clone -->
 ```csharp
@@ -502,6 +507,38 @@ let squaresTable =
 
 let results = Arena.Create(4096un)
 let kept = Arena.Scratch(results, squaresTable)
+```
+
+A list comes out the same way:
+
+<!-- sample: samples/Scratch.cs list-clone -->
+```csharp
+// Clone copies a scratch list into an arena of yours: the items
+// to keep, without the scratch list's spare room.
+ArenaList<int> squaresKept = Arena.Scratch(ref keep,
+    static (scoped ScratchScope scratch, scoped ref Arena target) =>
+    {
+        ScratchList<int> squares = scratch.List<int>();
+        for (int i = 1; i <= 5; i++)
+            squares.Add(i * i);
+        return squares.Clone(target);
+    });
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Memory.fs list-clone -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Clone copies a scratch list into an arena of yours: the items to keep,
+// without the scratch list's spare room.
+let squaresList =
+    ScratchFuncIn<Arena, ArenaList<int>>(fun scratch target ->
+        let squares = scratch.List<int>()
+        for i in 1 .. 5 do
+            squares.Add(i * i)
+        squares.Clone(target))
+
+let keptList = Arena.Scratch(results, squaresList)
 ```
 
 A `ScratchPool<T>` from `scratch.Pool<T>()` holds items found by handles, as a `Pool<T>` does. Its
@@ -890,7 +927,10 @@ nothing may keep a reference to one. The compiler can break that rule for you in
   the arena. Run such code once before opening a scope. With `Arena.DebugChecks` on when the arena
   was created, `Reset`, `Restore` and `Destroy` check every static field and stop the program if one
   points into the memory they are about to free. Static constructors are safe: whatever one creates
-  is allocated outside every scope, since it's kept for the rest of the program.
+  is allocated outside every scope, since it's kept for the rest of the program. A cache of your own
+  that a static fills on first use is safe the same way when it is made inside
+  `using (ObjectAllocator.Lasting())` (in `System.Runtime`), which allocates with `calloc` until it
+  ends.
 - **Captured variables from outside.** A lambda that captures a variable declared outside the scope is
   cached in the object that holds that variable, which the check can't see. Declare what a lambda
   captures inside the scope, or in a method called from it. `CountAbove` declares the variable its
@@ -940,6 +980,25 @@ long scoped = GC.GetTotalAllocatedBytes() - before;
 F# has no trap of this kind. fsc keeps a lambda that captures nothing in a static field it fills when the module starts, outside any scope, and makes a closure for one that captures where it's called, which inside an object scope goes in the arena with the rest. `samples/Memory.fs` above checks that its thousand rounds leave nothing on the heap.
 
 </div>
+
+Async work is the other thing that can outlive a scope without your code keeping a reference. An async
+method that awaits, a `Task.Delay`, a `Task.Run`: each is an object made in the scope, and the library
+keeps it on a queue until it runs. If the scope ends first, the queue points at freed memory, and the
+program goes wrong later, far from the cause. So await what a scope starts before the scope ends:
+
+```text
+ scope opens ── Task.Delay(1000) made in the arena, put on the timer list
+ scope ends  ── arena memory freed; the timer list still points at it
+ 1 s later   ── the timer fiber completes freed memory
+```
+
+With `Arena.DebugChecks` on when the arena was created, `Reset`, `Restore` and `Destroy` look at the
+thread's queues too, and stop the program naming what is still waiting:
+
+```text
+Arena "frame":
+Arena.Restore: a Task.Delay made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.
+```
 
 ### Freeing objects when the block ends
 
@@ -1253,9 +1312,10 @@ used after its arena was reset, and the Restore hazard above.
 It can't catch a stale pointer into memory that has since been handed out again. And it costs a fill on
 every free and a check on every collection operation, so leave it off in release builds.
 
-`Arena.GuardPages` goes further on Linux, macOS and Windows. Arenas created while it is on take their
-blocks as whole pages from the system, and what they free loses all access, for good. Any use of freed
-memory then stops the program at that access, raw pointers and objects from object scopes included:
+`Arena.GuardPages` goes further on Linux, macOS, Windows, Android and iOS. Arenas created while it is
+on take their blocks as whole pages from the system, and what they free loses all access, for good. Any
+use of freed memory then stops the program at that access, raw pointers and objects from object
+scopes included:
 
 <!-- sample: samples/Arena.cs guard-pages -->
 ```csharp
@@ -1265,5 +1325,8 @@ Arena.GuardPages = true;
 Arena guarded = Arena.Create(256, "guarded");
 ```
 
-[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows both in use, and the
+`Arena.GuardOverruns` adds a page without access after every allocation, so reading or writing past
+the end of one stops the program too. Both are slow, for testing only.
+
+[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows them in use, and the
 [Arena reference](../reference/arena.html) lists every member.

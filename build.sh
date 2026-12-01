@@ -15,9 +15,17 @@
 # With --c64, builds Commodore 64 programs (bin/c64/*.prg), with NativeAOT-LLVM
 # and llvm-mos, a compiler for the 6502 (./setup.sh --c64).
 #
+# With --cx16, builds Commander X16 programs (bin/cx16/*.prg), the same way: an
+# X16 is a 65C02 with 38 KB of fixed RAM (./setup.sh --cx16 fetches llvm-mos).
+#
 # With --pico2 or --r4, builds programs for a Cortex-M microcontroller: the
 # Raspberry Pi Pico 2 or the Arduino Uno R4 (bin/pico2/*.elf, bin/r4/*.elf),
 # with NativeAOT-LLVM and Arm Toolchain for Embedded (./setup.sh --arm).
+#
+# With --riscv, builds the same programs for 32-bit RISC-V, the Pico 2's
+# Hazard3 cores (bin/riscv/*.elf), from the Cortex-M bitcode, with clang and
+# picolibc in a Docker image (docker/riscv.Dockerfile); ./run.sh --riscv runs
+# them in QEMU.
 #
 # With --win, builds 64-bit Windows programs (bin/win/*.exe), with bflat and
 # a clang that has the x86 target for the small C and assembly part.
@@ -43,16 +51,18 @@
 # (bin/android/*), with bflat and Android's C library from its layout, no NDK;
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
-# Usage:  ./build.sh [--wasm | --dos | --c64 | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
+# Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] experimental: the kernels as PTX for NVIDIA GPUs, checked by ptxas
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
+#         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS (see CSHARP_FLAGS)
+#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS),
+#         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -75,12 +85,16 @@ SMALL_SAMPLES=(
     SmallStrDicts
     SmallText
     SmallFloats
+    SmallMath
+    SmallTrig
     SmallUnicode
     SmallEncoding
     SmallFormats
     SmallDoubleFormats
     SmallDecimalFormats
     SmallParsing
+    SmallGuids
+    SmallGuidParsing
     SmallKeys
     SmallFibers
     SmallChannels
@@ -88,6 +102,8 @@ SMALL_SAMPLES=(
     SmallCatches
     SmallScratchBuffer
     SmallDot
+    SmallStack
+    SmallConsoleError
 )
 ALL_SAMPLES=(
     Tiny
@@ -98,6 +114,7 @@ ALL_SAMPLES=(
     VirtualTest
     Casts
     Core
+    Platform
     Bits
     Tables
     Files
@@ -139,6 +156,7 @@ ALL_SAMPLES=(
     CryptoRandom
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -149,16 +167,20 @@ ALL_SAMPLES=(
     Keys
     Tensors
     TensorsAvx
+    QueriesAvx
     Avx2Ops
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
+    SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors and Cultures catch exceptions with Catch.Run,
+# program has no way to do, and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -205,6 +227,7 @@ DOS_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -215,6 +238,8 @@ DOS_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -237,8 +262,60 @@ C64_SAMPLES=(
     C64Reu
     C64RomOut
 )
+# A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
+# less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
+# by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
+CX16_SAMPLES=(
+    Tiny
+    Minimal
+    VirtualTest
+    QuizStep1
+    QuizStep2
+    Refs
+    SmallStrings
+    SmallIntegers
+    SmallObjects
+    SmallArena
+    SmallLists
+    SmallDicts
+    SmallStrDicts
+    SmallText
+    SmallUnicode
+    SmallEncoding
+    SmallDecimalFormats
+    SmallKeys
+    SmallBuilders
+    SmallDoubles
+    SmallFloats
+    SmallFormats
+    SmallDoubleFormats
+    BanksDemo
+    BanksFill
+    BankedDemo
+    BankedListDemo
+    BankLoad
+    BanksWithCode
+    DiskFiles
+    SmallMath
+    SmallTrig
+    SmallMathFunctions
+    DiskList
+    DiskFolders
+    DiskChange
+    DiskInfo
+    SmallFibers
+    SmallChannels
+    SmallScratch
+)
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
-# for microcontrollers only (lib/Board.cs: the LED, registers, a timer). The Uno R4
+# for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
+# so is Registers (the RP2350's registers as types, lib/Registers.cs; not on
+# the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
+# NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
+# SPI driver on QEMU's PL022: Pico 2 only), PioAsm (the PIO assembler: Pico
+# 2 only), and Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
+# buses, second core, PIO, DMA and USB: Pico 2 only, and run only on the
+# chip: test.sh leaves them out). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -282,6 +359,7 @@ ARM_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -291,8 +369,20 @@ ARM_SAMPLES=(
     Tensors
     TensorTypes
     NetCollections
+    Json
+    JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
+    Registers
+    Interrupts
+    Pins
+    Spi
+    Buses
+    Shared
+    Cores
+    PioAsm
+    Pio
+    UsbConsole
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -322,7 +412,19 @@ R4_SAMPLES=(
     CustomFormats
     "${SMALL_SAMPLES[@]}"
     Blink
+    Interrupts
+    Shared
 )
+# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
+# these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
+# Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
+# Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
+# UsbConsole attaches its handler to the NVIC.
+NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole "
+RISCV_SAMPLES=()
+for name in "${ARM_SAMPLES[@]}"; do
+    [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")
+done
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
@@ -345,6 +447,44 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # ends at a page without access, and an overrun stops the program
 # (lib/ArenaGuard.cs). It includes ZERO_GUARD_PAGES.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || CSHARP_FLAGS+=(-d ZERO_GUARD_PAGES -d ZERO_GUARD_OVERRUNS)
+# ZERO_FIBER_WATCHDOG=1 builds lib/ with Fiber.WatchdogMilliseconds at 200
+# from the start: a fiber (or an async method) that keeps its thread longer
+# without yielding stops the program (lib/Fibers.cs).
+[ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
+
+# ZERO_STACK_CHECK=1 builds the C64's, DOS's and the microcontrollers'
+# runtimes to fill their stacks with a pattern before Main and see at exit how
+# much of it was overwritten: a program that left less than an eighth of a
+# stack stops (exit code 134) and says which. On those targets running off a
+# stack corrupts memory without a word. ZERO_STACK_CHECK=2 also says how much
+# of each stack every program used. (zerocore/native/stack-check.h)
+NATIVE_STACK_CHECK=()
+C64_STACK_CHECK=()
+case "${ZERO_STACK_CHECK:-}" in
+    "") ;;
+    1|2) NATIVE_STACK_CHECK=(-DZERO_STACK_CHECK="$ZERO_STACK_CHECK" -Izerocore/native)
+         # On the C64 the check's code (about 800 bytes) comes out of the
+         # shadow stack (1024 of 2048), or the biggest samples would have no
+         # heap left: stricter, as a program with an eighth of 1024 left has
+         # more with 2048.
+         C64_STACK_CHECK=(--stack-check "$ZERO_STACK_CHECK") ;;
+    *) echo "Error: ZERO_STACK_CHECK is 1 or 2, not '$ZERO_STACK_CHECK'" >&2; exit 1 ;;
+esac
+
+# ZERO_C64_HEAP_MARGIN=<bytes> builds the C64's programs with that much less
+# heap: the room left for the soft stack (1024 bytes, llvm-mos's default)
+# grows by it, and the heap ends that much sooner. test.sh --c64 builds with
+# 64, so a change that takes the last bytes of a program's heap fails on its
+# own pull request; code and statics sit in front of the heap there, and 8
+# bytes more of them ran SmallScratch out on master twice (#200, #215). To
+# find how much heap a program has to spare, raise it until the program runs
+# out (Arena: out of memory).
+C64_HEAP_MARGIN=()
+case "${ZERO_C64_HEAP_MARGIN:-}" in
+    "" | 0) ;;
+    *[!0-9]*) echo "Error: ZERO_C64_HEAP_MARGIN is a number of bytes, not '$ZERO_C64_HEAP_MARGIN'" >&2; exit 1 ;;
+    *) C64_HEAP_MARGIN=(--stack-reserve $((1024 + ZERO_C64_HEAP_MARGIN))) ;;
+esac
 
 # zerocore/ is the core library: object, string, Span<T>, and the runtime code
 # the compiler expects to find (allocation, casts, static fields). bflat only
@@ -352,6 +492,9 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # --stdlib:none means "no built-in library": every build references this one.
 CORE=bin/System.Private.CoreLib.dll
 CORE_FLAGS=(--stdlib:none --langversion preview)
+# Windows and UEFI: the same, with -d LLP64, for C's long (CLong, CULong),
+# which is 32 bits there and pointer-sized on Linux and macOS.
+LLP64_CORE=bin/llp64/System.Private.CoreLib.dll
 
 # lib/ is compiled once into an IL assembly that the samples reference with -r,
 # the way a C program links a library, except the assembly's metadata replaces
@@ -386,8 +529,9 @@ bflat_flags() {
         # the baseline. x64: AVX2/FMA (Haswell, 2013, or newer). arm64 always has
         # NEON; dotprod (SDOT, for int8) needs ARMv8.2+, e.g. Apple M1 or Cortex-A76.
         # TensorsAvx is Tensors built for AVX, so both of TensorPrimitives' x64
-        # paths are tested: SSE2 (Tensors) and AVX (TensorsAvx).
-        Simd | Kernels | Llama | TensorsAvx | Avx2Ops)
+        # paths are tested: SSE2 (Tensors) and AVX (TensorsAvx). QueriesAvx is
+        # Queries built for AVX2, for Seq's 8-lane Sum, Min and Max.
+        Simd | Kernels | Llama | TensorsAvx | QueriesAvx | Avx2Ops)
             if [ "$BFLAT_ARCH" = x64 ]; then echo -m x86-64-v3; else echo -m dotprod; fi ;;
     esac
 }
@@ -413,12 +557,17 @@ if [ -z "${KEEP_SYMBOLS:-}" ]; then
 fi
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
-# TensorsAvx is samples/Tensors.cs again, built with other flags.
+# TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
+# again, built with other flags.
 # Llama compiles its model and tokenizer in as byte literals, generated from
 # models/ into bin/gen/Stories260K.cs (scripts/llama-model-cs.sh).
 sample_sources() {
     if [ "$1" = TensorsAvx ]; then
         echo samples/Tensors.cs
+        return
+    fi
+    if [ "$1" = QueriesAvx ]; then
+        echo samples/Queries.cs
         return
     fi
     echo "samples/$1.cs"
@@ -670,7 +819,7 @@ build_dos_bitcode() {
 build_dos_objects() {
     local clang=$1 name obj out source bc
     shift
-    "$clang" "${DOS_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra -c dos/runtime.c -o bin/dos/obj/runtime.o
+    "$clang" "${DOS_TARGET[@]}" -O2 -ffreestanding -fno-builtin -Wall -Wextra ${NATIVE_STACK_CHECK[@]+"${NATIVE_STACK_CHECK[@]}"} -c dos/runtime.c -o bin/dos/obj/runtime.o
     for name in "$@"; do
         echo "[dos]   $name -> 386 code"
         obj=bin/dos/obj/$name
@@ -778,6 +927,18 @@ build_c64_bitcode() {
     done
 }
 
+# The shadow stack each C64 program gets (C# keeps object references on it).
+# 2048 bytes by default; a program that needs the memory for its heap or its
+# soft stack, and uses little of this, gets less. ZERO_STACK_CHECK=2 says how
+# much each one uses.
+c64_shadow_stack() {
+    case "$1" in
+        SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
+        SmallScratch | SmallFormats) echo 512 ;; # use 112, 164; their heaps need the room
+        *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
+    esac
+}
+
 build_c64_programs() {
     local name
     for name in "$@"; do
@@ -787,7 +948,48 @@ build_c64_programs() {
         # c64/runtime.c, retrying a method that runs out of the 6502's
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
-        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS"
+        zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
+            --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"} \
+            ${C64_HEAP_MARGIN[@]+"${C64_HEAP_MARGIN[@]}"}
+    done
+}
+
+# ---- Commander X16 -----------------------------------------------------------
+#
+# The Commodore 64's pipeline with another config for llvm-mos (mos-cx16.cfg)
+# and another runtime (cx16/runtime.c); the bitcode is the same.
+
+CX16_CORE=bin/cx16/System.Private.CoreLib.dll
+
+check_cx16() {
+    if [ ! -x "$LLVM_MOS/bin/mos-cx16-clang" ]; then
+        echo "Error: no llvm-mos in $C64_TOOLS. Run ./setup.sh --cx16" >&2
+        exit 1
+    fi
+}
+
+build_cx16_bitcode() {
+    local name
+    check_bflat
+    check_dos_ilc
+    build_core "$CORE"
+    build_core "$CX16_CORE" -d WASM
+    build_lib
+    for name in "$@"; do
+        echo "[cx16]  $name -> bitcode"
+        compile_bitcode "$name" "bin/cx16/obj/$name" "$CX16_CORE" --Os
+    done
+}
+
+build_cx16_programs() {
+    local name
+    for name in "$@"; do
+        echo "[cx16]  $name -> bin/cx16/$name.prg"
+        # SmallArena keeps an arena of 4 KB while it tries arenas with limits: it wants
+        # more heap than the build leaves by itself (ZERO_CX16_HEAP, sdk/ZeroCSharp.Bitcode/X16.cs).
+        local heap=
+        [ "$name" = SmallArena ] && heap=8192
+        ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS"
     done
 }
 
@@ -818,7 +1020,9 @@ build_arm_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$ARM_CORE" -d WASM
+    # INTERRUPTS: Volatile.Read and Write are calls that arm-ir turns into
+    # volatile loads and stores (zerocore/System/Threading.cs).
+    build_core "$ARM_CORE" -d WASM -d INTERRUPTS
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
@@ -833,8 +1037,10 @@ build_arm_programs() {
     shift
     arm_board "$board"
     mkdir -p "bin/$board/obj"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/runtime.c -o "bin/$board/obj/runtime.o"
-    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
+    # A section per function: --gc-sections then drops what a program never
+    # calls, so a stub (mkdir, readlink...) costs only the programs using it.
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra ${NATIVE_STACK_CHECK[@]+"${NATIVE_STACK_CHECK[@]}"} -c arm/runtime.c -o "bin/$board/obj/runtime.o"
+    "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/semihost.c -o "bin/$board/obj/semihost.o"
     # picolibc's linker script places everything; the board's says where its
     # flash and RAM are.
     "$clang" -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld "$ARM_LAYOUT" -o "bin/$board/obj/layout.ld"
@@ -842,7 +1048,7 @@ build_arm_programs() {
     # and arm/rp2350.c instead of semihosting.
     if [ "$board" = pico2 ]; then
         mkdir -p "bin/$board/board"
-        "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -Wall -Wextra -c arm/rp2350.c -o "bin/$board/obj/rp2350.o"
+        "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra -c arm/rp2350.c -o "bin/$board/obj/rp2350.o"
         "$clang" "${ARM_TARGET[@]}" -c arm/rp2350.S -o "bin/$board/obj/rp2350-boot.o"
         "$clang" -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld arm/rp2350.ld.in -o "bin/$board/obj/rp2350.ld"
     fi
@@ -852,6 +1058,10 @@ build_arm_programs() {
         out=bin/$board/obj/$name
         rm -rf "$out"
         mkdir -p "$out"
+
+        # No `volatile` fields: the compiler drops the keyword (ZERO019,
+        # sdk/ZeroCSharp.Bitcode/VolatileFields.cs).
+        zero_bitcode check-volatile "$obj/$name.dll" "$LIB" "$ARM_CORE"
 
         zero_bitcode wasm2arm "$obj/$name.bc" "$out/data"
         if [ -f "$obj/$name.external.o" ]; then
@@ -866,16 +1076,13 @@ build_arm_programs() {
         done
         for bc in "$obj/$name".*.bc; do
             source=$out/$(basename "${bc%.bc}")
-            # One thread, so the flag compiled code checks after every call
-            # (RhpExceptionThrown) needs no thread-local storage (see DOS).
-            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.bc.ll"
-            sed -E 's/^(@[A-Za-z0-9_.$]+ = external) thread_local /\1 /' "$source.bc.ll" > "$source.ll"
-            rm "$source.bc.ll"
-            if grep -qw thread_local "$source.ll"; then
-                echo "Error: thread-local variables left in $source.ll" >&2
-                exit 1
-            fi
-            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -Os -c "$source.ll" -o "$source.o"
+            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.ll"
+        done
+        # No thread-local storage (one thread: see DOS), and volatile reads
+        # and writes put back (sdk/ZeroCSharp.Bitcode/ArmIr.cs).
+        zero_bitcode arm-ir "$out"/*.ll
+        for source in "$out"/*.ll; do
+            "$clang" "${ARM_TARGET[@]}" -Wno-override-module -Os -c "$source" -o "${source%.ll}.o"
         done
 
         # crt0-semihost: picolibc's startup code, which gets the command line
@@ -899,6 +1106,51 @@ build_arm_programs() {
     done
 }
 
+# ---- 32-bit RISC-V microcontrollers ---------------------------------------------
+#
+# The Cortex-M bitcode (bin/arm/obj), compiled for RISC-V instead (see
+# env.sh): zero-bitcode's wasm2riscv writes the data as assembly here, and
+# riscv/compile.sh does the rest in the zero-riscv-tools image, built on
+# first use: clang, picolibc and riscv/runtime.c, which shares
+# arm/bare-metal.c and arm/semihost.c with the Cortex-M programs.
+
+riscv_tools() {
+    if ! docker image inspect "$RISCV_IMAGE" >/dev/null 2>&1; then
+        echo "[riscv] building the $RISCV_IMAGE image (docker/riscv.Dockerfile)"
+        docker build -q --platform "$DOCKER_PLATFORM" -t "$RISCV_IMAGE" -f docker/riscv.Dockerfile docker >/dev/null
+    fi
+    docker run --rm --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w \
+        -e RISCV_EXTRA_CFLAGS="${NATIVE_STACK_CHECK[*]-}" "$RISCV_IMAGE" "$@"
+}
+
+build_riscv_programs() {
+    local name obj out
+    mkdir -p bin/riscv/obj
+    for name in "$@"; do
+        echo "[riscv] $name -> bin/riscv/$name.elf"
+        obj=bin/arm/obj/$name
+        out=bin/riscv/obj/$name
+        rm -rf "$out"
+        mkdir -p "$out"
+        zero_bitcode wasm2riscv "$obj/$name.bc" "$out/data"
+        if [ -f "$obj/$name.external.o" ]; then
+            zero_bitcode wasm2riscv "$obj/$name.external.o" "$out/external"
+        fi
+    done
+    riscv_tools riscv/compile.sh "$@"
+}
+
+print_riscv_sizes() {
+    local name programs=()
+    echo
+    for name in "$@"; do
+        programs+=("bin/riscv/$name.elf")
+    done
+    riscv_tools llvm-size "${programs[@]}" | awk '
+        NR > 1 { name = $6; sub(".*/", "", name); sub("[.]elf$", "", name)
+                 printf "%-14s flash %7d bytes, RAM %7d bytes before the heap\n", name, $1 + $2, $2 + $3 }'
+}
+
 # Flash (code and data) and RAM (data, the stacks and what's left for the heap
 # is the rest) of each program. $1: the board; the rest: samples.
 print_arm_sizes() {
@@ -911,8 +1163,8 @@ print_arm_sizes() {
     done
 }
 
-# Windows, x64 only. The same bflat compiles the samples, against the same
-# zerocore, with two Windows object files linked in:
+# Windows, x64 only. The same bflat compiles the samples, against zerocore
+# built with -d LLP64 (LLP64_CORE), with two Windows object files linked in:
 #   win/start.c, win/runtime.c  the entry point; write/read/clock_gettime
 #                               on top of kernel32 (the rest of the C library
 #                               is Windows' own Universal CRT)
@@ -937,13 +1189,14 @@ build_win() {
     local name
     check_bflat
     build_core "$CORE"
+    build_core "$LLP64_CORE" -d LLP64
     build_lib
     for name in "$@"; do
         echo "[bflat] $name -> bin/win/$name.exe"
         # /entry: bflat names __managed__Main, which expects argc and argv;
         # zero_start (win/start.c) makes them first. The later /entry wins.
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch x64 $(BFLAT_ARCH=x64 bflat_flags "$name") \
             --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj" -o "bin/win/$name.exe"
         rm -f "bin/win/$name.pdb"
@@ -1197,12 +1450,13 @@ build_uefi() {
     local name
     check_bflat
     build_core "$CORE"
+    build_core "$LLP64_CORE" -d LLP64
     build_lib
     build_uefi_lib "$UEFI_OBJ"
     for name in "$@"; do
         echo "[bflat] $name -> bin/uefi/$name.efi"
         # shellcheck disable=SC2046
-        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
+        "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" $(bflat_flags "$name") \
             --ldflags "$UEFI_OBJ/start.obj $UEFI_OBJ/runtime.obj $UEFI_OBJ/machine.obj $UEFI_OBJ/stack.obj $UEFI_OBJ/zerocore.obj $UEFI_OBJ/libm.lib" \
             -o "bin/uefi/$name.efi"
@@ -1224,16 +1478,31 @@ build_sdk_payload() {
     build_lib
     mkdir -p "$dir/ref"
     cp "$CORE" "$LIB" "$dir/ref/"
+    # Windows and UEFI (win-x64, uefi-x64, uefi-arm64): zerocore with -d
+    # LLP64, which bflat compiles them against in place of ref/'s.
+    build_core "$dir/native/llp64/System.Private.CoreLib.dll" -d LLP64
     # The C64: zerocore's build for bitcode targets (single-threaded, 32-bit:
     # the WebAssembly one), which NativeAOT-LLVM compiles against, and the
     # native half llvm-mos links in.
     build_core "$dir/native/c64/System.Private.CoreLib.dll" -d WASM -d C64
     cp c64/runtime.c "$dir/native/c64/"
-    # The microcontrollers (pico2, r4): the same zerocore, and arm/'s runtime,
-    # boot block and board layouts, which zero-bitcode arm-link compiles.
+    # musl's math functions, which the C64 link compiles beside runtime.c
+    # (zero-bitcode c64-link's --libm defaults to this folder), with musl's
+    # copyright notice.
+    mkdir -p "$dir/native/c64/libm/include"
+    cp efi/libm/*.c efi/libm/*.h efi/libm/COPYRIGHT "$dir/native/c64/libm/"
+    cp efi/libm/include/*.h "$dir/native/c64/libm/include/"
+    # The Commander X16: the same zerocore, and cx16/'s runtime with the math
+    # functions zero-bitcode cx16-link compiles from next to it.
+    mkdir -p "$dir/native/cx16"
+    cp "$dir/native/c64/System.Private.CoreLib.dll" cx16/runtime.c cx16/math.c "$dir/native/cx16/"
+    # The microcontrollers (pico2, r4): zerocore as build_arm_bitcode builds
+    # it (INTERRUPTS: Volatile.Read and Write stay volatile), and arm/'s
+    # runtime, boot block and board layouts, which zero-bitcode arm-link
+    # compiles.
     mkdir -p "$dir/native/arm"
-    cp "$dir/native/c64/System.Private.CoreLib.dll" "$dir/native/arm/"
-    cp arm/runtime.c arm/semihost.c arm/rp2350.c arm/rp2350.S arm/an505.ld.in arm/an386.ld.in arm/rp2350.ld.in "$dir/native/arm/"
+    build_core "$dir/native/arm/System.Private.CoreLib.dll" -d WASM -d INTERRUPTS
+    cp arm/runtime.c arm/bare-metal.c arm/semihost.c arm/rp2350.c arm/rp2350.S arm/an505.ld.in arm/an386.ld.in arm/rp2350.ld.in "$dir/native/arm/"
     # GPU kernels (ZeroGpu): compiled against that same zerocore, and Metal
     # behind lib/Gpu.cs's C functions, as source: it needs Apple's headers, so
     # it's compiled on the Mac that builds the program.
@@ -1259,12 +1528,48 @@ build_must_not_compile() {
     for file in tests/must-not-compile/*.cs; do
         name=$(basename "$file" .cs)
         expected=$(sed -n '1s|^// expect: ||p' "$file")
-        if out=$("$BFLAT_DIR/bflat" build-il "$file" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}"                 -o /tmp/must-not-compile.dll 2>&1); then
+        if [[ "$expected" == ZERO019 ]]; then
+            # Refused after the compiler, by zero-bitcode (for the
+            # microcontrollers), which runs on the host, not in the build
+            # container: check_must_not_compile_bitcode, with the assembly
+            # kept here.
+            mkdir -p bin/must-not-compile
+            if ! out=$("$BFLAT_DIR/bflat" build-il "$file" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                    -o "bin/must-not-compile/$name.dll" 2>&1); then
+                echo "FAIL must-not-compile $name: the compiler refused it, before zero-bitcode could"
+                echo "$out" | grep -m 2 "error" | sed 's/^/       /'
+                failures=$((failures + 1))
+            fi
+        elif out=$("$BFLAT_DIR/bflat" build-il "$file" "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}"                 -o /tmp/must-not-compile.dll 2>&1); then
             echo "FAIL must-not-compile $name: it compiled"
             failures=$((failures + 1))
         elif [ -z "$expected" ] || [[ "$out" != *"error $expected"* ]]; then
             echo "FAIL must-not-compile $name: not refused with ${expected:-(no // expect: line)}"
             echo "$out" | grep -m 2 "error" | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   must-not-compile $name ($expected)"
+        fi
+    done
+    return "$failures"
+}
+
+# The programs build_must_not_compile left for zero-bitcode (ZERO019), on the
+# host. Same output and exit code.
+check_must_not_compile_bitcode() {
+    local file name expected out failures=0
+    build_bitcode_tool
+    for file in tests/must-not-compile/*.cs; do
+        name=$(basename "$file" .cs)
+        expected=$(sed -n '1s|^// expect: ||p' "$file")
+        [[ "$expected" == ZERO019 ]] || continue
+        [ -f "bin/must-not-compile/$name.dll" ] || continue    # reported already
+        if out=$(zero_bitcode check-volatile "bin/must-not-compile/$name.dll" 2>&1); then
+            echo "FAIL must-not-compile $name: it compiled"
+            failures=$((failures + 1))
+        elif [[ "$out" != *"error $expected"* ]]; then
+            echo "FAIL must-not-compile $name: not refused with $expected"
+            echo "$out" | head -2 | sed 's/^/       /'
             failures=$((failures + 1))
         else
             echo "ok   must-not-compile $name ($expected)"
@@ -1350,7 +1655,29 @@ build_cuda_link() {
     done
 }
 
+# --il: zerocore as each kind of target compiles it, and lib/, as IL only:
+# what scripts/shim-coverage reads the C functions they call from.
+#   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Android
+#   bin/llp64/System.Private.CoreLib.dll Windows, UEFI (-d LLP64)
+#   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
+#   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
+#   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64)
+build_il() {
+    check_bflat
+    build_core "$CORE"
+    build_core "$LLP64_CORE" -d LLP64
+    build_core "$WASM_CORE" -d WASM -d WASM_SIMD
+    build_core "$DOS_CORE" -d WASM
+    build_core "$C64_CORE" -d WASM -d C64
+    build_lib
+}
+
 # Internal entry points used inside the container.
+if [ "${1:-}" = "--native-il" ]; then
+    shift
+    build_il
+    exit $?
+fi
 if [ "${1:-}" = "--native-must-not-compile" ]; then
     shift
     build_must_not_compile
@@ -1369,6 +1696,11 @@ fi
 if [ "${1:-}" = "--native-c64-bitcode" ]; then
     shift
     build_c64_bitcode "$@"
+    exit 0
+fi
+if [ "${1:-}" = "--native-cx16-bitcode" ]; then
+    shift
+    build_cx16_bitcode "$@"
     exit 0
 fi
 if [ "${1:-}" = "--native-arm-bitcode" ]; then
@@ -1437,8 +1769,10 @@ case "${1:-}" in
     --wasm) TARGET=wasm; shift ;;
     --dos)  TARGET=dos; shift ;;
     --c64)  TARGET=c64; shift ;;
+    --cx16) TARGET=cx16; shift ;;
     --pico2) TARGET=pico2; shift ;;
     --r4)   TARGET=r4; shift ;;
+    --riscv) TARGET=riscv; shift ;;
     --win)  TARGET=win; shift ;;
     --mac)  TARGET=mac; shift ;;
     --ios)  TARGET=ios; shift ;;
@@ -1449,6 +1783,7 @@ case "${1:-}" in
     --cuda) TARGET=cuda; shift ;;
     --uefi) TARGET=uefi; shift ;;
     --must-not-compile) TARGET=must-not-compile; shift ;;
+    --il) TARGET=il; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -1465,10 +1800,14 @@ if [ $# -eq 0 ]; then
         set -- "${DOS_SAMPLES[@]}"
     elif [ "$TARGET" = c64 ]; then
         set -- "${C64_SAMPLES[@]}"
+    elif [ "$TARGET" = cx16 ]; then
+        set -- "${CX16_SAMPLES[@]}"
     elif [ "$TARGET" = pico2 ]; then
         set -- "${ARM_SAMPLES[@]}"
     elif [ "$TARGET" = r4 ]; then
         set -- "${R4_SAMPLES[@]}"
+    elif [ "$TARGET" = riscv ]; then
+        set -- "${RISCV_SAMPLES[@]}"
     elif [ "$TARGET" = uefi ]; then
         set -- "${UEFI_SAMPLES[@]}"
     elif [[ " gpu gpu-air cuda cuda-ptx " == *" $TARGET "* ]]; then
@@ -1505,13 +1844,15 @@ for name in "$@"; do
         :
     elif [ "$TARGET" = c64 ] && [[ " ${C64_SAMPLES[*]} " == *" $name "* ]]; then
         :
-    elif { [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ]; } && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]]; then
+    elif [ "$TARGET" = cx16 ] && [[ " ${CX16_SAMPLES[*]} " == *" $name "* ]]; then
         :
-    elif [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ]; then
+    elif { [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ] || [ "$TARGET" = riscv ]; } && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]]; then
+        :
+    elif [ "$TARGET" = pico2 ] || [ "$TARGET" = r4 ] || [ "$TARGET" = riscv ]; then
         check_sample "$name"
         echo "$name isn't built for a microcontroller: it is a PC program (Vga) or benchmarks SIMD instructions." >&2
         exit 1
-    elif [ "$TARGET" != pico2 ] && [ "$TARGET" != r4 ] && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]] && [[ " ${ALL_SAMPLES[*]} " != *" $name "* ]]; then
+    elif [ "$TARGET" != pico2 ] && [ "$TARGET" != r4 ] && [ "$TARGET" != riscv ] && [[ " ${ARM_SAMPLES[*]} " == *" $name "* ]] && [[ " ${ALL_SAMPLES[*]} " != *" $name "* ]]; then
         echo "$name is a microcontroller program: ./build.sh --pico2 $name or ./build.sh --r4 $name" >&2
         exit 1
     elif [[ " ${C64_SAMPLES[*]} " == *" $name "* ]] && [[ " ${ALL_SAMPLES[*]} " != *" $name "* ]]; then
@@ -1529,7 +1870,8 @@ case "$TARGET" in
     wasm)   output() { echo "bin/wasm/$1.wasm"; } ;;
     dos)    output() { echo "bin/dos/$1.exe"; } ;;
     c64)    output() { echo "bin/c64/$1.prg"; } ;;
-    pico2 | r4) output() { echo "bin/$TARGET/$1.elf"; } ;;
+    cx16)   output() { echo "bin/cx16/$1.prg"; } ;;
+    pico2 | r4 | riscv) output() { echo "bin/$TARGET/$1.elf"; } ;;
     win)    output() { echo "bin/win/$1.exe"; } ;;
     mac)    output() { echo "bin/mac/$1"; } ;;
     android) output() { echo "bin/android/$1"; } ;;
@@ -1549,8 +1891,9 @@ in_container() {
         -v "$PWD:/w" -v "$(cd "$BFLAT_DIR" && pwd):/bflat:ro" -w /w \
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
-        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e PICO2_CLOCK="${PICO2_CLOCK:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 
@@ -1672,9 +2015,14 @@ case "$TARGET" in
         } > "$PAYLOAD_DIR/VERSIONS.txt"
         exit 0
         ;;
+    il)
+        if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
+        exit 0 ;;
     must-not-compile)
         status=0
+        rm -rf bin/must-not-compile
         if [ "$(uname -s)" = Darwin ]; then in_container --native-must-not-compile || status=$?; else build_must_not_compile || status=$?; fi
+        check_must_not_compile_bitcode || status=$((status + $?))
         exit "$status" ;;
     wasm)   run wasm "$@" ;;
     native)
@@ -1781,12 +2129,25 @@ case "$TARGET" in
         run c64-bitcode "$@"
         build_c64_programs "$@"
         ;;
+    cx16)
+        check_cx16
+        build_bitcode_tool
+        run cx16-bitcode "$@"
+        build_cx16_programs "$@"
+        ;;
     pico2 | r4)
         check_arm
         build_bitcode_tool
         run arm-bitcode "$@"
         build_arm_programs "$TARGET" "$@"
         print_arm_sizes "$TARGET" "$@"
+        exit 0
+        ;;
+    riscv)
+        build_bitcode_tool
+        run arm-bitcode "$@"
+        build_riscv_programs "$@"
+        print_riscv_sizes "$@"
         exit 0
         ;;
 esac

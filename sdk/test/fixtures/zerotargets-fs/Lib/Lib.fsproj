@@ -1,0 +1,12 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <!-- A zero library and a .NET one in one package: lib/zero03 and lib/net11.0. -->
+    <TargetFrameworks>$(ZeroFramework);net11.0</TargetFrameworks>
+    <PackageId>ZeroTest.Greeting</PackageId>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Greeting.fs" />
+  </ItemGroup>
+</Project>

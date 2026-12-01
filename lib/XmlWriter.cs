@@ -456,7 +456,7 @@ namespace System.Xml
         // .NET's FormatUserMessage: the position is added when there is one.
         public XmlException(string message, Exception innerException, int lineNumber, int linePosition)
             : base(message == null ? CreateMessage("An XML error has occurred.", null, lineNumber, linePosition)
-                : lineNumber == 0 && linePosition == 0 ? message : CreateMessage("{0}", new[] { message }, lineNumber, linePosition))
+                : lineNumber == 0 && linePosition == 0 ? message : CreateMessage("{0}", new[] { message }, lineNumber, linePosition), innerException)
         {
             LineNumber = lineNumber;
             LinePosition = linePosition;
@@ -478,7 +478,7 @@ namespace System.Xml
             : this(res, new[] { arg }, innerException, lineInfo == null ? 0 : lineInfo.LineNumber, lineInfo == null ? 0 : lineInfo.LinePosition, null) { }
 
         internal XmlException(string res, string[] args, Exception innerException, int lineNumber, int linePosition, string sourceUri)
-            : base(CreateMessage(res, args, lineNumber, linePosition))
+            : base(CreateMessage(res, args, lineNumber, linePosition), innerException)
         {
             LineNumber = lineNumber;
             LinePosition = linePosition;

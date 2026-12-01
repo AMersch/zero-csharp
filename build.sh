@@ -169,14 +169,15 @@ ALL_SAMPLES=(
     XmlWriting
     XmlReading
     XDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting and XmlReading catch exceptions with Catch.Run,
+# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -190,8 +191,8 @@ DOS_SAMPLES=(
     VirtualTest
     Casts
     Core
-    Bits
     ModuleInitializers
+    Bits
     Files
     Paths
     Streams
@@ -241,6 +242,7 @@ DOS_SAMPLES=(
     XmlWriting
     XmlReading
     XDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -523,8 +525,8 @@ sample_sources() {
         return
     fi
     echo "samples/$1.cs"
-    # A [JsonSerializable] context's code, from generate_sources.
-    if grep -q '\[JsonSerializable' "samples/$1.cs"; then
+    # A [JsonSerializable] context's or an XmlSerializer's code, from generate_sources.
+    if needs_generators "samples/$1.cs"; then
         echo "bin/gen/$1.g.cs"
     fi
     if [ "$1" = Llama ]; then
@@ -748,13 +750,18 @@ zero_bitcode() {
 }
 
 # The source generators of the SDK (sdk/ZeroCSharp.Json, for [JsonSerializable]
-# contexts), which bflat can't run: zero-generate (sdk/ZeroCSharp.Generate)
-# runs them on the host before the build, for the samples that need them, and
-# writes what they generate to bin/gen/<sample>.g.cs (sample_sources).
+# contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`), which
+# bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
+# host before the build, for the samples that need them, and writes what they
+# generate to bin/gen/<sample>.g.cs (sample_sources).
+needs_generators() {
+    grep -q '\[JsonSerializable\|new XmlSerializer(' "$1"
+}
+
 generate_sources() {
     local wanted=() name
     for name in "$@"; do
-        if [ -f "samples/$name.cs" ] && grep -q '\[JsonSerializable' "samples/$name.cs"; then
+        if [ -f "samples/$name.cs" ] && needs_generators "samples/$name.cs"; then
             wanted+=("samples/$name.cs")
         fi
     done
@@ -1890,6 +1897,9 @@ case "$TARGET" in
         # The [JsonSerializable] generator, for lib/'s JsonSerializer.
         echo "[dotnet] sdk/ZeroCSharp.Json -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.Json -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The XmlSerializer generator, for lib/'s XmlSerializer.
+        echo "[dotnet] sdk/ZeroCSharp.Xml -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Xml -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         rm -f "$PAYLOAD_DIR/analyzers/"*.pdb "$PAYLOAD_DIR/analyzers/"*.deps.json
         # UEFI: efi/'s objects for each architecture, and libm as one library.
         for arch in x64 arm64; do

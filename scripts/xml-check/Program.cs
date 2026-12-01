@@ -38,19 +38,31 @@ static class Program
             Console.WriteLine($"{s_checks} checks, {s_failures} failures");
             return s_failures == 0 ? 0 : 1;
         }
-        for (int i = 0; i < iterations && s_failures < 30; i++)
-            CheckWriter(i);
-        for (int i = 0; i < iterations && s_failures < 30; i++)
-            CheckReader(i);
+        // XML_PARTS=writer,reader,linq,serializer runs only those checks (default: all).
+        string parts = Environment.GetEnvironmentVariable("XML_PARTS") ?? "writer,reader,linq,serializer";
+        if (parts.Contains("writer"))
+            for (int i = 0; i < iterations && s_failures < 30; i++)
+                CheckWriter(i);
+        if (parts.Contains("reader"))
+            for (int i = 0; i < iterations && s_failures < 30; i++)
+                CheckReader(i);
         // XLINQ_ONLY=n prints the two traces of the LINQ to XML check's run n.
         string linqOnly = Environment.GetEnvironmentVariable("XLINQ_ONLY");
-        for (int i = 0; i < iterations && s_failures < 30; i++)
+        if (parts.Contains("linq"))
+            for (int i = 0; i < iterations && s_failures < 30; i++)
+            {
+                if (linqOnly != null && i != int.Parse(linqOnly))
+                    continue;
+                CheckLinq(i, linqOnly != null);
+            }
+        if (parts.Contains("reader"))
+            Console.WriteLine($"reader: {s_readerDocs} documents, {s_readerSteps} calls, {s_readerEof} read to the end, {s_readerErrors} ended in an exception");
+        if (parts.Contains("serializer") && s_failures < 30)
         {
-            if (linqOnly != null && i != int.Parse(linqOnly))
-                continue;
-            CheckLinq(i, linqOnly != null);
+            (int checks, int failures) = SerializerCheck.Run(iterations, seed);
+            s_checks += checks;
+            s_failures += failures;
         }
-        Console.WriteLine($"reader: {s_readerDocs} documents, {s_readerSteps} calls, {s_readerEof} read to the end, {s_readerErrors} ended in an exception");
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
     }

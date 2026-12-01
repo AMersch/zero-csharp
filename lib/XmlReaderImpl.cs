@@ -1275,7 +1275,9 @@ namespace System.Xml
                 newEncoding = EncodingByName(newEncodingName);
                 if (newEncoding == null)
                 {
-                    Throw(SR.Xml_UnknownEncoding, newEncodingName);
+                    // .NET's Encoding.GetEncoding throws this, which .NET's reader wraps.
+                    var inner = new ArgumentException("'" + newEncodingName + "' is not a supported encoding name. For information on defining a custom encoding, see the documentation for the Encoding.RegisterProvider method.", "name");
+                    Throw(new XmlException(SR.Xml_UnknownEncoding, new[] { newEncodingName }, inner, _ps.LineNo, _ps.LinePos, _ps.baseUriStr));
                 }
 
                 Debug.Assert(newEncoding != null);
@@ -13841,8 +13843,9 @@ namespace System.Xml
     // The parts of .NET's XmlConvert the reader uses. The To* methods throw
     // what .NET's throw; Try* return false where .NET's To* throw
     // FormatException (the reader catches only that) and throw
-    // OverflowException as .NET's do.
-    internal static class XmlConvert
+    // OverflowException as .NET's do. lib/XmlSerializer.cs has the rest of
+    // the public part: the other To* methods and ToString.
+    public static partial class XmlConvert
     {
         private const NumberStyles IntegerStyles = NumberStyles.AllowLeadingSign | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite;
         private const NumberStyles DecimalStyles = IntegerStyles | NumberStyles.AllowDecimalPoint;
@@ -13851,7 +13854,7 @@ namespace System.Xml
 
         internal static string TrimString(string value) => XmlChars.Trim(value);
 
-        internal static bool ToBoolean(string s)
+        public static bool ToBoolean(string s)
         {
             if (!TryToBoolean(s, out bool result))
             {
@@ -13878,7 +13881,7 @@ namespace System.Xml
             }
         }
 
-        internal static int ToInt32(string s) => int.Parse(s, IntegerStyles, NumberFormatInfo.InvariantInfo);
+        public static int ToInt32(string s) => int.Parse(s, IntegerStyles, NumberFormatInfo.InvariantInfo);
 
         internal static bool TryToInt32(string s, out int result)
         {
@@ -13893,7 +13896,7 @@ namespace System.Xml
             return false;
         }
 
-        internal static long ToInt64(string s) => long.Parse(s, IntegerStyles, NumberFormatInfo.InvariantInfo);
+        public static long ToInt64(string s) => long.Parse(s, IntegerStyles, NumberFormatInfo.InvariantInfo);
 
         internal static bool TryToInt64(string s, out long result)
         {
@@ -13909,7 +13912,7 @@ namespace System.Xml
         }
 
         // zerocore's decimal has no Parse(string, NumberStyles, IFormatProvider)
-        internal static decimal ToDecimal(string s) =>
+        public static decimal ToDecimal(string s) =>
             TryToDecimal(s, out decimal result) ? result : throw new FormatException("The input string '" + s + "' was not in a correct format.");
 
         internal static bool TryToDecimal(string s, out decimal result)
@@ -13925,11 +13928,19 @@ namespace System.Xml
             return false;
         }
 
-        // Whether s has the form of a number in these styles: then a failed parse was an overflow.
-        private static bool IsTooLarge(string s, NumberStyles styles) =>
-            double.TryParse(s, styles, NumberFormatInfo.InvariantInfo, out _);
+        // Whether s has the form of a number in these styles: then a failed parse
+        // was an overflow. (double takes NaN and Infinity too, which aren't.)
+        private static bool IsTooLarge(string s, NumberStyles styles)
+        {
+            if (!double.TryParse(s, styles, NumberFormatInfo.InvariantInfo, out double value) || double.IsNaN(value))
+                return false;
+            foreach (char c in s)
+                if (c >= '0' && c <= '9')
+                    return true;
+            return false;
+        }
 
-        internal static double ToDouble(string s)
+        public static double ToDouble(string s)
         {
             if (TryToDouble(s, out double result))
             {
@@ -13962,7 +13973,7 @@ namespace System.Xml
             }
         }
 
-        internal static float ToSingle(string s)
+        public static float ToSingle(string s)
         {
             if (TryToSingle(s, out float result))
             {

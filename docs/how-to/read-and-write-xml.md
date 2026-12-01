@@ -16,6 +16,9 @@ XmlReader    one node after another, in       a large file, or picking out a few
 XDocument    the whole document as a tree     changing a document, or asking it questions
 ```
 
+To turn whole objects into XML and back, without a line per element, see
+[Turn objects into XML and back](serialize-xml.html): `XmlSerializer`, built on these.
+
 `samples/XmlWriting.cs`, `samples/XmlReading.cs` and `samples/XDocuments.cs` run every example
 below. Each is ported from .NET's own code, so what it writes, what it reads and the messages of its
 exceptions are .NET's: `scripts/xml-check` compares all three with .NET 11 over random calls and

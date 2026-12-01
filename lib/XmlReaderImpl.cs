@@ -1,9 +1,11 @@
 // XmlReader.Create's reader: .NET's XmlTextReaderImpl, ported from .NET's own
 // System.Private.Xml (MIT, see lib/THIRD-PARTY-NOTICES.txt), without what zero
 // mode leaves out (lib/XmlReader.cs says what): DTD parsing and entities,
-// async, incremental and binary reads, the V1 XmlTextReader's settings, and
-// validation. Its parts keep .NET's names and structure, so the two can be
-// compared: the parsing state and buffer (ReadData decodes the input as .NET
+// async, incremental and binary reads, and validation. The V1 XmlTextReader's
+// settings are here only as XmlDocument reads with them (internal
+// constructors, lib/XmlDocument.cs): Load and LoadXml, InnerXml setters, and
+// an XmlDeclaration's value. Its parts keep .NET's names and structure, so
+// the two can be compared: the parsing state and buffer (ReadData decodes the input as .NET
 // does, so errors come where and when .NET's come), the node list, the
 // namespace manager, and XmlTextWriter, which ReadInnerXml and ReadOuterXml
 // write with.
@@ -145,6 +147,12 @@ namespace System.Xml
         private readonly int _linePositionOffset;
         private readonly bool _closeInput;
         private readonly long _maxCharactersInDocument;
+        // .NET's V1 XmlTextReader, which XmlDocument loads with (lib/XmlDocument.cs)
+        private readonly bool _v1Compat;
+        private bool _disableUndeclaredEntityCheck;
+        // XmlValidatingReaderCompatibilityMode, which XmlDocument sets: general
+        // entities in attribute values are expanded (so undeclared ones throw)
+        private bool _validatingReaderCompatFlag;
 
 
         // namespace handling
@@ -651,12 +659,19 @@ namespace System.Xml
                         _curNode.SetLineInfo(_ps.lineNo, _ps.LinePos);
                         _reportedEncoding = _ps.encoding;
                         _reportedBaseUri = _ps.baseUriStr;
-                        _parsingFunction = _nextParsingFunction;
+                        // the empty entity ends next (see ResolveEntity)
+                        _parsingFunction = _fakeEndEntityName != null ? ParsingFunction.ReportEndEntity : _nextParsingFunction;
                         return true;
                     case ParsingFunction.InReadAttributeValue:
                         FinishAttributeValueIterator();
                         _curNode = _nodes[_index];
                         continue;
+                    case ParsingFunction.FragmentAttribute:
+                        return ParseFragmentAttribute();
+                    case ParsingFunction.XmlDeclarationFragment:
+                        ParseXmlDeclarationFragment();
+                        _parsingFunction = ParsingFunction.GoToEof;
+                        return true;
                     case ParsingFunction.GoToEof:
                         OnEof();
                         return false;
@@ -788,6 +803,22 @@ namespace System.Xml
             }
             else
             {
+                if (_fakeEntityChunk != null)
+                {
+                    // .NET's empty entity: its EndEntity, where the entity reference was
+                    NodeData entityChunk = _fakeEntityChunk;
+                    _fakeEntityChunk = null;
+                    _index--;
+                    NodeData endEntity = new NodeData();
+                    endEntity.SetNamedNode(XmlNodeType.EndEntity, entityChunk.localName);
+                    endEntity.lineInfo = entityChunk.lineInfo;
+                    endEntity.lineInfo.linePos += entityChunk.localName.Length;
+                    endEntity.depth = entityChunk.depth;
+                    endEntity.nextAttrValueChunk = entityChunk.nextAttrValueChunk;
+                    _curNode = endEntity;
+                    _nodes[_index + _attrCount + 1] = _curNode;
+                    return true;
+                }
                 if (_ps.entityId == _attributeValueBaseEntityId)
                 {
                     if (_curNode.nextAttrValueChunk != null)
@@ -802,10 +833,46 @@ namespace System.Xml
             }
         }
 
-        // Resolves the current entity reference node: without a DTD there are none
+        // Resolves the current entity reference node. Without a DTD no entity is
+        // declared: .NET's HandleGeneralEntityReference throws, unless the DOM's
+        // InnerXml reader turned the check off (DisableUndeclaredEntityCheck),
+        // where the entity is empty: an empty text node and an EndEntity follow
+        // in content, an EndEntity in an attribute value.
         public override void ResolveEntity()
         {
-            throw new InvalidOperationException(SR.Xml_InvalidOperation);
+            if (_curNode.type != XmlNodeType.EntityReference)
+            {
+                throw new InvalidOperationException(SR.Xml_InvalidOperation);
+            }
+
+            if (!_disableUndeclaredEntityCheck)
+            {
+                Throw(SR.Xml_UndeclaredEntity, _curNode.localName, _ps.LineNo, _curNode.LinePos);
+            }
+
+            // entity in attribute value
+            if (_parsingFunction == ParsingFunction.InReadAttributeValue ||
+                 _parsingFunction == ParsingFunction.FragmentAttribute)
+            {
+                _fakeEntityChunk = _curNode;
+            }
+            // entity in element content
+            else
+            {
+                _fakeEndEntityName = _curNode.localName;
+                _nextParsingFunction = _parsingFunction;
+                _parsingFunction = ParsingFunction.AfterResolveEmptyEntityInContent;
+            }
+            _index++;
+        }
+
+        // An undeclared entity resolved as an empty one (see ResolveEntity).
+        private NodeData? _fakeEntityChunk;
+        private string? _fakeEndEntityName;
+
+        internal bool DisableUndeclaredEntityCheck
+        {
+            set { _disableUndeclaredEntityCheck = value; }
         }
 
 
@@ -996,6 +1063,13 @@ namespace System.Xml
 
         private void Throw(Exception e)
         {
+            if (_inXmlDeclarationFragment && e is XmlException declError)
+            {
+                // .NET's ParseXmlDeclarationFragment catches and rethrows
+                // the error, 6 positions back: strlen("<?xml ")
+                _inXmlDeclarationFragment = false;
+                e = new XmlException(declError.Message, (Exception?)null, declError.LineNumber, declError.LinePosition - 6);
+            }
             if (_entityNameLinePos >= 0 && e is XmlException)
             {
                 int linePos = _entityNameLinePos;
@@ -1066,6 +1140,11 @@ namespace System.Xml
         private void FinishAttributeValueIterator()
         {
             Debug.Assert(InAttributeValueIterator);
+            if (_fakeEntityChunk != null)
+            {
+                _fakeEntityChunk = null;
+                _index--;
+            }
             if (_parsingFunction == ParsingFunction.InReadAttributeValue)
             {
                 while (_ps.entityId != _attributeValueBaseEntityId)
@@ -2078,7 +2157,7 @@ namespace System.Xml
                     }
                 }
                 // end of buffer
-                else if (pos == _ps.charsUsed || ((false || mangoQuirks) && chars[pos] == 0x0))
+                else if (pos == _ps.charsUsed || ((_v1Compat || mangoQuirks) && chars[pos] == 0x0))
                 {
                     goto ReadData;
                 }
@@ -3163,6 +3242,39 @@ namespace System.Xml
                                     pos = _ps.charPos;
                                     break;
 
+                                case EntityType.ExpandedInAttribute:
+                                    // an undeclared entity, which the DOM's InnerXml reader expands
+                                    // as an empty one (HandleGeneralEntityReference)
+                                    if (_parsingMode == ParsingMode.Full && enclosingEntityId == attributeBaseEntityId)
+                                    {
+                                        // construct text value chunk
+                                        int valueChunkLen = _stringBuilder.Length - valueChunkStartPos;
+                                        if (valueChunkLen > 0)
+                                        {
+                                            NodeData textChunk = new NodeData();
+                                            textChunk.lineInfo = valueChunkLineInfo;
+                                            textChunk.depth = attr.depth + 1;
+                                            textChunk.SetValueNode(XmlNodeType.Text, _stringBuilder.ToString(valueChunkStartPos, valueChunkLen));
+                                            AddAttributeChunkToList(attr, textChunk, ref lastChunk);
+                                        }
+
+                                        // construct entity reference chunk
+                                        NodeData entityChunk = new NodeData();
+                                        entityChunk.lineInfo = entityLineInfo;
+                                        entityChunk.depth = attr.depth + 1;
+                                        entityChunk.SetNamedNode(XmlNodeType.EntityReference, _emptyEntityName!);
+                                        AddAttributeChunkToList(attr, entityChunk, ref lastChunk);
+
+                                        _fullAttrCleanup = true;
+                                    }
+                                    // what .NET does at the end of the (empty) entity
+                                    if (attributeBaseEntityId == _ps.entityId)
+                                    {
+                                        valueChunkStartPos = _stringBuilder.Length;
+                                        valueChunkLineInfo.Set(_ps.LineNo, _ps.LinePos);
+                                    }
+                                    pos = _ps.charPos;
+                                    break;
                                 default:
                                     pos = _ps.charPos;
                                     break;
@@ -3321,7 +3433,7 @@ namespace System.Xml
             else
             {
                 // V1 compatibility mode -> cache the whole value
-                if (false)
+                if (_v1Compat)
                 {
                     do
                     {
@@ -3519,7 +3631,7 @@ namespace System.Xml
                             pos = charRefEndPos;
 
                             if (!XmlCharType.IsWhiteSpace(chars[charRefEndPos - charCount]) ||
-                                 (false && entityType == EntityType.CharacterDec))
+                                 (_v1Compat && entityType == EntityType.CharacterDec))
                             {
                                 orChars |= 0xFF;
                             }
@@ -3539,7 +3651,7 @@ namespace System.Xml
                                     // end the value (returns nothing)
                                     goto NoValue;
                                 case EntityType.CharacterDec:
-                                    if (!false)
+                                    if (!_v1Compat)
                                     {
                                         goto case EntityType.CharacterHex;
                                     }
@@ -3819,7 +3931,8 @@ namespace System.Xml
                 // NOTE: XmlValidatingReader compatibility mode: expand all entities in attribute values
                 // general entity reference
                 if (expandType == EntityExpandType.OnlyCharacter ||
-                     _entityHandling != EntityHandling.ExpandEntities)
+                     (_entityHandling != EntityHandling.ExpandEntities &&
+                       (!isInAttributeValue || !_validatingReaderCompatFlag)))
                 {
                     return EntityType.Unexpanded;
                 }
@@ -3856,9 +3969,20 @@ namespace System.Xml
         private EntityType HandleGeneralEntityReference(string name, bool isInAttributeValue, bool pushFakeEntityIfNullResolver, int entityStartLinePos)
         {
             // no DTD, so no entity is declared
-            Throw(SR.Xml_UndeclaredEntity, name, _ps.LineNo, entityStartLinePos);
-            return EntityType.Skipped;
+            if (!_disableUndeclaredEntityCheck)
+            {
+                Throw(SR.Xml_UndeclaredEntity, name, _ps.LineNo, entityStartLinePos);
+            }
+            // .NET makes it an empty internal entity and expands it (reached
+            // here in an attribute value of the DOM's InnerXml reader only):
+            // ParseAttributeValueSlow adds its EntityReference chunk
+            Debug.Assert(isInAttributeValue && _validatingReaderCompatFlag);
+            _emptyEntityName = name;
+            return EntityType.ExpandedInAttribute;
         }
+
+        // The undeclared entity HandleGeneralEntityReference expanded as an empty one.
+        private string? _emptyEntityName;
 
         private bool InEntity
         {
@@ -3877,9 +4001,28 @@ namespace System.Xml
             return false;
         }
 
+        // The EndEntity of an undeclared entity resolved as an empty one (see
+        // ResolveEntity), as .NET's HandleEntityEnd and SetupEndEntityNodeInContent
+        // make it.
         private void SetupEndEntityNodeInContent()
         {
-            Throw(SR.Xml_InternalError);
+            if (_fakeEndEntityName == null)
+            {
+                Throw(SR.Xml_InternalError);
+            }
+            _index--;
+            _reportedEncoding = _ps.encoding;
+            _reportedBaseUri = _ps.baseUriStr;
+
+            _curNode = _nodes[_index];
+            _curNode.SetNamedNode(XmlNodeType.EndEntity, _fakeEndEntityName!);
+            _curNode.lineInfo.Set(_ps.lineNo, _ps.LinePos - 1);
+            _fakeEndEntityName = null;
+
+            if (_index == 0 && _nextParsingFunction == ParsingFunction.ElementContent)
+            {
+                _nextParsingFunction = ParsingFunction.DocumentContent;
+            }
         }
 
         private void SetupEndEntityNodeInAttribute()
@@ -4367,7 +4510,7 @@ namespace System.Xml
         {
             if (_dtdProcessing == DtdProcessing.Prohibit)
             {
-                ThrowWithoutLineInfo(false ? SR.Xml_DtdIsProhibited : SR.Xml_DtdIsProhibitedEx);
+                ThrowWithoutLineInfo(_v1Compat ? SR.Xml_DtdIsProhibited : SR.Xml_DtdIsProhibitedEx);
             }
 
             // parse 'DOCTYPE'
@@ -4973,7 +5116,7 @@ namespace System.Xml
             {
                 char ch = (char)val;
                 if (!XmlCharType.IsCharData(ch) &&
-                     ((false && _normalize) || (!false && _checkCharacters)))
+                     ((_v1Compat && _normalize) || (!_v1Compat && _checkCharacters)))
                 {
                     Throw((_ps.chars[startPos + 2] == 'x') ? startPos + 3 : startPos + 2, SR.Xml_InvalidCharacter, XmlException.BuildCharExceptionArgs(ch, '\0'));
                 }
@@ -5468,7 +5611,7 @@ namespace System.Xml
             }
             else if (uri == XmlReservedNs.NsXml)
             {
-                if (!Ref.Equal(prefix, _xml) && !false)
+                if (!Ref.Equal(prefix, _xml) && !_v1Compat)
                 {
                     Throw(SR.Xml_NamespaceDeclXmlXmlns, prefix, (int)attr.lineInfo2.lineNo, (int)attr.lineInfo2.linePos);
                 }
@@ -5692,7 +5835,7 @@ namespace System.Xml
         {
             Debug.Assert(_ps.chars != null);
 
-            if (false && pos == _ps.charsUsed - 1 && _ps.chars[pos] == (char)0 && ReadData() == 0 && _ps.isStreamEof)
+            if (_v1Compat && pos == _ps.charsUsed - 1 && _ps.chars[pos] == (char)0 && ReadData() == 0 && _ps.isStreamEof)
             {
                 _ps.charsUsed--;
                 return true;
@@ -13019,6 +13162,7 @@ namespace System.Xml
         internal const string Xml_TagMismatchEx = "The '{0}' start tag on line {1} position {2} does not match the end tag of '{3}'.";
         internal const string Xml_UnclosedQuote = "There is an unclosed literal string.";
         internal const string Xml_UndeclaredEntity = "Reference to undeclared entity '{0}'.";
+        internal const string Xml_PartialContentNodeTypeNotSupportedEx = "XmlNodeType {0} is not supported for partial content parsing.";
         internal const string Xml_UndefNamespace = "The '{0}' namespace is not defined.";
         internal const string Xml_UndefPrefix = "An undefined prefix is in use.";
         internal const string Xml_UnexpectedEOF = "Unexpected end of file while parsing {0} has occurred.";
@@ -13042,6 +13186,181 @@ namespace System.Xml
 
     internal sealed partial class XmlTextReaderImpl
     {
+        // .NET's V1 constructor (XmlTextReaderImpl(XmlNameTable)), for the V1
+        // XmlTextReader that XmlDocument.Load and LoadXml read with: no line-end
+        // or attribute-value normalization, no character checks, general entity
+        // references reported as EntityReference nodes, DTDs parsed (which zero
+        // mode can't: it throws as for DtdProcessing.Parse).
+        private XmlTextReaderImpl(XmlNameTable nt, bool v1)
+        {
+            _v1Compat = true;
+            _outerReader = this;
+
+            _nameTable = nt;
+            nt.Add("");
+
+            _xml = nt.Add("xml");
+            _xmlNs = nt.Add("xmlns");
+
+            _nodes = new NodeData[NodesInitialSize];
+            _nodes[0] = new NodeData();
+            _curNode = _nodes[0];
+
+            _stringBuilder = new StringBuilder();
+            _xmlContext = new XmlContext();
+
+            _parsingFunction = ParsingFunction.SwitchToInteractiveXmlDecl;
+            _nextParsingFunction = ParsingFunction.DocumentContent;
+
+            _entityHandling = EntityHandling.ExpandCharEntities;
+            _whitespaceHandling = WhitespaceHandling.All;
+            _closeInput = true;
+
+            _maxCharactersInDocument = 0;
+            _charactersInDocument = 0;
+
+            _ps.lineNo = 1;
+            _ps.lineStartPos = -1;
+        }
+
+        // new XmlTextReader(Stream, XmlNameTable), as XmlDocument.Load(Stream) makes it.
+        internal XmlTextReaderImpl(Stream input, XmlNameTable nt) : this(nt, true)
+        {
+            _validatingReaderCompatFlag = true;
+            _namespaceManager = new XmlNamespaceManager(nt);
+            InitStreamInput(input);
+            _reportedBaseUri = _ps.baseUriStr;
+            _reportedEncoding = _ps.encoding;
+        }
+
+        // new XmlTextReader(TextReader, XmlNameTable), as XmlDocument.Load(TextReader) and LoadXml make it.
+        internal XmlTextReaderImpl(TextReader input, XmlNameTable nt) : this(nt, true)
+        {
+            _validatingReaderCompatFlag = true;
+            _namespaceManager = new XmlNamespaceManager(nt);
+            _reportedBaseUri = "";
+            InitTextReaderInput(input);
+            _reportedEncoding = _ps.encoding;
+        }
+
+        // .NET's fragment constructor (XmlTextReaderImpl(string, XmlNodeType,
+        // XmlParserContext)), which the DOM's InnerXml setters read with; the
+        // parser context's parts that matter without a DTD come as arguments.
+        internal XmlTextReaderImpl(string xmlFragment, XmlNodeType fragType, XmlNameTable nt, XmlNamespaceManager namespaceManager, string? xmlLang, XmlSpace xmlSpace)
+            : this(nt, true)
+        {
+            _validatingReaderCompatFlag = true;
+            InitStringInput(xmlFragment ?? "");
+            _namespaceManager = namespaceManager;
+            _xmlContext.defaultNamespace = _namespaceManager.LookupNamespace("")!;
+            _ps.baseUriStr = "";
+            _xmlContext.xmlLang = xmlLang ?? "";
+            _xmlContext.xmlSpace = xmlSpace;
+            _reportedBaseUri = "";
+            InitFragmentReader(fragType, false);
+            _reportedEncoding = _ps.encoding;
+        }
+
+        // .NET's XmlTextReaderImpl(string, XmlParserContext): an XML declaration's
+        // value, which XmlDeclaration's InnerText setter reads with.
+        internal XmlTextReaderImpl(string xmlDeclarationValue) : this(new NameTable(), true)
+        {
+            InitStringInput("<?xml " + xmlDeclarationValue + "?>");
+            _namespaceManager = new XmlNamespaceManager(_nameTable);
+            _ps.baseUriStr = "";
+            _reportedBaseUri = "";
+            InitFragmentReader(XmlNodeType.XmlDeclaration, true);
+        }
+
+        private void InitStringInput(string str)
+        {
+            _ps.baseUriStr = "";
+            int len = str.Length;
+            _ps.chars = new char[len + 1];
+            str.AsSpan().CopyTo(_ps.chars);
+            _ps.charsUsed = len;
+            _ps.chars[len] = (char)0;
+            _ps.encoding = Encoding.Unicode;
+            _ps.eolNormalized = !_normalize;
+            _ps.isEof = true;
+        }
+
+        private void InitFragmentReader(XmlNodeType fragmentType, bool allowXmlDeclFragment)
+        {
+            switch (fragmentType)
+            {
+                case XmlNodeType.Attribute:
+                    _ps.appendMode = false;
+                    _parsingFunction = ParsingFunction.SwitchToInteractive;
+                    _nextParsingFunction = ParsingFunction.FragmentAttribute;
+                    break;
+                case XmlNodeType.Element:
+                    _nextParsingFunction = ParsingFunction.DocumentContent;
+                    break;
+                case XmlNodeType.Document:
+                    break;
+                case XmlNodeType.XmlDeclaration:
+                    if (allowXmlDeclFragment)
+                    {
+                        _ps.appendMode = false;
+                        _parsingFunction = ParsingFunction.SwitchToInteractive;
+                        _nextParsingFunction = ParsingFunction.XmlDeclarationFragment;
+                        break;
+                    }
+                    else
+                    {
+                        goto default;
+                    }
+                default:
+                    Throw(SR.Xml_PartialContentNodeTypeNotSupportedEx, XmlReader.NodeTypeName(fragmentType));
+                    return;
+            }
+
+            _fragmentType = fragmentType;
+            _fragment = true;
+        }
+
+        private bool ParseFragmentAttribute()
+        {
+            Debug.Assert(_fragmentType == XmlNodeType.Attribute);
+
+            // if first call then parse the whole attribute value
+            if (_curNode.type == XmlNodeType.None)
+            {
+                _curNode.type = XmlNodeType.Attribute;
+                _curAttrIndex = 0;
+                ParseAttributeValueSlow(_ps.charPos, ' ', _curNode); // The quote char is intentionally empty (space) because we need to parse ' and " into the attribute value
+            }
+            else
+            {
+                _parsingFunction = ParsingFunction.InReadAttributeValue;
+            }
+
+            // return attribute value chunk
+            if (ReadAttributeValue())
+            {
+                Debug.Assert(_parsingFunction == ParsingFunction.InReadAttributeValue);
+                _parsingFunction = ParsingFunction.FragmentAttribute;
+                return true;
+            }
+            else
+            {
+                OnEof();
+                return false;
+            }
+        }
+
+        private bool _inXmlDeclarationFragment;
+
+        private void ParseXmlDeclarationFragment()
+        {
+            // .NET catches the XmlException and rethrows it 6 positions back;
+            // Throw(Exception) does that while this is set
+            _inXmlDeclarationFragment = true;
+            ParseXmlDeclaration(false);
+            _inXmlDeclarationFragment = false;
+        }
+
         // .NET's private constructor for XmlReader.Create, without resolvers
         // and parser contexts.
         private XmlTextReaderImpl(XmlReaderSettings settings)
@@ -13234,7 +13553,7 @@ namespace System.Xml
         // Encoding.GetEncoding(name) as .NET 11 has it without the code-pages
         // provider: null for a name it doesn't know (where .NET throws, which
         // CheckEncoding turns into Xml_UnknownEncoding).
-        private static Encoding? EncodingByName(string name)
+        internal static Encoding? EncodingByName(string name)
         {
             switch (name.ToLowerInvariant())
             {

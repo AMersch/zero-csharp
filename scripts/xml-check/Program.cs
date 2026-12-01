@@ -38,8 +38,8 @@ static class Program
             Console.WriteLine($"{s_checks} checks, {s_failures} failures");
             return s_failures == 0 ? 0 : 1;
         }
-        // XML_PARTS=writer,reader,linq,serializer runs only those checks (default: all).
-        string parts = Environment.GetEnvironmentVariable("XML_PARTS") ?? "writer,reader,linq,serializer";
+        // XML_PARTS=writer,reader,linq,dom,serializer runs only those checks (default: all).
+        string parts = Environment.GetEnvironmentVariable("XML_PARTS") ?? "writer,reader,linq,dom,serializer";
         if (parts.Contains("writer"))
             for (int i = 0; i < iterations && s_failures < 30; i++)
                 CheckWriter(i);
@@ -54,6 +54,15 @@ static class Program
                 if (linqOnly != null && i != int.Parse(linqOnly))
                     continue;
                 CheckLinq(i, linqOnly != null);
+            }
+        // XDOM_ONLY=n prints the two traces of the DOM check's run n.
+        string domOnly = Environment.GetEnvironmentVariable("XDOM_ONLY");
+        if (parts.Contains("dom"))
+            for (int i = 0; i < iterations && s_failures < 30; i++)
+            {
+                if (domOnly != null && i != int.Parse(domOnly))
+                    continue;
+                CheckDom(i, domOnly != null);
             }
         if (parts.Contains("reader"))
             Console.WriteLine($"reader: {s_readerDocs} documents, {s_readerSteps} calls, {s_readerEof} read to the end, {s_readerErrors} ended in an exception");
@@ -84,6 +93,32 @@ static class Program
             if (x != y)
             {
                 Fail($"linq #{iteration} step {i}:\n  .NET {x}\n  zero {y}" + (i > 0 ? $"\n  before: {la[0]}" : ""));
+                return;
+            }
+        }
+    }
+
+    // ---- DOM ----
+
+    static void CheckDom(int iteration, bool print)
+    {
+        int seed = s_seed * 7907 + iteration;
+        string a = DomCheckNet.Run(seed);
+        string b = DomCheckZero.Run(seed);
+        // XDOM_DUMP=file appends the traces to that file (to see what the check covers)
+        string dump = Environment.GetEnvironmentVariable("XDOM_DUMP");
+        if (dump != null)
+            System.IO.File.AppendAllText(dump, a);
+        if (print)
+            Console.WriteLine(".NET:\n" + a + "\nzero:\n" + b);
+        string[] la = a.Split('\n'), lb = b.Split('\n');
+        s_checks += la.Length;
+        for (int i = 0; i < Math.Max(la.Length, lb.Length); i++)
+        {
+            string x = i < la.Length ? la[i] : "(end)", y = i < lb.Length ? lb[i] : "(end)";
+            if (x != y)
+            {
+                Fail($"dom #{iteration} step {i}:\n  .NET {x}\n  zero {y}" + (i > 0 ? $"\n  before: {la[0]}" : ""));
                 return;
             }
         }

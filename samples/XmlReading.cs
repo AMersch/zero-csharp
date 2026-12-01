@@ -181,5 +181,35 @@ public static class Program
             reader.ReadElementContentAsInt();
         });
         Console.WriteLine($"not a number: {notNumber?.Message}");
+
+        // XmlDocument's errors: loading, and changes the DOM refuses.
+        var doc = new XmlDocument();
+        Dom("load: undeclared entity", () => doc.LoadXml("<a x='&e;'/>"));
+        Dom("load: broken", () => doc.LoadXml("<a><b></a>"));
+        doc.LoadXml("<a><b/></a>");
+        Dom("second root", () => doc.AppendChild(doc.CreateElement("c")));
+        Dom("into itself", () => doc.DocumentElement.FirstChild.AppendChild(doc.DocumentElement));
+        Dom("other document", () => doc.DocumentElement.AppendChild(new XmlDocument().CreateElement("c")));
+        Dom("bad name", () => doc.CreateElement("a b"));
+        Dom("not a child", () => doc.DocumentElement.RemoveChild(doc.CreateElement("c")));
+        Dom("text has no children", () => doc.CreateTextNode("t").AppendChild(doc.CreateComment("c")));
+        Dom("whitespace", () => doc.CreateWhitespace("x"));
+        Dom("InnerXml", () => doc.DocumentElement.InnerXml = "<c>");
+        Dom("element value", () => doc.DocumentElement.Value = "v");
+        Console.WriteLine(doc.OuterXml);
+    }
+
+    static void Dom(string what, Action action)
+    {
+        Exception error = Catch.Run(action);
+        string kind = error switch
+        {
+            null => "ok",
+            XmlException => "XmlException",
+            ArgumentException => "ArgumentException",
+            InvalidOperationException => "InvalidOperationException",
+            _ => "other",
+        };
+        Console.WriteLine($"{what}: {kind}{(error == null ? "" : ": " + error.Message)}");
     }
 }

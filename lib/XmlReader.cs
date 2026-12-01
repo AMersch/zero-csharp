@@ -589,7 +589,7 @@ namespace System.Xml
         internal static int ComputeHash32(string key) => ComputeHash(key.AsSpan());
 
         // A string hash for the table (.NET's is randomized; nothing depends on its value).
-        private static int ComputeHash(ReadOnlySpan<char> key)
+        internal static int ComputeHash(ReadOnlySpan<char> key)
         {
             uint hash = 2166136261;
             foreach (char c in key)

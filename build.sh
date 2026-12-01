@@ -169,6 +169,7 @@ ALL_SAMPLES=(
     XmlWriting
     XmlReading
     XDocuments
+    XmlDocuments
     XmlSerialization
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
@@ -242,6 +243,7 @@ DOS_SAMPLES=(
     XmlWriting
     XmlReading
     XDocuments
+    XmlDocuments
     XmlSerialization
     "${SMALL_SAMPLES[@]}"
     Vga
@@ -365,6 +367,7 @@ ARM_SAMPLES=(
     XmlWriting
     XmlReading
     XDocuments
+    XmlDocuments
     "${SMALL_SAMPLES[@]}"
     Blink
 )

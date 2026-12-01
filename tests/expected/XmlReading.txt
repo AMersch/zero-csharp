@@ -65,3 +65,15 @@ DTD by default: XmlException: For security reasons DTD is prohibited in this XML
 DTD ignored: no exception
 too long: XmlException: The input document has exceeded a limit set by MaxCharactersInDocument.
 not a number: Content cannot be converted to the type Int. Line 1, position 12.
+load: undeclared entity: XmlException: Reference to undeclared entity 'e'. Line 1, position 8.
+load: broken: XmlException: The 'b' start tag on line 1 position 5 does not match the end tag of 'a'. Line 1, position 9.
+second root: InvalidOperationException: This document already has a 'DocumentElement' node.
+into itself: ArgumentException: Cannot insert a node or any ancestor of that node as a child of itself.
+other document: ArgumentException: The node to be inserted is from a different document context.
+bad name: XmlException: The ' ' character, hexadecimal value 0x20, cannot be included in a name.
+not a child: ArgumentException: The node to be removed is not a child of this node.
+text has no children: InvalidOperationException: The current node cannot contain other nodes.
+whitespace: ArgumentException: The string for whitespace contains an invalid character.
+InnerXml: XmlException: Data at the root level is invalid. Line 1, position 1.
+element value: InvalidOperationException: Cannot set a value on node type 'Element'.
+<a></a>

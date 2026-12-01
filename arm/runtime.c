@@ -84,6 +84,21 @@ static void protect_flash(void)
     __asm__ volatile("dsb\n\tisb" ::: "memory");
 }
 
+// For bare-metal.c's 64-bit Volatile and Interlocked operations, which no
+// Cortex-M has an instruction for: interrupts held off (PRIMASK), with a
+// barrier on each side.
+static uint32_t interrupts_off(void)
+{
+    uint32_t primask;
+    __asm__ volatile("mrs %0, primask\n\tcpsid i\n\tdmb" : "=r"(primask) :: "memory");
+    return primask;
+}
+
+static void interrupts_restore(uint32_t primask)
+{
+    __asm__ volatile("dmb\n\tmsr primask, %0" :: "r"(primask) : "memory");
+}
+
 #include "bare-metal.c"
 
 // ---- the timer, for lib/Board.cs ------------------------------------------------

@@ -22,8 +22,8 @@ if [ ! -f "$payload/ref/BflatLib.dll" ]; then
     exit 1
 fi
 case "$(file -b "$layout/bflat")" in
-    *x86-64*)  platform=linux/amd64 ;;
-    *aarch64*) platform=linux/arm64 ;;
+    *x86-64*)  arch=x64;   platform=linux/amd64 ;;
+    *aarch64*) arch=arm64; platform=linux/arm64 ;;
     *) echo "Error: $layout/bflat isn't a Linux x64 or arm64 program." >&2; exit 1 ;;
 esac
 
@@ -31,10 +31,18 @@ rm -rf "$out"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
-# The build image (env.sh); strace is added for the trace.
+# The build image (env.sh) of the layout's architecture, since its own bflat
+# runs; strace is added for the trace.
 source ./env.sh
-ensure_image
-docker run --rm --platform "$platform" -v "$PWD:/w" -v "$layout:/bflat:ro" -v "$out:/out" -w /w "$IMAGE" bash -c '
+if [ "$arch" != "$HOST_ARCH" ]; then
+    hosts="linux-$HOST_ARCH"
+    [ "$(uname -s)" = Darwin ] && hosts="$hosts osx-arm64"
+    echo "Note: trimming an $arch layout on an $HOST_ARCH machine runs bflat emulated, which can" >&2
+    echo "      take an hour. To pack and test only this machine's hosts, set" >&2
+    echo "      ZERO_HOSTS=\"$hosts\" (sdk/pack.sh, sdk/test/run.sh)." >&2
+fi
+ensure_image "$arch"
+docker run --rm --platform "$platform" -v "$PWD:/w" -v "$layout:/bflat:ro" -v "$out:/out" -w /w "bflat-zero-build:2-$arch" bash -c '
 set -euo pipefail
 (apt-get update -qq && apt-get install -y -qq strace) > /dev/null 2>&1
 P='"$payload"'

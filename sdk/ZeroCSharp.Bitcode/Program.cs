@@ -56,6 +56,8 @@ static class Program
                zero-bitcode cx16-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR]
                zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
                zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR pico2|r4 QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]
+               zero-bitcode arm-ir FILE.ll...
+               zero-bitcode check-volatile ASSEMBLY.dll...
                zero-bitcode tools ilc|llvm-mos|arm
                zero-bitcode ll2air OUT.ll ASSEMBLY IN.ll...
                zero-bitcode ll2ptx OUT.ll ASSEMBLY IN.ll...
@@ -107,6 +109,12 @@ static class Program
                     return 0;
                 case "arm-link":
                     ArmTarget.Link(args[1..]);
+                    return 0;
+                case "arm-ir":
+                    ArmIr.Run(args[1..]);
+                    return 0;
+                case "check-volatile" when args.Length >= 2:
+                    VolatileFields.Check(args[1..]);
                     return 0;
                 case "ll2air" when args.Length >= 4:
                     Air.Run(args[1], args[2], args[3..]);

@@ -703,6 +703,51 @@ run_all() {
         else
             echo "ok   Blink throw (stopped, as it must be)"
         fi
+
+        # Interlocked's additions must survive an interrupt handler adding
+        # to the same counter. QEMU runs this one instruction at a time, so
+        # that interrupts come in anywhere; the plain counter beside it must
+        # lose additions, or the run proved nothing.
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Blink atomic < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" != *"Interlocked: no addition lost"* ]]; then
+            echo "FAIL Blink atomic: Interlocked lost additions to an interrupt (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        elif [[ "$out" != *"read, add, write: additions lost"* ]]; then
+            echo "FAIL Blink atomic: no interrupt came between a read and a write, so nothing was tested"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink atomic (Interlocked kept every addition; plain code lost some)"
+        fi
+
+        # Data written before a Volatile.Write flag is there when a handler
+        # sees the flag with Volatile.Read.
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Blink order < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" != *"data never older than the flag"* ]]; then
+            echo "FAIL Blink order: a handler saw the flag before the data (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink order (release/acquire: data before flag)"
+        fi
+
+        # And the orderings arm-ir gives them, in the code clang compiled:
+        # acquire loads, release stores, seq_cst read-modify-writes, and no
+        # call to the functions left.
+        ir=bin/$target/obj/Blink
+        if ! grep -q "load atomic volatile i32, ptr .* acquire" "$ir"/*.ll \
+            || ! grep -q "store atomic volatile i32 .* release" "$ir"/*.ll \
+            || ! grep -q "atomicrmw add ptr .* seq_cst" "$ir"/*.ll \
+            || ! grep -q "^ *fence seq_cst" "$ir"/*.ll \
+            || grep -q "@cell\.Zero\(Register\|Volatile\|Atomic[A-Za-z]*\)\(8\|16\|32\)\b.*= load\|call .*@Zero\(Register\|Volatile\)[A-Za-z]*\(8\|16\|32\)(" "$ir"/*.ll; then
+            echo "FAIL Blink IR: Volatile/Interlocked not lowered to acquire/release/seq_cst (see $ir/*.ll)"
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink IR (acquire loads, release stores, seq_cst read-modify-writes)"
+        fi
     fi
 
     # Awaiting a canceled task plainly, ThrowIfCancellationRequested on a

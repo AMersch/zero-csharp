@@ -2,8 +2,8 @@
 // on two wires (SDA, data; SCL, clock), each device at its own 7-bit
 // address. Only for programs built with ./build.sh --pico2, run on the chip.
 //
-//   I2cBus bus = I2cBus.Open(0, sdaPin: 4, sclPin: 5);     // 100 kHz
-//   I2cDevice oled = bus.CreateDevice(0x3c);
+//   I2cController i2c = I2cController.Open(0, sdaPin: 4, sclPin: 5); // 100 kHz
+//   I2cTarget oled = i2c.Target(0x3c);
 //   oled.Write([0x00, 0xaf]);                              // display on
 //   Span<byte> id = stackalloc byte[1];
 //   sensor.WriteRead([0xd0], id);                          // register 0xd0
@@ -12,7 +12,10 @@
 // Write, WriteByte, WriteRead), and so is what a failure does: IOException,
 // saying what went wrong. TryWrite, TryRead and TryWriteRead return the
 // failure instead, as an I2cError, for code that expects some (a scan of
-// the bus, a device that may be unplugged).
+// the bus, a device that may be unplugged). The types' names are the I2C
+// specification's (controller, target), not .NET's: those are
+// lib/SystemDeviceI2c.cs's, for dotnet/iot's bindings, and a program can
+// use both. target.AsSystemDevice() gives a target to a binding.
 //
 // Pins: I2C0's SDA is on GP0, 4, 8, 12, 16, 20, 24 or 28, its SCL on the pin
 // after; I2C1's SDA on GP2, 6, 10, 14, 18, 22 or 26. The bus needs pull-up
@@ -46,7 +49,7 @@ namespace Rp2350
     }
 
     /// <summary>One of the RP2350's two I2C controllers, on two pins, as the controller of its bus.</summary>
-    public readonly struct I2cBus
+    public readonly struct I2cController
     {
         readonly I2cBlock _registers;
 
@@ -56,7 +59,7 @@ namespace Rp2350
         /// <summary>The clock rate the bus was opened with, in hertz.</summary>
         public int Frequency { get; }
 
-        I2cBus(int busId, int frequency)
+        I2cController(int busId, int frequency)
         {
             BusId = busId;
             Frequency = frequency;
@@ -71,7 +74,7 @@ namespace Rp2350
         /// at <paramref name="frequency"/> hertz: 100 000 (standard), 400 000
         /// (fast) or up to 1 000 000 (fast mode plus).
         /// </summary>
-        public static I2cBus Open(int busId, int sdaPin, int sclPin, int frequency = 100_000)
+        public static I2cController Open(int busId, int sdaPin, int sclPin, int frequency = 100_000)
         {
             if ((uint)busId > 1)
                 throw new ArgumentOutOfRangeException(nameof(busId), "The RP2350 has I2C0 and I2C1.");
@@ -83,7 +86,7 @@ namespace Rp2350
             if (frequency <= 0 || frequency > 1_000_000)
                 throw new ArgumentOutOfRangeException(nameof(frequency), "I2C runs at up to 1 MHz.");
 
-            var bus = new I2cBus(busId, frequency);
+            var bus = new I2cController(busId, frequency);
             I2cBlock r = bus._registers;
             Peripherals.Restart(busId == 0 ? ResetsBlock.ResetValue.I2c0Bit : ResetsBlock.ResetValue.I2c1Bit);
             r.IcEnable.Write(new(0));
@@ -118,28 +121,28 @@ namespace Rp2350
         }
 
         /// <summary>The device at 7-bit address <paramref name="deviceAddress"/> on this bus.</summary>
-        public I2cDevice CreateDevice(int deviceAddress)
+        public I2cTarget Target(int deviceAddress)
         {
             // 0-7 and 0x78-0x7f are reserved: general call, other buses'
             // codes, 10-bit addresses.
             if (deviceAddress < 0x08 || deviceAddress > 0x77)
                 throw new ArgumentOutOfRangeException(nameof(deviceAddress), "A 7-bit I2C address is 0x08 to 0x77.");
-            return new I2cDevice(this, deviceAddress);
+            return new I2cTarget(this, deviceAddress);
         }
     }
 
     /// <summary>A device on an I2C bus, at its address. Copying it is free.</summary>
-    public readonly struct I2cDevice
+    public readonly struct I2cTarget
     {
-        /// <summary>The bus it is on.</summary>
-        public I2cBus Bus { get; }
+        /// <summary>The controller of the bus it is on.</summary>
+        public I2cController Controller { get; }
 
         /// <summary>Its 7-bit address.</summary>
         public int DeviceAddress { get; }
 
-        internal I2cDevice(I2cBus bus, int deviceAddress)
+        internal I2cTarget(I2cController controller, int deviceAddress)
         {
-            Bus = bus;
+            Controller = controller;
             DeviceAddress = deviceAddress;
         }
 
@@ -200,12 +203,12 @@ namespace Rp2350
         {
             if (write.IsEmpty && read.IsEmpty)
                 throw new ArgumentException("An I2C transfer needs at least one byte (TryRead with one byte asks whether a device is there).");
-            I2cBlock r = Bus.Registers;
+            I2cBlock r = Controller.Registers;
             // Long enough for every byte at the bus's rate, ten times over,
             // and a device stretching the clock a while: 10 ms more.
             int bits = (write.Length + read.Length + 2) * 9;
             long deadline = Stopwatch.GetTimestamp()
-                + (long)bits * 10 * Stopwatch.Frequency / Bus.Frequency + Stopwatch.Frequency / 100;
+                + (long)bits * 10 * Stopwatch.Frequency / Controller.Frequency + Stopwatch.Frequency / 100;
 
             // The target address can change only while the controller is off.
             r.IcEnable.Write(new(0));

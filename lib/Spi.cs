@@ -3,15 +3,18 @@
 // select per device, with a byte coming in for every byte going out. Only
 // for programs built with ./build.sh --pico2.
 //
-//   SpiDevice display = SpiDevice.Open(0, sckPin: 18, txPin: 19, rxPin: 16,
+//   SpiController display = SpiController.Open(0, sckPin: 18, txPin: 19, rxPin: 16,
 //       chipSelectPin: 17, clockFrequency: 10_000_000);
 //   display.Write([0x2a, 0, 0, 0, 239]);
 //   Span<byte> answer = stackalloc byte[4];
 //   display.TransferFullDuplex([0x9f, 0, 0, 0], answer);
 //
-// The words are .NET's System.Device.Spi (SpiDevice's Read, ReadByte,
+// The words are .NET's System.Device.Spi (its SpiDevice's Read, ReadByte,
 // Write, WriteByte, TransferFullDuplex; SpiMode, DataFlow, ChipSelectLine,
-// ClockFrequency), but a SpiDevice is a struct holding its block and pin.
+// ClockFrequency), but a SpiController is a struct holding its block and pin,
+// named apart from .NET's SpiDevice: that is lib/SystemDeviceSpi.cs's, for
+// dotnet/iot's bindings, and spi.AsSystemDevice(settings) gives one to a
+// binding.
 // The chip select is a plain pin the driver sets around each transfer (low,
 // as most devices want), as .NET's does: the controller's own goes high
 // between bytes in mode 0, which many devices don't allow.
@@ -56,7 +59,7 @@ namespace System.Device.Spi
 namespace Rp2350
 {
     /// <summary>A device on an SPI bus: the controller (Arm PL022), its settings, and the device's chip select pin.</summary>
-    public readonly struct SpiDevice
+    public readonly struct SpiController
     {
         readonly SpiBlock _registers;
 
@@ -66,7 +69,7 @@ namespace Rp2350
         /// <summary>The clock rate the controller gives, in hertz: the one asked for or the nearest below it.</summary>
         public int ClockFrequency { get; }
 
-        SpiDevice(SpiBlock registers, int chipSelectLine, int clockFrequency)
+        SpiController(SpiBlock registers, int chipSelectLine, int clockFrequency)
         {
             _registers = registers;
             ChipSelectLine = chipSelectLine;
@@ -78,7 +81,7 @@ namespace Rp2350
         /// on the pins given (-1 for one not used), with the device selected
         /// by <paramref name="chipSelectPin"/> going low (-1: no chip select).
         /// </summary>
-        public static SpiDevice Open(int busId, int sckPin, int txPin, int rxPin, int chipSelectPin = -1,
+        public static SpiController Open(int busId, int sckPin, int txPin, int rxPin, int chipSelectPin = -1,
             int clockFrequency = 500_000, SpiMode mode = SpiMode.Mode0, int dataBitLength = 8,
             DataFlow dataFlow = DataFlow.MsbFirst)
         {
@@ -97,7 +100,7 @@ namespace Rp2350
                 Pin select = Pin.Open(chipSelectPin, PinMode.Output);
                 select.High();
             }
-            SpiDevice device = Open(busId == 0 ? Chip.Spi0 : Chip.Spi1, Peripherals.ClockHz,
+            SpiController device = Open(busId == 0 ? Chip.Spi0 : Chip.Spi1, Peripherals.ClockHz,
                 chipSelectPin, clockFrequency, mode, dataBitLength, dataFlow);
             Peripherals.Connect(sckPin, IoBank0Block.GpioCtrlValue.FuncselValues.Spi);
             if (txPin >= 0)
@@ -121,7 +124,7 @@ namespace Rp2350
         /// than the RP2350, or one whose reset and pins are seen to. The chip
         /// select pin, if any, must be an RP2350 pin already open as an output.
         /// </summary>
-        public static SpiDevice Open(SpiBlock registers, uint clockHz, int chipSelectPin = -1,
+        public static SpiController Open(SpiBlock registers, uint clockHz, int chipSelectPin = -1,
             int clockFrequency = 500_000, SpiMode mode = SpiMode.Mode0, int dataBitLength = 8,
             DataFlow dataFlow = DataFlow.MsbFirst)
         {
@@ -156,7 +159,7 @@ namespace Rp2350
                 .WithSpo(mode == SpiMode.Mode2 || mode == SpiMode.Mode3)
                 .WithSph(mode == SpiMode.Mode1 || mode == SpiMode.Mode3));
             registers.Sspcr1.Write(new SpiBlock.Sspcr1Value(0).WithSse(true));
-            return new SpiDevice(registers, chipSelectPin, (int)(clockHz / (prescale * divisor)));
+            return new SpiController(registers, chipSelectPin, (int)(clockHz / (prescale * divisor)));
         }
 
         /// <summary>Its registers.</summary>

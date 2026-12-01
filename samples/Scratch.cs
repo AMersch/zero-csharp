@@ -313,6 +313,20 @@ public static class Program
             return items.Count * 100 + items[0] + items[1] + items[2];
         });
         Check("indexing, AddRange, RemoveAt", edited == 300 + 10 + 3 + 4);
+        // docs:list-clone
+        // Clone copies a scratch list into an arena of yours: the items
+        // to keep, without the scratch list's spare room.
+        ArenaList<int> squaresKept = Arena.Scratch(ref keep,
+            static (scoped ScratchScope scratch, scoped ref Arena target) =>
+            {
+                ScratchList<int> squares = scratch.List<int>();
+                for (int i = 1; i <= 5; i++)
+                    squares.Add(i * i);
+                return squares.Clone(target);
+            });
+        // docs:end
+        Arena.Scratch(static (scoped ScratchScope scratch) => { scratch.AllocSpan<int>(64).Fill(-1); });
+        Check("Clone copies a list out", squaresKept.Count == 5 && squaresKept.Get(0) == 1 && squaresKept.Get(4) == 25);
         nint firstList = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
             ScratchList<int> items = scratch.List<int>();
@@ -440,6 +454,15 @@ public static class Program
             });
         // docs:end
         Check("Clone keeps a copy", kept.Count == 99 && kept.TryGet(9, out int nine) && nine == 81 && !kept.ContainsKey(50));
+        ArenaHashSet<int> keptSet = Arena.Scratch(ref results,
+            static (scoped ScratchScope scratch, scoped ref Arena target) =>
+            {
+                ScratchHashSet<int> seen = scratch.HashSet<int>();
+                for (int i = 0; i < 20; i++)
+                    seen.Add(i % 7);
+                return seen.Clone(target);
+            });
+        Check("a set's Clone keeps a copy", keptSet.Count == 7 && keptSet.Contains(6) && !keptSet.Contains(7));
         int changed = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
             var outer = new Outer { Counts = scratch.Dict<int, int>() };

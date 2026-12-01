@@ -80,6 +80,9 @@ public static class Program
         Check("list of structs, sorted by a field", items.Get(0).Id == 2 && items.Get(1).Id == 3 && items.Get(2).Id == 1);
         ArenaList<int> none = default;
         Check("a list that wasn't created", none.Count == 0 && !none.Add(1));
+        ArenaList<int> ranged = ArenaList<int>.Create(arena, 4);
+        Check("AddRange grows to fit", ranged.AddRange(stackalloc int[] { 1, 2, 3, 4, 5, 6 })
+            && ranged.Count == 6 && ranged.Capacity >= 6 && ranged.Get(5) == 6);
         End("List");
 
         int[] numbers = [1, 2, 3, 4, 5];

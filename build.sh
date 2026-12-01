@@ -270,6 +270,8 @@ C64_SAMPLES=(
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
 # by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
+# CX16Demo is for the X16 only (lib/CX16.cs: the
+# screen, sprites, sound, keyboard); it checks itself, at the key tests/input types.
 CX16_SAMPLES=(
     Tiny
     Minimal
@@ -294,16 +296,27 @@ CX16_SAMPLES=(
     SmallFloats
     SmallFormats
     SmallDoubleFormats
+    CX16Demo
     BanksDemo
     BanksFill
     BankedDemo
     BankedListDemo
     BankLoad
     BanksWithCode
+    Mouse
     DiskFiles
     SmallMath
     SmallTrig
     SmallMathFunctions
+    ClockSeed
+    ScreenModes
+    BitmapDemo
+    TileDemo
+    BitmapShapes
+    SoundDemo
+    VeraFxDemo
+    ColumnsDemo
+    PcmDemo
     DiskList
     DiskFolders
     DiskChange
@@ -1024,8 +1037,10 @@ build_cx16_programs() {
         echo "[cx16]  $name -> bin/cx16/$name.prg"
         # SmallArena keeps an arena of 4 KB while it tries arenas with limits: it wants
         # more heap than the build leaves by itself (ZERO_CX16_HEAP, sdk/ZeroCSharp.Bitcode/X16.cs).
+        # So does Refs, for its arena of 4 KB.
         local heap=
         [ "$name" = SmallArena ] && heap=8192
+        [ "$name" = Refs ] && heap=5120
         ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS"
     done
 }

@@ -18,6 +18,8 @@
 #                              samples that fit in it, which the Small ones are made to
 #         ./test.sh --cx16     Commander X16, in x16emu (needs ./setup.sh --cx16 and x16emu,
 #                              see env.sh): the samples that fit in it
+#         ./test.sh --cx16-audio  its sound: records SoundDemo and PcmDemo in the emulator, with a window, and
+#                              measures pitch, partials, speaker and volume (needs numpy)
 #         ./test.sh --pico2    Raspberry Pi Pico 2 (Cortex-M33), in QEMU (needs ./setup.sh --arm)
 #         ./test.sh --r4       Arduino Uno R4 (Cortex-M4, 32 KB of RAM), in QEMU: the
 #                              samples that fit in it
@@ -253,6 +255,8 @@ C64_SAMPLES=(
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
 # by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
+# CX16Demo is for the X16 only (lib/CX16.cs: the
+# screen, sprites, sound, keyboard); it checks itself, at the key tests/input types.
 CX16_SAMPLES=(
     Tiny
     Minimal
@@ -277,16 +281,27 @@ CX16_SAMPLES=(
     SmallFloats
     SmallFormats
     SmallDoubleFormats
+    CX16Demo
     BanksDemo
     BanksFill
     BankedDemo
     BankedListDemo
     BankLoad
     BanksWithCode
+    Mouse
     DiskFiles
     SmallMath
     SmallTrig
     SmallMathFunctions
+    ClockSeed
+    ScreenModes
+    BitmapDemo
+    TileDemo
+    BitmapShapes
+    SoundDemo
+    VeraFxDemo
+    ColumnsDemo
+    PcmDemo
     DiskList
     DiskFolders
     DiskChange
@@ -1108,6 +1123,7 @@ case "${1:-}" in
     --dos)    test_dos ;;
     --c64)    test_c64 ;;
     --cx16)   test_cx16 ;;
+    --cx16-audio) cx16/test-audio.sh ;;
     --pico2)  test_pico2 ;;
     --r4)     test_r4 ;;
     --riscv)  test_riscv ;;
@@ -1179,7 +1195,7 @@ case "${1:-}" in
             echo "(skipping the microcontrollers: run ./setup.sh --arm first)"
         fi
         ;;
-    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
+    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --cx16-audio | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
 esac
 
 echo

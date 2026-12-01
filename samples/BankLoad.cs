@@ -7,7 +7,6 @@
 // Build: ./build.sh --cx16 BankLoad
 
 using System;
-using System.Runtime.InteropServices;
 
 namespace BankLoadSample;
 
@@ -19,11 +18,6 @@ public static class Program
     static int s_checks;
     static int s_failures;
     static string s_first = "";
-
-    [DllImport("libc")] static safe extern int cx16_peek(int address);
-
-    // The RAM bank the program runs with.
-    static int RamBank() => cx16_peek(0);
 
     static void Check(string name, bool ok)
     {
@@ -77,7 +71,7 @@ public static class Program
     public static int Main()
     {
         Check("the files are written", Make(Small, 300) && Make(Large, 20000));
-        int bank = RamBank();
+        int bank = CX16.Peek(0);
 
         Banks.Fill(0, 400, 0xEE);
         Check("a small file's length", Banks.Load(0, Small) == 300);
@@ -105,7 +99,7 @@ public static class Program
         Check("an address after them", Banks.Load(Banks.Size, Small) == -1);
         Check("no name", Banks.Load(0, "") == -1);
         Check("and it still loads", Banks.Load(0, Small) == 300);
-        Check("the RAM bank is as before", RamBank() == bank);
+        Check("the RAM bank is as before", CX16.Peek(0) == bank);
 
         File.Delete(Small);
         File.Delete(Large);

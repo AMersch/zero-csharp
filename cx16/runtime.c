@@ -58,11 +58,20 @@ static void files_shutdown(void);
 // nowhere to go on an X16, so in the emulator it is written to $9FB9, where
 // cx16/run.sh finds it ("User debug 1: $xx" on the emulator's standard output)
 // and ends the emulator.
+static char iso_mode;       // cs_cx16_clear switched the screen to ISO text
+
+// Set by the PCM code once it has hooked the interrupt, which must not stay hooked.
+static void (*pcm_shutdown)(void);
+
 static void leave(int code)
 {
+    if (pcm_shutdown)
+        pcm_shutdown();
 #ifdef CX16_FILES
     files_shutdown();
 #endif
+    if (iso_mode)
+        cbm_k_chrout(0x8F); // back to PETSCII, for BASIC
     if (in_emulator)
         EMU_DEBUG1 = (unsigned char)code;
     exit(code);
@@ -594,6 +603,17 @@ i32 cs_clock_gettime(i32 clock, i64 *timespec)
     }
     return 0;
 }
+
+// Sets the real-time clock (and the wall clock with it).
+void cs_cx16_set_date_time(i32 year, i32 month, i32 day, i32 hour, i32 minute, i32 second)
+{
+    cx16_k_clock_set_date_time((unsigned char)(year - 1900), (unsigned char)month, (unsigned char)day,
+        (unsigned char)hour, (unsigned char)minute, (unsigned char)second, 0);
+    wall_known = 0;
+}
+
+// 24 random bits from the hardware.
+i32 cs_cx16_entropy(void) { return (i32)cx16_k_entropy_get(); }
 
 // ---- the rest of what zerocore and lib/ import -------------------------------------
 
@@ -3187,6 +3207,1616 @@ void *cs___errno_location(void) { return &error_number; }
 i32 cs_setvbuf(i32 stream, void *buffer, i32 how, u32 size) { (void)stream; (void)buffer; (void)how; (void)size; return 0; }
 i32 cs_fflush(i32 stream) { (void)stream; return 0; }
 
+// ---- the machine, for lib/CX16.cs ----------------------------------------------------
+
+i32 cs_cx16_peek(i32 address) { return *(volatile unsigned char *)(unsigned)address; }
+void cs_cx16_poke(i32 address, i32 value) { *(volatile unsigned char *)(unsigned)address = (unsigned char)value; }
+
+// The video chip's memory: 128 KB, reached through an address and a data
+// register. address is 0-131071 (17 bits), passed as a 32-bit number.
+static void vera_at(u32 address, unsigned char step)
+{
+    VERA.control &= ~1;                     // data port 0
+    VERA.address = (unsigned short)address;
+    VERA.address_hi = (unsigned char)((address >> 16) & 1) | (unsigned char)(step << 4);
+}
+
+i32 cs_cx16_vpeek(u32 address)
+{
+    vera_at(address, 0);
+    return VERA.data0;
+}
+
+void cs_cx16_vpoke(u32 address, i32 value)
+{
+    vera_at(address, 0);
+    VERA.data0 = (unsigned char)value;
+}
+
+// Copies bytes to the video memory, an address that goes up by one a byte.
+void cs_cx16_vcopy(u32 address, const unsigned char *source, i32 count)
+{
+    vera_at(address, 1);
+    for (unsigned i = 0; i < (unsigned)count; i++)
+        VERA.data0 = source[i];
+}
+
+// Two bytes at an address of the video memory: a tile map's entry is two bytes.
+void cs_cx16_vpoke2(u32 address, i32 first, i32 second)
+{
+    vera_at(address, 1);
+    VERA.data0 = (unsigned char)first;
+    VERA.data0 = (unsigned char)second;
+}
+
+static char has_fx(void);
+static void fx_begin4(unsigned char a, unsigned char b, unsigned char c, unsigned char d);
+static void fx_end(void);
+
+// `count` pairs of bytes, from an address: a whole tile map of one tile. With the video chip's
+// cache (see fx_begin) four bytes, two pairs, go in a write; the address must then be a
+// multiple of 4.
+void cs_cx16_vfill2(u32 address, i32 count, i32 first, i32 second)
+{
+    unsigned char a = (unsigned char)first, b = (unsigned char)second;
+    unsigned n = (unsigned)count;
+    if (n >= 16 && (address & 3) == 0 && has_fx()) {
+        unsigned groups = n / 2;
+        fx_begin4(a, b, a, b);
+        vera_at(address, 3);                        // up by 4
+        unsigned g = groups;
+        for (; g >= 8; g -= 8) {
+            VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0;
+            VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0;
+        }
+        while (g-- != 0)
+            VERA.data0 = 0;
+        fx_end();
+        address += (u32)groups * 4;
+        n -= groups * 2;
+        if (n == 0)
+            return;
+    }
+    vera_at(address, 1);
+    for (; n != 0; n--) {
+        VERA.data0 = a;
+        VERA.data0 = b;
+    }
+}
+
+// The text screen is ISO text: a character's code in screen memory is its
+// Latin-1 code, and the KERNAL's own "clear screen" character empties it and
+// puts the cursor that Out writes at in the top left corner.
+void cs_cx16_clear(i32 background)
+{
+    // The KERNAL's color characters, by palette index.
+    static const unsigned char color_char[16] = {
+        0x90, 0x05, 0x1C, 0x9F, 0x9C, 0x1E, 0x1F, 0x9E,
+        0x81, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B };
+    background &= 15;
+    if (!iso_mode) {
+        cbm_k_chrout(0x0F);
+        iso_mode = 1;
+    }
+    cbm_k_chrout(0x01);                         // swap: the background is now the text color
+    cbm_k_chrout(color_char[background]);
+    cbm_k_chrout(0x01);                         // and back: that is the background
+    cbm_k_chrout(background == 1 ? 0x90 : 0x05); // text: white, or black on white
+    cbm_k_chrout(147);
+}
+
+static unsigned char mouse_show;        // what the program last asked mouse_config for
+static char mouse_on;
+void cs_cx16_mouse_config(i32 show);
+
+// Switches the screen mode (0-6: text, $80: 320x240 with 256 colors under 40x30 text). The
+// KERNAL clears the screen and starts the video chip over (the character set stays, ISO
+// or PETSCII, as it was); what a program would not expect to lose is put back: the
+// sprites stay on, and the mouse gets the new screen's size. Returns 1, or 0 for a mode
+// that isn't one.
+static signed char current_mode = -1;   // the mode as last set here; -1 until asked
+
+i32 cs_cx16_mode(i32 mode)
+{
+    VERA.control &= ~2;                             // DCSEL 0: the register with the sprite bit
+    unsigned char sprites = VERA.display.video & 0x40;
+    if (cx16_k_screen_mode_set((unsigned char)mode) != 0)
+        return 0;
+    VERA.control &= ~2;
+    VERA.display.video |= sprites;
+    current_mode = (signed char)mode;
+    if (mouse_on)
+        cs_cx16_mouse_config(mouse_show);
+    return 1;
+}
+
+i32 cs_cx16_mode_number(void)
+{
+    screen_mode_info_t info;
+    cx16_k_screen_mode_get(&info);
+    current_mode = (signed char)info.mode;
+    return info.mode;
+}
+
+// ---- the palette and the bitmap -----------------------------------------------------
+//
+// Colors: 256 entries of 2 bytes at $1FA00 in the video memory, a green and a blue
+// nibble, then a red one. The bitmap of mode $80: 320 by 240 pixels, a byte each,
+// row after row from address 0 (the KERNAL's own place for it). Everything that
+// draws does nothing in another mode.
+
+void cs_cx16_set_color(i32 index, i32 red, i32 green, i32 blue)
+{
+    unsigned char bytes[2];
+    bytes[0] = (unsigned char)((green & 15) << 4 | (blue & 15));
+    bytes[1] = (unsigned char)(red & 15);
+    cs_cx16_vcopy(0x1FA00ul + (unsigned)(index & 255) * 2, bytes, 2);
+}
+
+i32 cs_cx16_get_color(i32 index)        // 12 bits: red, green, blue, 4 each
+{
+    unsigned lo = (unsigned)cs_cx16_vpeek(0x1FA00ul + (unsigned)(index & 255) * 2);
+    unsigned hi = (unsigned)cs_cx16_vpeek(0x1FA00ul + (unsigned)(index & 255) * 2 + 1);
+    return (i32)(((hi & 15) << 8) | lo);
+}
+
+#define BITMAP_WIDTH 320
+#define BITMAP_HEIGHT 240
+
+// ---- VERA FX: the video chip's helpers (from VERA 0.3.1 on) -------------------------------
+//
+// A video chip that has them says so in its version registers (DCSEL 63): the first byte
+// is "V". The helper used here is the cache: a write to the data port with "cache write"
+// on writes four bytes, the ones in the cache, to the address (rounded down to 4) in place
+// of the one byte written, and the address goes on by 4 (increment code 3): a fill four
+// times faster, 2 cycles a pixel. FX is switched off again after every use, and the
+// interrupts are off meanwhile: the KERNAL's own writes to the video memory (the mouse
+// pointer) must not be turned into cache writes.
+
+static signed char fx_known = -1;
+
+static char has_fx_chip(void)
+{
+    if (fx_known < 0) {
+        VERA.control = 63 << 1;
+        fx_known = VERA.display.dcver0 == 'V';
+        VERA.control = 0;
+    }
+    return fx_known;
+}
+
+i32 cs_cx16_has_fx(void) { return has_fx_chip(); }
+
+static signed char fx_switched_off;                 // the program asked for no FX
+
+static char has_fx(void) { return has_fx_chip() && !fx_switched_off; }
+
+// Whether the helpers are used: they are, if the chip has them, until a program says no (to compare, or to
+// test the way that works without them). on: 1 or 0 to say, -1 to ask. Returns 1 if they are in use.
+i32 cs_cx16_use_fx(i32 on)
+{
+    if (on >= 0)
+        fx_switched_off = on == 0;
+    return has_fx_chip() && !fx_switched_off;
+}
+
+// Switches the cache on, holding four bytes of one value. Until fx_end, the interrupts are
+// off and every write to the data port is a cache write: its value says which of the four
+// bytes are left alone. It has a bit for each nibble, 8 in all, bit 0 for the low nibble of
+// the byte at the address: a byte is left alone entirely when both of its bits are set (3 for
+// the first byte, 12 for the second, 48, 192), and half of it when one is. 0 writes all four.
+static void fx_begin4(unsigned char a, unsigned char b, unsigned char c, unsigned char d)
+{
+    __asm__ volatile("sei" ::: "memory");
+    VERA.control = 6 << 1;                          // DCSEL 6: the cache
+    VERA.display.fxcachel = a;
+    VERA.display.fxcachem = b;
+    VERA.display.fxcacheh = c;
+    VERA.display.fxcacheu = d;
+    VERA.control = 2 << 1;                          // DCSEL 2: FX_CTRL
+    VERA.display.fxctrl = 0x40;                     // cache write enable
+    VERA.control = 0;
+}
+
+static void fx_begin(unsigned char value) { fx_begin4(value, value, value, value); }
+
+static void fx_end(void)
+{
+    VERA.control = 2 << 1;
+    VERA.display.fxctrl = 0;
+    VERA.control = 0;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+// Fills `groups` times 4 bytes of the video memory from `address` (a multiple of 4) with a value.
+static void fx_fill_groups(u32 address, unsigned groups, unsigned char value)
+{
+    fx_begin(value);
+    vera_at(address, 3);                            // up by 4
+    for (; groups >= 8; groups -= 8) {
+        VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0;
+        VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0; VERA.data0 = 0;
+    }
+    while (groups-- != 0)
+        VERA.data0 = 0;
+    fx_end();
+}
+
+static char in_bitmap(void)
+{
+    if (current_mode < 0)
+        cs_cx16_mode_number();
+    return (unsigned char)current_mode == 0x80;
+}
+
+// Points the data port at pixel (x, y): y * 320 + x is up to 76,799, a bit more than 16 bits,
+// so it is added in 16 and the carry becomes the 17th bit. (A 32-bit sum is slow here.)
+static void vera_at_pixel(unsigned x, unsigned y, unsigned char step)
+{
+    unsigned above = y << 8, below = (y << 6) + x, low = above + below;
+    VERA.control &= ~1;
+    VERA.address = low;
+    VERA.address_hi = (unsigned char)((low < above) | (unsigned char)(step << 4));
+}
+
+void cs_cx16_bitmap_clear(i32 color)
+{
+    if (!in_bitmap())
+        return;
+    unsigned char value = (unsigned char)color;
+    if (has_fx()) {
+        fx_fill_groups(0, 19200u, value);           // 76,800 pixels, 4 at a time
+        return;
+    }
+    vera_at(0, 1);
+    for (unsigned i = 0; i < 9600u; i++) {          // 76,800 pixels, 8 at a time (an int has 16 bits: no 320 * 240)
+        VERA.data0 = value; VERA.data0 = value; VERA.data0 = value; VERA.data0 = value;
+        VERA.data0 = value; VERA.data0 = value; VERA.data0 = value; VERA.data0 = value;
+    }
+}
+
+void cs_cx16_bitmap_plot(i32 x, i32 y, i32 color)
+{
+    if (x < 0 || x >= BITMAP_WIDTH || y < 0 || y >= BITMAP_HEIGHT || !in_bitmap())
+        return;
+    vera_at_pixel((unsigned)x, (unsigned)y, 0);
+    VERA.data0 = (unsigned char)color;
+}
+
+i32 cs_cx16_bitmap_get(i32 x, i32 y)
+{
+    if (x < 0 || x >= BITMAP_WIDTH || y < 0 || y >= BITMAP_HEIGHT || !in_bitmap())
+        return -1;
+    vera_at_pixel((unsigned)x, (unsigned)y, 0);
+    return VERA.data0;
+}
+
+// A picture made of columns, a raycaster's: column x + i is `above` down to the
+// row first[i], middle[i] from there to the row second[i], and `below` from
+// there to `height`. One call for the whole picture, as a call from C# for each
+// column cost more than drawing it. Each pixel is written once, the video
+// chip's address going on by a row by itself.
+void cs_cx16_bitmap_columns(i32 x, i32 height, const unsigned char *first, const unsigned char *second,
+    const unsigned char *middle, i32 count, i32 above, i32 below)
+{
+    if (!in_bitmap() || count <= 0 || height <= 0 || x >= BITMAP_WIDTH || x <= -count)
+        return;
+    if (x < 0) {
+        first -= x;
+        second -= x;
+        middle -= x;
+        count += x;
+        x = 0;
+    }
+    unsigned left = count > BITMAP_WIDTH - x ? (unsigned)(BITMAP_WIDTH - x) : (unsigned)count;
+    // A row of the picture is a number up to 240, which a byte holds.
+    unsigned char end = height > BITMAP_HEIGHT ? BITMAP_HEIGHT : (unsigned char)height;
+    unsigned char color_above = (unsigned char)above, color_below = (unsigned char)below;
+    VERA.control &= ~1;                 // data port 0
+    VERA.address_hi = 14 << 4;          // 14: the address goes up by 320, a row
+    for (unsigned column = (unsigned)x; left; column++, left--) {
+        unsigned char top = *first++, bottom = *second++, color = *middle++;
+        if (top > end)
+            top = end;
+        if (bottom > end)
+            bottom = end;
+        if (bottom < top)
+            bottom = top;
+        VERA.address = column;
+        unsigned char y = 0;
+        for (; y < top; y++)
+            VERA.data0 = color_above;
+        for (; y < bottom; y++)
+            VERA.data0 = color;
+        for (; y < end; y++)
+            VERA.data0 = color_below;
+    }
+}
+
+// Writes `count` bytes of one value to the video memory from the address the data port is
+// at (it goes up by one each time): eight at a time, then the rest.
+static void run_of(unsigned char value, unsigned count)
+{
+    for (; count >= 8; count -= 8) {
+        VERA.data0 = value; VERA.data0 = value; VERA.data0 = value; VERA.data0 = value;
+        VERA.data0 = value; VERA.data0 = value; VERA.data0 = value; VERA.data0 = value;
+    }
+    while (count-- != 0)
+        VERA.data0 = value;
+}
+
+// One row of a fill, with the cache on (fx_begin has been called): the pixels from `first` up to but
+// not including `end` of a row, whole groups of 4 with the first and the last cut by the mask. The
+// cache's write value says which of the four bytes to leave alone.
+static void fx_row(unsigned first, unsigned end, unsigned row)
+{
+    static const unsigned char before[4] = { 0x00, 0x03, 0x0F, 0x3F };   // none | byte 0 | 0 and 1 | 0 to 2
+    static const unsigned char after[4] = { 0xFC, 0xF0, 0xC0, 0x00 };    // bytes 1 to 3 | 2 and 3 | 3 | none
+    unsigned firstGroup = first & ~3u, lastGroup = (end - 1) & ~3u;
+    unsigned char headMask = before[first & 3], tailMask = after[(end - 1) & 3];
+    unsigned middle = (lastGroup - firstGroup) / 4;      // groups after the first
+    vera_at_pixel(firstGroup, row, 3);                   // up by 4 a write
+    if (middle == 0) {
+        VERA.data0 = headMask | tailMask;
+    } else {
+        VERA.data0 = headMask;
+        for (unsigned n = middle - 1; n != 0; n--)
+            VERA.data0 = 0;
+        VERA.data0 = tailMask;
+    }
+}
+
+// A filled rectangle, cut to the screen.
+void cs_cx16_bitmap_fill(i32 x, i32 y, i32 width, i32 height, i32 color)
+{
+    if (width <= 0 || height <= 0 || !in_bitmap())
+        return;
+    i32 x1 = x + width, y1 = y + height;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x1 > BITMAP_WIDTH) x1 = BITMAP_WIDTH;
+    if (y1 > BITMAP_HEIGHT) y1 = BITMAP_HEIGHT;
+    if (x >= x1 || y >= y1)
+        return;
+    unsigned count = (unsigned)(x1 - x);
+    unsigned char value = (unsigned char)color;
+    if (has_fx() && (count >= 16 || (y1 - y) >= 32)) {
+        // A small one isn't faster this way, only about as fast: the call from C# costs more than it.
+        fx_begin(value);
+        for (i32 row = y; row < y1; row++)
+            fx_row((unsigned)x, (unsigned)x1, (unsigned)row);
+        fx_end();
+        return;
+    }
+    for (i32 row = y; row < y1; row++) {
+        vera_at_pixel((unsigned)x, (unsigned)row, 1);
+        run_of(value, count);
+    }
+}
+
+// A pixel, cut to the screen, with the mode already known to be right.
+static void plot_checked(int x, int y, unsigned char color)
+{
+    if ((unsigned)x >= BITMAP_WIDTH || (unsigned)y >= BITMAP_HEIGHT)
+        return;
+    vera_at_pixel((unsigned)x, (unsigned)y, 0);
+    VERA.data0 = color;
+}
+
+// A coordinate as a 16-bit int, cut to a range that keeps the arithmetic below inside 16
+// bits: a point that far off the picture is as good as any other for what is drawn.
+static int near_screen(i32 v) { return v < -8000 ? -8000 : v > 8000 ? 8000 : (int)v; }
+
+// A line by the video chip's line helper (FX): it steps ADDR1 along the longer axis of the
+// line (its increment) and, when its slope accumulator carries, also by ADDR0's increment, the
+// step along the shorter one. So there is one write to DATA1 for each pixel, about 10 cycles,
+// where Bresenham's plot takes 360. The slope is the shorter side over the longer, 0 to 1,
+// in 9 fractional bits, and the accumulator starts at a half: pixel k is k * slope + 1/2 down.
+// The slope is rounded, which can move a pixel in the middle by one, but the end is exact:
+// 0.5 + N * slope stays within 0.31 of the true value for N up to 319. Only for lines
+// that are wholly on the screen (the helper doesn't cut), and 3 or more pixels long.
+static void fx_line(int ax, int ay, int bx, int by, unsigned char color)
+{
+    int dx = bx - ax, dy = by - ay;
+    unsigned adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    char alongX = adx >= ady;
+    unsigned major = alongX ? adx : ady, minor = alongX ? ady : adx;
+    // Steps, as the increment byte of ADDRx_H wants them: code in bits 7:4 (1 is 1, 14 is 320),
+    // 8 for "minus". The major step goes along the longer axis, the minor one along the other.
+    unsigned char one = (unsigned char)((1 << 4) | (dx < 0 ? 8 : 0)), row = (unsigned char)((14 << 4) | (dy < 0 ? 8 : 0));
+    unsigned char rowByX = (unsigned char)((14 << 4) | (dy < 0 ? 8 : 0)), colByY = (unsigned char)((1 << 4) | (dx < 0 ? 8 : 0));
+    unsigned char majorStep = alongX ? one : row, minorStep = alongX ? rowByX : colByY;
+    unsigned slope = (unsigned)(((u32)minor * 512ul + major / 2) / major);      // 0 to 512
+    u32 start = ((u32)(unsigned)ay << 8) + ((u32)(unsigned)ay << 6) + (unsigned)ax;
+    unsigned count = major + 1;
+
+    __asm__ volatile("sei" ::: "memory");
+    VERA.control = 2 << 1;                          // DCSEL 2
+    VERA.display.fxctrl = 1;                        // address 1 works as the line helper
+    VERA.control = 3 << 1;                          // DCSEL 3: the slope (writing its high byte also starts the accumulator at a half)
+    VERA.display.fxxincrl = (unsigned char)slope;
+    VERA.display.fxxincrh = (unsigned char)(slope >> 8);
+    VERA.control = 0;                               // ADDR0: its step is the one along the shorter axis
+    VERA.address = 0;
+    VERA.address_hi = minorStep;
+    VERA.control = 1;                               // ADDR1: the start, and the step along the longer axis
+    VERA.address = (unsigned)start;
+    VERA.address_hi = (unsigned char)(majorStep | (unsigned char)(start >> 16));
+    for (; count >= 8; count -= 8) {
+        VERA.data1 = color; VERA.data1 = color; VERA.data1 = color; VERA.data1 = color;
+        VERA.data1 = color; VERA.data1 = color; VERA.data1 = color; VERA.data1 = color;
+    }
+    while (count-- != 0)
+        VERA.data1 = color;
+    VERA.control = 2 << 1;
+    VERA.display.fxctrl = 0;
+    VERA.control = 0;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+// A line from one point to another, cut to the screen pixel by pixel.
+void cs_cx16_bitmap_line(i32 x0, i32 y0, i32 x1, i32 y1, i32 color)
+{
+    if (!in_bitmap())
+        return;
+    if (y0 == y1) {                                 // across: one run
+        i32 left = x0 < x1 ? x0 : x1, right = x0 < x1 ? x1 : x0;
+        cs_cx16_bitmap_fill(left, y0, right - left + 1, 1, color);
+        return;
+    }
+    if (has_fx() && (unsigned long)x0 < BITMAP_WIDTH && (unsigned long)x1 < BITMAP_WIDTH
+        && (unsigned long)y0 < BITMAP_HEIGHT && (unsigned long)y1 < BITMAP_HEIGHT) {
+        i32 w = x1 > x0 ? x1 - x0 : x0 - x1, h = y1 > y0 ? y1 - y0 : y0 - y1;
+        if ((w > h ? w : h) >= 3) {
+            fx_line((int)x0, (int)y0, (int)x1, (int)y1, (unsigned char)color);
+            return;
+        }
+    }
+    int ax = near_screen(x0), ay = near_screen(y0), bx = near_screen(x1), by = near_screen(y1);
+    int dx = bx > ax ? bx - ax : ax - bx, dy = by > ay ? ay - by : by - ay;     // dy is minus the height
+    int sx = ax < bx ? 1 : -1, sy = ay < by ? 1 : -1, error = dx + dy;
+    for (;;) {
+        plot_checked(ax, ay, (unsigned char)color);
+        if (ax == bx && ay == by)
+            return;
+        int twice = 2 * error;
+        if (twice >= dy) { error += dy; ax += sx; }
+        if (twice <= dx) { error += dx; ay += sy; }
+    }
+}
+
+// The outline of a circle (the midpoint algorithm, an eighth of it at a time).
+void cs_cx16_bitmap_circle(i32 cx, i32 cy, i32 radius, i32 color)
+{
+    if (radius < 0 || !in_bitmap())
+        return;
+    unsigned char c = (unsigned char)color;
+    int px = near_screen(cx), py = near_screen(cy);
+    int x = radius > 8000 ? 8000 : (int)radius, y = 0, error = 1 - x;
+    while (x >= y) {
+        plot_checked(px + x, py + y, c); plot_checked(px - x, py + y, c);
+        plot_checked(px + x, py - y, c); plot_checked(px - x, py - y, c);
+        plot_checked(px + y, py + x, c); plot_checked(px - y, py + x, c);
+        plot_checked(px + y, py - x, c); plot_checked(px - y, py - x, c);
+        y++;
+        if (error < 0) {
+            error += 2 * y + 1;
+        } else {
+            x--;
+            error += 2 * (y - x) + 1;
+        }
+    }
+}
+
+// A filled triangle on a chip with VERA FX, by its polygon helper: the chip follows the two
+// edges (a position and an increment each) and says, for each row, where it starts and how
+// long it is; the pixels go four at a time through the cache. Found out in the emulator:
+// each read of data port 1 steps both positions and points port 1 at the row's start (port 0,
+// the row's address, plus the left position); FX_POLY_FILL gives the length and the start's
+// place in its group of four; a read of data port 0 goes to the next row. A row covers the
+// pixels from floor(left) up to floor(right), and a row's step is twice the register's value,
+// in 1/512 of a pixel, so a slope is held to 1/256 of a pixel per row. So that this doesn't
+// add up, an edge starts again from the exact one at each picture row that is a multiple of
+// 16, and in between depends on nothing but the edge and the row, so that two triangles with
+// a common side compute the same pixels on it. The helper's edge is within 1/32 of a pixel of
+// the exact one. A position is set 1/256 low, so that an edge exactly through a pixel's middle
+// falls as in the software.
+typedef struct {
+    int x, y;           // the top of the edge
+    i32 slope;          // x per row, 16.16
+} edge;
+
+static edge edge_of(int xa, int ya, int xb, int yb)
+{
+    edge e;
+    e.x = xa;
+    e.y = ya;
+    e.slope = ((i32)(xb - xa) << 16) / (yb - ya);
+    return e;
+}
+
+// An edge's exact x at the middle of a row `rows` rows further on than `value` is at: for a
+// whole block a shift, else by adding (fewer than 16 times), never a 32-bit multiplication.
+static i32 edge_on(i32 value, i32 slope, int rows)
+{
+    if (rows == 16)
+        return value + (slope << 4);
+    while (rows-- > 0)
+        value += slope;
+    return value;
+}
+
+// Gives the helper one edge: its step per row, and the position that makes the row at
+// hand start at `value` (the exact x at the middle of the row).
+static void fx_edge(char isLeft, i32 value, i32 slope)
+{
+    int step = (int)((slope + 128) >> 8);           // twice this, in 1/512, is a row
+    i32 position = value + 0x8000L - ((i32)step << 7) - 0x100;
+    if (position < 0)
+        position = 0;
+    unsigned char low = (unsigned char)step, high = (unsigned char)(((unsigned)step >> 8) & 0x7F);
+    VERA.control = 3 << 1;                          // the step (this also sets the position's fraction)
+    if (isLeft) {
+        VERA.display.fxxincrl = low;
+        VERA.display.fxxincrh = high;
+        VERA.control = 4 << 1;
+        VERA.display.fxxposl = (unsigned char)(position >> 16);
+        VERA.display.fxxposh = (unsigned char)((position >> 24) & 7);
+        VERA.control = 5 << 1;
+        VERA.display.fxxposs = (unsigned char)(position >> 8);
+    } else {
+        VERA.display.fxyincrl = low;
+        VERA.display.fxyincrh = high;
+        VERA.control = 4 << 1;
+        VERA.display.fxyposl = (unsigned char)(position >> 16);
+        VERA.display.fxyposh = (unsigned char)((position >> 24) & 7);
+        VERA.control = 5 << 1;
+        VERA.display.fxyposs = (unsigned char)(position >> 8);
+    }
+}
+
+static void fx_triangle(int top, int middle, int bottom, const edge *longer, const edge *upper, const edge *lower,
+    char shortIsLeft, unsigned char color)
+{
+    static const unsigned char before[4] = { 0x00, 0x03, 0x0F, 0x3F };
+    static const unsigned char after[4] = { 0xFC, 0xF0, 0xC0, 0x00 };
+    u32 start = ((u32)(unsigned)top << 8) + ((u32)(unsigned)top << 6);
+
+    __asm__ volatile("sei" ::: "memory");
+    VERA.control = 6 << 1;
+    VERA.display.fxcachel = color;
+    VERA.display.fxcachem = color;
+    VERA.display.fxcacheh = color;
+    VERA.display.fxcacheu = color;
+    VERA.control = 2 << 1;
+    VERA.display.fxctrl = 2 | 0x40;                 // port 1: polygon helper; cache writes
+    VERA.control = 0;                               // ADDR0: the row's first pixel, 320 on
+    VERA.address = (unsigned)start;
+    VERA.address_hi = (unsigned char)((14 << 4) | (unsigned char)(start >> 16));
+    VERA.control = 1;                               // ADDR1: 4 on after each cache write
+    VERA.address = 0;
+    VERA.address_hi = 3 << 4;
+
+    // The two edges, each with its exact x at its last anchor row.
+    const edge *shorter = middle > top ? upper : lower;
+    i32 longValue = ((i32)longer->x << 16) + longer->slope / 2, shortValue = ((i32)shorter->x << 16) + shorter->slope / 2;
+    int longRow = top, shortRow = top;
+    int row = top;
+    while (row < bottom) {
+        char atMiddle = row == middle && middle > top;
+        char newBlock = (row & 15) == 0 && row != top;
+        if (atMiddle) {                             // the other short edge starts here
+            shorter = lower;
+            shortValue = ((i32)lower->x << 16) + lower->slope / 2;
+            shortRow = row;
+        }
+        if (newBlock) {
+            longValue = edge_on(longValue, longer->slope, row - longRow);
+            longRow = row;
+            if (!atMiddle) {
+                shortValue = edge_on(shortValue, shorter->slope, row - shortRow);
+                shortRow = row;
+            }
+        }
+        if (row == top || newBlock)
+            fx_edge(!shortIsLeft, longValue, longer->slope);
+        if (row == top || newBlock || atMiddle)
+            fx_edge(shortIsLeft, shortValue, shorter->slope);
+        VERA.control = 5 << 1;                      // the lengths are read here
+
+        int end = (row | 15) + 1;                   // on to the next anchor row,
+        if (row < middle && end > middle)           // the middle vertex
+            end = middle;
+        if (end > bottom)                           // or the bottom
+            end = bottom;
+        for (; row < end; row++) {
+            (void)VERA.data1;                       // step, and point port 1 at the row's start
+            unsigned char low = VERA.display.fxpolyfilll, high = VERA.display.fxpolyfillh;
+            if ((high & 0xC0) != 0xC0) {            // not a negative length
+                unsigned length = ((unsigned)(high >> 1) << 3) | ((low >> 1) & 7);
+                if (length != 0) {
+                    unsigned total = ((low >> 5) & 3) + length;
+                    unsigned char head = before[(low >> 5) & 3], tail = after[(total - 1) & 3];
+                    unsigned groups = (total + 3) >> 2;
+                    if (groups == 1) {
+                        VERA.data1 = head | tail;
+                    } else {
+                        VERA.data1 = head;
+                        for (groups -= 2; groups != 0; groups--)
+                            VERA.data1 = 0;
+                        VERA.data1 = tail;
+                    }
+                }
+            }
+            (void)VERA.data0;                       // the next row
+        }
+    }
+    VERA.control = 2 << 1;
+    VERA.display.fxctrl = 0;
+    VERA.control = 0;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+// A filled triangle, by scan lines. A pixel is inside when its center is: a row of pixels runs from the
+// first whose center is not left of the triangle's left edge up to the first whose center is not left of
+// the right edge, so that triangles which share an edge leave no gap and don't overlap (the left edge
+// and the top row belong to a triangle, the right edge and the bottom row to the next). The edges are
+// followed in 16.16 fixed point: the slope of an edge (the x it moves per row) is added once a row.
+// On a chip with VERA FX a triangle wholly on the picture is drawn by the chip's polygon helper (above),
+// which follows the edges and writes four pixels at a time through the cache. What is left, a triangle
+// that is cut by the picture's edge or has an edge flatter than 60 pixels a row, or a chip without FX, is
+// drawn here: each row a run of writes, the edges added up in 16.16 (exact to 1/65536 a row).
+void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32 color)
+{
+    if (!in_bitmap())
+        return;
+    int x[3] = { near_screen(ax), near_screen(bx), near_screen(cx) };
+    int y[3] = { near_screen(ay), near_screen(by), near_screen(cy) };
+    for (int i = 0; i < 2; i++)                     // sorted by y: 0 is the top, 2 the bottom
+        for (int j = 0; j < 2 - i; j++)
+            if (y[j] > y[j + 1]) {
+                int t = x[j]; x[j] = x[j + 1]; x[j + 1] = t;
+                t = y[j]; y[j] = y[j + 1]; y[j + 1] = t;
+            }
+    if (y[0] == y[2])
+        return;                                     // no height: no row has its center inside
+    unsigned char value = (unsigned char)color;
+
+    // With the polygon helper: a triangle wholly on the picture (the helper doesn't cut) whose
+    // edges aren't flatter than 60 pixels a row (a step has 6 bits of whole pixels).
+    if (has_fx() && x[0] >= 0 && x[0] < BITMAP_WIDTH && x[1] >= 0 && x[1] < BITMAP_WIDTH && x[2] >= 0 && x[2] < BITMAP_WIDTH
+        && y[0] >= 0 && y[2] < BITMAP_HEIGHT) {
+        edge longer = edge_of(x[0], y[0], x[2], y[2]), upper = longer, lower = longer;
+        if (y[1] > y[0])
+            upper = edge_of(x[0], y[0], x[1], y[1]);
+        if (y[2] > y[1])
+            lower = edge_of(x[1], y[1], x[2], y[2]);
+        const i32 limit = 60L << 16;
+        long side = (long)(x[1] - x[0]) * (y[2] - y[0]) - (long)(x[2] - x[0]) * (y[1] - y[0]);
+        if (longer.slope < limit && longer.slope > -limit && upper.slope < limit && upper.slope > -limit
+            && lower.slope < limit && lower.slope > -limit) {
+            if (side != 0)          // (three corners in a line cover no pixel's middle)
+                fx_triangle(y[0], y[1], y[2], &longer, &upper, &lower, side < 0, value);
+            return;
+        }
+    }
+
+    i32 longSlope = ((i32)(x[2] - x[0]) << 16) / (y[2] - y[0]);
+    i32 longX = ((i32)x[0] << 16) + longSlope / 2;                  // at the center of the top row
+    i32 shortSlope, shortX;
+    if (y[1] > y[0]) {                              // the upper short edge, from the top to the middle
+        shortSlope = ((i32)(x[1] - x[0]) << 16) / (y[1] - y[0]);
+        shortX = ((i32)x[0] << 16) + shortSlope / 2;
+    } else {                                        // a flat top: the lower one from the start
+        shortSlope = ((i32)(x[2] - x[1]) << 16) / (y[2] - y[1]);
+        shortX = ((i32)x[1] << 16) + shortSlope / 2;
+    }
+    char cache = has_fx() && (y[2] - y[0]) >= 6;
+    if (cache)
+        fx_begin(value);
+    for (int row = y[0]; row < y[2] && row < BITMAP_HEIGHT; row++) {
+        if (row == y[1] && y[1] > y[0]) {           // the middle: the short edge goes on from the middle vertex
+            shortSlope = ((i32)(x[2] - x[1]) << 16) / (y[2] - y[1]);
+            shortX = ((i32)x[1] << 16) + shortSlope / 2;
+        }
+        if (row >= 0) {
+            i32 low = shortX < longX ? shortX : longX, high = shortX < longX ? longX : shortX;
+            i32 first = (low + 0x7FFF) >> 16, end = (high + 0x7FFF) >> 16;      // ceil(edge - 1/2) in pixels
+            if (first < 0) first = 0;
+            if (end > BITMAP_WIDTH) end = BITMAP_WIDTH;
+            if (first < end) {
+                if (cache) {
+                    fx_row((unsigned)first, (unsigned)end, (unsigned)row);
+                } else {
+                    vera_at_pixel((unsigned)first, (unsigned)row, 1);
+                    run_of(value, (unsigned)(end - first));
+                }
+            }
+        }
+        shortX += shortSlope;
+        longX += longSlope;
+    }
+    if (cache)
+        fx_end();
+}
+
+// ---- pictures in two places -----------------------------------------------------------------
+//
+// A program that draws the next picture while the last is shown points the video chip at one
+// or the other. For the text that is layer 1's map: the KERNAL's screen at $1B000, or a second
+// one at $00000, where the bitmap would be. For the bitmap, the row it starts to show from.
+
+#define L1_CONFIG (*(volatile unsigned char *)0x9F34)
+#define L1_MAPBASE (*(volatile unsigned char *)0x9F35)
+#define L0_TILEBASE (*(volatile unsigned char *)0x9F2F)
+
+// The character set's pictures: 1 ISO (the one at startup), 2 PETSCII with the graphics
+// characters, 3 PETSCII with small letters. What is on the screen stays: only its looks change.
+i32 cs_cx16_set_charset(i32 charset)
+{
+    if (charset < 1 || charset > 3)
+        return 0;
+    cx16_k_screen_set_charset((unsigned char)charset, 0);
+    return 1;
+}
+
+// Whether the screen is in a text mode with a map of 128 characters a row, as the KERNAL's are.
+static char text_screen(void)
+{
+    return cs_cx16_mode_number() != 0x80 && (L1_CONFIG & 0x30) == 0x20;
+}
+
+i32 cs_cx16_show_text(i32 page)
+{
+    if (page < 0 || page > 1 || !text_screen())
+        return 0;
+    L1_MAPBASE = page ? 0x00 : 0x1B000ul >> 9;
+    return 1;
+}
+
+// Columns of text cells, from `column` on, `rows` of each from the top. `runs` holds three
+// bytes a run: how many cells, the screen code and the color; a column takes runs until they
+// make up `rows`, and the next column begins with the next run.
+void cs_cx16_text_columns(i32 page, i32 column, i32 rows, const unsigned char *runs, i32 count)
+{
+    if (page < 0 || page > 1 || column < 0 || column >= 128 || rows <= 0 || rows > 64 || count < 3 || !text_screen())
+        return;
+    unsigned base = page ? 0 : 0xB000;
+    unsigned char high = page ? 0 : 1;
+    const unsigned char *end = runs + (unsigned)count / 3 * 3;
+    unsigned char tall = (unsigned char)rows;
+    for (unsigned char at = (unsigned char)column; at < 128 && runs < end; at++) {
+        // Port 0 writes the characters, port 1 the colors, both a row (256 bytes) down each time.
+        unsigned address = base + at * 2u;
+        VERA.control = 1;
+        VERA.address = address + 1;
+        VERA.address_hi = (unsigned char)(9 << 4) | high;
+        VERA.control = 0;
+        VERA.address = address;
+        VERA.address_hi = (unsigned char)(9 << 4) | high;
+        unsigned char left = tall;
+        while (left && runs < end) {
+            unsigned char n = runs[0], code = runs[1], color = runs[2];
+            runs += 3;
+            if (n > left)
+                n = left;
+            left -= n;
+            while (n--) {
+                VERA.data0 = code;
+                VERA.data1 = color;
+            }
+        }
+    }
+}
+
+i32 cs_cx16_bitmap_show(i32 row)
+{
+    // The video chip takes an address that is a multiple of 2048: every 32nd row.
+    if (row < 0 || row > 224 || (row & 31) != 0 || cs_cx16_mode_number() != 0x80)
+        return 0;
+    L0_TILEBASE = (unsigned char)((((u32)row * 320) >> 11) << 2) | (L0_TILEBASE & 3);
+    return 1;
+}
+
+// ---- the multiplier (VERA FX) --------------------------------------------------------------
+//
+// The chip multiplies the two 16-bit numbers held in the first and second half of its cache,
+// signed, to 32 bits, and has a 32-bit accumulator: reading FX_ACCUM adds the product to it,
+// and a cache write puts product + accumulator into the video memory, from where it is read
+// back (4 bytes at $1F800, which neither the KERNAL nor anything here uses). Found out in the
+// emulator. Without the chip, C does the same.
+
+#define PRODUCT_ADDRESS 0x1F800ul
+
+static void fx_operands(int a, int b)
+{
+    VERA.control = 6 << 1;
+    VERA.display.fxcachel = (unsigned char)a;
+    VERA.display.fxcachem = (unsigned char)((unsigned)a >> 8);
+    VERA.display.fxcacheh = (unsigned char)b;
+    VERA.display.fxcacheu = (unsigned char)((unsigned)b >> 8);
+}
+
+static void fx_multiply_begin(void)
+{
+    __asm__ volatile("sei" ::: "memory");
+    VERA.control = 2 << 1;
+    VERA.display.fxmult = 0x90;             // reset the accumulator, multiplier on
+    VERA.display.fxmult = 0x10;
+    VERA.display.fxctrl = 0x40;             // cache write: it writes the result
+}
+
+// Writes product + accumulator to the video memory, reads it back, and switches FX off.
+static i32 fx_multiply_end(void)
+{
+    VERA.control = 0;
+    vera_at(PRODUCT_ADDRESS, 0);
+    VERA.data0 = 0;
+    VERA.control = 2 << 1;
+    VERA.display.fxctrl = 0;
+    VERA.display.fxmult = 0;
+    VERA.control = 0;
+    vera_at(PRODUCT_ADDRESS, 1);
+    u32 result = VERA.data0;
+    result |= (u32)VERA.data0 << 8;
+    result |= (u32)VERA.data0 << 16;
+    result |= (u32)VERA.data0 << 24;
+    __asm__ volatile("cli" ::: "memory");
+    return (i32)result;
+}
+
+i32 cs_cx16_multiply(i32 a, i32 b)
+{
+    int x = (int)a, y = (int)b;             // 16 bits, signed
+    if (!has_fx())
+        return (long)x * y;
+    fx_multiply_begin();
+    fx_operands(x, y);
+    return fx_multiply_end();
+}
+
+// The sum of a[i] * b[i], wrapping round at 32 bits: the chip adds up, one product a read.
+i32 cs_cx16_dot(const short *a, const short *b, i32 count)
+{
+    unsigned n = count < 0 ? 0 : (unsigned)count;
+    if (!has_fx()) {
+        u32 sum = 0;
+        for (unsigned i = 0; i < n; i++)
+            sum += (u32)((long)a[i] * b[i]);
+        return (i32)sum;
+    }
+    fx_multiply_begin();
+    for (unsigned i = 0; i < n; i++) {
+        fx_operands(a[i], b[i]);
+        (void)VERA.display.fxcachem;        // FX_ACCUM (DCSEL 6): adds the product
+    }
+    fx_operands(0, 0);
+    return fx_multiply_end();
+}
+
+// ---- textures drawn rotated and scaled (VERA FX's affine helper) -----------------------------
+//
+// The source is a map of 2, 8, 32 or 128 tiles each way (a byte a tile, the tile's number)
+// of 8x8 tiles of 8 bits a pixel (64 bytes each), in the video memory; both addresses
+// multiples of 2048. The position (u, v) in it, in 256ths of a pixel, moves by (du, dv) for
+// each pixel drawn along a row, and by (u_row, v_row) from one row to the next. With the
+// helper a read of data port 1 gives the pixel at the position and moves on; the chip keeps
+// 9 bits after the point, so the 8 given here fit. Past the map's edge it wraps round, or
+// shows tile 0 ("clip"). Without FX the same is worked out here, with the same bits, so
+// that both draw the same pixels.
+
+static u32 texture_tiles, texture_map;
+static unsigned texture_pixels;             // the map's width and height in pixels; 0: no source yet
+static unsigned char texture_size_code;
+static char texture_clip;
+
+i32 cs_cx16_texture(u32 tiles, u32 map, i32 size, i32 clip)
+{
+    unsigned code = size == 2 ? 0 : size == 8 ? 1 : size == 32 ? 2 : size == 128 ? 3 : 4;
+    if (code == 4 || (tiles & 2047) || (map & 2047) || tiles > 0x1F800ul || map + (u32)size * size > 0x1F800ul)
+        return 0;
+    texture_tiles = tiles;
+    texture_map = map;
+    texture_pixels = (unsigned)size * 8;
+    texture_size_code = (unsigned char)code;
+    texture_clip = clip != 0;
+    return 1;
+}
+
+static unsigned char texel(long u, long v)
+{
+    unsigned x = (unsigned)(u >> 8) & 2047, y = (unsigned)(v >> 8) & 2047;
+    unsigned tile;
+    if (texture_clip && (x >= texture_pixels || y >= texture_pixels))
+        tile = 0;
+    else {
+        x &= texture_pixels - 1;
+        y &= texture_pixels - 1;
+        vera_at(texture_map + (u32)(y >> 3) * (texture_pixels >> 3) + (x >> 3), 0);
+        tile = VERA.data0;
+    }
+    vera_at(texture_tiles + (u32)tile * 64 + (y & 7) * 8 + (x & 7), 0);
+    return VERA.data0;
+}
+
+// A width by height rectangle of the bitmap with its top left corner at x, y. u and v are the
+// source position of that corner. transparent: source pixels of color 0 leave the picture as it is.
+void cs_cx16_affine(i32 x, i32 y, i32 width, i32 height, i32 u, i32 v, i32 du, i32 dv, i32 u_row, i32 v_row, i32 transparent)
+{
+    if (!in_bitmap() || texture_pixels == 0 || width <= 0 || height <= 0)
+        return;
+    if (x < 0) { u -= du * x; v -= dv * x; width += x; x = 0; }
+    if (y < 0) { u -= u_row * y; v -= v_row * y; height += y; y = 0; }
+    if (width > BITMAP_WIDTH - x) width = BITMAP_WIDTH - x;
+    if (height > BITMAP_HEIGHT - y) height = BITMAP_HEIGHT - y;
+    if (width <= 0 || height <= 0)
+        return;
+
+    if (!has_fx()) {
+        for (unsigned row = 0; row < (unsigned)height; row++, u += u_row, v += v_row) {
+            long pu = u, pv = v;
+            for (unsigned i = 0; i < (unsigned)width; i++, pu += du, pv += dv) {
+                unsigned char color = texel(pu, pv);
+                if (color != 0 || !transparent)
+                    plot_checked((int)x + (int)i, (int)y + (int)row, color);
+            }
+        }
+        return;
+    }
+
+    unsigned xstep = (unsigned)(du * 2) & 0x7FFF, ystep = (unsigned)(dv * 2) & 0x7FFF;   // 9 bits after the point
+    __asm__ volatile("sei" ::: "memory");
+    VERA.control = 2 << 1;
+    unsigned char mode = (unsigned char)(3 | (transparent ? 0x80 : 0));      // address 1: affine
+    VERA.display.fxctrl = mode;
+    VERA.display.fxtilebase = (unsigned char)(((unsigned)(texture_tiles >> 11) << 2) | (texture_clip ? 2 : 0));
+    VERA.display.fxmapbase = (unsigned char)(((unsigned)(texture_map >> 11) << 2) | texture_size_code);
+    VERA.control = 3 << 1;
+    VERA.display.fxxincrl = (unsigned char)xstep;
+    VERA.display.fxxincrh = (unsigned char)(xstep >> 8);
+    VERA.display.fxyincrl = (unsigned char)ystep;
+    VERA.display.fxyincrh = (unsigned char)(ystep >> 8);
+    for (unsigned row = 0; row < (unsigned)height; row++, u += u_row, v += v_row) {
+        VERA.control = 4 << 1;                      // the position's whole part ...
+        VERA.display.fxxposl = (unsigned char)(u >> 8);
+        VERA.display.fxxposh = (unsigned char)((u >> 16) & 7);
+        VERA.display.fxyposl = (unsigned char)(v >> 8);
+        VERA.display.fxyposh = (unsigned char)((v >> 16) & 7);
+        VERA.control = 5 << 1;                      // ... and what is after the point
+        VERA.display.fxxposs = (unsigned char)u;
+        VERA.display.fxyposs = (unsigned char)v;
+        VERA.control = 0;
+        vera_at_pixel((unsigned)x, (unsigned)y + row, 1);
+        unsigned n = (unsigned)width;
+        for (; n >= 4; n -= 4) {
+            VERA.data0 = VERA.data1; VERA.data0 = VERA.data1;
+            VERA.data0 = VERA.data1; VERA.data0 = VERA.data1;
+        }
+        while (n-- != 0)
+            VERA.data0 = VERA.data1;
+
+        // A large picture takes many frames: let the interrupts in between rows, with the
+        // helper off (the KERNAL's handler saves the addresses, but knows nothing of FX).
+        VERA.control = 2 << 1;
+        VERA.display.fxctrl = 0;
+        VERA.control = 0;
+        __asm__ volatile("cli\n\tnop\n\tsei" ::: "memory");
+        VERA.control = 2 << 1;
+        VERA.display.fxctrl = mode;
+    }
+    VERA.control = 2 << 1;
+    VERA.display.fxctrl = 0;
+    VERA.control = 0;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+// A picture of columns with a textured middle, a raycaster's: column x + i, from the row y
+// on, is `above` down to the row first[i], then the source's column across[i] from start[i]
+// on, step[i] further each row (256ths of a source pixel), to the row second[i], and
+// `below` from there to `height`. With the helper a read of data port 1 gives the next
+// pixel, so each is a read and a write. The rows may go on past the picture's 240, up to
+// 256: a program that shows a second picture further down (cs_cx16_bitmap_show) uses them.
+#define COLUMN_ROWS 256
+
+void cs_cx16_affine_columns(i32 x, i32 y, i32 height, const unsigned char *first, const unsigned char *second,
+    const unsigned short *across, const unsigned short *start, const unsigned short *step, i32 count, i32 above, i32 below)
+{
+    if (!in_bitmap() || texture_pixels == 0 || count <= 0 || height <= 0 || y < 0 || y >= COLUMN_ROWS
+        || x >= BITMAP_WIDTH || x <= -count)
+        return;
+    if (x < 0) {
+        first -= x;
+        second -= x;
+        across -= x;
+        start -= x;
+        step -= x;
+        count += x;
+        x = 0;
+    }
+    unsigned left = count > BITMAP_WIDTH - x ? (unsigned)(BITMAP_WIDTH - x) : (unsigned)count;
+    unsigned end = height > COLUMN_ROWS - y ? (unsigned)(COLUMN_ROWS - y) : (unsigned)height;
+    unsigned char color_above = (unsigned char)above, color_below = (unsigned char)below;
+    char fx = has_fx();
+    unsigned char mode = 3;                             // address 1: affine
+    if (fx) {
+        __asm__ volatile("sei" ::: "memory");
+        VERA.control = 2 << 1;
+        VERA.display.fxctrl = mode;
+        VERA.display.fxtilebase = (unsigned char)(((unsigned)(texture_tiles >> 11) << 2) | (texture_clip ? 2 : 0));
+        VERA.display.fxmapbase = (unsigned char)(((unsigned)(texture_map >> 11) << 2) | texture_size_code);
+    }
+    // Rows of the picture are counted in bytes, which is far faster; only what is below the
+    // last column's wall can be 256. The first column's address, its bit 16 apart.
+    unsigned char last = end > 255 ? 255 : (unsigned char)end;
+    unsigned row_start = (unsigned)y * 320u + (unsigned)x;
+    unsigned char row_high = (unsigned char)((((u32)y * 320u + (u32)x) >> 16) & 1);
+    for (unsigned column = 0; column < left; column++) {
+        unsigned char top = first[column], bottom = second[column];
+        if (top > last)
+            top = last;
+        if (bottom > last)
+            bottom = last;
+        if (bottom < top)
+            bottom = top;
+        unsigned address = row_start + column;
+        unsigned char address_hi = (unsigned char)((14 << 4) | (row_high + (address < row_start)));
+        unsigned u = across[column], v = start[column];
+        unsigned move = step[column] > 16383 ? 16383 : step[column];     // what the helper holds
+        unsigned char n;
+        if (fx) {
+            unsigned increment = move * 2;              // 9 bits after the point
+            VERA.control = 3 << 1;
+            VERA.display.fxxincrl = 0;
+            VERA.display.fxxincrh = 0;
+            VERA.display.fxyincrl = (unsigned char)increment;
+            VERA.display.fxyincrh = (unsigned char)(increment >> 8);
+            VERA.control = 4 << 1;                      // the position's whole part ...
+            VERA.display.fxxposl = (unsigned char)u;
+            VERA.display.fxxposh = (unsigned char)((u >> 8) & 7);
+            VERA.display.fxyposl = (unsigned char)(v >> 8);
+            VERA.display.fxyposh = 0;
+            VERA.control = 5 << 1;                      // ... and what is after the point
+            VERA.display.fxxposs = 0;
+            VERA.display.fxyposs = (unsigned char)v;
+        }
+        VERA.control = 0;
+        VERA.address = address;
+        VERA.address_hi = address_hi;                   // 14: down a row
+        for (n = top; n; n--)
+            VERA.data0 = color_above;
+        n = bottom - top;
+        if (fx) {
+            for (; n >= 4; n -= 4) {
+                VERA.data0 = VERA.data1; VERA.data0 = VERA.data1;
+                VERA.data0 = VERA.data1; VERA.data0 = VERA.data1;
+            }
+            while (n--)
+                VERA.data0 = VERA.data1;
+        } else {
+            long pu = (long)u << 8, pv = v;
+            for (unsigned row = (unsigned)y + top; n; n--, row++, pv += move) {
+                unsigned char color = texel(pu, pv);    // moves port 0
+                vera_at_pixel((unsigned)x + column, row, 0);
+                VERA.data0 = color;
+            }
+            vera_at_pixel((unsigned)x + column, (unsigned)y + bottom, 14);
+        }
+        for (unsigned rest = end - bottom; rest; ) {
+            n = rest > 255 ? 255 : (unsigned char)rest;
+            rest -= n;
+            while (n--)
+                VERA.data0 = color_below;
+        }
+
+        if (fx && (column & 7) == 7) {                  // let the interrupts in, as in cs_cx16_affine
+            VERA.control = 2 << 1;
+            VERA.display.fxctrl = 0;
+            VERA.control = 0;
+            __asm__ volatile("cli\n\tnop\n\tsei" ::: "memory");
+            VERA.control = 2 << 1;
+            VERA.display.fxctrl = mode;
+        }
+    }
+    if (fx) {
+        VERA.control = 2 << 1;
+        VERA.display.fxctrl = 0;
+        VERA.control = 0;
+        __asm__ volatile("cli" ::: "memory");
+    }
+}
+
+// Text: the glyphs of the character set in the video memory (8 bytes a character, from
+// $1F000, the screen codes of ISO text), in a color, on a background color or, if that
+// is below 0, on what is there. Cut to the screen.
+void cs_cx16_bitmap_text(i32 x, i32 y, const unsigned short *text, i32 count, i32 foreground, i32 background)
+{
+    unsigned char glyph[8], line[8];
+    if (!in_bitmap())
+        return;
+    if (!iso_mode) {
+        cbm_k_chrout(0x0F);
+        iso_mode = 1;
+    }
+    for (i32 i = 0; i < count; i++, x += 8) {
+        if (x <= -8 || x >= BITMAP_WIDTH || y <= -8 || y >= BITMAP_HEIGHT)
+            continue;
+        unsigned short c = text[i] < 256 ? text[i] : '?';
+        vera_at(0x1F000ul + (unsigned)c * 8, 1);
+        for (int row = 0; row < 8; row++)
+            glyph[row] = VERA.data0;
+        char inside = x >= 0 && x + 8 <= BITMAP_WIDTH;
+        for (int row = 0; row < 8; row++) {
+            i32 py = y + row;
+            if (py < 0 || py >= BITMAP_HEIGHT)
+                continue;
+            unsigned char bits = glyph[row];
+            if (inside && background >= 0) {        // a whole row of 8 in one go
+                for (int bit = 0; bit < 8; bit++)
+                    line[bit] = (bits & (0x80 >> bit)) ? (unsigned char)foreground : (unsigned char)background;
+                vera_at_pixel((unsigned)x, (unsigned)py, 1);
+                for (int bit = 0; bit < 8; bit++)
+                    VERA.data0 = line[bit];
+                continue;
+            }
+            for (int bit = 0; bit < 8; bit++) {
+                i32 px = x + bit;
+                if (px < 0 || px >= BITMAP_WIDTH)
+                    continue;
+                if (bits & (0x80 >> bit))
+                    plot_checked((int)px, (int)py, (unsigned char)foreground);
+                else if (background >= 0)
+                    plot_checked((int)px, (int)py, (unsigned char)background);
+            }
+        }
+    }
+}
+
+i32 cs_cx16_columns(void)
+{
+    screen_mode_info_t info;
+    cx16_k_screen_mode_get(&info);
+    return info.columns;
+}
+
+i32 cs_cx16_rows(void)
+{
+    screen_mode_info_t info;
+    cx16_k_screen_mode_get(&info);
+    return info.rows;
+}
+
+// Writes UTF-16 text into the text layer from a column and row on, in one
+// color (background in the high nibble, text in the low). The caller has
+// checked that it fits.
+void cs_cx16_print(i32 column, i32 row, const unsigned short *text, i32 count, i32 color)
+{
+    unsigned width = 32u << ((VERA.layer1.config >> 4) & 3);
+    u32 map = (u32)VERA.layer1.mapbase << 9;
+    vera_at(map + ((u32)row * width + (unsigned)column) * 2, 1);
+    for (unsigned i = 0; i < (unsigned)count; i++) {
+        unsigned short c = text[i];
+        VERA.data0 = c < 256 ? (unsigned char)c : '?';
+        VERA.data0 = (unsigned char)color;
+    }
+}
+
+// Returns when the video chip has started a new frame (the clock, which its
+// interrupt counts, has moved on). The emulator's headless mode (-testbench,
+// which cx16/run.sh uses) draws nothing and has no such interrupt, so
+// there the wait gives up after about two frames' worth of time.
+void cs_cx16_wait_frame(void)
+{
+    unsigned long start = jiffies();
+    unsigned spins = 0;
+    while (jiffies() == start && (!in_emulator || ++spins < 3000)) {}
+}
+
+// The key pressed since the last call, in ASCII, or 0. In a test the keys
+// come from the cartridge input instead (see above), one at a time.
+i32 cs_cx16_key(void)
+{
+    int key;
+    if (cart_input()) {
+        key = cart_getc();
+        return key < 0 ? 0 : key;
+    }
+    key = cbm_k_getin();
+    if (!iso_mode) {        // PETSCII: the letters are in the wrong places
+        if (key >= 0x41 && key <= 0x5A)
+            return key + 0x20;
+        if (key >= 0xC1 && key <= 0xDA)
+            return key - 0x80;
+    }
+    return key == 13 ? '\n' : key;
+}
+
+u32 cs_cx16_ticks(void) { return jiffies(); }
+
+// A joystick: 0 is the keyboard's (cursor keys, Ctrl, Alt), 1-4 are the
+// controller ports. Up, Down, Left, Right, A and B in the low bits, 1 a
+// button pressed (the KERNAL has them the other way round); bit 7 is set for
+// a controller that is not there.
+i32 cs_cx16_joystick(i32 number)
+{
+    JoyState joy = cx16_k_joystick_get((unsigned char)number);
+    if (joy.detached)
+        return 128;
+    unsigned char d0 = (unsigned char)~joy.data0;   // B Y Sel Start Up Down Left Right
+    unsigned char d1 = (unsigned char)~joy.data1;   // A X L R
+    return (d0 & 8 ? 1 : 0) | (d0 & 4 ? 2 : 0) | (d0 & 2 ? 4 : 0) | (d0 & 1 ? 8 : 0)
+        | (d1 & 128 ? 16 : 0) | (d0 & 128 ? 32 : 0);
+}
+
+// The wheel's movement, collected from every read of the mouse until the program asks.
+static int wheel;
+
+// The KERNAL's mouse_get ($FF6B): the position into four bytes of the zero page (X says
+// where), the buttons in A and, in X, how far the wheel turned since the last call, which
+// that call forgets. llvm-mos's cx16_k_mouse_get throws X away, so every read goes
+// through here.
+__attribute__((section(".zp.bss"))) static volatile unsigned char mouse_position[4];
+
+static unsigned char mouse_read(void)
+{
+    unsigned char buttons;
+    signed char turned;
+    __asm__ volatile("ldx #mos8(mouse_position)\n\tjsr $FF6B"
+        : "=a"(buttons), "=x"(turned) : : "y", "c", "v", "memory");
+    wheel += turned;
+    return buttons;
+}
+
+// The mouse, through the KERNAL's driver: with a cursor to show, it moves
+// sprite 0 itself, in every frame's interrupt. show: 0 off, 1 the default
+// arrow, $FF the sprite as the program left it. The area is the screen's
+// pixels divided by 8.
+void cs_cx16_mouse_config(i32 show)
+{
+    screen_mode_info_t info;
+    cx16_k_screen_mode_get(&info);
+    cx16_k_mouse_config((unsigned char)show, info.columns, info.rows);
+    if (show == 0 || !mouse_on) {       // the wheel starts from rest
+        mouse_read();
+        wheel = 0;
+    }
+    mouse_show = (unsigned char)show;
+    mouse_on = show != 0;
+}
+
+i32 cs_cx16_mouse_wheel(void)
+{
+    mouse_read();
+    int turned = wheel;
+    wheel = 0;
+    return turned;
+}
+
+// 0: the pointer's x, 1: its y, 2: the buttons (1 left, 2 right, 4 middle).
+i32 cs_cx16_mouse(i32 field)
+{
+    unsigned char buttons = mouse_read();
+    int x = mouse_position[0] | mouse_position[1] << 8, y = mouse_position[2] | mouse_position[3] << 8;
+    return field == 0 ? x : field == 1 ? y : buttons;
+}
+
+// The YM2151 (FM): an address register at $9F40, a data register at $9F41 (which reads as the status:
+// bit 7 is "busy" for about 150 cycles after a write). The chip drops a write that comes while it is
+// busy, and wants a pause between the address and the data. The registers can't be read back.
+#define YM_ADDRESS (*(volatile unsigned char *)0x9F40)
+#define YM_DATA (*(volatile unsigned char *)0x9F41)
+
+void cs_cx16_ym_write(i32 reg, i32 value)
+{
+    for (unsigned spin = 0; (YM_DATA & 0x80) && spin < 30000u; spin++) {}      // not for ever, if no chip is there
+    YM_ADDRESS = (unsigned char)reg;
+    __asm__ volatile("nop\n\tnop\n\tnop\n\tnop\n\tnop\n\tnop" ::: "memory");
+    YM_DATA = (unsigned char)value;
+}
+
+i32 cs_cx16_in_emulator(void) { return in_emulator; }
+
+// The emulator can record what it plays (started with -wav FILE): this makes it start now.
+void cs_cx16_start_recording(void)
+{
+    if (in_emulator)
+        *(volatile unsigned char *)0x9FB6 = 1;
+}
+
+// The sound chip's 16 voices: 4 bytes each at $1F9C0 in the video memory.
+void cs_cx16_voice(i32 voice, i32 frequency, i32 volume, i32 waveform)
+{
+    unsigned char bytes[4];
+    bytes[0] = (unsigned char)frequency;
+    bytes[1] = (unsigned char)(frequency >> 8);
+    bytes[2] = (unsigned char)(0xC0 | (volume & 63));   // both speakers
+    bytes[3] = (unsigned char)(waveform << 6 | 63);
+    cs_cx16_vcopy(0x1F9C0u + (unsigned)voice * 4, bytes, 4);
+}
+
+// ---- PCM audio, for lib/Pcm.cs ---------------------------------------------------------
+//
+// VERA plays samples from a 4 KB FIFO and can interrupt when it is less than a quarter
+// full (AFLOW). The handler below then puts the next bytes into it, so a sound plays
+// while the program does something else. It is hooked into the KERNAL's interrupt
+// vector, CINV, where the registers are already saved and the KERNAL's ROM is switched
+// in: for AFLOW alone it returns by itself (ply, plx, pla, rti, which goes back through
+// the KERNAL's own stub), for anything else it goes on to the old handler. It is in
+// assembly because C code in an interrupt would need the compiler's zero page registers
+// saved. The data is read through the operand of an instruction it writes itself, from
+// fixed RAM or, bank after bank, from the banked RAM.
+
+__asm__(
+    ".section .text.cx16_pcm,\"awx\",@progbits\n"
+    ".global cx16_pcm_irq\n"
+    "cx16_pcm_irq:\n"
+    "  lda $9f27\n"                 // ISR
+    "  and $9f26\n"                 // IEN
+    "  and #$08\n"                  // AFLOW?
+    "  beq 1f\n"
+    "  stz cx16_pcm_budget\n"
+    "  lda #6\n"                    // 1536 bytes: there is room, with less than 1 KB in the FIFO
+    "  sta cx16_pcm_budget+1\n"
+    "  jsr cx16_pcm_feed\n"
+    "  lda $9f27\n"
+    "  and $9f26\n"
+    "  and #$07\n"                  // a frame or line interrupt as well?
+    "  bne 1f\n"
+    "  ply\n"
+    "  plx\n"
+    "  pla\n"
+    "  rti\n"
+    "1:\n"
+    "  jmp (cx16_pcm_old)\n"
+
+    // Puts at least cx16_pcm_budget bytes (at most 255 more) into the FIFO, or all that is left.
+    ".global cx16_pcm_feed\n"
+    "cx16_pcm_feed:\n"
+    "  lda $00\n"                   // the program's RAM bank
+    "  pha\n"
+    "  lda cx16_pcm_bank\n"         // 0: the data is in fixed RAM
+    "  beq 2f\n"
+    "  sta $00\n"
+    "2:\n"                          // the next run: 256 bytes (written 0), or less
+    "  lda cx16_pcm_left+1\n"
+    "  ora cx16_pcm_left+2\n"
+    "  bne 3f\n"
+    "  lda cx16_pcm_left\n"
+    "  bne 4f\n"
+    "  jmp 8f\n"                    // nothing left
+    "3:\n"
+    "  lda #0\n"
+    "4:\n"
+    "  sta cx16_pcm_run\n"
+    "  ldx cx16_pcm_bank\n"         // not past the end of a bank
+    "  beq 5f\n"
+    "  ldx cx16_pcm_src+1\n"
+    "  cpx #$bf\n"
+    "  bne 5f\n"
+    "  sec\n"
+    "  lda #0\n"
+    "  sbc cx16_pcm_src\n"          // what is left of the bank, 0 for all 256
+    "  beq 5f\n"
+    "  ldx cx16_pcm_run\n"
+    "  beq 41f\n"
+    "  cmp cx16_pcm_run\n"
+    "  bcs 5f\n"
+    "41:\n"
+    "  sta cx16_pcm_run\n"
+    "5:\n"
+    "  ldy #0\n"
+    "6:\n"
+    ".global cx16_pcm_src\n"
+    "cx16_pcm_src = . + 1\n"
+    "  lda $ffff,y\n"
+    "  sta $9f3d\n"
+    "  iny\n"
+    "  cpy cx16_pcm_run\n"
+    "  bne 6b\n"
+    // move on
+    "  lda cx16_pcm_run\n"
+    "  bne 61f\n"
+    "  inc cx16_pcm_src+1\n"        // 256
+    "  lda cx16_pcm_left+1\n"
+    "  bne 62f\n"
+    "  dec cx16_pcm_left+2\n"
+    "62:\n"
+    "  dec cx16_pcm_left+1\n"
+    "  dec cx16_pcm_budget+1\n"
+    "  bra 7f\n"
+    "61:\n"
+    "  clc\n"
+    "  adc cx16_pcm_src\n"
+    "  sta cx16_pcm_src\n"
+    "  bcc 63f\n"
+    "  inc cx16_pcm_src+1\n"
+    "63:\n"
+    "  sec\n"
+    "  lda cx16_pcm_left\n"
+    "  sbc cx16_pcm_run\n"
+    "  sta cx16_pcm_left\n"
+    "  lda cx16_pcm_left+1\n"
+    "  sbc #0\n"
+    "  sta cx16_pcm_left+1\n"
+    "  lda cx16_pcm_left+2\n"
+    "  sbc #0\n"
+    "  sta cx16_pcm_left+2\n"
+    "  sec\n"
+    "  lda cx16_pcm_budget\n"
+    "  sbc cx16_pcm_run\n"
+    "  sta cx16_pcm_budget\n"
+    "  lda cx16_pcm_budget+1\n"
+    "  sbc #0\n"
+    "  sta cx16_pcm_budget+1\n"
+    "7:\n"
+    "  lda cx16_pcm_bank\n"
+    "  beq 71f\n"
+    "  lda cx16_pcm_src+1\n"
+    "  cmp #$c0\n"
+    "  bne 71f\n"
+    "  lda #$a0\n"                  // on into the next bank
+    "  sta cx16_pcm_src+1\n"
+    "  inc cx16_pcm_bank\n"
+    "  lda cx16_pcm_bank\n"
+    "  sta $00\n"
+    "71:\n"
+    "  lda cx16_pcm_left\n"
+    "  ora cx16_pcm_left+1\n"
+    "  ora cx16_pcm_left+2\n"
+    "  beq 8f\n"
+    "72:\n"
+    "  lda cx16_pcm_budget+1\n"
+    "  bmi 9f\n"                    // below 0
+    "  ora cx16_pcm_budget\n"
+    "  beq 9f\n"
+    "  jmp 2b\n"
+    "8:\n"                          // all sent: again from the start, or no more interrupts
+    "  lda cx16_pcm_loop\n"
+    "  beq 81f\n"
+    "  ldx #3\n"                    // left (3 bytes) and bank lie together
+    "80:\n"
+    "  lda cx16_pcm_start,x\n"
+    "  sta cx16_pcm_left,x\n"
+    "  dex\n"
+    "  bpl 80b\n"
+    "  lda cx16_pcm_start+4\n"
+    "  sta cx16_pcm_src\n"
+    "  lda cx16_pcm_start+5\n"
+    "  sta cx16_pcm_src+1\n"
+    "  lda cx16_pcm_bank\n"
+    "  beq 83f\n"
+    "  sta $00\n"
+    "83:\n"
+    "  jmp 72b\n"
+    "81:\n"                          // the end: silence after it, or the chip would hold the last sample
+    "  stz $9f3d\n"                   // (4 bytes are whole samples in every format)
+    "  stz $9f3d\n"
+    "  stz $9f3d\n"
+    "  stz $9f3d\n"
+    "  lda $9f26\n"
+    "  and #$f7\n"
+    "  sta $9f26\n"
+    "9:\n"
+    "  pla\n"
+    "  sta $00\n"
+    "  rts\n"
+
+    ".global cx16_pcm_old, cx16_pcm_budget, cx16_pcm_left, cx16_pcm_bank, cx16_pcm_loop, cx16_pcm_start\n"
+    "cx16_pcm_old:    .zero 2\n"
+    "cx16_pcm_budget: .zero 2\n"
+    "cx16_pcm_run:    .zero 1\n"
+    "cx16_pcm_left:   .zero 3\n"   // bytes not yet in the FIFO ...
+    "cx16_pcm_bank:   .zero 1\n"   // ... and the bank they are in; these four are copied as one
+    "cx16_pcm_loop:   .zero 1\n"
+    "cx16_pcm_start:  .zero 6\n"   // left, bank and source as at the start, for a loop
+);
+
+extern unsigned char cx16_pcm_irq[], cx16_pcm_src[2], cx16_pcm_old[2], cx16_pcm_budget[2], cx16_pcm_left[3];
+extern volatile unsigned char cx16_pcm_bank, cx16_pcm_loop, cx16_pcm_start[6];
+
+#define AUDIO_CTRL (*(volatile unsigned char *)0x9F3B)
+#define AUDIO_RATE (*(volatile unsigned char *)0x9F3C)
+#define AUDIO_DATA (*(volatile unsigned char *)0x9F3D)
+#define VERA_IEN (*(volatile unsigned char *)0x9F26)
+#define CINV (*(void *volatile *)0x0314)
+
+static unsigned char pcm_volume = 15;
+
+void cs_cx16_pcm_stop(void)
+{
+    __asm__ volatile("sei" ::: "memory");
+    VERA_IEN &= (unsigned char)~0x08;
+    AUDIO_RATE = 0;
+    AUDIO_CTRL = (unsigned char)(0x80 | pcm_volume);        // empties the FIFO
+    if (pcm_shutdown) {                                     // the chip holds the last sample: play a silent one
+        AUDIO_DATA = 0;
+        AUDIO_RATE = 128;
+        for (unsigned char spin = 0; !(AUDIO_CTRL & 0x40) && spin != 200; spin++) {}
+        AUDIO_RATE = 0;
+        AUDIO_CTRL = (unsigned char)(0x80 | pcm_volume);
+    }
+    cx16_pcm_left[0] = cx16_pcm_left[1] = cx16_pcm_left[2] = 0;
+    cx16_pcm_loop = 0;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+static void pcm_unhook(void)
+{
+    cs_cx16_pcm_stop();
+    __asm__ volatile("sei" ::: "memory");
+    if (CINV == (void *)cx16_pcm_irq)
+        CINV = *(void **)(void *)cx16_pcm_old;
+    __asm__ volatile("cli" ::: "memory");
+}
+
+// format: bit 0 16 bits a sample, bit 1 stereo. rate: the chip's, 1 to 128 (128 is 48828 Hz).
+static i32 pcm_start(unsigned address, unsigned char bank, u32 length, i32 rate, i32 format, i32 loop)
+{
+    unsigned char mode = (unsigned char)(((format & 1) ? 0x20 : 0) | ((format & 2) ? 0x10 : 0));
+    unsigned frame = ((format & 1) ? 2 : 1) * ((format & 2) ? 2 : 1);
+    length -= length % frame;
+    if (length == 0 || length > 0xFFFFFFul || rate < 1 || rate > 128)
+        return 0;
+    cs_cx16_pcm_stop();
+    if (pcm_shutdown == 0) {
+        __asm__ volatile("sei" ::: "memory");
+        *(void **)(void *)cx16_pcm_old = CINV;
+        CINV = (void *)cx16_pcm_irq;
+        __asm__ volatile("cli" ::: "memory");
+        pcm_shutdown = pcm_unhook;
+    }
+    AUDIO_CTRL = (unsigned char)(0x80 | mode | pcm_volume);
+    cx16_pcm_start[0] = cx16_pcm_left[0] = (unsigned char)length;
+    cx16_pcm_start[1] = cx16_pcm_left[1] = (unsigned char)(length >> 8);
+    cx16_pcm_start[2] = cx16_pcm_left[2] = (unsigned char)(length >> 16);
+    cx16_pcm_start[3] = cx16_pcm_bank = bank;
+    cx16_pcm_start[4] = cx16_pcm_src[0] = (unsigned char)address;
+    cx16_pcm_start[5] = cx16_pcm_src[1] = (unsigned char)(address >> 8);
+    cx16_pcm_loop = loop != 0;
+    __asm__ volatile("sei" ::: "memory");
+    cx16_pcm_budget[0] = 0;
+    cx16_pcm_budget[1] = 14;                                // 3584 bytes to begin with
+    __asm__ volatile("jsr cx16_pcm_feed" ::: "a", "x", "y", "c", "v", "memory");
+    if (cx16_pcm_left[0] | cx16_pcm_left[1] | cx16_pcm_left[2] | cx16_pcm_loop)
+        VERA_IEN |= 0x08;
+    __asm__ volatile("cli" ::: "memory");
+    AUDIO_RATE = (unsigned char)rate;
+    return 1;
+}
+
+i32 cs_cx16_pcm_play(const unsigned char *data, i32 length, i32 rate, i32 format, i32 loop)
+{
+    return pcm_start((unsigned)data, 0, length < 0 ? 0 : (u32)length, rate, format, loop);
+}
+
+// address: as lib/Banks.cs counts, from the first byte of the program's first bank.
+i32 cs_cx16_pcm_play_banked(i32 address, i32 length, i32 rate, i32 format, i32 loop)
+{
+    if (address < 0 || length < 0)
+        return 0;
+    unsigned char bank = (unsigned char)(((u32)address >> 13) + 1 + CODE_BANKS);
+    return pcm_start(0xA000u + ((unsigned)address & 0x1FFF), bank, (u32)length, rate, format, loop);
+}
+
+// The bytes not yet handed to the chip (what a loop has left of its round).
+i32 cs_cx16_pcm_left(void)
+{
+    __asm__ volatile("sei" ::: "memory");
+    u32 left = cx16_pcm_left[0] | (u32)cx16_pcm_left[1] << 8 | (u32)cx16_pcm_left[2] << 16;
+    __asm__ volatile("cli" ::: "memory");
+    return (i32)left;
+}
+
+i32 cs_cx16_pcm_playing(void)
+{
+    return cs_cx16_pcm_left() != 0 || cx16_pcm_loop || !(AUDIO_CTRL & 0x40);        // bit 6: the FIFO is empty
+}
+
+void cs_cx16_pcm_volume(i32 volume)
+{
+    pcm_volume = (unsigned char)(volume < 0 ? 0 : volume > 15 ? 15 : volume);
+    AUDIO_CTRL = (unsigned char)((AUDIO_CTRL & 0x30) | pcm_volume);
+}
+
 // ---- banked RAM, for lib/Banks.cs --------------------------------------------------
 //
 // The 8 KB window at $A000, and the register at $00 that says which bank is in
@@ -3211,9 +4841,6 @@ i32 cs_cx16_bank_count(void)
     return (i32)count - CODE_BANKS;     // the code's banks are not the program's
 #endif
 }
-
-// A byte of the processor's memory: the disk tests read the bank register with it.
-i32 cs_cx16_peek(i32 address) { return *(volatile unsigned char *)(unsigned)address; }
 
 #define WITH_BANK(bank, body) do { \
     unsigned char saved = RAM_BANK; \

@@ -54,8 +54,12 @@ for name in "${names[@]}"; do
         && read -r bad _ all _ <<< "$summary" && [ $((bad * 100)) -le $((all * ${COLLATION_LIMIT:-1})) ]; then
         echo "ok   $name ($((SECONDS - start)) s; known differences: $bad of $all, under ${COLLATION_LIMIT:-1}%)"
     else
+        # What failed (the harnesses mark it OVER, FAIL or with an error),
+        # then the end of the log.
         echo "FAIL $name ($((SECONDS - start)) s):"
-        grep -v -E "warning (CS|NU|IL)" "$log" | tail -15 | sed 's/^/    /'
+        grep -v -E "warning (CS|NU|IL)" "$log" | grep -E "OVER|FAIL|error|  \.NET: |  zero: " | head -40 | sed 's/^/    /'
+        echo "    ..."
+        grep -v -E "warning (CS|NU|IL)" "$log" | tail -12 | sed 's/^/    /'
         failed+=("$name")
     fi
     rm -f "$log"

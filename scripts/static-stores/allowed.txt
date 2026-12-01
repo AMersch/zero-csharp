@@ -18,3 +18,4 @@ System.Threading.Tasks.DelayTimer::Unlink -> System.Threading.Tasks.DelayTimer::
 System.Globalization.CultureInfo::set_DefaultThreadCurrentCulture -> System.Globalization.CultureInfo::s_defaultThread # the program's own culture object, passed in: the program decides where it lives, as with any value it stores
 System.Globalization.CultureInfo::set_DefaultThreadCurrentUICulture -> System.Globalization.CultureInfo::s_defaultThreadUI # the program's own culture object, passed in: the program decides where it lives, as with any value it stores
 System.Console::SetError -> System.Console::s_error # the program's own writer, passed in: the program decides where it lives, as with any value it stores
+Pcm::Play -> Pcm::s_playing # the program's own sample array, passed in to play: the program decides where it lives, and must keep it while it plays

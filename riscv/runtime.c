@@ -109,6 +109,10 @@ void riscv_interrupt(uint32_t cause)
     }
 }
 
+// From here on, static constructors run with interrupts held off
+// (arm/bare-metal.c).
+extern int32_t zero_handlers_started;
+
 // 0, or -1 if hz is too slow or too fast for the timer.
 int zero_tick_start(int32_t hz, void (*handler)(void))
 {
@@ -117,6 +121,7 @@ int zero_tick_start(int32_t hz, void (*handler)(void))
     uint32_t period = (uint32_t)ZERO_MTIME_HZ / (uint32_t)hz;
     if (period < 2)
         return -1;
+    zero_handlers_started = 1;
     __asm__ volatile("csrc mie, %0" ::"r"(MIE_MTIE));
     tick_handler = handler;
     tick_period = period;

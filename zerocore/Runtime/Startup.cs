@@ -399,23 +399,26 @@ namespace System.Runtime.CompilerServices
         // ran the constructor and cleared it first: the code it interrupted
         // then called address 0. Or a handler coming while the constructor
         // ran saw it cleared and used the statics half set. So the address
-        // is taken in one exchange, and the constructor runs with this
-        // core's interrupts held off (arm/runtime.c, riscv/runtime.c): it is
-        // over before any handler looks. Nested constructors nest the hold.
+        // is taken in one exchange, and, once the program has a C# handler,
+        // the constructor runs with this core's interrupts held off
+        // (zero_cctor_begin, arm/bare-metal.c): it is over before any
+        // handler looks. Nested constructors nest the hold. Before the
+        // first handler there is nothing to hold off, so a program without
+        // handlers runs constructors as any one-thread target does.
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
-        private static extern uint zero_irq_save();
+        private static extern uint zero_cctor_begin();
 
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
-        private static extern void zero_irq_restore(uint saved);
+        private static extern void zero_cctor_end(uint saved);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
-            uint saved = zero_irq_save();
+            uint saved = zero_cctor_begin();
             nint constructor = Interlocked.Exchange(ref context->cctorMethodAddress, 0);
             if (constructor != 0)
                 ObjectAllocator.RunStaticConstructor(constructor);
-            zero_irq_restore(saved);
+            zero_cctor_end(saved);
         }
 #elif WASM
         // One thread (WebAssembly, DOS, the C64): the constructor runs now.

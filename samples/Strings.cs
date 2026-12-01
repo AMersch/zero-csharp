@@ -198,6 +198,21 @@ public static class Program
         Expect("TrimStart chars", "-=-hi=-".AsSpan().TrimStart("=-"), "hi=-");
         Expect("TrimEnd chars", "-=-hi=-".AsSpan().TrimEnd("=-"), "-=-hi");
         Expect("Trim no chars trims whitespace", " \thi ".AsSpan().Trim(""), "hi");
+        char[] padded = { 'x', 'x', 'h', 'i', 'x' };
+        Span<char> inner = padded.AsSpan().Trim('x');
+        inner[0] = 'H';
+        Expect("Span Trim stays writable", padded, "xxHix");
+        char[] spaced = { ' ', 'a', '\t' };
+        Span<char> word = spaced.AsSpan().Trim();
+        Check("Span Trim whitespace", word.Length == 1 && word[0] == 'a'
+            && spaced.AsSpan().TrimStart().Length == 2 && spaced.AsSpan().TrimEnd().Length == 2);
+        ReadOnlySpan<int> zeros = new int[] { 0, 0, 7, 0 };
+        Check("Trim any T", zeros.Trim(0).Length == 1 && zeros.Trim(0)[0] == 7
+            && zeros.TrimStart(0).Length == 2 && zeros.TrimEnd(0).Length == 3);
+        Check("Trim a set of T", zeros.Trim(new int[] { 0, 7 }).Length == 0 && zeros.Trim(new int[0]).Length == 4);
+        Span<int> writable = new int[] { 1, 5, 1 };
+        writable.Trim(1)[0] = 6;
+        Check("Span<T> Trim stays writable", writable[1] == 6 && writable.TrimEnd(new int[] { 1 }).Length == 2);
 
         End("spans: search any, count, replace, trim chars");
 

@@ -7,7 +7,8 @@
 // MemoryExtensions.cs, MemoryExtensions.Trim.cs and SpanLineEnumerator.cs).
 // The ones .NET makes generic are generic here too, with a Span<T> twin for
 // each, since C# doesn't infer T through Span<T> -> ReadOnlySpan<T> for the
-// receiver. The overloads that take an IEqualityComparer<T> are not here.
+// receiver. The overloads that take an IEqualityComparer<T>, and the Memory<T>
+// ones, are not here.
 
 #nullable enable annotations
 using System;
@@ -280,7 +281,9 @@ namespace System
             if (value.Length == 0)
                 return 0;
             int count = 0;
-            for (int i = 0; i + value.Length <= span.Length;)
+            // i <= Length - value.Length, not i + value.Length <= Length: after
+            // a match i jumps by value.Length, and the sum could overflow.
+            for (int i = 0; i <= span.Length - value.Length;)
             {
                 if (span.Slice(i, value.Length).SequenceEqual(value))
                 {
@@ -406,6 +409,64 @@ namespace System
                 end--;
             return span.Slice(0, end);
         }
+
+        // ---- trimming a writable span, and any T --------------------------------
+        //
+        // As .NET's: a Span<char> keeps its own type when trimmed of whitespace,
+        // and Trim of a value or a set of values works on any span (a Span<T>
+        // gives a Span<T>). Unlike the char overloads, an empty set trims nothing.
+        // The Span<T> forms slice the span by the read-only form's answer.
+
+        public static Span<char> Trim(this Span<char> span) => span.TrimStart().TrimEnd();
+        public static Span<char> TrimStart(this Span<char> span) => span.Slice(span.Length - ((ReadOnlySpan<char>)span).TrimStart().Length);
+        public static Span<char> TrimEnd(this Span<char> span) => span.Slice(0, ((ReadOnlySpan<char>)span).TrimEnd().Length);
+
+        /// <summary>The span without <paramref name="trimElement"/> at either end.</summary>
+        public static ReadOnlySpan<T> Trim<T>(this ReadOnlySpan<T> span, T trimElement) where T : IEquatable<T>?
+            => span.TrimStart(trimElement).TrimEnd(trimElement);
+
+        public static ReadOnlySpan<T> TrimStart<T>(this ReadOnlySpan<T> span, T trimElement) where T : IEquatable<T>?
+        {
+            int start = 0;
+            while (start < span.Length && Same(trimElement, span[start]))
+                start++;
+            return span.Slice(start);
+        }
+
+        public static ReadOnlySpan<T> TrimEnd<T>(this ReadOnlySpan<T> span, T trimElement) where T : IEquatable<T>?
+        {
+            int end = span.Length;
+            while (end > 0 && Same(trimElement, span[end - 1]))
+                end--;
+            return span.Slice(0, end);
+        }
+
+        /// <summary>The span without any of <paramref name="trimElements"/> at either end; with none, the span as it is.</summary>
+        public static ReadOnlySpan<T> Trim<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>?
+            => span.TrimStart(trimElements).TrimEnd(trimElements);
+
+        public static ReadOnlySpan<T> TrimStart<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>?
+        {
+            int start = 0;
+            while (start < span.Length && Holds(trimElements, span[start]))
+                start++;
+            return span.Slice(start);
+        }
+
+        public static ReadOnlySpan<T> TrimEnd<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>?
+        {
+            int end = span.Length;
+            while (end > 0 && Holds(trimElements, span[end - 1]))
+                end--;
+            return span.Slice(0, end);
+        }
+
+        public static Span<T> Trim<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => span.TrimStart(trimElement).TrimEnd(trimElement);
+        public static Span<T> TrimStart<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => span.Slice(span.Length - ((ReadOnlySpan<T>)span).TrimStart(trimElement).Length);
+        public static Span<T> TrimEnd<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => span.Slice(0, ((ReadOnlySpan<T>)span).TrimEnd(trimElement).Length);
+        public static Span<T> Trim<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => span.TrimStart(trimElements).TrimEnd(trimElements);
+        public static Span<T> TrimStart<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => span.Slice(span.Length - ((ReadOnlySpan<T>)span).TrimStart(trimElements).Length);
+        public static Span<T> TrimEnd<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => span.Slice(0, ((ReadOnlySpan<T>)span).TrimEnd(trimElements).Length);
 
         // ---- lines and runes --------------------------------------------------------
 

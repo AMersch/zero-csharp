@@ -943,7 +943,7 @@ nothing may keep a reference to one. The compiler can break that rule for you in
 // The trap: the lambda captures `limit`, so every call of CountAbove
 // allocates a closure to hold `limit`, and a delegate, never freed.
 static int CountAbove(int[] numbers, int limit)
-    => numbers.Where(x => x > limit).Count();
+    => numbers.AsQuery().Where(x => x > limit).Count();
 ```
 
 </div>

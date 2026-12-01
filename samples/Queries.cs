@@ -10,10 +10,27 @@
 // unless the call runs in an arena's object scope.
 
 using System;
+using System.Collections;
+using System.Collections.Generic;
+#if ZERO_DOTNET
+using System.Linq; // .NET's LINQ beside this library's: see DotNetLinqStillWorks
+#endif
 using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 
 namespace QueriesSample;
+
+// A struct test on chars, for ScratchText's Where.
+struct IsLetterO : ISeqPredicate<char>
+{
+    public readonly bool Invoke(char c) => c == 'o';
+}
+
+// A struct test on bits, for BitArray's Where.
+struct IsSet : ISeqPredicate<bool>
+{
+    public readonly bool Invoke(bool bit) => bit;
+}
 
 // docs:struct-operators
 // The test and the conversion as structs: the compiler puts their Invoke
@@ -89,6 +106,10 @@ public static class Program
         return x * 10;
     };
 
+    static readonly Func<KeyValuePair<int, int>, int> s_valueTimes10 = static p => s_times10(p.Value);
+
+    static readonly Func<bool, int> s_bitTimes10 = static b => s_times10(b ? 1 : 0);
+
     // Whether a query gave `expected` with `calls` selector calls; resets the count.
     static bool Selected(int result, int expected, int calls)
     {
@@ -129,11 +150,92 @@ public static class Program
     // The trap: the lambda captures `limit`, so every call of CountAbove
     // allocates a closure to hold `limit`, and a delegate, never freed.
     static int CountAbove(int[] numbers, int limit)
-        => numbers.Where(x => x > limit).Count();
+        => numbers.AsQuery().Where(x => x > limit).Count();
     // docs:end
 
+    static long CollectionQueries(Dictionary<int, int> byId, HashSet<int> set)
+        => byId.AsQuery().Where(static p => p.Key > 2).Select(static p => (long)p.Value * p.Value).Sum() + set.AsQuery().Max();
+
+    // On .NET, code written for .NET's own LINQ and PLINQ must still build
+    // and answer as there: none of this library's Where, Select or AsParallel
+    // may win over Enumerable's on an array, a string or a .NET collection,
+    // or the query would be a Query, with no OrderBy or ToList(). There's no
+    // System.Linq in zero mode, so there it passes.
+    static bool DotNetLinqStillWorks()
+    {
+#if ZERO_DOTNET
+        var list = new List<int> { 3, 1, 2 };
+        int[] array = { 5, 4, 6 };
+        var dict = new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 };
+        var set = new HashSet<int> { 1, 2, 3 };
+        List<int> sorted = list.Where(x => x > 1).OrderBy(x => x).ToList();
+        int[] doubled = array.Select(x => x * 2).ToArray();
+        IEnumerable<char> letters = "a1b".Where(char.IsLetter);
+        int[] values = dict.Select(p => p.Value).ToArray();
+        List<int> fromParallel = list.AsParallel().Where(x => x > 1).ToList();
+        int parallelSum = array.AsParallel().Select(x => x).Sum();
+        IEnumerable<int> big = from x in array where x > 4 select x;
+        return sorted.SequenceEqual(new[] { 2, 3 }) && doubled.Length == 3 && letters.Count() == 2
+            && values.Sum() == 3 && fromParallel.Count == 2 && parallelSum == 15 && big.ToArray().Length == 2
+            && set.Where(x => x > 1).Distinct().Count() == 2;
+#else
+        return true;
+#endif
+    }
+
+    static long ListQueries(List<int> items)
+        => items.AsQuery().Where(static x => x > 2).Select(static x => (long)x * x).Sum() + items.AsQuery().Max();
+
+    // AsParallel over a collection that can only be enumerated: the threads
+    // pull batches of items in turn. 4096 items, two threads' worth, where
+    // there are threads to share them out; elsewhere (the microcontrollers)
+    // the query runs in one piece anyway, and 256 items fit.
+    static bool ParallelCollection(int kind, int[] many)
+    {
+        int n = Parallel.ProcessorCount > 1 ? 4096 : 256;
+        int sum = many.AsSpan(0, n).AsQuery().Sum();
+        int min = many.AsSpan(0, n).AsQuery().Min();
+        switch (kind)
+        {
+            case 0:
+                Dictionary<int, string> names = new(n);
+                for (int i = 0; i < n; i++)
+                    names.Add(i, i % 2 == 0 ? "even" : "odd");
+                return names.AsQuery().AsParallel().Where(static p => p.Value == "even").Count() == n / 2
+                    && names.AsQuery().AsParallel().Select(static p => (long)p.Key).Sum() == (long)n * (n - 1) / 2
+                    && names.AsQuery().AsParallel().Select(static p => p.Key).Max() == n - 1;
+            case 1:
+                Dictionary<int, int> values = new(n);
+                for (int i = 0; i < n; i++)
+                    values.Add(i, many[i]);
+                return values.Keys.AsQuery().AsParallel().Sum() == n * (n - 1) / 2
+                    && values.Values.AsQuery().AsParallel().Sum() == sum && values.Values.AsQuery().AsParallel().Min() == min;
+            case 2:
+                HashSet<int> set = new();
+                for (int i = 0; i < n; i++)
+                    set.Add(i);
+                return set.AsQuery().AsParallel().Where(static x => x % 3 == 0).Count() == (n + 2) / 3
+                    && set.AsQuery().AsParallel().Max() == n - 1;
+            case 3:
+                // Wrapped around its array: the oldest items are at the end.
+                Queue<int> queue = new(n);
+                for (int i = 0; i < 100; i++)
+                    queue.Enqueue(0);
+                for (int i = 0; i < 100; i++)
+                    queue.Dequeue();
+                for (int i = 0; i < n; i++)
+                    queue.Enqueue(many[i]);
+                return queue.AsQuery().AsParallel().Sum() == sum && queue.AsQuery().AsParallel().Count() == n;
+            default:
+                Stack<int> stack = new(n);
+                for (int i = 0; i < n; i++)
+                    stack.Push(many[i]);
+                return stack.AsQuery().AsParallel().Select(static x => -x).Max() == -min && stack.AsQuery().AsParallel().Sum() == sum;
+        }
+    }
+
     static long ParallelPositives(int[] items)
-        => items.AsParallel().Where(static x => x > 0).Select(static x => (long)x).Sum();
+        => items.AsQuery().AsParallel().Where(static x => x > 0).Select(static x => (long)x).Sum();
 
     // Every query the sample runs, so the allocation check can repeat them.
     // Returns a checksum of the results.
@@ -144,23 +246,24 @@ public static class Program
         // docs:operators
         // Operators chain like LINQ's. `static` lambdas are allocated once,
         // the first time they run, and reused after that.
-        int evenSquares = numbers.Where(static x => x % 2 == 0)
+        int evenSquares = numbers.AsQuery()
+                                 .Where(static x => x % 2 == 0)
                                  .Select(static x => x * x)
                                  .Sum();
-        int big = numbers.Where(static x => x > 4).Count();
+        int big = numbers.AsQuery().Where(static x => x > 4).Count();
         // docs:end
         checksum += evenSquares + big;
 
         // docs:state
         // A value from outside goes in as state, not as a capture.
-        int above = numbers.Where(threshold, static (t, x) => x > t).Count();
+        int above = numbers.AsQuery().Where(threshold, static (t, x) => x > t).Count();
         // docs:end
         checksum += above;
 
         // docs:query-syntax
         // Query syntax: the compiler turns this into Where and Select calls.
         // Its lambdas can't be marked static, but these capture nothing.
-        var largeOrders = from order in s_orders
+        var largeOrders = from order in s_orders.AsQuery()
                           where order.Amount > 100
                           select order.Id;
         foreach (int id in largeOrders)
@@ -169,7 +272,7 @@ public static class Program
 
         // docs:tuple-select
         // A tuple where LINQ would use an anonymous type.
-        foreach (var (customer, amount) in s_orders
+        foreach (var (customer, amount) in s_orders.AsQuery()
                      .Select(static o => (o.Customer, o.Amount))
                      .Where(static p => p.Amount < 100))
         {
@@ -178,7 +281,8 @@ public static class Program
         // docs:end
 
         // docs:struct-query
-        long squares = numbers.Where(new Above { Limit = threshold })
+        long squares = numbers.AsQuery()
+                              .Where(new Above { Limit = threshold })
                               .Select<Square, long>(new())
                               .Sum();
         // docs:end
@@ -198,12 +302,12 @@ public static class Program
         int[] numbers = { 5, 3, 8, 1, 9, 2, 7, 4 };
         int threshold = Opaque(4);
 
-        Check("Where, Select, Sum", numbers.Where(static x => x % 2 == 0).Select(static x => x * x).Sum() == 64 + 4 + 16);
-        Check("Count", numbers.Where(static x => x > 4).Count() == 4);
-        Check("Where with state", numbers.Where(threshold, static (t, x) => x > t).Count() == 4);
+        Check("Where, Select, Sum", numbers.AsQuery().Where(static x => x % 2 == 0).Select(static x => x * x).Sum() == 64 + 4 + 16);
+        Check("Count", numbers.AsQuery().Where(static x => x > 4).Count() == 4);
+        Check("Where with state", numbers.AsQuery().Where(threshold, static (t, x) => x > t).Count() == 4);
         Check("Any, All", numbers.AsQuery().Any(static x => x == 9) && !numbers.AsQuery().All(static x => x > 1));
-        Check("TryFirst", numbers.Where(static x => x > 7).TryFirst(out int first) && first == 8);
-        Check("empty TryFirst", !numbers.Where(static x => x > 100).TryFirst(out _));
+        Check("TryFirst", numbers.AsQuery().Where(static x => x > 7).TryFirst(out int first) && first == 8);
+        Check("empty TryFirst", !numbers.AsQuery().Where(static x => x > 100).TryFirst(out _));
         Check("Skip, Take", Seq.Range(1, 10).Skip(2).Take(3).Sum() == 3 + 4 + 5);
         Check("Aggregate", Seq.Range(1, 5).Aggregate(1, static (product, x) => product * x) == 120);
         Section("operators");
@@ -215,13 +319,13 @@ public static class Program
         ArenaList<int> sixList = ArenaList<int>.Create(Arena.Create(256));
         foreach (int x in six)
             sixList.Add(x);
-        Check("Select, Count", Selected(six.Select(s_times10).Count(), 6, 6));
-        Check("Select, Skip", Selected(six.Select(s_times10).Skip(2).Sum(), 180, 4));
-        Check("Select, Skip, Take, Count", Selected(six.Select(s_times10).Skip(2).Take(2).Count(), 2, 2));
+        Check("Select, Count", Selected(six.AsQuery().Select(s_times10).Count(), 6, 6));
+        Check("Select, Skip", Selected(six.AsQuery().Select(s_times10).Skip(2).Sum(), 180, 4));
+        Check("Select, Skip, Take, Count", Selected(six.AsQuery().Select(s_times10).Skip(2).Take(2).Count(), 2, 2));
         Check("list Select, Skip", Selected(sixList.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 2));
         Check("Range Select, Skip", Selected(Seq.Range(1, 6).Select(s_times10).Skip(3).Sum(), 150, 3));
-        Check("Where, Select, Skip", Selected(six.Where(static x => x > 1).Select(s_times10).Skip(2).Sum(), 150, 5));
-        Check("Select, Take, Skip", Selected(six.Select(s_times10).Take(2).Skip(1).Sum(), 20, 1));
+        Check("Where, Select, Skip", Selected(six.AsQuery().Where(static x => x > 1).Select(s_times10).Skip(2).Sum(), 150, 5));
+        Check("Select, Take, Skip", Selected(six.AsQuery().Select(s_times10).Take(2).Skip(1).Sum(), 20, 1));
         Check("counts", six.AsQuery().Count() == 6 && six.AsQuery().Skip(Opaque(4)).Count() == 2
             && six.AsQuery().Skip(100).Count() == 0 && six.AsQuery().Skip(-3).Count() == 6
             && six.AsQuery().Take(-1).Count() == 0 && six.AsQuery().Skip(1).Take(3).Count() == 3
@@ -235,10 +339,10 @@ public static class Program
         Check("long Sum", new long[] { long.MaxValue - 1, 1 }.AsQuery().Sum() == long.MaxValue);
         Section("shortcuts");
 
-        Check("struct Where, Select", numbers.Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 64 + 81 + 49);
-        Check("struct Where then lambda Select", numbers.Where(new Above { Limit = 7 }).Select(static x => -x).Sum() == -17);
-        Check("lambda Where then struct Select", numbers.Where(static x => x < 3).Select<Square, long>(new()).Sum() == 1 + 4);
-        Check("ref struct operator", numbers.Where(new In { Allowed = [2, 9, 100] }).Count() == 2);
+        Check("struct Where, Select", numbers.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 64 + 81 + 49);
+        Check("struct Where then lambda Select", numbers.AsQuery().Where(new Above { Limit = 7 }).Select(static x => -x).Sum() == -17);
+        Check("lambda Where then struct Select", numbers.AsQuery().Where(static x => x < 3).Select<Square, long>(new()).Sum() == 1 + 4);
+        Check("ref struct operator", numbers.AsQuery().Where(new In { Allowed = [2, 9, 100] }).Count() == 2);
         Check("struct Select, Skip runs it only for what's read",
             six.AsQuery().Select<Square, long>(new()).Skip(4).Sum() == 25 + 36);
         Check("struct operators in query syntax's place", numbers.AsQuery().Where(new Above { Limit = 100 }).TryFirst(out _) == false);
@@ -294,7 +398,7 @@ public static class Program
         }
         Check("Min, Max and Sum in vectors as one by one", same);
         Check("Min, Max", numbers.AsQuery().Min() == 1 && numbers.AsQuery().Max() == 9
-            && numbers.Where(static x => x > 4).Min() == 5 && Seq.Range(-3, 5).Max() == 1);
+            && numbers.AsQuery().Where(static x => x > 4).Min() == 5 && Seq.Range(-3, 5).Max() == 1);
         double[] withNaN = { 1, double.NaN, -5 };
         Check("Min with NaN, as .NET", double.IsNaN(withNaN.AsQuery().Min()));
         Check("Max with NaN, as .NET", withNaN.AsQuery().Max() == 1 && double.IsNaN(new double[] { double.NaN, double.NaN }.AsQuery().Max()));
@@ -314,28 +418,54 @@ public static class Program
             manyLongs[i] = many[i] * 3_000_000_000L;
             manyDoubles[i] = many[i];
         }
-        Check("parallel Sum", many.AsParallel().Sum() == many.AsQuery().Sum()
-            && manyLongs.AsParallel().Sum() == manyLongs.AsQuery().Sum()
-            && manyDoubles.AsParallel().Sum() == manyDoubles.AsQuery().Sum());
+        Check("parallel Sum", many.AsQuery().AsParallel().Sum() == many.AsQuery().Sum()
+            && manyLongs.AsQuery().AsParallel().Sum() == manyLongs.AsQuery().Sum()
+            && manyDoubles.AsQuery().AsParallel().Sum() == manyDoubles.AsQuery().Sum());
         // docs:parallel
         // Each processor runs the query over a chunk of `many`; the chunks'
         // sums are then added in order.
-        long threes = many.AsParallel()
+        long threes = many.AsQuery().AsParallel()
                           .Where(static x => x % 3 == 0)
                           .Select(static x => (long)x * x)
                           .Sum();
         // docs:end
         Check("parallel Where, Select, Sum",
-            threes == many.Where(static x => x % 3 == 0).Select(static x => (long)x * x).Sum());
+            threes == many.AsQuery().Where(static x => x % 3 == 0).Select(static x => (long)x * x).Sum());
         Check("parallel struct operators",
-            many.AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
-            == many.Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum());
-        Check("parallel Count", many.AsParallel().Count() == many.Length
-            && many.AsParallel().Where(static x => x > 400).Count() == many.Where(static x => x > 400).Count());
-        Check("parallel Min, Max", many.AsParallel().Min() == -500 && many.AsParallel().Max() == 499
-            && manyLongs.AsParallel().Where(static x => x > 0).Min() == 3_000_000_000L
-            && many.AsParallel().Select(static x => -x).Max() == 500);
-        Check("parallel over a few items, in one piece", numbers.AsParallel().Sum() == 39);
+            many.AsQuery().AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
+            == many.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum());
+        Check("parallel Count", many.AsQuery().AsParallel().Count() == many.Length
+            && many.AsQuery().AsParallel().Where(static x => x > 400).Count() == many.AsQuery().Where(static x => x > 400).Count());
+        Check("parallel Min, Max", many.AsQuery().AsParallel().Min() == -500 && many.AsQuery().AsParallel().Max() == 499
+            && manyLongs.AsQuery().AsParallel().Where(static x => x > 0).Min() == 3_000_000_000L
+            && many.AsQuery().AsParallel().Select(static x => -x).Max() == 500);
+        Check("parallel Where and Select with state", many.AsQuery().AsParallel().Where(threshold, static (t, x) => x > t * 100).Count()
+                == many.AsQuery().Where(threshold, static (t, x) => x > t * 100).Count()
+            && many.AsQuery().AsParallel().Select(threshold, static (t, x) => (long)x * t).Sum() == many.AsQuery().Sum() * (long)threshold
+            && numbers.AsQuery().AsParallel().Where(7, static (min, x) => x >= min).Select(2, static (k, x) => x * k).Sum() == 2 * (8 + 9 + 7));
+        Check("parallel over a few items, in one piece", numbers.AsQuery().AsParallel().Sum() == 39);
+        // Each collection is made in an arena's object scope, and freed
+        // by its Reset, so the Pico 2 holds one at a time.
+        Arena collections = Arena.Create((nuint)(Parallel.ProcessorCount > 1 ? 128 * 1024 : 16 * 1024));
+        bool collectionsOk = true;
+        for (int kind = 0; kind < 5; kind++)
+        {
+            Arena.ObjectScope objects;
+            // SAFETY: nothing made inside is kept past the Reset.
+            unsafe { objects = collections.AllocateObjectsHere(); }
+            using (objects)
+                collectionsOk &= ParallelCollection(kind, many);
+            unsafe { collections.Reset(); } // SAFETY: see above.
+        }
+        Check("Dictionary, Keys, Values, HashSet, Queue, Stack AsParallel", collectionsOk);
+        BitArray thirds = new(4 * 2048);
+        for (int i = 0; i < thirds.Length; i += 3)
+            thirds[i] = true;
+        Check("BitArray AsParallel", thirds.AsQuery().AsParallel().Where(static b => b).Count() == 2731
+            && thirds.AsQuery().AsParallel().Count() == 8192 && thirds.AsQuery().AsParallel().Select(static b => b ? 1 : 0).Sum() == 2731);
+        Dictionary<string, int> ages = new() { ["Ada"] = 36, ["Grace"] = 85 };
+        Check("a few items of a collection, in one piece", ages.AsQuery().AsParallel().Select(static p => p.Value).Sum() == 121
+            && new HashSet<long>().AsQuery().AsParallel().Sum() == 0 && new Queue<int>().AsQuery().AsParallel().Count() == 0);
         long parallelSum = ParallelPositives(many); // allocates the lambdas
         long beforeParallel = GC.GetTotalAllocatedBytes();
         for (int i = 0; i < 100; i++)
@@ -344,13 +474,129 @@ public static class Program
         if (parallelAllocated != 0)
             Console.WriteLine($"  allocated {parallelAllocated} bytes");
         Check("parallel queries allocate nothing", parallelAllocated == 0
-            && parallelSum == 101 * many.Where(static x => x > 0).Select(static x => (long)x).Sum());
+            && parallelSum == 101 * many.AsQuery().Where(static x => x > 0).Select(static x => (long)x).Sum());
         Section("AsParallel");
 
+        // A List<T> is read with its enumerator, as .NET reads it: the
+        // shortcuts and vectors of a span, and (Guards) a change to the list
+        // while a query runs stops it, as on .NET.
+        List<int> sixItems = new();
+        foreach (int x in six)
+            sixItems.Add(x);
+        Check("List Where, Select, Sum", sixItems.AsQuery().Where(static x => x % 2 == 0).Select(static x => x * x).Sum() == 4 + 16 + 36);
+        Check("List with state and structs", sixItems.AsQuery().Where(threshold, static (t, x) => x > t).Count() == 2
+            && sixItems.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 36);
+        Check("List counts", sixItems.AsQuery().Count() == 6 && sixItems.AsQuery().Skip(Opaque(4)).Count() == 2
+            && sixItems.AsQuery().Skip(100).Count() == 0 && sixItems.AsQuery().Skip(2).Take(3).Count() == 3);
+        Check("List Select, Count", Selected(sixItems.AsQuery().Select(s_times10).Count(), 6, 6));
+        Check("List Select, Skip", Selected(sixItems.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 2));
+        Check("List Skip then read", sixItems.AsQuery().Skip(Opaque(4)).TryFirst(out int fifthItem) && fifthItem == 5);
+        // The list copies `many` (64 KB) where there are threads for it; on
+        // the microcontrollers, the part that fits beside it.
+        ReadOnlySpan<int> listed = many.AsSpan(0, Parallel.ProcessorCount > 1 ? many.Length : 1024);
+        List<int> manyItems = new(listed.Length);
+        foreach (int x in listed)
+            manyItems.Add(x);
+        Check("List Sum, Min, Max in vectors", manyItems.AsQuery().Sum() == listed.AsQuery().Sum()
+            && manyItems.AsQuery().Min() == listed.AsQuery().Min()
+            && manyItems.AsQuery().Max() == listed.AsQuery().Max()
+            && manyItems.AsQuery().Skip(1).Sum() == listed.AsQuery().Skip(1).Sum());
+        Check("List AsParallel", manyItems.AsQuery().AsParallel().Sum() == listed.AsQuery().Sum()
+            && manyItems.AsQuery().AsParallel().Where(static x => x > 400).Count() == listed.AsQuery().Where(static x => x > 400).Count()
+            && manyItems.AsQuery().AsParallel().Min() == listed.AsQuery().Min()
+            && manyItems.AsQuery().AsParallel().Select(static x => -x).Max() == -listed.AsQuery().Min()
+            && manyItems.AsQuery().AsParallel().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
+                == listed.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum()
+            && sixItems.AsQuery().AsParallel().Sum() == 21);
+        List<string> names = new() { "Ada", "Grace", "Barbara", "Joan" };
+        Check("List of strings", names.AsQuery().Where(static s => s.Length > 3).Count() == 3
+            && names.AsQuery().Select(static s => s.Length).Sum() == 19);
+        List<int> none = new();
+        Check("empty List", none.AsQuery().Count() == 0 && !none.AsQuery().TryFirst(out _) && none.AsQuery().Sum() == 0);
+        int listTotal = 0;
+        foreach (int x in from item in sixItems.AsQuery() where item > 3 select item * 2)
+            listTotal += x;
+        Check("List in query syntax", listTotal == 8 + 10 + 12);
+        long listChecksum = ListQueries(sixItems); // allocates the lambdas
+        long beforeList = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 1000; i++)
+            listChecksum += ListQueries(sixItems);
+        Check("List queries allocate nothing", GC.GetTotalAllocatedBytes() == beforeList
+            && listChecksum == 1001 * ListQueries(sixItems));
+        Section("List<T>");
+
+        // A Dictionary (and its Keys and Values), a HashSet, a Queue and a
+        // Stack are read with their enumerators. Count is the collection's,
+        // and as on .NET 11 (whose counts these are), Skip over a Select of
+        // one still runs the selector for the items it skips.
+        Dictionary<int, int> byId = new();
+        HashSet<int> sixSet = new();
+        Queue<int> sixQueue = new();
+        Stack<int> sixStack = new();
+        foreach (int x in six)
+        {
+            byId[x] = x;
+            sixSet.Add(x);
+            sixQueue.Enqueue(x);
+            sixStack.Push(7 - x); // 1 on top
+        }
+        Check("Dictionary Where, Select, Sum", byId.AsQuery().Where(static p => p.Key % 2 == 0).Select(static p => p.Value * p.Value).Sum() == 4 + 16 + 36);
+        Check("collections with state and structs", sixSet.AsQuery().Where(threshold, static (t, x) => x > t).Count() == 2
+            && sixQueue.AsQuery().Where(new Above { Limit = threshold }).Select<Square, long>(new()).Sum() == 25 + 36
+            && byId.Values.AsQuery().Select(threshold, static (t, x) => x * t).Sum() == 21 * threshold);
+        Check("collection counts", byId.AsQuery().Count() == 6 && byId.Keys.AsQuery().Skip(Opaque(4)).Count() == 2
+            && sixStack.AsQuery().Skip(100).Count() == 0 && sixQueue.AsQuery().Skip(2).Take(3).Count() == 3);
+        Check("Dictionary Select, Count", Selected(byId.AsQuery().Select(s_valueTimes10).Count(), 6, 6));
+        Check("Dictionary Select, Skip", Selected(byId.AsQuery().Select(s_valueTimes10).Skip(4).Sum(), 110, 6));
+        Check("Keys Select, Skip", Selected(byId.Keys.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 6));
+        Check("Values Select, Count", Selected(byId.Values.AsQuery().Select(s_times10).Count(), 6, 6));
+        Check("HashSet Select, Skip", Selected(sixSet.AsQuery().Select(s_times10).Skip(4).Sum(), 110, 6));
+        Check("Queue Select, Count", Selected(sixQueue.AsQuery().Select(s_times10).Count(), 6, 6));
+        Check("Stack Select, Take", Selected(sixStack.AsQuery().Select(s_times10).Take(2).Sum(), 30, 2));
+        Check("Stack newest first, Queue oldest first", sixStack.AsQuery().TryFirst(out int top) && top == 1
+            && sixQueue.AsQuery().Skip(5).TryFirst(out int newest) && newest == 6);
+        Dictionary<string, int> born = new() { ["Ada"] = 1815, ["Grace"] = 1906, ["Joan"] = 1937 };
+        Check("Dictionary of strings, Min, Max", born.AsQuery().Where(static p => p.Key.Length > 3).Select(static p => p.Value).Min() == 1906
+            && born.Values.AsQuery().Max() == 1937 && born.Keys.AsQuery().Select(static k => k.Length).Sum() == 12);
+        Check("empty collections", new HashSet<int>().AsQuery().Count() == 0 && !new Queue<long>().AsQuery().TryFirst(out _)
+            && new Dictionary<int, int>().Values.AsQuery().Sum() == 0);
+        int fromSet = 0;
+        foreach (int x in from item in sixSet.AsQuery() where item > 3 select item * 2)
+            fromSet += x;
+        Check("HashSet in query syntax", fromSet == 8 + 10 + 12);
+        long collectionChecksum = CollectionQueries(byId, sixSet); // allocates the lambdas
+        long beforeCollections = GC.GetTotalAllocatedBytes();
+        for (int i = 0; i < 1000; i++)
+            collectionChecksum += CollectionQueries(byId, sixSet);
+        Check("collection queries allocate nothing", GC.GetTotalAllocatedBytes() == beforeCollections
+            && collectionChecksum == 1001 * CollectionQueries(byId, sixSet));
+        // A BitArray is read by index: .NET's LINQ reads it through
+        // Cast<bool>(), whose counts these are.
+        BitArray oddBits = new(6);
+        for (int i = 1; i < 6; i += 2)
+            oddBits[i] = true;
+        Check("BitArray Where, Count, Skip", oddBits.AsQuery().Where(static b => b).Count() == 3
+            && oddBits.AsQuery().Count() == 6 && oddBits.AsQuery().Skip(Opaque(4)).Count() == 2
+            && new BitArray(0).AsQuery().Count() == 0 && oddBits.AsQuery().Skip(1).TryFirst(out bool second) && second);
+        Check("BitArray Select, Skip, Count", Selected(oddBits.Select(s_bitTimes10).Skip(4).Sum(), 10, 2)
+            && Selected(oddBits.Select(s_bitTimes10).Count(), 6, 6));
+        Check("BitArray Where and Select with state and structs", oddBits.Where(static b => !b).Count() == 3
+            && oddBits.Where(true, static (want, b) => b == want).Count() == 3
+            && oddBits.Select(threshold, static (t, b) => b ? t : 0).Sum() == 3 * threshold
+            && oddBits.Where(new IsSet()).Count() == 3);
+        string hello = "Hello, World";
+        Check("string AsQuery, Where, Select, AsParallel", hello.AsQuery().Count() == 12
+            && hello.AsQuery().Where(static c => char.IsUpper(c)).Count() == 2 && hello.AsQuery().Select(static c => (int)c).Max() == 'r'
+            && hello.AsQuery().Where(',', static (comma, c) => c == comma).Count() == 1
+            && hello.AsQuery().Select(1, static (k, c) => c == 'l' ? k : 0).Sum() == 3 && hello.AsQuery().Where(new IsLetterO()).Count() == 2
+            && hello.AsQuery().AsParallel().Where(static c => c == 'o').Count() == 2 && "".AsQuery().Count() == 0);
+        Section(".NET collections");
+
         int ids = 0;
-        foreach (int id in from order in s_orders where order.Amount > 100 select order.Id)
+        foreach (int id in from order in s_orders.AsQuery() where order.Amount > 100 select order.Id)
             ids = ids * 10 + id;
         Check("where and select", ids == 135);
+        Check(".NET's own LINQ still works on .NET", DotNetLinqStillWorks());
         Section("query syntax");
 
         var (count, total) = Totals(s_orders, Opaque(7));
@@ -358,13 +604,13 @@ public static class Program
         (int, int, int, int) four = (1, 2, 3, 4);
         Check("four elements", four.Item1 + four.Item4 == 5);
         int small = 0;
-        foreach (var (customer, amount) in s_orders.Select(static o => (o.Customer, o.Amount)).Where(static p => p.Amount < 100))
+        foreach (var (customer, amount) in s_orders.AsQuery().Select(static o => (o.Customer, o.Amount)).Where(static p => p.Amount < 100))
             small += customer * amount;
         Check("tuples in a query", small == 3 * 40 + 5 * 75);
         Section("tuples");
 
         Arena arena = Arena.Create(1024);
-        ArenaList<int> odd = numbers.Where(static x => x % 2 == 1).ToList(arena);
+        ArenaList<int> odd = numbers.AsQuery().Where(static x => x % 2 == 1).ToList(arena);
         Check("ToList", odd.Count == 5 && odd.Get(0) == 5 && odd.Get(4) == 7);
         Section("keeping results");
 

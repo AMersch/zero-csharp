@@ -446,6 +446,9 @@ Inside `async { }` and `task { }` they work as in .NET: the builders run their p
   code (`OverflowException`) and a store of the wrong type into an array
   (`ArrayTypeMismatchException`). So do a slice or range that doesn't fit its span or array
   (`ArgumentOutOfRangeException`) and a span's `CopyTo` into a shorter one (`ArgumentException`).
+  The type is .NET's, but the message is the short line zero mode prints when nothing catches it,
+  such as `IndexOutOfRangeException` or `Span: slice out of range`: a small machine has no room for
+  .NET's wording in every program that catches.
 - **A throw out of a static constructor** ends the program even inside `Catch.Run`: jumping out
   would leave the type half made. (A `Lazy<T>` whose factory throws is left as it was, and its next
   read runs the factory again.)

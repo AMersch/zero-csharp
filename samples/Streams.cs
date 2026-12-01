@@ -73,6 +73,27 @@ public static class Program
         return same;
     }
 
+    // A StreamWriter with a buffer smaller than a piece of text writes the
+    // same bytes as the encoding does, surrogate pairs at every boundary.
+    static bool SmallBufferWritesAll()
+    {
+        var chars = new char[1000];
+        for (int i = 0; i < chars.Length; i++)
+            chars[i] = i % 7 == 3 ? '\uD83D' : i % 7 == 4 ? '\uDE00' : (char)('a' + i % 26);
+        string text = new string(chars);
+        var stream = new MemoryStream();
+        using (var writer = new StreamWriter(stream, System.Text.Encoding.Unicode, bufferSize: 16, leaveOpen: true))
+            writer.Write(text);
+        byte[] written = stream.ToArray();
+        byte[] expected = System.Text.Encoding.Unicode.GetBytes(text);
+        if (written.Length != expected.Length + 2)
+            return false;
+        for (int i = 0; i < expected.Length; i++)
+            if (written[i + 2] != expected[i])
+                return false;
+        return true;
+    }
+
     // What a StreamWriter writes of "hé" in an encoding (null: its default), in hex.
     static string Written(System.Text.Encoding encoding)
     {
@@ -254,7 +275,20 @@ public static class Program
         Check("StreamWriter: Encoding.UTF8 marks", Written(System.Text.Encoding.UTF8) == "EF BB BF 68 C3 A9");
         Check("StreamWriter: UTF8Encoding(false) doesn't", Written(new System.Text.UTF8Encoding(false)) == "68 C3 A9");
         Check("StreamWriter: UTF-16", Written(System.Text.Encoding.Unicode) == "FF FE 68 00 E9 00");
+        Check("StreamWriter: UTF-16 through a small buffer", SmallBufferWritesAll());
         Section("StreamWriter");
+
+        // StringWriter formats with its provider, and refuses writes once closed.
+        var comma = new System.Globalization.NumberFormatInfo { NumberDecimalSeparator = "," };
+        var text = new StringWriter(comma);
+        text.Write(1.5);
+        text.Write("|{0}|", 2.5);
+        text.Write((object)3.5);
+        Check("StringWriter: its format provider", text.ToString() == "1,5|2,5|3,5");
+        text.Dispose();
+        Check("StringWriter: no writes once closed", Catch.Run(() => text.Write('x')) is ObjectDisposedException);
+        Check("StringWriter: its text once closed", text.ToString() == "1,5|2,5|3,5" && text.GetStringBuilder().Length == 11);
+        Section("StringWriter");
 
         return s_failures;
     }

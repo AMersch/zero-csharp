@@ -810,7 +810,11 @@ internal static class SeqParallel
                     if (n == 0)
                         break;
                     ReadOnlySpan<TIn> taken = batch.Slice(0, n);
-                    TPartial result = job.Stage.Run<SpanSource<TIn>, TPartial, TTerminal>(taken.AsQuery(), job.Terminal);
+                    // Through a scoped copy of the stage, not job.Stage: a
+                    // call on a struct that outlives this method could keep
+                    // the span of this thread's buffer in it (CS9080).
+                    scoped TStage stage = job.Stage;
+                    TPartial result = stage.Run<SpanSource<TIn>, TPartial, TTerminal>(taken.AsQuery(), job.Terminal);
                     partial = found ? job.Terminal.Combine(partial, result) : result;
                     found = true;
                 }

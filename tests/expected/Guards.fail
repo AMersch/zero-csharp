@@ -6,6 +6,10 @@ list-grew-in-scope|Arena "lists":|Arena.DebugChecks: collection's buffer was fre
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
 list-index|ArenaList: index out of range
+array-index|IndexOutOfRangeException
+span-index|IndexOutOfRangeException
+span-slice|Span: slice out of range
+copy-too-short|ReadOnlySpan: destination too short
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)

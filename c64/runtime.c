@@ -130,7 +130,7 @@ void cs_abort(void)
 
 // Where the program was when it stopped: one line, "at $0DE4 $1DD9 ...",
 // the addresses of the JSR instructions whose calls haven't returned yet,
-// innermost first (FailFast's own and the helper that called it come
+// innermost first (FailFast's own and the helpers that called it come
 // first). c64/run.sh turns them into method names.
 //
 // They are found on the processor's stack, page 1, from the stack pointer

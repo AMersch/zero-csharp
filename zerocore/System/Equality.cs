@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using Internal.Runtime;
 using System.Runtime.CompilerServices;
@@ -205,7 +206,7 @@ namespace System.Collections.Generic
         public static Comparer<T> Create(Comparison<T> comparison)
         {
             if (comparison == null)
-                Environment.FailFast("Comparer.Create: comparison is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Comparer.Create: comparison is null");
             return new ComparisonComparer<T>(comparison);
         }
 

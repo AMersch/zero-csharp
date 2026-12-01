@@ -84,6 +84,11 @@ if [ -z "$address" ]; then
     echo "Error: no zero_out in $program.elf; rebuild with ./build.sh --c64 $name" >&2
     exit 1
 fi
+# Its first instruction's bytes, as the log shows them ("a2 00"): a big
+# program's zero_out can be under the BASIC ROM ($A000-$BFFF), whose own code
+# at that address runs as the C64 starts and would count as characters.
+first=$("$LLVM_MOS/bin/llvm-objdump" -d --disassemble-symbols=zero_out "$program.elf" \
+    | awk -F'\t' '/^ *[0-9a-f]+:/ { sub(/^ *[0-9a-f]+: */, "", $1); sub(/ +$/, "", $1); print $1; exit }')
 echo "trace exec $address" > "$work/monitor.txt"
 rm -f "$work/monitor.log"
 
@@ -113,12 +118,13 @@ code=0
 # code that called Main.
 if [ -f "$work/monitor.log" ]; then
     "$LLVM_MOS/bin/llvm-nm" -n "$program.elf" > "$work/symbols.txt"
-    python3 - "$work/monitor.log" "$address" "$work/symbols.txt" <<'EOF'
+    python3 - "$work/monitor.log" "$address" "$work/symbols.txt" "$first" <<'EOF'
 import bisect
 import re
 import sys
 
-line = re.compile(rb"^\.C:" + sys.argv[2].encode() + rb" .* A:([0-9A-Fa-f]{2}) ")
+line = re.compile(rb"^\.C:" + sys.argv[2].encode() + rb" +" + re.escape(sys.argv[4].upper().encode())
+                  + rb" .* A:([0-9A-Fa-f]{2}) ")
 out = bytearray()
 with open(sys.argv[1], "rb") as log:
     for text in log:

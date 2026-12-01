@@ -295,14 +295,57 @@ namespace Internal.Runtime.CompilerHelpers
         }
     }
 
-    // What compiled code calls where .NET would throw.
-    internal static class ThrowHelpers
+    // The exceptions the runtime's own checks throw, and the library's.
+    internal enum RuntimeFailure
     {
-        private static void ThrowNullReferenceException() => Environment.FailFast("NullReferenceException");
-        private static void ThrowIndexOutOfRangeException() => Environment.FailFast("IndexOutOfRangeException");
-        private static void ThrowOverflowException() => Environment.FailFast("OverflowException");
-        private static void ThrowDivideByZeroException() => Environment.FailFast("DivideByZeroException");
-        private static void ThrowArrayTypeMismatchException() => Environment.FailFast("ArrayTypeMismatchException");
+        NullReference,
+        IndexOutOfRange,
+        Overflow,
+        DivideByZero,
+        ArrayTypeMismatch,
+        InvalidCast,
+        ArgumentOutOfRange,
+        ArgumentNull,
+        Argument,
+    }
+
+    // What compiled code calls where .NET throws: an index past an array's
+    // end, a null check, `checked` arithmetic, an integer division by zero.
+    internal static unsafe class ThrowHelpers
+    {
+        private static void ThrowNullReferenceException()
+            => Fail(RuntimeFailure.NullReference, "NullReferenceException");
+        private static void ThrowIndexOutOfRangeException()
+            => Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
+        private static void ThrowOverflowException()
+            => Fail(RuntimeFailure.Overflow, "OverflowException");
+        private static void ThrowDivideByZeroException()
+            => Fail(RuntimeFailure.DivideByZero, "DivideByZeroException");
+        private static void ThrowArrayTypeMismatchException()
+            => Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+
+        // Throws the exception .NET throws for the failure, so a Catch.Run
+        // around gets it; with none, the program ends with line. line is
+        // also the exception's message ("IndexOutOfRangeException", "Span:
+        // slice out of range"), not .NET's wording: a small machine has no
+        // room for .NET's messages in every program that can catch.
+        //
+        // The exception is made by the first Catch.Run's pointer
+        // (Runtime/Catch.cs), not here: ILC's scanner doesn't look into the
+        // helpers compiled code calls, so a type made only in them would be
+        // one it never saw made, and the build stops. Without a Catch.Run
+        // nothing could catch the throw, so nothing is made, and a program
+        // that never throws has none of the code for throwing.
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void Fail(RuntimeFailure failure, string line)
+        {
+            delegate*<RuntimeFailure, string, void> thrower = CatchFrames.s_fail;
+            if (thrower != null)
+                thrower(failure, line);
+            Environment.FailFast(line);
+            while (true) { } // so the compiler knows Fail never returns, as FailFast
+        }
+
         private static void ThrowInvalidProgramException() => Environment.FailFast("InvalidProgramException");
         // No ThrowInvalidProgramExceptionWithArgument, on purpose: for a method
         // whose IL it can't compile, ILC would compile a call of it in its place,
@@ -310,7 +353,7 @@ namespace Internal.Runtime.CompilerHelpers
         // build stops, and the SDK explains ILC's message (ZERO015).
         private static void ThrowPlatformNotSupportedException() => Environment.FailFast("PlatformNotSupportedException");
         private static void ThrowArgumentException() => Environment.FailFast("ArgumentException");
-        private static void ThrowArgumentOutOfRangeException() => Environment.FailFast("ArgumentOutOfRangeException");
+        private static void ThrowArgumentOutOfRangeException() => Fail(RuntimeFailure.ArgumentOutOfRange, "ArgumentOutOfRangeException");
         private static void ThrowDataMisalignedException() => Environment.FailFast("DataMisalignedException");
     }
 }

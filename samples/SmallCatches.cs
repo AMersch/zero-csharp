@@ -27,6 +27,7 @@ public sealed class Turn
 public static class Program
 {
     static int s_failures;
+    static readonly int[] s_numbers = [1, 2, 3];
 
     static void Check(string name, bool ok)
     {
@@ -67,6 +68,12 @@ public static class Program
 
         e = Catch.Run(ref count, static (ref Count c) => throw null);
         Check("throw null", e is NullReferenceException);
+
+        // An index past an array's end throws, as in .NET. (Spans, slices
+        // and the rest: Catches.cs, which has room for them.)
+        count.Before = 4;
+        e = Catch.Run(ref count, static (ref Count c) => { s_numbers[c.Before]++; });
+        Check("index out of range", e is IndexOutOfRangeException);
 
         // The same exception each time: 200 new ones, never freed, are more
         // than a C64 has memory for.

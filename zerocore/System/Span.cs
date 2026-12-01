@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -24,12 +25,12 @@ namespace System
             if (array == null)
             {
                 if (start != 0 || length != 0)
-                    Environment.FailFast("Span: range out of bounds");
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
                 this = default;
                 return;
             }
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
-                Environment.FailFast("Span: range out of bounds");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
             _reference = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start);
             _length = length;
         }
@@ -37,7 +38,7 @@ namespace System
         public unsafe Span(void* pointer, int length)
         {
             if (length < 0)
-                Environment.FailFast("Span: negative length");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: negative length");
             _reference = ref Unsafe.As<byte, T>(ref *(byte*)pointer);
             _length = length;
         }
@@ -54,7 +55,7 @@ namespace System
             get
             {
                 if ((uint)index >= (uint)_length)
-                    Environment.FailFast("Span: index out of range");
+                    ThrowHelpers.Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
                 return ref Unsafe.Add(ref _reference, index);
             }
         }
@@ -89,14 +90,14 @@ namespace System
         public Span<T> Slice(int start)
         {
             if ((uint)start > (uint)_length)
-                Environment.FailFast("Span: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: slice out of range");
             return new Span<T>(ref Unsafe.Add(ref _reference, start), _length - start);
         }
 
         public Span<T> Slice(int start, int length)
         {
             if ((uint)start > (uint)_length || (uint)length > (uint)(_length - start))
-                Environment.FailFast("Span: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: slice out of range");
             return new Span<T>(ref Unsafe.Add(ref _reference, start), length);
         }
 
@@ -157,12 +158,12 @@ namespace System
             if (array == null)
             {
                 if (start != 0 || length != 0)
-                    Environment.FailFast("ReadOnlySpan: range out of bounds");
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: range out of bounds");
                 this = default;
                 return;
             }
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
-                Environment.FailFast("ReadOnlySpan: range out of bounds");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: range out of bounds");
             _reference = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start);
             _length = length;
         }
@@ -170,7 +171,7 @@ namespace System
         public unsafe ReadOnlySpan(void* pointer, int length)
         {
             if (length < 0)
-                Environment.FailFast("ReadOnlySpan: negative length");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: negative length");
             _reference = ref Unsafe.As<byte, T>(ref *(byte*)pointer);
             _length = length;
         }
@@ -187,7 +188,7 @@ namespace System
             get
             {
                 if ((uint)index >= (uint)_length)
-                    Environment.FailFast("ReadOnlySpan: index out of range");
+                    ThrowHelpers.Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
                 return ref Unsafe.Add(ref _reference, index);
             }
         }
@@ -222,14 +223,14 @@ namespace System
         public ReadOnlySpan<T> Slice(int start)
         {
             if ((uint)start > (uint)_length)
-                Environment.FailFast("ReadOnlySpan: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: slice out of range");
             return new ReadOnlySpan<T>(ref Unsafe.Add(ref _reference, start), _length - start);
         }
 
         public ReadOnlySpan<T> Slice(int start, int length)
         {
             if ((uint)start > (uint)_length || (uint)length > (uint)(_length - start))
-                Environment.FailFast("ReadOnlySpan: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: slice out of range");
             return new ReadOnlySpan<T>(ref Unsafe.Add(ref _reference, start), length);
         }
 
@@ -237,7 +238,7 @@ namespace System
         public void CopyTo(Span<T> destination)
         {
             if ((uint)_length > (uint)destination.Length)
-                Environment.FailFast("ReadOnlySpan: destination too short");
+                ThrowHelpers.Fail(RuntimeFailure.Argument, "ReadOnlySpan: destination too short");
             SpanHelpers.Memmove(
                 ref Unsafe.As<T, byte>(ref destination._reference),
                 ref Unsafe.As<T, byte>(ref _reference),

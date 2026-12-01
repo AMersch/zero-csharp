@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -108,7 +109,7 @@ namespace System
         public static string GetEnvironmentVariable(string variable)
         {
             if (variable == null)
-                FailFast("Environment.GetEnvironmentVariable: variable is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Environment.GetEnvironmentVariable: variable is null");
 
             // The name, as null-terminated UTF-8.
             const int MaxName = 256;

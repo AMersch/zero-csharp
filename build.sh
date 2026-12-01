@@ -313,9 +313,10 @@ CX16_SAMPLES=(
 # the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
 # NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
 # SPI driver on QEMU's PL022: Pico 2 only), PioAsm (the PIO assembler: Pico
-# 2 only), and Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
+# 2 only), Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
 # buses, second core, PIO, DMA and USB: Pico 2 only, and run only on the
-# chip: test.sh leaves them out). The Uno R4
+# chip: test.sh leaves them out), and PicoHardware (the examples of
+# docs/how-to/use-pico2-hardware.md, also only on the chip). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -383,6 +384,7 @@ ARM_SAMPLES=(
     PioAsm
     Pio
     UsbConsole
+    PicoHardware
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -419,8 +421,8 @@ R4_SAMPLES=(
 # these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
 # Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
-# UsbConsole attaches its handler to the NVIC.
-NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole "
+# UsbConsole and PicoHardware attach handlers to the NVIC.
+NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")

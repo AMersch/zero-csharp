@@ -300,16 +300,30 @@ static char interrupt_shadow_stack[SHADOW_STACK_SIZE / 4] __attribute__((aligned
 // function and call that directly, linking it into every program.
 void (*zero_nesting_check)(void);
 
+// The RP2350's second core (lib/Multicore.cs) has shadow stacks of its own,
+// which arm/rp2350.c points this at when it starts the core (so only
+// programs that start it have them); which core is running is in SIO's
+// CPUID. Null on every other board.
+struct zero_core_stacks { void *shadow, *interrupt_shadow; };
+struct zero_core_stacks *zero_core1_stacks;
+
+// The core running: 0, or 1 once the second has been started.
+int32_t zero_core_number(void)
+{
+    return zero_core1_stacks ? (int32_t)*(volatile uint32_t *)0xd0000000 : 0;
+}
+
 // Where C calls into C#: from main, or from an interrupt. A fiber starts
 // differently: each processor's ZeroFiberStart passes its entry its shadow
 // stack.
 static void *entry_shadow_stack(void)
 {
-    if (!current_exception())
-        return shadow_stack;
-    if (zero_nesting_check)
+    uint32_t exception = current_exception();
+    if (exception && zero_nesting_check)
         zero_nesting_check();
-    return interrupt_shadow_stack;
+    if (zero_core1_stacks && *(volatile uint32_t *)0xd0000000 == 1)
+        return exception ? zero_core1_stacks->interrupt_shadow : zero_core1_stacks->shadow;
+    return exception ? interrupt_shadow_stack : shadow_stack;
 }
 
 // The program's entry point, which has a catch or fault block to register.
@@ -394,7 +408,9 @@ void RhpHandleUnhandledException(void *a, void *b)
 
 void RhpAssignRef(void **destination, void *reference) { *destination = reference; }
 void RhpCheckedAssignRef(void **destination, void *reference) { *destination = reference; }
-void RhpInitialDynamicInterfaceDispatch(void) { abort(); }
+// Says so, as every other way out does: an exit code 134 with nothing printed
+// is then the emulator's, not the program's.
+void RhpInitialDynamicInterfaceDispatch(void) { fatal("zero mode: an interface call no type answers\n"); }
 
 // ---- memory: no pages (fibers, lib/ArenaGuard.cs) --------------------------------
 //
@@ -426,7 +442,9 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
-int usleep(useconds_t microseconds)
+// Weak: a board with a timer to wake it does better (arm/rp2350.c sleeps on
+// TIMER0's alarm).
+__attribute__((weak)) int usleep(useconds_t microseconds)
 {
     struct { int64_t seconds, nanoseconds; } now;
     extern int clock_gettime(int clock, void *timespec);

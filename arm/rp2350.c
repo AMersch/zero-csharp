@@ -244,11 +244,40 @@ static char get(void)
     return (char)REG(UART_DR);
 }
 
+// Core 1 (lib/Multicore.cs) runs with an interrupt handler's rules: the
+// console and the heap were written for one core. Breaking them stops the
+// program, saying so, rather than garble output or corrupt the heap.
+// zero_core1_stacks is set when core 1 is started (below).
+struct zero_core_stacks { void *shadow, *interrupt_shadow; };
+extern struct zero_core_stacks *zero_core1_stacks;
+#define SIO_CPUID 0xd0000000u
+static int exiting;
+void _exit(int code) __attribute__((noreturn));
+
+static int on_core1(void)
+{
+    return zero_core1_stacks && REG(SIO_CPUID) == 1;
+}
+
+static void core1_broke_rule(const char *what)
+{
+    for (const char *c = "\nzero mode: core 1 "; *c; c++)
+        put(*c);
+    for (const char *c = what; *c; c++)
+        put(*c);
+    put('\r');
+    put('\n');
+    _exit(134);
+}
+
 // Standard output and error. A terminal wants "\r\n" for a new line.
+// Standard error stays open to core 1: a throw there says why on it.
 ssize_t write(int fd, const void *buffer, size_t count)
 {
     if (fd != 1 && fd != 2)
         return -1;
+    if (fd == 1 && !exiting && on_core1())
+        core1_broke_rule("printed (Console): leave that to core 0");
     const char *bytes = buffer;
     for (size_t i = 0; i < count; i++) {
         if (bytes[i] == '\n')
@@ -340,11 +369,38 @@ int isatty(int fd) { return fd >= 0 && fd <= 2; }
 struct stat;
 int fstat(int fd, struct stat *status) { (void)fd; (void)status; return -1; }
 
+// picolibc's malloc and free take this lock (its other users, stdio and
+// the environment, aren't used by programs here): the heap is core 0's.
+struct __lock { int unused; };
+struct __lock __lock___libc_recursive_mutex;
+static void heap_lock(void)
+{
+    if (!exiting && on_core1())
+        core1_broke_rule("allocated (new, a string, a list): leave that to core 0");
+}
+void __retarget_lock_init(struct __lock **lock) { (void)lock; }
+void __retarget_lock_init_recursive(struct __lock **lock) { (void)lock; }
+void __retarget_lock_close(struct __lock *lock) { (void)lock; }
+void __retarget_lock_close_recursive(struct __lock *lock) { (void)lock; }
+void __retarget_lock_acquire(struct __lock *lock) { (void)lock; heap_lock(); }
+void __retarget_lock_acquire_recursive(struct __lock *lock) { (void)lock; heap_lock(); }
+int __retarget_lock_try_acquire(struct __lock *lock) { (void)lock; heap_lock(); return 1; }
+int __retarget_lock_try_acquire_recursive(struct __lock *lock) { (void)lock; heap_lock(); return 1; }
+void __retarget_lock_release(struct __lock *lock) { (void)lock; }
+void __retarget_lock_release_recursive(struct __lock *lock) { (void)lock; }
+
+// The end of the program, from either core: the other core is stopped
+// too (the power manager's FRCE_OFF), so nothing runs on after it.
+#define PSM_FRCE_OFF (0x40018000u + 0x4)
+
 void _exit(int code)
 {
     static const char digits[] = "0123456789";
     char text[16];
     int n = 0;
+    exiting = 1;
+    if (zero_core1_stacks)
+        REG(PSM_FRCE_OFF + SET) = REG(SIO_CPUID) == 1 ? (1u << 23) : (1u << 24);
     unsigned value = code < 0 ? (unsigned)-code : (unsigned)code;
     do {
         text[n++] = digits[value % 10];
@@ -398,6 +454,139 @@ int32_t zero_led_is_on(void) { return (int32_t)((REG(SIO_GPIO_OUT) >> LED_PIN) &
 
 // The processor runs from PLL_SYS (start_clocks).
 uint32_t zero_cpu_hz(void) { return CLK_SYS_HZ; }
+
+// ---- sleeping -------------------------------------------------------------------
+//
+// usleep (Thread.Sleep, Fiber.Sleep, the timers): the core stops (wfi) until
+// a TIMER0 alarm wakes it, instead of watching the clock. Alarm 3 for core
+// 0, alarm 2 for core 1: programs mustn't use those two themselves.
+//
+// Interrupts are held off around the wfi: a pending interrupt still wakes
+// the core but isn't taken, so the alarm's line needs no handler, and is
+// enabled only meanwhile. Other interrupts (ticks, pins) run each time
+// round the loop.
+
+#define TIMER0_ALARM(n) (TIMER0 + 0x10 + 4 * (n))
+#define TIMER0_ARMED (TIMER0 + 0x20)
+#define TIMER0_INTR (TIMER0 + 0x3c)
+#define TIMER0_INTE (TIMER0 + 0x40)
+#define NVIC_ISER0 0xE000E100u
+#define NVIC_ICER0 0xE000E180u
+#define NVIC_ICPR0 0xE000E280u
+int usleep(unsigned us)
+{
+    uint32_t bit = 1u << (3 - REG(SIO_CPUID));   // the alarm, and its line TIMER0_IRQ_n
+    uint64_t until = microseconds() + us;
+    for (;;) {
+        uint32_t primask;
+        __asm__ volatile("mrs %0, primask\n\tcpsid i" : "=r"(primask) :: "memory");
+        uint64_t now = microseconds();
+        if (now >= until) {
+            REG(TIMER0_ARMED) = bit;          // write 1 to disarm, if it still is
+            REG(TIMER0_INTR) = bit;
+            REG(NVIC_ICPR0) = bit;
+            __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+            return 0;
+        }
+        // The alarm compares the low 32 bits: at most 2^31 µs at a time,
+        // and the last few by watching the clock. Read and set with
+        // interrupts off, so the target can't be past when it is set.
+        uint64_t left = until - now;
+        if (left >= 20 && !(REG(TIMER0_ARMED) & bit)) {
+            REG(TIMER0_INTR) = bit;           // write 1 to clear the last one
+            REG(NVIC_ICPR0) = bit;
+            REG(TIMER0_INTE + SET) = bit;
+            REG(TIMER0_ALARM(3 - REG(SIO_CPUID))) = (uint32_t)(left > (1u << 31) ? now + (1u << 31) : until);
+        }
+        // One wfi, woken by the alarm or by any other interrupt, which then
+        // runs once interrupts are back on. The line is enabled only
+        // around the wfi: never taken, so it needs no handler.
+        if (REG(TIMER0_ARMED) & bit) {
+            REG(NVIC_ISER0) = bit;
+            __asm__ volatile("wfi" ::: "memory");
+            REG(NVIC_ICER0) = bit;
+            __asm__ volatile("dsb\n\tisb" ::: "memory");
+        }
+        __asm__ volatile("msr primask, %0" :: "r"(primask) : "memory");
+    }
+}
+
+// ---- the second core ------------------------------------------------------------
+//
+// Core 1 waits in the boot ROM for a handshake through SIO's FIFOs (the
+// pico-sdk's multicore_launch_core1_raw): 0, 0, 1, its vector table, its
+// stack, its entry, each echoed back; a wrong echo starts it over. Its
+// entry here sets up the core (the FPU on, as picolibc's start does for core
+// 0) and calls the C# method. Stacks: a machine stack and two shadow stacks
+// (runtime.c's entry_shadow_stack), only in programs that start the core.
+
+#define SIO_FIFO_ST (SIO + 0x50)
+#define SIO_FIFO_WR (SIO + 0x54)
+#define SIO_FIFO_RD (SIO + 0x58)
+#define FIFO_VLD (1u << 0)
+#define FIFO_RDY (1u << 1)
+#define SCB_CPACR (*(volatile uint32_t *)0xE000ED88)
+
+#ifndef CORE1_STACK_SIZE
+#define CORE1_STACK_SIZE (8 << 10)
+#endif
+
+extern char __interrupt_vector[];
+
+static void (*core1_entry)(void);
+
+static void core1_start(void)
+{
+    SCB_CPACR |= 0xfu << 20;   // CP10, CP11: the FPU
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+    core1_entry();
+    for (;;)
+        __asm__ volatile("wfe");
+}
+
+static void fifo_push(uint32_t value)
+{
+    while (!(REG(SIO_FIFO_ST) & FIFO_RDY))
+        ;
+    REG(SIO_FIFO_WR) = value;
+    __asm__ volatile("sev");
+}
+
+static uint32_t fifo_pop(void)
+{
+    while (!(REG(SIO_FIFO_ST) & FIFO_VLD))
+        __asm__ volatile("wfe");
+    return REG(SIO_FIFO_RD);
+}
+
+// 0, or -1 if core 1 was already started.
+int32_t zero_core1_launch(void (*entry)(void))
+{
+    static uint64_t stack[CORE1_STACK_SIZE / 8];
+    static char shadow[SHADOW_STACK_SIZE / 2] __attribute__((aligned(16)));
+    static char interrupt_shadow[SHADOW_STACK_SIZE / 8] __attribute__((aligned(16)));
+    static struct zero_core_stacks stacks = { shadow, interrupt_shadow };
+    if (zero_core1_stacks)
+        return -1;
+    core1_entry = entry;
+    zero_core1_stacks = &stacks;
+    __asm__ volatile("dsb" ::: "memory");
+    // The vector table core 0 uses (in RAM once Interrupts.Attach has run).
+    uint32_t vectors = *(volatile uint32_t *)0xE000ED08;
+    const uint32_t sequence[] = { 0, 0, 1, vectors, (uint32_t)(stack + CORE1_STACK_SIZE / 8), (uint32_t)core1_start };
+    unsigned i = 0;
+    while (i < sizeof sequence / sizeof sequence[0]) {
+        uint32_t command = sequence[i];
+        if (command == 0) {
+            while (REG(SIO_FIFO_ST) & FIFO_VLD)  // drain what core 1 sent before
+                (void)REG(SIO_FIFO_RD);
+            __asm__ volatile("sev");
+        }
+        fifo_push(command);
+        i = fifo_pop() == command ? i + 1 : 0;
+    }
+    return 0;
+}
 
 // ---- start --------------------------------------------------------------------
 

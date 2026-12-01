@@ -45,6 +45,76 @@ public struct SquareWork
 
 public static class Program
 {
+    // The order foreach gives after adds and removes: .NET's Dictionary and
+    // HashSet give these same lines (an add after a Remove takes its place).
+    static void PrintOrder()
+    {
+        Arena order = Arena.Create(4096);
+        Dict<int, int> map = Dict<int, int>.Create(order, 8);
+        ArenaHashSet<int> set = ArenaHashSet<int>.Create(order, 8);
+        StrDict<int> named = StrDict<int>.Create(order, 8);
+        Span<char> name = stackalloc char[4];
+        foreach (int k in (ReadOnlySpan<int>)[5, 3, 9, 1])
+        {
+            map.Set(k, k * 10);
+            set.Add(k);
+            named.Set(Name(k, name), k);
+        }
+        map.Remove(3);
+        set.Remove(3);
+        named.Remove("3");
+        map.Set(7, 70);
+        set.Add(7);
+        named.Set("7", 7);
+        foreach (int k in (ReadOnlySpan<int>)[5, 9])
+        {
+            map.Remove(k);
+            set.Remove(k);
+            named.Remove(Name(k, name));
+        }
+        foreach (int k in (ReadOnlySpan<int>)[2, 4, 6])
+        {
+            map.Set(k, k * 10);
+            set.Add(k);
+            named.Set(Name(k, name), k);
+        }
+        map.Set(1, 11);
+        named.Set("1", 11);
+        for (int k = 100; k < 140; k++) // past the first capacity: the table grows
+        {
+            map.Set(k, k);
+            set.Add(k);
+        }
+
+        Console.Write("Dict order:");
+        int shown = 0;
+        foreach (var pair in map)
+        {
+            if (shown++ < 12)
+                Console.Write($" {pair.Key}={pair.Value}");
+        }
+        Console.WriteLine();
+        Console.Write("ArenaHashSet order:");
+        shown = 0;
+        foreach (int item in set)
+        {
+            if (shown++ < 12)
+                Console.Write($" {item}");
+        }
+        Console.WriteLine();
+        Console.Write("StrDict order:");
+        foreach (var pair in named)
+            Console.Write($" {pair.Key}={pair.Value}");
+        Console.WriteLine();
+        unsafe { order.Destroy(); } // SAFETY: nothing from it is used after this.
+    }
+
+    static ReadOnlySpan<char> Name(int k, Span<char> buffer)
+    {
+        k.TryFormat(buffer, out int written);
+        return buffer.Slice(0, written);
+    }
+
     public static int Main()
     {
         Arena arena = Arena.Create(64 * 1024);
@@ -188,7 +258,7 @@ public static class Program
         Console.WriteLine($"Remove(3): {scores.Remove(3)}, again: {scores.Remove(3)}, Count: {scores.Count}");
         long total = 0;
         int pairs = 0;
-        foreach (var pair in scores) // no particular order
+        foreach (var pair in scores) // in the order they were added, as on .NET
         {
             total += pair.Value;
             pairs++;
@@ -203,6 +273,7 @@ public static class Program
                 odd++;
         }
         Console.WriteLine($"After removing the 500 even keys: Count {squares.Count}, odd keys intact: {odd}");
+        PrintOrder();
         Console.WriteLine();
 
         // A separate arena, so the byte count printed at the end stays the same.

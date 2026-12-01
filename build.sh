@@ -61,7 +61,8 @@
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS)
+#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS),
+#         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -302,8 +303,9 @@ CX16_SAMPLES=(
 # for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
 # so is Registers (the RP2350's registers as types, lib/Registers.cs; not on
 # the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
-# NVIC, lib/Interrupts.cs) and Pins (the RP2350's pins, lib/Gpio.cs: Pico 2
-# only, and run only on the chip: test.sh leaves it out). The Uno R4
+# NVIC, lib/Interrupts.cs), Spi (the SPI driver on QEMU's PL022: Pico 2
+# only), and Pins and Buses (the RP2350's pins, I2C, UART, SPI, PWM and ADC:
+# Pico 2 only, and run only on the chip: test.sh leaves them out). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -363,6 +365,8 @@ ARM_SAMPLES=(
     Registers
     Interrupts
     Pins
+    Spi
+    Buses
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -396,8 +400,8 @@ R4_SAMPLES=(
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
 # these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
-# Arm's interrupt controller (NVIC, lib/Interrupts.cs).
-NOT_RISCV=" Blink Interrupts Pins "
+# Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022.
+NOT_RISCV=" Blink Interrupts Pins Spi "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")
@@ -1870,6 +1874,7 @@ in_container() {
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
         -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e PICO2_CLOCK="${PICO2_CLOCK:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 

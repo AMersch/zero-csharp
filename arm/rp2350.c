@@ -4,7 +4,8 @@
 //
 //   clocks   the 12 MHz crystal (XOSC) for the reference clock and the
 //            timer's ticks; the system clock and the peripherals at
-//            150 MHz, from PLL_SYS, with the flash's clock slowed to match.
+//            150 MHz, from PLL_SYS, with the flash's clock slowed to match
+//            (PICO2_CLOCK=12 ./build.sh --pico2 keeps them at 12 MHz).
 //   console  UART0 at 115200 baud, 8N1, on GP0 (TX, pin 1) and GP1 (RX,
 //            pin 2): the Raspberry Pi Debug Probe's UART port, or any 3.3 V
 //            USB-serial adapter. Typed lines are echoed and can be edited
@@ -96,7 +97,17 @@ static void set_flash_timing(void)
 #define CLK_SYS_DIV (CLOCKS + 0x40)
 #define CLK_SYS_SRC_AUX 1u
 #define CLK_SYS_AUXSRC_PLL_SYS (0u << 5)
-#define CLK_SYS_HZ 150000000u
+
+// ZERO_CLOCK_MHZ (PICO2_CLOCK in env.sh): 150, or 12 to stay on the crystal,
+// leaving the PLL and the flash's timing as the boot ROM had them. For when a
+// board stays silent: if it talks at 12 MHz, the switch to 150 is to blame.
+#ifndef ZERO_CLOCK_MHZ
+#define ZERO_CLOCK_MHZ 150
+#endif
+#if ZERO_CLOCK_MHZ != 150 && ZERO_CLOCK_MHZ != 12
+#error ZERO_CLOCK_MHZ is 150 or 12
+#endif
+#define CLK_SYS_HZ (ZERO_CLOCK_MHZ * 1000000u)
 
 static void start_pll(void)
 {
@@ -131,13 +142,15 @@ static void start_clocks(void)
     // Then up to 150 MHz: the flash slowed to match first, the PLL started,
     // and the system clock moved to it through its auxiliary source (the
     // glitchless switch is on clk_ref meanwhile), dividing by 1.
-    set_flash_timing();
-    start_pll();
-    REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~0xe0u) | CLK_SYS_AUXSRC_PLL_SYS;
-    REG(CLK_SYS_DIV) = 1u << 16;
-    REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~1u) | CLK_SYS_SRC_AUX;
-    while (!(REG(CLK_SYS_SELECTED) & (1u << CLK_SYS_SRC_AUX)))
-        ;
+    if (ZERO_CLOCK_MHZ == 150) {
+        set_flash_timing();
+        start_pll();
+        REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~0xe0u) | CLK_SYS_AUXSRC_PLL_SYS;
+        REG(CLK_SYS_DIV) = 1u << 16;
+        REG(CLK_SYS_CTRL) = (REG(CLK_SYS_CTRL) & ~1u) | CLK_SYS_SRC_AUX;
+        while (!(REG(CLK_SYS_SELECTED) & (1u << CLK_SYS_SRC_AUX)))
+            ;
+    }
     // The peripherals (the UART among them) from the system clock too.
     REG(CLK_PERI_CTRL) = CLK_PERI_ENABLE | CLK_PERI_AUXSRC_CLK_SYS;
 

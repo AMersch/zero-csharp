@@ -1,7 +1,7 @@
-// Compares lib/'s Utf8JsonWriter, Utf8JsonReader and JsonDocument (built here in namespace
+// Compares lib/'s Utf8JsonWriter, Utf8JsonReader, JsonDocument and JsonNode (built here in namespace
 // ZeroJson) with .NET's System.Text.Json: random sequences of writer calls,
 // right and wrong, with random options; and random documents, right and
-// broken, read token by token, and read into JsonDocuments and looked at in every way. Everything observable must match: the bytes
+// broken, read token by token, and read into JsonDocuments and looked at in every way, and parsed into JsonNodes and changed at random. Everything observable must match: the bytes
 // written, each token's type, position, depth and text, the values got from
 // it, and each exception's type and message.
 //
@@ -31,6 +31,7 @@ static class Program
             CheckWriter(i);
             CheckReader(i);
             CheckDocument(i);
+            CheckNode(i);
         }
         Console.WriteLine($"{s_checks} checks, {s_failures} failures");
         return s_failures == 0 ? 0 : 1;
@@ -853,5 +854,362 @@ static class Program
             description += " deq:" + Value(() => { using var o = Zero.JsonDocument.Parse(other); return Zero.JsonElement.DeepEquals(document.RootElement, o.RootElement).ToString(); });
         document.Dispose();
         return description + "\nafter dispose: " + Value(() => document.RootElement.ValueKind.ToString());
+    }
+
+    // ---- the nodes ----
+
+    record struct NodeValue(int Type, long L, double D, decimal M, string S);
+    record struct NodeOp(int Kind, int Target, int A, int B, int C, string Name, bool UseHeld, NodeValue Value);
+
+    static readonly Net.JsonSerializerOptions s_netIndent = new Net.JsonSerializerOptions { WriteIndented = true, IndentSize = 3, NewLine = "\n" };
+    static readonly Zero.JsonSerializerOptions s_zeroIndent = new Zero.JsonSerializerOptions { WriteIndented = true, IndentSize = 3, NewLine = "\n" };
+
+    static NodeValue RandomNodeValue()
+    {
+        int type = s_random.Next(18);
+        long l = s_random.Next(5) switch { 0 => long.MaxValue - s_random.Next(3), 1 => s_random.Next(-300, 300), 2 => (long)s_random.Next() * s_random.Next(), _ => s_random.Next(-5, 5) };
+        double d = RandomDouble();
+        return new NodeValue(type, l, d, RandomDecimal(), RandomString());
+    }
+
+    static void CheckNode(int iteration)
+    {
+        string doc = Space() + RandomDocument(s_random.Next(5)) + Space();
+        if (s_random.Next(6) == 0)
+            doc = Encoding.UTF8.GetString(Mutate(Encoding.UTF8.GetBytes(doc)));
+        if (s_random.Next(5) == 0)
+            doc = "{\"a\":1,\"b\":[1,2,{\"c\":\"d\"}],\"A\":true" + (s_random.Next(3) == 0 ? ",\"a\":2" : "") + ",\"x.y\":{\"it's\":null}}";
+        bool insensitive = s_random.Next(4) == 0;
+        var ops = new List<NodeOp>();
+        int steps = s_random.Next(1, 16);
+        string[] names = { "a", "b", "A", "x.y", "it's", "c", "new", "" };
+        for (int i = 0; i < steps; i++)
+        {
+            int kind = s_random.Next(10) < 3 ? (s_random.Next(2) == 0 ? 0 : 13) : s_random.Next(40);
+            ops.Add(new NodeOp(kind, s_random.Next(8), s_random.Next(-1, 5), s_random.Next(8), s_random.Next(-1, 6),
+                s_random.Next(5) == 0 ? RandomString() : names[s_random.Next(names.Length)], s_random.Next(3) == 0, RandomNodeValue()));
+        }
+        ops.Add(new NodeOp(0, 0, 0, 0, 0, "a", false, default));
+        string a = RunNodeNet(doc, insensitive, ops);
+        string b = RunNodeZero(doc, insensitive, ops);
+        s_checks++;
+        if (a != b)
+        {
+            string[] la = a.Split('\n'), lb = b.Split('\n');
+            int i = 0;
+            while (i < la.Length && i < lb.Length && la[i] == lb[i]) i++;
+            var opsText = new StringBuilder();
+            for (int k = 0; k < ops.Count; k++)
+                opsText.Append(ops[k].Kind).Append('(').Append(ops[k].Target).Append(',').Append(ops[k].A).Append(',').Append(ops[k].B).Append(',').Append(ops[k].C).Append(',').Append(Show(ops[k].Name)).Append(',').Append(ops[k].UseHeld).Append(",v").Append(ops[k].Value.Type).Append(") ");
+            Fail($"node #{iteration} (insensitive {insensitive}) at line {i}:\n  .NET {(i < la.Length ? la[i] : "(end)")}\n  zero {(i < lb.Length ? lb[i] : "(end)")}\n  ops {opsText}\n  text {Show(doc)}");
+        }
+    }
+
+    static string RunNodeNet(string text, bool insensitive, List<NodeOp> ops)
+    {
+        var log = new StringBuilder();
+        var options = new Net.Nodes.JsonNodeOptions { PropertyNameCaseInsensitive = insensitive };
+        var held = new List<Net.Nodes.JsonNode>();
+        string parsed = Value(() => { held.Add(Net.Nodes.JsonNode.Parse(text, options)); return "ok"; });
+        log.Append("parse ").Append(parsed).Append('\n');
+        if (parsed != "ok")
+            return log.ToString();
+        foreach (NodeOp op in ops)
+        {
+            Net.Nodes.JsonNode node = held.Count == 0 ? null : held[op.Target % held.Count];
+            Net.Nodes.JsonNode other = held.Count == 0 ? null : held[op.B % held.Count];
+            // .NET's JsonObject changes itself before it finds a cycle (and is then
+            // a cycle, which DeepClone overflows on): cycles only where it checks first.
+            bool checksFirst = op.Kind == 5 || op.Kind == 6 || (op.Kind == 8 && node is Net.Nodes.JsonArray);
+            if (!checksFirst && other is not null && node is not null)
+                for (Net.Nodes.JsonNode p = node; p is not null; p = p.Parent)
+                    if (ReferenceEquals(p, other)) { other = null; break; }
+            string r = Value(() =>
+            {
+                switch (op.Kind)
+                {
+                    case 0:
+                        if (node is null) return "null";
+                        return DescribeNodeNet(node);
+                    case 1: { var c = node[op.A]; held.Add(c); return c is null ? "null" : "got"; }
+                    case 2: { var c = node[op.Name]; held.Add(c); return c is null ? "null" : "got"; }
+                    case 3: node.AsObject().Add(op.Name, op.UseHeld ? other : MakeNet(op.Value)); return "ok";
+                    case 4: return node.AsObject().Remove(op.Name).ToString();
+                    case 5: node.AsArray().Add(op.UseHeld ? other : MakeNet(op.Value)); return "ok";
+                    case 6: node.AsArray().Insert(op.A, op.UseHeld ? other : MakeNet(op.Value)); return "ok";
+                    case 7: node.AsArray().RemoveAt(op.A); return "ok";
+                    case 8: node[op.A] = op.UseHeld ? other : MakeNet(op.Value); return "ok";
+                    case 9: node[op.Name] = op.UseHeld ? other : MakeNet(op.Value); return "ok";
+                    case 10: if (op.UseHeld) node.ReplaceWith(other); else node.ReplaceWith(MakeNet(op.Value)); return "ok";
+                    case 11: { var c = node.DeepClone(); held.Add(c); return "ok"; }
+                    case 12: return Net.Nodes.JsonNode.DeepEquals(node, other).ToString();
+                    case 13: return GetValuesNet(node);
+                    case 14: { var o = node.AsObject(); var kv = o.GetAt(op.A); return kv.Key + "=" + (kv.Value is null ? "null" : kv.Value.ToJsonString()); }
+                    case 15: node.AsObject().SetAt(op.A, op.Name, op.UseHeld ? other : MakeNet(op.Value)); return "ok";
+                    case 16: node.AsObject().SetAt(op.A, op.UseHeld ? other : MakeNet(op.Value)); return "ok";
+                    case 17: return node.AsObject().IndexOf(op.Name).ToString();
+                    case 18: node.AsObject().Insert(op.A, op.Name, op.UseHeld ? other : MakeNet(op.Value)); return "ok";
+                    case 19: node.AsObject().RemoveAt(op.A); return "ok";
+                    case 20: return node.AsObject().TryAdd(op.Name, op.UseHeld ? other : MakeNet(op.Value)).ToString();
+                    case 21: return node.AsObject().ContainsKey(op.Name) + " " + (node.AsObject().TryGetPropertyValue(op.Name, out var tv) ? (tv is null ? "null" : tv.ToJsonString()) : "none");
+                    case 22: node.AsArray().RemoveRange(op.A, op.C); return "ok";
+                    case 23: return node.AsArray().RemoveAll(n => n is not null && (int)n.GetValueKind() == op.C % 8).ToString();
+                    case 24: node.AsArray().Clear(); return "ok";
+                    case 25: node.AsObject().Clear(); return "ok";
+                    case 26: return node.AsArray().Contains(other) + " " + node.AsArray().IndexOf(other);
+                    case 27: { var v = MakeNet(op.Value); held.Add(v); return v is null ? "null" : "made"; }
+                    case 28: { var o = new Net.Nodes.JsonObject(op.C % 2 == 0 ? null : options); held.Add(o); return "made"; }
+                    case 29: { var a = new Net.Nodes.JsonArray(); held.Add(a); return "made"; }
+                    case 30: { var p = Net.Nodes.JsonNode.Parse(op.Name.Length % 2 == 0 ? "[1,{\"a\":\"x\"},null]" : "{\"k\":[true],\"k2\":2.50}"); held.Add(p); return "made"; }
+                    case 31: return ListValuesNet(node.AsArray(), op.C);
+                    case 32: return node.GetPropertyName() + "|" + node.GetElementIndex();
+                    case 33: return node.GetPropertyName();
+                    case 34: return node.GetElementIndex().ToString();
+                    case 35: return node.AsValue().TryGetValue(out int iv) + " " + iv;
+                    case 36: { var arr = new Net.Nodes.JsonArray(MakeNet(op.Value), op.UseHeld ? other : null); held.Add(arr); return "made"; }
+                    case 37: node.AsArray().Add(op.A); node.AsArray().Add(op.Name); return "ok";
+                    default: return node.ToJsonString((op.C % 2 == 0 ? s_netIndent : null));
+                }
+            });
+            log.Append(op.Kind).Append(": ").Append(r).Append('\n');
+        }
+        return log.ToString();
+    }
+
+    static string DescribeNodeNet(Net.Nodes.JsonNode node)
+    {
+        var b = new StringBuilder();
+        b.Append(node.GetValueKind()).Append(" json:").Append(Show(node.ToJsonString()));
+        b.Append(" str:").Append(Value(() => Show(node.ToString())));
+        b.Append(" path:").Append(Show(node.GetPath()));
+        b.Append(" parent:").Append(node.Parent is null ? "none" : node.Parent.GetValueKind().ToString());
+        b.Append(" root:").Append(node.Root == node);
+        b.Append(" name:").Append(Value(() => Show(node.GetPropertyName())));
+        b.Append(" index:").Append(Value(() => node.GetElementIndex().ToString()));
+        b.Append(" count:").Append(Value(() => node is Net.Nodes.JsonObject o ? o.Count.ToString() : node is Net.Nodes.JsonArray a ? a.Count.ToString() : "-"));
+        b.Append(" asobj:").Append(Value(() => { node.AsObject(); return "ok"; }));
+        b.Append(" asarr:").Append(Value(() => { node.AsArray(); return "ok"; }));
+        b.Append(" asval:").Append(Value(() => { node.AsValue(); return "ok"; }));
+        if (node is Net.Nodes.JsonObject obj)
+            foreach (var kv in obj) b.Append(" [").Append(Show(kv.Key)).Append(']');
+        b.Append(" indented:").Append(Show(node.ToJsonString(s_netIndent)));
+        return b.ToString();
+    }
+
+    static string GetValuesNet(Net.Nodes.JsonNode node)
+    {
+        var b = new StringBuilder();
+        b.Append(Value(() => node.GetValue<int>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<long>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<double>().ToString("R", CultureInfo.InvariantCulture))).Append(';');
+        b.Append(Value(() => node.GetValue<decimal>().ToString(CultureInfo.InvariantCulture))).Append(';');
+        b.Append(Value(() => node.GetValue<float>().ToString("R", CultureInfo.InvariantCulture))).Append(';');
+        b.Append(Value(() => node.GetValue<byte>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<sbyte>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<short>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<ushort>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<uint>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<ulong>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<bool>().ToString())).Append(';');
+        b.Append(Value(() => Show(node.GetValue<string>() ?? "(null)"))).Append(';');
+        b.Append(Value(() => Show(node.GetValue<char>().ToString()))).Append(';');
+        b.Append(Value(() => node.GetValue<int?>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<double?>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<bool?>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<object>() is null ? "null" : "obj")).Append(';');
+        b.Append(Value(() => Show(node.GetValue<Net.JsonElement>().GetRawText()))).Append(';');
+        b.Append(Value(() => ((int)node).ToString())).Append(';');
+        b.Append(Value(() => Show((string)node ?? "(null)"))).Append(';');
+        b.Append(Value(() => ((double?)node).ToString())).Append(';');
+        b.Append(Value(() => ((bool)node).ToString())).Append(';');
+        return b.ToString();
+    }
+
+    static string ListValuesNet(Net.Nodes.JsonArray array, int which)
+    {
+        var b = new StringBuilder();
+        if (which % 3 == 0) foreach (int v in array.GetValues<int>()) b.Append(v).Append(',');
+        else if (which % 3 == 1) foreach (string v in array.GetValues<string>()) b.Append(v ?? "(null)").Append(',');
+        else foreach (Net.Nodes.JsonNode v in array.GetValues<Net.Nodes.JsonNode>()) b.Append(v is null ? "null" : "n").Append(',');
+        return b.ToString();
+    }
+
+    static Net.Nodes.JsonNode MakeNet(NodeValue v)
+    {
+        switch (v.Type)
+        {
+            case 0: return null;
+            case 1: return Net.Nodes.JsonValue.Create((int)v.L);
+            case 2: return Net.Nodes.JsonValue.Create(v.L);
+            case 3: return Net.Nodes.JsonValue.Create(v.D);
+            case 4: return Net.Nodes.JsonValue.Create(v.M);
+            case 5: return Net.Nodes.JsonValue.Create(v.L % 2 == 0);
+            case 6: return Net.Nodes.JsonValue.Create(v.S);
+            case 7: return Net.Nodes.JsonValue.Create((char)('a' + (int)(v.L & 15)));
+            case 8: return Net.Nodes.JsonValue.Create((byte)v.L);
+            case 9: return Net.Nodes.JsonValue.Create((float)v.D);
+            case 10: return Net.Nodes.JsonValue.Create((ulong)v.L);
+            case 11: return (Net.Nodes.JsonNode)(int?)null;
+            case 12: return (Net.Nodes.JsonNode)(short)v.L;
+            case 13: return (Net.Nodes.JsonNode)v.S;
+            case 14: { using var d = Net.JsonDocument.Parse(v.L % 2 == 0 ? "\"el\"" : "4.50"); return Net.Nodes.JsonValue.Create(d.RootElement.Clone()); }
+            case 15: return Net.Nodes.JsonValue.Create<long>(v.L);
+            case 16: return new Net.Nodes.JsonObject { ["x"] = (int)v.L, ["y"] = v.S };
+            default: return new Net.Nodes.JsonArray(Net.Nodes.JsonValue.Create(v.L), null, Net.Nodes.JsonValue.Create(v.S));
+        }
+    }
+
+    static string RunNodeZero(string text, bool insensitive, List<NodeOp> ops)
+    {
+        var log = new StringBuilder();
+        var options = new Zero.Nodes.JsonNodeOptions { PropertyNameCaseInsensitive = insensitive };
+        var held = new List<Zero.Nodes.JsonNode>();
+        string parsed = Value(() => { held.Add(Zero.Nodes.JsonNode.Parse(text, options)); return "ok"; });
+        log.Append("parse ").Append(parsed).Append('\n');
+        if (parsed != "ok")
+            return log.ToString();
+        foreach (NodeOp op in ops)
+        {
+            Zero.Nodes.JsonNode node = held.Count == 0 ? null : held[op.Target % held.Count];
+            Zero.Nodes.JsonNode other = held.Count == 0 ? null : held[op.B % held.Count];
+            // .NET's JsonObject changes itself before it finds a cycle (and is then
+            // a cycle, which DeepClone overflows on): cycles only where it checks first.
+            bool checksFirst = op.Kind == 5 || op.Kind == 6 || (op.Kind == 8 && node is Zero.Nodes.JsonArray);
+            if (!checksFirst && other is not null && node is not null)
+                for (Zero.Nodes.JsonNode p = node; p is not null; p = p.Parent)
+                    if (ReferenceEquals(p, other)) { other = null; break; }
+            string r = Value(() =>
+            {
+                switch (op.Kind)
+                {
+                    case 0:
+                        if (node is null) return "null";
+                        return DescribeNodeZero(node);
+                    case 1: { var c = node[op.A]; held.Add(c); return c is null ? "null" : "got"; }
+                    case 2: { var c = node[op.Name]; held.Add(c); return c is null ? "null" : "got"; }
+                    case 3: node.AsObject().Add(op.Name, op.UseHeld ? other : MakeZero(op.Value)); return "ok";
+                    case 4: return node.AsObject().Remove(op.Name).ToString();
+                    case 5: node.AsArray().Add(op.UseHeld ? other : MakeZero(op.Value)); return "ok";
+                    case 6: node.AsArray().Insert(op.A, op.UseHeld ? other : MakeZero(op.Value)); return "ok";
+                    case 7: node.AsArray().RemoveAt(op.A); return "ok";
+                    case 8: node[op.A] = op.UseHeld ? other : MakeZero(op.Value); return "ok";
+                    case 9: node[op.Name] = op.UseHeld ? other : MakeZero(op.Value); return "ok";
+                    case 10: if (op.UseHeld) node.ReplaceWith(other); else node.ReplaceWith(MakeZero(op.Value)); return "ok";
+                    case 11: { var c = node.DeepClone(); held.Add(c); return "ok"; }
+                    case 12: return Zero.Nodes.JsonNode.DeepEquals(node, other).ToString();
+                    case 13: return GetValuesZero(node);
+                    case 14: { var o = node.AsObject(); var kv = o.GetAt(op.A); return kv.Key + "=" + (kv.Value is null ? "null" : kv.Value.ToJsonString()); }
+                    case 15: node.AsObject().SetAt(op.A, op.Name, op.UseHeld ? other : MakeZero(op.Value)); return "ok";
+                    case 16: node.AsObject().SetAt(op.A, op.UseHeld ? other : MakeZero(op.Value)); return "ok";
+                    case 17: return node.AsObject().IndexOf(op.Name).ToString();
+                    case 18: node.AsObject().Insert(op.A, op.Name, op.UseHeld ? other : MakeZero(op.Value)); return "ok";
+                    case 19: node.AsObject().RemoveAt(op.A); return "ok";
+                    case 20: return node.AsObject().TryAdd(op.Name, op.UseHeld ? other : MakeZero(op.Value)).ToString();
+                    case 21: return node.AsObject().ContainsKey(op.Name) + " " + (node.AsObject().TryGetPropertyValue(op.Name, out var tv) ? (tv is null ? "null" : tv.ToJsonString()) : "none");
+                    case 22: node.AsArray().RemoveRange(op.A, op.C); return "ok";
+                    case 23: return node.AsArray().RemoveAll(n => n is not null && (int)n.GetValueKind() == op.C % 8).ToString();
+                    case 24: node.AsArray().Clear(); return "ok";
+                    case 25: node.AsObject().Clear(); return "ok";
+                    case 26: return node.AsArray().Contains(other) + " " + node.AsArray().IndexOf(other);
+                    case 27: { var v = MakeZero(op.Value); held.Add(v); return v is null ? "null" : "made"; }
+                    case 28: { var o = new Zero.Nodes.JsonObject(op.C % 2 == 0 ? null : options); held.Add(o); return "made"; }
+                    case 29: { var a = new Zero.Nodes.JsonArray(); held.Add(a); return "made"; }
+                    case 30: { var p = Zero.Nodes.JsonNode.Parse(op.Name.Length % 2 == 0 ? "[1,{\"a\":\"x\"},null]" : "{\"k\":[true],\"k2\":2.50}"); held.Add(p); return "made"; }
+                    case 31: return ListValuesZero(node.AsArray(), op.C);
+                    case 32: return node.GetPropertyName() + "|" + node.GetElementIndex();
+                    case 33: return node.GetPropertyName();
+                    case 34: return node.GetElementIndex().ToString();
+                    case 35: return node.AsValue().TryGetValue(out int iv) + " " + iv;
+                    case 36: { var arr = new Zero.Nodes.JsonArray(MakeZero(op.Value), op.UseHeld ? other : null); held.Add(arr); return "made"; }
+                    case 37: node.AsArray().Add(op.A); node.AsArray().Add(op.Name); return "ok";
+                    default: return node.ToJsonString((op.C % 2 == 0 ? s_zeroIndent : null));
+                }
+            });
+            log.Append(op.Kind).Append(": ").Append(r).Append('\n');
+        }
+        return log.ToString();
+    }
+
+    static string DescribeNodeZero(Zero.Nodes.JsonNode node)
+    {
+        var b = new StringBuilder();
+        b.Append(node.GetValueKind()).Append(" json:").Append(Show(node.ToJsonString()));
+        b.Append(" str:").Append(Value(() => Show(node.ToString())));
+        b.Append(" path:").Append(Show(node.GetPath()));
+        b.Append(" parent:").Append(node.Parent is null ? "none" : node.Parent.GetValueKind().ToString());
+        b.Append(" root:").Append(node.Root == node);
+        b.Append(" name:").Append(Value(() => Show(node.GetPropertyName())));
+        b.Append(" index:").Append(Value(() => node.GetElementIndex().ToString()));
+        b.Append(" count:").Append(Value(() => node is Zero.Nodes.JsonObject o ? o.Count.ToString() : node is Zero.Nodes.JsonArray a ? a.Count.ToString() : "-"));
+        b.Append(" asobj:").Append(Value(() => { node.AsObject(); return "ok"; }));
+        b.Append(" asarr:").Append(Value(() => { node.AsArray(); return "ok"; }));
+        b.Append(" asval:").Append(Value(() => { node.AsValue(); return "ok"; }));
+        if (node is Zero.Nodes.JsonObject obj)
+            foreach (var kv in obj) b.Append(" [").Append(Show(kv.Key)).Append(']');
+        b.Append(" indented:").Append(Show(node.ToJsonString(s_zeroIndent)));
+        return b.ToString();
+    }
+
+    static string GetValuesZero(Zero.Nodes.JsonNode node)
+    {
+        var b = new StringBuilder();
+        b.Append(Value(() => node.GetValue<int>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<long>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<double>().ToString("R", CultureInfo.InvariantCulture))).Append(';');
+        b.Append(Value(() => node.GetValue<decimal>().ToString(CultureInfo.InvariantCulture))).Append(';');
+        b.Append(Value(() => node.GetValue<float>().ToString("R", CultureInfo.InvariantCulture))).Append(';');
+        b.Append(Value(() => node.GetValue<byte>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<sbyte>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<short>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<ushort>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<uint>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<ulong>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<bool>().ToString())).Append(';');
+        b.Append(Value(() => Show(node.GetValue<string>() ?? "(null)"))).Append(';');
+        b.Append(Value(() => Show(node.GetValue<char>().ToString()))).Append(';');
+        b.Append(Value(() => node.GetValue<int?>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<double?>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<bool?>().ToString())).Append(';');
+        b.Append(Value(() => node.GetValue<object>() is null ? "null" : "obj")).Append(';');
+        b.Append(Value(() => Show(node.GetValue<Zero.JsonElement>().GetRawText()))).Append(';');
+        b.Append(Value(() => ((int)node).ToString())).Append(';');
+        b.Append(Value(() => Show((string)node ?? "(null)"))).Append(';');
+        b.Append(Value(() => ((double?)node).ToString())).Append(';');
+        b.Append(Value(() => ((bool)node).ToString())).Append(';');
+        return b.ToString();
+    }
+
+    static string ListValuesZero(Zero.Nodes.JsonArray array, int which)
+    {
+        var b = new StringBuilder();
+        if (which % 3 == 0) foreach (int v in array.GetValues<int>()) b.Append(v).Append(',');
+        else if (which % 3 == 1) foreach (string v in array.GetValues<string>()) b.Append(v ?? "(null)").Append(',');
+        else foreach (Zero.Nodes.JsonNode v in array.GetValues<Zero.Nodes.JsonNode>()) b.Append(v is null ? "null" : "n").Append(',');
+        return b.ToString();
+    }
+
+    static Zero.Nodes.JsonNode MakeZero(NodeValue v)
+    {
+        switch (v.Type)
+        {
+            case 0: return null;
+            case 1: return Zero.Nodes.JsonValue.Create((int)v.L);
+            case 2: return Zero.Nodes.JsonValue.Create(v.L);
+            case 3: return Zero.Nodes.JsonValue.Create(v.D);
+            case 4: return Zero.Nodes.JsonValue.Create(v.M);
+            case 5: return Zero.Nodes.JsonValue.Create(v.L % 2 == 0);
+            case 6: return Zero.Nodes.JsonValue.Create(v.S);
+            case 7: return Zero.Nodes.JsonValue.Create((char)('a' + (int)(v.L & 15)));
+            case 8: return Zero.Nodes.JsonValue.Create((byte)v.L);
+            case 9: return Zero.Nodes.JsonValue.Create((float)v.D);
+            case 10: return Zero.Nodes.JsonValue.Create((ulong)v.L);
+            case 11: return (Zero.Nodes.JsonNode)(int?)null;
+            case 12: return (Zero.Nodes.JsonNode)(short)v.L;
+            case 13: return (Zero.Nodes.JsonNode)v.S;
+            case 14: { using var d = Zero.JsonDocument.Parse(v.L % 2 == 0 ? "\"el\"" : "4.50"); return Zero.Nodes.JsonValue.Create(d.RootElement.Clone()); }
+            case 15: return Zero.Nodes.JsonValue.Create<long>(v.L);
+            case 16: return new Zero.Nodes.JsonObject { ["x"] = (int)v.L, ["y"] = v.S };
+            default: return new Zero.Nodes.JsonArray(Zero.Nodes.JsonValue.Create(v.L), null, Zero.Nodes.JsonValue.Create(v.S));
+        }
     }
 }

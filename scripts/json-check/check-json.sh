@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks lib/'s JSON reader and writer against .NET's System.Text.Json:
-# builds lib/Json.cs, lib/JsonWriter.cs, lib/JsonReader.cs and lib/JsonDocument.cs into an
+# builds lib/Json.cs, JsonWriter.cs, JsonReader.cs, JsonDocument.cs, JsonSerializer.cs
+# and JsonNode.cs into an
 # ordinary .NET program (in a namespace of their own) with Program.cs, which
 # makes random writer calls and reads random documents, right and broken,
 # with both, and compares everything: bytes written, tokens, positions,
@@ -16,8 +17,11 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 cp "$here/Program.cs" "$work/"
-for f in Json JsonWriter JsonReader JsonDocument; do
-    perl -pe 's/^namespace System\.Text\.Json$/namespace ZeroJson/;
+for f in Json JsonWriter JsonReader JsonDocument JsonSerializer JsonNode; do
+    perl -pe 'print "using System.Text;\n" if $. == 1;
+              s/^namespace System\.Text\.Json$/namespace ZeroJson/;
+              s/^namespace System\.Text\.Json\.(Serialization|Nodes)/namespace ZeroJson.$1/;
+              s/^using System\.Text\.Json\.(Serialization|Nodes)/using ZeroJson.$1/;
               s/^namespace System\.Text\.Encodings\.Web$/namespace ZeroJson.Web/;
               s/System\.Text\.Encodings\.Web\./ZeroJson.Web./g;
               s/^using System\.Text\.Encodings\.Web;/using ZeroJson.Web;/' \

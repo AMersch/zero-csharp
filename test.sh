@@ -150,6 +150,7 @@ SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
@@ -230,6 +231,7 @@ DOS_SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
@@ -358,6 +360,7 @@ ARM_SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"

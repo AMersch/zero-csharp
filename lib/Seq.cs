@@ -1578,7 +1578,7 @@ public static partial class Seq
     /// </summary>
     public static ArenaList<KeyValuePair<TKey, int>> CountBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
         where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
-        => query.AggregateBy(arena, keySelector, 0, static (count, _) => count + 1);
+        => query.AccumulateBy<T, TKey, int, FixedSeed<TKey, int>, CountOne<T>, TSource>(arena, keySelector, new(0), default);
 
     /// <summary>
     /// The items of each key <paramref name="keySelector"/> gives, combined
@@ -1589,7 +1589,7 @@ public static partial class Seq
     /// </summary>
     public static ArenaList<KeyValuePair<TKey, TAccumulate>> AggregateBy<T, TKey, TAccumulate, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, TAccumulate seed, Func<TAccumulate, T, TAccumulate> combine)
         where TKey : unmanaged where TAccumulate : unmanaged where TSource : ISeqSource<T>, allows ref struct
-        => query.AggregateBy(arena, keySelector, seed, static (start, _) => start, combine);
+        => query.AccumulateBy<T, TKey, TAccumulate, FixedSeed<TKey, TAccumulate>, CombineCall<TAccumulate, T>, TSource>(arena, keySelector, new(seed), new(combine));
 
     /// <summary>
     /// As the other AggregateBy, with each key's starting value from
@@ -1597,10 +1597,15 @@ public static partial class Seq
     /// </summary>
     public static ArenaList<KeyValuePair<TKey, TAccumulate>> AggregateBy<T, TKey, TAccumulate, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, Func<TKey, TAccumulate> seedSelector, Func<TAccumulate, T, TAccumulate> combine)
         where TKey : unmanaged where TAccumulate : unmanaged where TSource : ISeqSource<T>, allows ref struct
-        => query.AggregateBy(arena, keySelector, seedSelector, static (select, key) => select(key), combine);
+        => query.AccumulateBy<T, TKey, TAccumulate, SeedCall<TKey, TAccumulate>, CombineCall<TAccumulate, T>, TSource>(arena, keySelector, new(seedSelector), new(combine));
 
-    static ArenaList<KeyValuePair<TKey, TAccumulate>> AggregateBy<T, TKey, TAccumulate, TState, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, TState state, Func<TState, TKey, TAccumulate> seed, Func<TAccumulate, T, TAccumulate> combine)
-        where TKey : unmanaged where TAccumulate : unmanaged where TSource : ISeqSource<T>, allows ref struct
+    // AggregateBy and CountBy, with the seed and the combining step as
+    // structs: no lambda of their own (a static lambda is cached the first
+    // time it runs, which scripts/static-stores doesn't allow in lib/).
+    static ArenaList<KeyValuePair<TKey, TAccumulate>> AccumulateBy<T, TKey, TAccumulate, TSeed, TCombine, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, TSeed seed, TCombine combine)
+        where TKey : unmanaged where TAccumulate : unmanaged
+        where TSeed : struct, ISeed<TKey, TAccumulate> where TCombine : struct, ICombine<TAccumulate, T>
+        where TSource : ISeqSource<T>, allows ref struct
     {
         ArenaList<KeyValuePair<TKey, TAccumulate>> results = ArenaList<KeyValuePair<TKey, TAccumulate>>.Create(arena);
         Dict<TKey, int> indexOf = Dict<TKey, int>.Create(arena);
@@ -1615,13 +1620,43 @@ public static partial class Seq
             else
             {
                 index = results.Count;
-                value = seed(state, key);
+                value = seed.For(key);
                 if (!results.Add(new KeyValuePair<TKey, TAccumulate>(key, value)) || !indexOf.Set(key, index))
                     return default;
             }
-            results.Set(index, new KeyValuePair<TKey, TAccumulate>(key, combine(value, item)));
+            results.Set(index, new KeyValuePair<TKey, TAccumulate>(key, combine.With(value, item)));
         }
         return results;
+    }
+
+    interface ISeed<TKey, TAccumulate>
+    {
+        TAccumulate For(TKey key);
+    }
+
+    interface ICombine<TAccumulate, T>
+    {
+        TAccumulate With(TAccumulate result, T item);
+    }
+
+    readonly struct FixedSeed<TKey, TAccumulate>(TAccumulate seed) : ISeed<TKey, TAccumulate>
+    {
+        public TAccumulate For(TKey key) => seed;
+    }
+
+    readonly struct SeedCall<TKey, TAccumulate>(Func<TKey, TAccumulate> seedSelector) : ISeed<TKey, TAccumulate>
+    {
+        public TAccumulate For(TKey key) => seedSelector(key);
+    }
+
+    readonly struct CombineCall<TAccumulate, T>(Func<TAccumulate, T, TAccumulate> combine) : ICombine<TAccumulate, T>
+    {
+        public TAccumulate With(TAccumulate result, T item) => combine(result, item);
+    }
+
+    readonly struct CountOne<T> : ICombine<int, T>
+    {
+        public int With(int count, T item) => count + 1;
     }
 
     /// <summary>The average of the items. Throws an InvalidOperationException if there are none, as .NET's Average does.</summary>

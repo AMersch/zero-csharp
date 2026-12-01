@@ -119,6 +119,63 @@ public static class Chip
     public static VirtualBlock Virtual => new(0x00000000);
 }
 
+/// <summary>The RP2350's interrupts: each number is the line's in the processor's interrupt controller (NVIC), for Hardware.Interrupts.</summary>
+public enum Interrupt
+{
+    Timer0Irq0 = 0,
+    Timer0Irq1 = 1,
+    Timer0Irq2 = 2,
+    Timer0Irq3 = 3,
+    Timer1Irq0 = 4,
+    Timer1Irq1 = 5,
+    Timer1Irq2 = 6,
+    Timer1Irq3 = 7,
+    PwmIrqWrap0 = 8,
+    PwmIrqWrap1 = 9,
+    DmaIrq0 = 10,
+    DmaIrq1 = 11,
+    DmaIrq2 = 12,
+    DmaIrq3 = 13,
+    UsbctrlIrq = 14,
+    Pio0Irq0 = 15,
+    Pio0Irq1 = 16,
+    Pio1Irq0 = 17,
+    Pio1Irq1 = 18,
+    Pio2Irq0 = 19,
+    Pio2Irq1 = 20,
+    IoIrqBank0 = 21,
+    IoIrqBank0Ns = 22,
+    IoIrqQspi = 23,
+    IoIrqQspiNs = 24,
+    SioIrqFifo = 25,
+    SioIrqBell = 26,
+    SioIrqFifoNs = 27,
+    SioIrqBellNs = 28,
+    SioIrqMtimecmp = 29,
+    ClocksIrq = 30,
+    Spi0Irq = 31,
+    Spi1Irq = 32,
+    Uart0Irq = 33,
+    Uart1Irq = 34,
+    AdcIrqFifo = 35,
+    I2c0Irq = 36,
+    I2c1Irq = 37,
+    OtpIrq = 38,
+    TrngIrq = 39,
+    Proc0IrqCti = 40,
+    Proc1IrqCti = 41,
+    PllSysIrq = 42,
+    PllUsbIrq = 43,
+    PowmanIrqPow = 44,
+    PowmanIrqTimer = 45,
+    SpareIrq0 = 46,
+    SpareIrq1 = 47,
+    SpareIrq2 = 48,
+    SpareIrq3 = 49,
+    SpareIrq4 = 50,
+    SpareIrq5 = 51,
+}
+
 /// <summary>Hardware access control registers</summary>
 public readonly struct AccessctrlBlock(nuint address)
 {

@@ -293,12 +293,23 @@ static char shadow_stack[SHADOW_STACK_SIZE] __attribute__((aligned(16)));
 // enough. A quarter of the other.
 static char interrupt_shadow_stack[SHADOW_STACK_SIZE / 4] __attribute__((aligned(16)));
 
+// One shadow stack for every C# handler holds only while none interrupts
+// another. A processor's runtime that can tell (arm/runtime.c: ICSR's
+// RETTOBASE) points this at its check once a program has handlers; null
+// otherwise, and on RISC-V. Not static: clang would see it can hold only one
+// function and call that directly, linking it into every program.
+void (*zero_nesting_check)(void);
+
 // Where C calls into C#: from main, or from an interrupt. A fiber starts
 // differently: each processor's ZeroFiberStart passes its entry its shadow
 // stack.
 static void *entry_shadow_stack(void)
 {
-    return current_exception() ? interrupt_shadow_stack : shadow_stack;
+    if (!current_exception())
+        return shadow_stack;
+    if (zero_nesting_check)
+        zero_nesting_check();
+    return interrupt_shadow_stack;
 }
 
 // The program's entry point, which has a catch or fault block to register.

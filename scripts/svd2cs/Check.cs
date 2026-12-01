@@ -15,7 +15,7 @@ static class Check
     {
         var defines = new Dictionary<string, ulong>();
         foreach (string file in Directory.GetFiles(args[0], "*.h"))
-            foreach (Match m in Regex.Matches(File.ReadAllText(file), @"^#define (\w+)\s+_u\((0x[0-9a-fA-F]+|\d+)\)", RegexOptions.Multiline))
+            foreach (Match m in Regex.Matches(File.ReadAllText(file), @"^#define (\w+)\s+(?:_u\()?(0x[0-9a-fA-F]+|\d+)\)?[ \t]*$", RegexOptions.Multiline))
             {
                 string v = m.Groups[2].Value;
                 defines[m.Groups[1].Value] = v.StartsWith("0x") ? ulong.Parse(v[2..], NumberStyles.HexNumber) : ulong.Parse(v);

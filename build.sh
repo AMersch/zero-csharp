@@ -301,7 +301,9 @@ CX16_SAMPLES=(
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
 # for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
 # so is Registers (the RP2350's registers as types, lib/Registers.cs; not on
-# the Uno R4: it borrows 16 KB of RAM to point them at). The Uno R4
+# the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
+# NVIC, lib/Interrupts.cs) and Pins (the RP2350's pins, lib/Gpio.cs: Pico 2
+# only, and run only on the chip: test.sh leaves it out). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -359,6 +361,8 @@ ARM_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers
+    Interrupts
+    Pins
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -388,10 +392,12 @@ R4_SAMPLES=(
     CustomFormats
     "${SMALL_SAMPLES[@]}"
     Blink
+    Interrupts
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
-# these: Blink checks Cortex-M's SysTick registers.
-NOT_RISCV=" Blink "
+# these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
+# Arm's interrupt controller (NVIC, lib/Interrupts.cs).
+NOT_RISCV=" Blink Interrupts Pins "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")

@@ -192,13 +192,13 @@ arm_board() {
             ARM_MACHINE=mps2-an505
             # The LED register: FPGAIO LED0, at its secure address (the
             # program runs in secure state). SYSCLK is 20 MHz.
-            ARM_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x50302000 -DZERO_CPU_HZ=20000000) ;;
+            ARM_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x50302000 -DZERO_CPU_HZ=20000000 -DZERO_IRQ_COUNT=52) ;;
         r4)
             ARM_TARGET=(--target=thumbv7em-none-eabihf -mcpu=cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16)
             ARM_LAYOUT=arm/an386.ld.in
             ARM_MACHINE=mps2-an386
             # FPGAIO LED0; SYSCLK is 25 MHz.
-            ARM_DEFINES=(-DSHADOW_STACK_SIZE=4096 -DZERO_LED_REGISTER=0x40028000 -DZERO_CPU_HZ=25000000) ;;
+            ARM_DEFINES=(-DSHADOW_STACK_SIZE=4096 -DZERO_LED_REGISTER=0x40028000 -DZERO_CPU_HZ=25000000 -DZERO_IRQ_COUNT=32) ;;
         *)
             echo "Unknown board: $1 (known: ${ARM_BOARDS[*]})" >&2
             return 1 ;;

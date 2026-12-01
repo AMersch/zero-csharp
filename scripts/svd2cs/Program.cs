@@ -54,6 +54,7 @@ sealed class Device
 {
     public string Name = "";
     public List<Peripheral> Peripherals = [];
+    public List<(string Name, int Number, string Description)> Interrupts = [];
 }
 
 sealed class Peripheral
@@ -100,6 +101,9 @@ static class Svd
                 DerivedFrom = p.Attribute("derivedFrom")?.Value ?? "",
                 Base = Number(p.Element("baseAddress")!.Value),
             };
+            // The processor's interrupt lines the peripheral drives.
+            foreach (XElement i in p.Elements("interrupt"))
+                device.Interrupts.Add((i.Element("name")!.Value, (int)Number(i.Element("value")!.Value), Text(i.Element("description"))));
             foreach (XElement r in p.Element("registers")?.Elements("register") ?? [])
             {
                 if (r.Element("dim") != null)
@@ -319,6 +323,22 @@ static class Emit
         }
         s.AppendLine("}");
 
+        // The interrupt lines, by number, for Hardware.Interrupts.
+        if (device.Interrupts.Count > 0)
+        {
+            s.AppendLine();
+            s.AppendLine($"/// <summary>The {device.Name}'s interrupts: each number is the line's in the processor's interrupt controller (NVIC), for Hardware.Interrupts.</summary>");
+            s.AppendLine("public enum Interrupt");
+            s.AppendLine("{");
+            foreach (var (name, number, description) in device.Interrupts.OrderBy(i => i.Number))
+            {
+                if (description.Length > 0)
+                    Summary(s, "    ", description);
+                s.AppendLine($"    {Pascal(name)} = {number},");
+            }
+            s.AppendLine("}");
+        }
+
         foreach (Peripheral p in device.Peripherals.Where(p => p.DerivedFrom.Length == 0 && p.Registers.Count > 0))
             Block(s, p, BlockName(p), !Rp2350Fixes.NoAliases.Contains(p.Name));
         return s.ToString();
@@ -400,6 +420,9 @@ static class Emit
         s.AppendLine("    {");
         foreach (Peripheral p in device.Peripherals.Where(p => p.Registers.Count > 0 || p.DerivedFrom.Length > 0))
             s.AppendLine($"        yield return (\"{p.Name}_BASE\", Chip.{Pascal(p.Name)}.Address);");
+        // intctrl.h: TIMER0_IRQ_0 0 ...
+        foreach (var (name, _, _) in device.Interrupts)
+            s.AppendLine($"        yield return (\"{name}\", (ulong)Interrupt.{Pascal(name)});");
         foreach (var (p, block, slots) in Blocks)
         {
             string chip = $"Chip.{Pascal(p.Name)}", prefix = Prefix(p);

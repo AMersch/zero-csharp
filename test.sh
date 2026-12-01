@@ -275,10 +275,16 @@ CX16_SAMPLES=(
     BanksFill
     BankedDemo
     BankedListDemo
+    BankLoad
     BanksWithCode
+    DiskFiles
     SmallMath
     SmallTrig
     SmallMathFunctions
+    DiskList
+    DiskFolders
+    DiskChange
+    DiskInfo
     SmallFibers
     SmallChannels
     SmallScratch
@@ -1002,12 +1008,14 @@ test_dos() {
 test_cx16() {
     tests/cx16-math.sh
     ./build.sh --cx16 > /dev/null
-    local name out status
+    local card name out status
+    card=$(find_x16_sdcard) || card=
+    unset X16_SDCARD        # the samples run on the host folder; those with files on the card too, below
     run_all "Commander X16 (x16emu)" cx16 check
     # Once more with all of their own code in banks: a runtime function that switches banks
     # must not have been built into it (FIXED_RAM in cx16/runtime.c). BankedDemo's Main is
     # larger than a bank, so the build has to leave it where it is (it once retried for ever).
-    for name in BanksFill BankedDemo; do
+    for name in BanksFill BankLoad DiskFiles BankedDemo; do
         ZERO_CX16_BANK=Program ./build.sh --cx16 "$name" > /dev/null
         status=0
         out=$(X16_TIMEOUT=60 ./run.sh --cx16 "$name" < /dev/null 2>&1) || status=$?
@@ -1029,7 +1037,25 @@ test_cx16() {
         echo "FAIL the build doesn't name BankedListDemo's Main as too large for a bank"
         failures=$((failures + 1))
     fi
-
+    # The emulator's host folder is forgiving where the SD card's own DOS isn't: the
+    # samples that use the disk run on a card image too.
+    if [ -n "$card" ]; then
+        for name in DiskFiles DiskList DiskInfo DiskFolders DiskChange BankLoad; do
+            status=0
+            out=$(X16_SDCARD=$card ./run.sh --cx16 "$name" < /dev/null 2>&1) || status=$?
+            # (the emulator says that it has a card)
+            out=${out#SD card attached.$'\n'}
+            if [ "$status" = 0 ] && [ "$out" = "$(cat "$EXPECTED/$name.txt")" ]; then
+                echo "ok   $name (on an SD card)"
+            else
+                echo "FAIL $name on an SD card: exit code $status"
+                echo "$out" | tail -5 | sed 's/^/       /'
+                failures=$((failures + 1))
+            fi
+        done
+    else
+        echo "(skipping the SD card: no sdcard.img.zip next to x16emu; set X16_SDCARD)"
+    fi
 }
 
 test_c64() {

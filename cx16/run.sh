@@ -20,6 +20,8 @@
 #
 # Usage: cx16/run.sh [--window] <Sample>
 # Env:   X16_EMULATOR  x16emu; default: x16emu on the PATH, or see env.sh
+#        X16_SDCARD    an SD card image (or .zip of one): run with a copy of it as the disk,
+#                      in place of the program's folder
 #        X16_ROM       its ROM, if it isn't next to the emulator
 #        X16_TIMEOUT   seconds the program may take without a window (default 600)
 #
@@ -58,8 +60,17 @@ work=$PWD/bin/cx16/run
 mkdir -p "$work"
 
 options=(-prg "$program" -run -rtc)
-# The program's folder is the disk: its code banks, if it has any, are loaded from it.
-options+=(-fsroot "$(dirname "$program")")
+if [ -n "${X16_SDCARD:-}" ]; then
+    # A copy of the card, with the program's code banks on it if it has any: they are
+    # loaded from the disk. The name is the build's (see sdk/ZeroCSharp.Bitcode/X16.cs).
+    banks=bin/cx16/$(printf %s "$name" | tr -cd '[:alnum:]' | tr '[:lower:]' '[:upper:]' | cut -c1-12).BNK
+    files=()
+    [ -f "$banks" ] && files=("$banks")
+    python3 -I cx16/sdcard.py "$X16_SDCARD" "$work/sdcard.img" ${files[@]+"${files[@]}"}
+    options+=(-sdcard "$work/sdcard.img")
+else
+    options+=(-fsroot "$(dirname "$program")")
+fi
 [ -n "${X16_ROM:-}" ] && options+=(-rom "$X16_ROM")
 
 if [ "$window" = 1 ]; then

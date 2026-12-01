@@ -132,7 +132,7 @@ static class Program
         int steps = s_random.Next(1, 30);
         for (int step = 0; step < steps; step++)
         {
-            int op = s_random.Next(26);
+            int op = s_random.Next(28);
             string name = RandomString();
             int nameKind = s_random.Next(3);
             string text = s_random.Next(10) == 0 ? null : RandomString();
@@ -173,6 +173,15 @@ static class Program
     static void WriterOp(Net.Utf8JsonWriter w, int op, string name, int nameKind, string text, double d, decimal m, long l, byte[] bytes, string raw)
     {
         byte[] utf8Name = Encoding.UTF8.GetBytes(name);
+        // A date of each kind, now and then on a whole second or day (the
+        // fraction trimmed away), and an offset from -14 to +14 hours in minutes.
+        long ticks = (long)((ulong)l % 3155378975999999999UL);
+        if (l % 3 == 0) ticks -= ticks % TimeSpan.TicksPerSecond;
+        if (l % 7 == 0) ticks -= ticks % TimeSpan.TicksPerDay;
+        var date = new DateTime(ticks, (DateTimeKind)(int)((ulong)l % 3));
+        long offsetMinutes = (long)((ulong)l % 1681) - 840;
+        long utc = ticks - offsetMinutes * TimeSpan.TicksPerMinute;
+        var dateOffset = utc < 0 || utc > DateTime.MaxValue.Ticks ? new DateTimeOffset(ticks, TimeSpan.Zero) : new DateTimeOffset(ticks, TimeSpan.FromMinutes(offsetMinutes));
         var guid = new Guid((int)l, (short)(l >> 32), (short)(l >> 48), 9, 8, 7, 6, 5, 4, 3, (byte)l);
         switch (op)
         {
@@ -199,6 +208,8 @@ static class Program
             case 22: w.WriteRawValue(raw); break;
             case 23: w.WriteStringValue(guid); break;
             case 24: if (nameKind == 0) w.WriteString(name, guid); else if (nameKind == 1) w.WriteString(name.AsSpan(), guid); else w.WriteString(utf8Name, guid); break;
+            case 25: if (nameKind == 0) w.WriteStringValue(date); else if (nameKind == 1) w.WriteString(name.AsSpan(), date); else w.WriteString(utf8Name, date); break;
+            case 26: if (nameKind == 0) w.WriteStringValue(dateOffset); else if (nameKind == 1) w.WriteString(name, dateOffset); else w.WriteString(utf8Name, dateOffset); break;
             default: w.WriteStringValue(name); break;
         }
     }
@@ -206,6 +217,15 @@ static class Program
     static void WriterOp(Zero.Utf8JsonWriter w, int op, string name, int nameKind, string text, double d, decimal m, long l, byte[] bytes, string raw)
     {
         byte[] utf8Name = Encoding.UTF8.GetBytes(name);
+        // A date of each kind, now and then on a whole second or day (the
+        // fraction trimmed away), and an offset from -14 to +14 hours in minutes.
+        long ticks = (long)((ulong)l % 3155378975999999999UL);
+        if (l % 3 == 0) ticks -= ticks % TimeSpan.TicksPerSecond;
+        if (l % 7 == 0) ticks -= ticks % TimeSpan.TicksPerDay;
+        var date = new DateTime(ticks, (DateTimeKind)(int)((ulong)l % 3));
+        long offsetMinutes = (long)((ulong)l % 1681) - 840;
+        long utc = ticks - offsetMinutes * TimeSpan.TicksPerMinute;
+        var dateOffset = utc < 0 || utc > DateTime.MaxValue.Ticks ? new DateTimeOffset(ticks, TimeSpan.Zero) : new DateTimeOffset(ticks, TimeSpan.FromMinutes(offsetMinutes));
         var guid = new Guid((int)l, (short)(l >> 32), (short)(l >> 48), 9, 8, 7, 6, 5, 4, 3, (byte)l);
         switch (op)
         {
@@ -232,6 +252,8 @@ static class Program
             case 22: w.WriteRawValue(raw); break;
             case 23: w.WriteStringValue(guid); break;
             case 24: if (nameKind == 0) w.WriteString(name, guid); else if (nameKind == 1) w.WriteString(name.AsSpan(), guid); else w.WriteString(utf8Name, guid); break;
+            case 25: if (nameKind == 0) w.WriteStringValue(date); else if (nameKind == 1) w.WriteString(name.AsSpan(), date); else w.WriteString(utf8Name, date); break;
+            case 26: if (nameKind == 0) w.WriteStringValue(dateOffset); else if (nameKind == 1) w.WriteString(name, dateOffset); else w.WriteString(utf8Name, dateOffset); break;
             default: w.WriteStringValue(name); break;
         }
     }
@@ -287,8 +309,54 @@ static class Program
         return b.Append('"').ToString();
     }
 
+    // An ISO 8601 date in one of the shapes .NET's reader takes, or one near
+    // it: for TryGetDateTime and TryGetDateTimeOffset.
+    static string DateString()
+    {
+        var b = new StringBuilder();
+        int year = s_random.Next(8) switch { 0 => 0, 1 => 1, 2 => 9999, _ => s_random.Next(1, 10000) };
+        b.Append(year.ToString("D4")).Append('-');
+        b.Append(s_random.Next(10) == 0 ? s_random.Next(0, 100).ToString("D2") : s_random.Next(1, 13).ToString("D2")).Append('-');
+        b.Append(s_random.Next(6) == 0 ? s_random.Next(28, 33).ToString("D2") : s_random.Next(1, 29).ToString("D2"));
+        if (s_random.Next(5) != 0)
+        {
+            b.Append(s_random.Next(30) == 0 ? ' ' : 'T');
+            b.Append(s_random.Next(12) == 0 ? "24" : s_random.Next(0, 25).ToString("D2")).Append(':');
+            b.Append(s_random.Next(12) == 0 ? "00" : s_random.Next(0, 61).ToString("D2"));
+            if (s_random.Next(4) != 0)
+            {
+                b.Append(':').Append(s_random.Next(0, 61).ToString("D2"));
+                if (s_random.Next(3) == 0)
+                {
+                    b.Append('.');
+                    int digits = s_random.Next(0, 19);
+                    for (int i = 0; i < digits; i++)
+                        b.Append(s_random.Next(3) == 0 ? '0' : (char)('0' + s_random.Next(10)));
+                }
+            }
+            switch (s_random.Next(5))
+            {
+                case 0: b.Append('Z'); break;
+                case 1: b.Append(s_random.Next(2) == 0 ? '+' : '-').Append(s_random.Next(0, 16).ToString("D2")); break;
+                case 2: b.Append(s_random.Next(2) == 0 ? '+' : '-').Append(s_random.Next(0, 16).ToString("D2")).Append(':').Append(s_random.Next(0, 61).ToString("D2")); break;
+            }
+        }
+        string text = b.ToString();
+        var q = new StringBuilder("\"");
+        foreach (char c in text)
+        {
+            int roll = s_random.Next(60);
+            if (roll == 0) q.Append("\\u" + ((int)c).ToString("X4"));
+            else if (roll == 1) q.Append('x');
+            else q.Append(c);
+        }
+        return q.Append('"').ToString();
+    }
+
     static string JsonString()
     {
+        if (s_random.Next(5) == 0)
+            return DateString();
         if (s_random.Next(6) == 0)
             return GuidString();
         var b = new StringBuilder("\"");
@@ -482,6 +550,10 @@ static class Program
             b.Append(" | b64 ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { return c.TryGetBytesFromBase64(out byte[] v) ? Convert.ToHexString(v) : "no"; }));
             b.Append(" | guid ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { return c.TryGetGuid(out Guid v) ? v.ToString() : "no " + v; }));
             b.Append(" | getguid ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { return c.GetGuid().ToString(); }));
+            b.Append(" | dt ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { return c.TryGetDateTime(out DateTime v) ? v.Ticks + "/" + v.Kind : "no " + v.Ticks; }));
+            b.Append(" | getdt ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { var v = c.GetDateTime(); return v.Ticks + "/" + v.Kind; }));
+            b.Append(" | dto ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { return c.TryGetDateTimeOffset(out DateTimeOffset v) ? v.Ticks + "@" + v.Offset.Ticks : "no " + v.Ticks; }));
+            b.Append(" | getdto ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { var v = c.GetDateTimeOffset(); return v.Ticks + "@" + v.Offset.Ticks; }));
             b.Append(" | copy ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { Span<byte> dst = stackalloc byte[64]; int n = c.CopyString(dst); return Show(dst.Slice(0, n)); }));
             b.Append(" | small ").Append(TryNet(ref r, (ref Net.Utf8JsonReader c) => { Span<byte> dst = stackalloc byte[3]; int n = c.CopyString(dst); Span<char> cs = stackalloc char[2]; int m = c.CopyString(cs); return Show(dst.Slice(0, n)) + Show(new string(cs.Slice(0, m))); }));
         }
@@ -517,6 +589,10 @@ static class Program
             b.Append(" | b64 ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { return c.TryGetBytesFromBase64(out byte[] v) ? Convert.ToHexString(v) : "no"; }));
             b.Append(" | guid ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { return c.TryGetGuid(out Guid v) ? v.ToString() : "no " + v; }));
             b.Append(" | getguid ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { return c.GetGuid().ToString(); }));
+            b.Append(" | dt ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { return c.TryGetDateTime(out DateTime v) ? v.Ticks + "/" + v.Kind : "no " + v.Ticks; }));
+            b.Append(" | getdt ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { var v = c.GetDateTime(); return v.Ticks + "/" + v.Kind; }));
+            b.Append(" | dto ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { return c.TryGetDateTimeOffset(out DateTimeOffset v) ? v.Ticks + "@" + v.Offset.Ticks : "no " + v.Ticks; }));
+            b.Append(" | getdto ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { var v = c.GetDateTimeOffset(); return v.Ticks + "@" + v.Offset.Ticks; }));
             b.Append(" | copy ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { Span<byte> dst = stackalloc byte[64]; int n = c.CopyString(dst); return Show(dst.Slice(0, n)); }));
             b.Append(" | small ").Append(TryZero(ref r, (ref Zero.Utf8JsonReader c) => { Span<byte> dst = stackalloc byte[3]; int n = c.CopyString(dst); Span<char> cs = stackalloc char[2]; int m = c.CopyString(cs); return Show(dst.Slice(0, n)) + Show(new string(cs.Slice(0, m))); }));
         }

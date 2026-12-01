@@ -680,6 +680,8 @@ static class Program
         b.Append(" eq:").Append(Value(() => e.ValueEquals(probe).ToString()));
         b.Append(" eqnull:").Append(Value(() => e.ValueEquals((string)null).ToString()));
         b.Append(" b64:").Append(Value(() => e.TryGetBytesFromBase64(out byte[] bytes) ? Convert.ToHexString(bytes) : "no"));
+        b.Append(" guid:").Append(Value(() => e.TryGetGuid(out Guid g) ? g.ToString() : "no")).Append(Value(() => e.GetGuid().ToString()));
+        b.Append(" date:").Append(Value(() => e.TryGetDateTime(out DateTime d) ? d.ToString("O", CultureInfo.InvariantCulture) : "no")).Append(Value(() => e.GetDateTimeOffset().ToString("O", CultureInfo.InvariantCulture)));
         b.Append(" clone:").Append(Value(() => Show(e.Clone().GetRawText())));
         b.Append(" deep:").Append(Net.JsonElement.DeepEquals(e, e.Clone()));
         b.Append(" write:").Append(Value(() => WriteNet(e, false))).Append(" indented:").Append(Value(() => WriteNet(e, true)));
@@ -772,6 +774,8 @@ static class Program
         b.Append(" eq:").Append(Value(() => e.ValueEquals(probe).ToString()));
         b.Append(" eqnull:").Append(Value(() => e.ValueEquals((string)null).ToString()));
         b.Append(" b64:").Append(Value(() => e.TryGetBytesFromBase64(out byte[] bytes) ? Convert.ToHexString(bytes) : "no"));
+        b.Append(" guid:").Append(Value(() => e.TryGetGuid(out Guid g) ? g.ToString() : "no")).Append(Value(() => e.GetGuid().ToString()));
+        b.Append(" date:").Append(Value(() => e.TryGetDateTime(out DateTime d) ? d.ToString("O", CultureInfo.InvariantCulture) : "no")).Append(Value(() => e.GetDateTimeOffset().ToString("O", CultureInfo.InvariantCulture)));
         b.Append(" clone:").Append(Value(() => Show(e.Clone().GetRawText())));
         b.Append(" deep:").Append(Zero.JsonElement.DeepEquals(e, e.Clone()));
         b.Append(" write:").Append(Value(() => WriteZero(e, false))).Append(" indented:").Append(Value(() => WriteZero(e, true)));

@@ -405,7 +405,7 @@ there text that isn't JSON always ends the program.
 - The reader takes the whole document as one span, not a `ReadOnlySequence`, and not in pieces.
 - The writer has no `FlushAsync`, `DisposeAsync` or `JsonEncodedText`.
 - `JavaScriptEncoder` has .NET's two ready-made encoders but no way to make another.
-- `JsonDocument` has no `DateTime`, `DateTimeOffset` or `Guid` getters yet, and `Dispose` frees
+- `JsonDocument`'s `Dispose` frees
   nothing (see above). `JsonElement.ValueEquals` with a span on a `null` value is false; .NET answers
   true for a `default` span, which zerocore can't tell from an empty one.
 - On .NET, the reader's exception is a `JsonReaderException`, an internal type derived from

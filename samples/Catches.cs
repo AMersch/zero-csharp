@@ -133,7 +133,8 @@ public static class Program
         e = Catch.Run(static () => throw null);
         Check(e is NullReferenceException, "throw null throws a NullReferenceException");
 
-        // What the compiler's own checks throw, as .NET does.
+        // What the compiler's own checks throw: .NET's exception types. (The
+        // message is zero mode's short line, not .NET's wording.)
         e = Catch.Run(static () => Numbers[Opaque(3)]++);
         Check(e is IndexOutOfRangeException, "an index past an array's end throws IndexOutOfRangeException");
         e = Catch.Run(static () => { Words[Opaque(-1)] = "x"; });
@@ -151,15 +152,13 @@ public static class Program
         e = Catch.Run(static () => { Numbers[0] = Numbers[1..Opaque(4)][0]; });
         Check(e is ArgumentOutOfRangeException, "and a range past an array's end");
         e = Catch.Run(static () => { ReadOnlySpan<int> all = Numbers; all.CopyTo(stackalloc int[Opaque(2)]); });
-        Check(e is ArgumentException && e.Message == "Destination is too short. (Parameter 'destination')",
-            "a CopyTo into a shorter span throws ArgumentException");
+        Check(e is ArgumentException, "a CopyTo into a shorter span throws ArgumentException");
         e = Catch.Run(static () => { Numbers[0] = NoNumbers()[0..1].Length; });
         Check(e is ArgumentNullException, "a range of a null array throws ArgumentNullException");
 
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });
-        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 's')",
-            "Convert.FromHexString(null) throws ArgumentNullException");
+        Check(e is ArgumentNullException, "Convert.FromHexString(null) throws ArgumentNullException");
         e = Catch.Run(static () => { Numbers[0] = Convert.FromBase64String(NoText()).Length; });
         Check(e is ArgumentNullException, "and so does Convert.FromBase64String(null)");
         e = Catch.Run(static () => { Words[0] = Environment.GetEnvironmentVariable(NoText()); });

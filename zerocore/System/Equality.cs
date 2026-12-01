@@ -206,7 +206,7 @@ namespace System.Collections.Generic
         public static Comparer<T> Create(Comparison<T> comparison)
         {
             if (comparison == null)
-                ThrowHelpers.ThrowArgumentNull("comparison", "Comparer.Create: comparison is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Comparer.Create: comparison is null");
             return new ComparisonComparer<T>(comparison);
         }
 

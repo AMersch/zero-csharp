@@ -304,9 +304,9 @@ namespace Internal.Runtime.CompilerHelpers
         DivideByZero,
         ArrayTypeMismatch,
         InvalidCast,
-        ArgumentOutOfRange,  // ThrowHelpers.s_paramName names the parameter, or is null
+        ArgumentOutOfRange,
         ArgumentNull,
-        Argument,            // a span's CopyTo into a shorter one
+        Argument,
     }
 
     // What compiled code calls where .NET throws: an index past an array's
@@ -324,11 +324,11 @@ namespace Internal.Runtime.CompilerHelpers
         private static void ThrowArrayTypeMismatchException()
             => Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
 
-        // Throws what .NET throws for the failure, so a Catch.Run around gets
-        // it. With none, the program ends with message, a short line of its
-        // own ("IndexOutOfRangeException", "Span: slice out of range"): .NET's
-        // longer messages are in the exceptions only, so only a program that
-        // can catch one has them (a C64 has no bytes to spare).
+        // Throws the exception .NET throws for the failure, so a Catch.Run
+        // around gets it; with none, the program ends with line. line is
+        // also the exception's message ("IndexOutOfRangeException", "Span:
+        // slice out of range"), not .NET's wording: a small machine has no
+        // room for .NET's messages in every program that can catch.
         //
         // The exception is made by the first Catch.Run's pointer
         // (Runtime/Catch.cs), not here: ILC's scanner doesn't look into the
@@ -337,51 +337,13 @@ namespace Internal.Runtime.CompilerHelpers
         // nothing could catch the throw, so nothing is made, and a program
         // that never throws has none of the code for throwing.
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        internal static void Fail(RuntimeFailure failure, string message)
+        internal static void Fail(RuntimeFailure failure, string line)
         {
             delegate*<RuntimeFailure, string, void> thrower = CatchFrames.s_fail;
             if (thrower != null)
-                thrower(failure, message);
-            Environment.FailFast(message);
+                thrower(failure, line);
+            Environment.FailFast(line);
             while (true) { } // so the compiler knows Fail never returns, as FailFast
-        }
-
-        // The same for the checks of ordinary library code (Span, Range,
-        // Convert), through Fail too: a throw here would bring the code for
-        // throwing into every program with a span, whether it can catch or
-        // not. The parameter's name waits in s_paramName for Catch.cs.
-        internal static string s_paramName;
-
-        [MethodImpl(MethodImplOptions.NoInlining), System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        internal static void ThrowArgumentOutOfRange(string line)
-        {
-            s_paramName = null;
-            Fail(RuntimeFailure.ArgumentOutOfRange, line);
-            while (true) { }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining), System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        internal static void ThrowArgumentOutOfRange(string paramName, string line)
-        {
-            s_paramName = paramName;
-            Fail(RuntimeFailure.ArgumentOutOfRange, line);
-            while (true) { }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining), System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        internal static void ThrowArgumentNull(string paramName, string line)
-        {
-            s_paramName = paramName;
-            Fail(RuntimeFailure.ArgumentNull, line);
-            while (true) { }
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining), System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        internal static void ThrowDestinationTooShort(string line)
-        {
-            s_paramName = "destination";
-            Fail(RuntimeFailure.Argument, line);
-            while (true) { }
         }
 
         private static void ThrowInvalidProgramException() => Environment.FailFast("InvalidProgramException");
@@ -391,7 +353,7 @@ namespace Internal.Runtime.CompilerHelpers
         // build stops, and the SDK explains ILC's message (ZERO015).
         private static void ThrowPlatformNotSupportedException() => Environment.FailFast("PlatformNotSupportedException");
         private static void ThrowArgumentException() => Environment.FailFast("ArgumentException");
-        private static void ThrowArgumentOutOfRangeException() => ThrowArgumentOutOfRange("ArgumentOutOfRangeException");
+        private static void ThrowArgumentOutOfRangeException() => Fail(RuntimeFailure.ArgumentOutOfRange, "ArgumentOutOfRangeException");
         private static void ThrowDataMisalignedException() => Environment.FailFast("DataMisalignedException");
     }
 }

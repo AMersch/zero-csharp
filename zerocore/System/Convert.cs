@@ -53,7 +53,7 @@ namespace System
         public static byte[] FromHexString(string s)
         {
             if (s == null)
-                ThrowHelpers.ThrowArgumentNull("s", "Convert.FromHexString: s is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Convert.FromHexString: s is null");
             return FromHexString(MemoryMarshal.CreateSpan(ref s.FirstChar, s.Length));
         }
 
@@ -153,7 +153,7 @@ namespace System
         public static byte[] FromBase64String(string s)
         {
             if (s == null)
-                ThrowHelpers.ThrowArgumentNull("s", "Convert.FromBase64String: s is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Convert.FromBase64String: s is null");
             return FromBase64CharArray(MemoryMarshal.CreateSpan(ref s.FirstChar, s.Length));
         }
 

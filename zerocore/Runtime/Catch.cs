@@ -107,27 +107,23 @@ namespace System.Runtime
             ZeroCatchJump(frame->Saved);
         }
 
-        // From ThrowHelpers.Fail (Runtime/Startup.cs): what the runtime's
-        // own checks throw, with .NET's message. Made here, where ILC's
-        // scanner sees it made. The line Fail would print without a
-        // Catch.Run isn't the message: the exception has .NET's own.
+        // From ThrowHelpers.Fail (Runtime/Startup.cs): the exception .NET
+        // throws for the failure, with line as its message. Made here, where
+        // ILC's scanner sees it made.
         private static void Fail(RuntimeFailure failure, string line)
         {
             Exception exception;
             switch (failure)
             {
-                case RuntimeFailure.NullReference: exception = new NullReferenceException(); break;
-                case RuntimeFailure.IndexOutOfRange: exception = new IndexOutOfRangeException(); break;
-                case RuntimeFailure.Overflow: exception = new OverflowException(); break;
-                case RuntimeFailure.DivideByZero: exception = new DivideByZeroException(); break;
-                case RuntimeFailure.ArrayTypeMismatch: exception = new ArrayTypeMismatchException(); break;
-                case RuntimeFailure.InvalidCast: exception = new InvalidCastException(); break;
-                case RuntimeFailure.ArgumentOutOfRange:
-                    string name = ThrowHelpers.s_paramName;
-                    exception = name == null ? new ArgumentOutOfRangeException() : new ArgumentOutOfRangeException(name);
-                    break;
-                case RuntimeFailure.ArgumentNull: exception = new ArgumentNullException(ThrowHelpers.s_paramName); break;
-                default: exception = new ArgumentException("Destination is too short.", ThrowHelpers.s_paramName); break;
+                case RuntimeFailure.NullReference: exception = new NullReferenceException(line); break;
+                case RuntimeFailure.IndexOutOfRange: exception = new IndexOutOfRangeException(line); break;
+                case RuntimeFailure.Overflow: exception = new OverflowException(line); break;
+                case RuntimeFailure.DivideByZero: exception = new DivideByZeroException(line); break;
+                case RuntimeFailure.ArrayTypeMismatch: exception = new ArrayTypeMismatchException(line); break;
+                case RuntimeFailure.InvalidCast: exception = new InvalidCastException(line); break;
+                case RuntimeFailure.ArgumentOutOfRange: exception = new ArgumentOutOfRangeException(null, line); break;
+                case RuntimeFailure.ArgumentNull: exception = new ArgumentNullException(null, line); break;
+                default: exception = new ArgumentException(line); break;
             }
             throw exception;
         }

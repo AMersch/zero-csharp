@@ -198,6 +198,36 @@ static void cpu_start(void)
     __asm__ volatile("csrw mtvec, %0" ::"r"((uint32_t)(uintptr_t)riscv_trap) : "memory");
 }
 
+// For bare-metal.c's 64-bit Volatile and Interlocked operations (the A
+// extension's atomics are 32-bit): interrupts held off (mstatus.MIE), with a
+// fence on each side.
+static uint32_t interrupts_off(void)
+{
+    uint32_t mstatus;
+    __asm__ volatile("csrrci %0, mstatus, 8\n\tfence rw, rw" : "=r"(mstatus) :: "memory");
+    return mstatus;
+}
+
+static void interrupts_restore(uint32_t mstatus)
+{
+    __asm__ volatile("fence rw, rw\n\tcsrs mstatus, %0" :: "r"(mstatus & 8u) : "memory");
+}
+
+// zerocore runs a static constructor with interrupts held off
+// (ClassConstructorRunner, zerocore/Runtime/Startup.cs), as on the
+// Cortex-M (arm/runtime.c): a handler never sees one half done.
+uint32_t zero_irq_save(void)
+{
+    uint32_t mstatus;
+    __asm__ volatile("csrrci %0, mstatus, 8" : "=r"(mstatus) :: "memory");
+    return mstatus;
+}
+
+void zero_irq_restore(uint32_t mstatus)
+{
+    __asm__ volatile("csrs mstatus, %0" :: "r"(mstatus & 8u) : "memory");
+}
+
 #include "../arm/bare-metal.c"
 
 // ---- file positions are 64 bits (lib/File.cs) ------------------------------------

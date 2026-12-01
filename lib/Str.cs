@@ -138,6 +138,24 @@ namespace System
             return true;
         }
 
+        /// <summary>Whether the two hold equal items, in the same order, by T's own equality (as .NET's).</summary>
+        public static bool SequenceEqual<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> other) where T : IEquatable<T>?
+        {
+            if (span.Length != other.Length)
+                return false;
+            for (int i = 0; i < span.Length; i++)
+            {
+                T item = span[i];
+                if (item == null ? other[i] != null : !item.Equals(other[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        /// <summary>The same for a Span (as .NET has it: a generic method's T isn't inferred through the conversion to ReadOnlySpan).</summary>
+        public static bool SequenceEqual<T>(this Span<T> span, ReadOnlySpan<T> other) where T : IEquatable<T>?
+            => ((ReadOnlySpan<T>)span).SequenceEqual(other);
+
         public static bool StartsWith(this ReadOnlySpan<byte> span, ReadOnlySpan<byte> value)
             => value.Length <= span.Length && span.Slice(0, value.Length).SequenceEqual(value);
 

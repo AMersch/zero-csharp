@@ -208,6 +208,13 @@ jobs:
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/static-stores/check.sh
+      # lib/Rp2350Registers.cs is what scripts/svd2cs/generate.sh writes from
+      # the pinned SVD, and every block address, register offset and field
+      # in it matches the pico-sdk's hardware/regs headers.
+      - name: RP2350 registers against the pico-sdk's headers
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/svd2cs/check.sh
       # Every C function zerocore and lib/ call, against what each target's
       # runtime files and C library have, with argument sizes for the ones
       # the runtime files define (scripts/shim-coverage). Linux, macOS,
@@ -685,12 +692,58 @@ jobs:
           ZERO_STACK_CHECK: 1
         run: ./test.sh --r4
 
+  # 32-bit RISC-V, the Pico 2's Hazard3 cores, on QEMU's empty machine
+  # (riscv/qemu.ld.in): the Cortex-M bitcode, compiled and linked with clang
+  # and picolibc in the zero-riscv-tools image (docker/riscv.Dockerfile).
+  riscv:
+    needs: bflat
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            bflat/layouts/linux-glibc-x64
+            bflat/layouts/linux-glibc-arm64
+          key: ${{ needs.bflat.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Restore NativeAOT-LLVM
+        uses: actions/cache@v4
+        with:
+          path: zero-csharp/tools/wasm
+          key: riscv-tools-${{ hashFiles('zero-csharp/env.sh') }}
+      - name: Install QEMU and what bflat needs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-misc binutils
+      # For zero-bitcode (sdk/ZeroCSharp.Bitcode), which build.sh builds.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Set up
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./setup.sh --riscv
+      - name: Test
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./test.sh --riscv
+      # Again with the stack check: the machine stack is 16 KB.
+      - name: Test with the stack check
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          ZERO_STACK_CHECK: 1
+        run: ./test.sh --riscv
+
   # The one check master requires before a pull request merges: passes when
   # every job above passed or was skipped (nothing to test), fails when any
   # failed or was cancelled, or when changes couldn't tell.
   all-tests:
     name: all tests
-    needs: [changes, bflat, linux, windows, windows-native, uefi, mac-objects, macos, wasm, c64, dotnet, harnesses, microcontrollers]
+    needs: [changes, bflat, linux, windows, windows-native, uefi, mac-objects, macos, wasm, c64, dotnet, harnesses, microcontrollers, riscv]
     if: always()
     runs-on: ubuntu-24.04
     steps:

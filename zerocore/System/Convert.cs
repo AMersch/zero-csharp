@@ -13,12 +13,32 @@ namespace System
     {
         // ---- hex ----------------------------------------------------------
 
-        public static string ToHexString(byte[] inArray) => ToHexString(new ReadOnlySpan<byte>(inArray));
+        public static string ToHexString(byte[] inArray) => ToHexString(new ReadOnlySpan<byte>(NotNull(inArray)));
+
+        /// <summary>Two uppercase hex digits for each of length bytes from offset.</summary>
+        public static string ToHexString(byte[] inArray, int offset, int length) => ToHexString(Range(inArray, offset, length));
 
         /// <summary>Two uppercase hex digits per byte: "0A1B".</summary>
         public static string ToHexString(ReadOnlySpan<byte> bytes) => ToHex(bytes, "0123456789ABCDEF");
 
-        public static string ToHexStringLower(byte[] inArray) => ToHexStringLower(new ReadOnlySpan<byte>(inArray));
+        public static string ToHexStringLower(byte[] inArray) => ToHexStringLower(new ReadOnlySpan<byte>(NotNull(inArray)));
+
+        /// <summary>Two lowercase hex digits for each of length bytes from offset.</summary>
+        public static string ToHexStringLower(byte[] inArray, int offset, int length) => ToHexStringLower(Range(inArray, offset, length));
+
+        private static byte[] NotNull(byte[] inArray) => inArray ?? throw new ArgumentNullException("inArray");
+
+        // .NET's checks, in its order and with its messages.
+        private static ReadOnlySpan<byte> Range(byte[] inArray, int offset, int length)
+        {
+            NotNull(inArray);
+            ArgumentOutOfRangeException.ThrowIfNegative(length, "length");
+            ArgumentOutOfRangeException.ThrowIfNegative(offset, "offset");
+            if (offset > inArray.Length - length)
+                throw new ArgumentOutOfRangeException("offset", offset,
+                    "offset ('" + offset.ToString() + "') must be less than or equal to '" + (inArray.Length - length).ToString() + "'.");
+            return new ReadOnlySpan<byte>(inArray, offset, length);
+        }
 
         /// <summary>Two lowercase hex digits per byte: "0a1b".</summary>
         public static string ToHexStringLower(ReadOnlySpan<byte> bytes) => ToHex(bytes, "0123456789abcdef");

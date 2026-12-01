@@ -70,6 +70,8 @@ SMALL_SAMPLES=(
     SmallDoubleFormats
     SmallDecimalFormats
     SmallParsing
+    SmallGuids
+    SmallGuidParsing
     SmallKeys
     SmallFibers
     SmallChannels
@@ -78,6 +80,7 @@ SMALL_SAMPLES=(
     SmallScratchBuffer
     SmallDot
     SmallStack
+    SmallConsoleError
 )
 SAMPLES=(
     Tiny
@@ -274,16 +277,25 @@ CX16_SAMPLES=(
     BanksFill
     BankedDemo
     BankedListDemo
+    BankLoad
     BanksWithCode
+    DiskFiles
     SmallMath
     SmallTrig
     SmallMathFunctions
+    DiskList
+    DiskFolders
+    DiskChange
+    DiskInfo
     SmallFibers
     SmallChannels
     SmallScratch
 )
-# Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink is
-# theirs only, and checks itself. The Uno R4
+# Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
+# Registers, Interrupts, Spi, Shared and PioAsm are theirs only, and check
+# themselves (Pins, Buses, Cores and Pio too, but they need the real chip:
+# ./run.sh --pico2 --board Pins).
+# The Uno R4
 # has 32 KB of RAM for a program's data, stacks and heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -341,14 +353,21 @@ ARM_SAMPLES=(
     JsonErrors
     "${SMALL_SAMPLES[@]}"
     Blink
+    Registers
+    Interrupts
+    Spi
+    Shared
+    PioAsm
 )
+# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
+# these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
+# interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
+# Shared uses the Cortex-M's interrupt masking (CriticalSection).
+NOT_RISCV=" Blink Interrupts Spi Shared "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
-# RISC-V gets the Pico 2's samples (the same chip, its other cores) but
-# these: Blink checks Cortex-M's SysTick registers.
-NOT_RISCV=" Blink "
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
     Tiny
@@ -374,6 +393,8 @@ R4_SAMPLES=(
     CustomFormats
     "${SMALL_SAMPLES[@]}"
     Blink
+    Interrupts
+    Shared
 )
 
 EXPECTED=tests/expected
@@ -481,6 +502,14 @@ run_all() {
         # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
         # nothing grows in place, so the bytes an arena used differ: those
         # lines (Collections prints one) are left out of the comparison.
+        # On UEFI the shell can't send standard output and standard error to
+        # one file, so efi/run.sh prints the program's OUT.TXT, then its
+        # ERR.TXT: SmallConsoleError's "out" lines come first, each stream
+        # still in its own order.
+        if [ "$target" = uefi ] && [ "$name" = SmallConsoleError ] && [ "$mode" != update ]; then
+            expected=$(mktemp)
+            { grep '^out ' "$EXPECTED/$name.txt"; grep -v '^out ' "$EXPECTED/$name.txt"; } > "$expected"
+        fi
         if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
             out=$(echo "$out" | grep -v '^Arena used:' || true)
             expected=$(mktemp)
@@ -588,6 +617,27 @@ run_all() {
         fi
     done < "$EXPECTED/Guards.fail"
 
+    # Console.Error writes to standard error, not standard output: with it
+    # thrown away, only SmallConsoleError's "out" lines are left. (Where the
+    # runner joins the two, or the system has no standard error, as DOS and
+    # the C64, the sample's expected output above is the whole check.)
+    if [[ " ${samples[*]} " == *" SmallConsoleError "* ]]; then
+        case "$target" in
+            native|mac|win|wasm)
+                status=0
+                out=$("${run[@]}" SmallConsoleError < /dev/null 2> /dev/null) || status=$?
+                [ "$target" = win ] && out=${out//$'\r'/}
+                expected=$(grep '^out ' "$EXPECTED/SmallConsoleError.txt")
+                if [ "$status" != 0 ] || [ "$out" != "$expected" ]; then
+                    echo "FAIL SmallConsoleError without standard error (exit code $status)"
+                    diff <(echo "$expected") <(echo "$out") | head -5 | sed 's/^/       /'
+                    failures=$((failures + 1))
+                else
+                    echo "ok   SmallConsoleError without standard error"
+                fi
+                ;;
+        esac
+    fi
 
     # A file name outside ASCII must reach the system as it was written: Files
     # makes one and leaves it, and it must be here under exactly that name.
@@ -675,6 +725,103 @@ run_all() {
             failures=$((failures + 1))
         else
             echo "ok   Blink throw (stopped, as it must be)"
+        fi
+
+        # Interlocked's additions must survive an interrupt handler adding
+        # to the same counter. QEMU runs this one instruction at a time, so
+        # that interrupts come in anywhere; the plain counter beside it must
+        # lose additions, or the run proved nothing.
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Blink atomic < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" != *"Interlocked: no addition lost"* ]]; then
+            echo "FAIL Blink atomic: Interlocked lost additions to an interrupt (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        elif [[ "$out" != *"read, add, write: additions lost"* ]]; then
+            echo "FAIL Blink atomic: no interrupt came between a read and a write, so nothing was tested"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink atomic (Interlocked kept every addition; plain code lost some)"
+        fi
+
+        # Data written before a Volatile.Write flag is there when a handler
+        # sees the flag with Volatile.Read.
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Blink order < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" != *"data never older than the flag"* ]]; then
+            echo "FAIL Blink order: a handler saw the flag before the data (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink order (release/acquire: data before flag)"
+        fi
+
+        # And the orderings arm-ir gives them, in the code clang compiled:
+        # acquire loads, release stores, seq_cst read-modify-writes, and no
+        # call to the functions left.
+        ir=bin/$target/obj/Blink
+        if ! grep -q "load atomic volatile i32, ptr .* acquire" "$ir"/*.ll \
+            || ! grep -q "store atomic volatile i32 .* release" "$ir"/*.ll \
+            || ! grep -q "atomicrmw add ptr .* seq_cst" "$ir"/*.ll \
+            || ! grep -q "^ *fence seq_cst" "$ir"/*.ll \
+            || grep -q "@cell\.Zero\(Register\|Volatile\|Atomic[A-Za-z]*\)\(8\|16\|32\)\b.*= load\|call .*@Zero\(Register\|Volatile\)[A-Za-z]*\(8\|16\|32\)(" "$ir"/*.ll; then
+            echo "FAIL Blink IR: Volatile/Interlocked not lowered to acquire/release/seq_cst (see $ir/*.ll)"
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink IR (acquire loads, release stores, seq_cst read-modify-writes)"
+        fi
+    fi
+
+    # A C# handler interrupting another (priorities changed behind
+    # Interrupts' back) and a line enabled without a handler must stop the
+    # program, saying so (arm/runtime.c).
+    if [[ " ${samples[*]} " == *" Interrupts "* ]]; then
+        for mode in "nested:interrupted another" "unattached:has no handler"; do
+            status=0
+            out=$("${run[@]}" Interrupts "${mode%%:*}" < /dev/null 2>&1) || status=$?
+            if [ "$status" = 0 ] || [[ "$out" != *"${mode#*:}"* ]]; then
+                echo "FAIL Interrupts ${mode%%:*}: not stopped with the message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Interrupts ${mode%%:*} (stopped, as it must be)"
+            fi
+        done
+    fi
+
+    # A critical section entered inside itself must stop the program; and
+    # with QEMU taking one instruction at a time, a pair the ticks' handler
+    # reads inside the lock is never half changed, while without the lock
+    # it is (the control: interrupts really came in between).
+    if [[ " ${samples[*]} " == *" Shared "* ]]; then
+        status=0
+        out=$("${run[@]}" Shared reenter < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"already inside the critical section"* ]]; then
+            echo "FAIL Shared reenter: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared reenter (stopped, as it must be)"
+        fi
+        status=0
+        out=$(ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on" "${run[@]}" Shared control < /dev/null 2>&1) || status=$?
+        if [ "$status" = 134 ] && [ -z "${out//[[:space:]]/}" ]; then
+            # Every way the program stops prints first (arm/bare-metal.c), and
+            # picolibc's fault handler prints the registers and exits with 1:
+            # a SIGABRT with nothing printed is QEMU's own.
+            echo "FAIL Shared control: QEMU itself stopped (exit code 134, nothing printed by the program)"
+            failures=$((failures + 1))
+        elif [ "$status" != 0 ] || [[ "$out" != *"PASS"* ]]; then
+            echo "FAIL Shared control: checks failed with interrupts between any two instructions (exit code $status)"
+            echo "$out" | grep -E '^ *FAIL' | head -5 | sed 's/^/       /'
+            echo "$out" | tail -5 | sed 's/^/       /'
+            failures=$((failures + 1))
+        elif [[ "$out" != *"without the lock: seen half changed"* ]]; then
+            echo "FAIL Shared control: no interrupt came between two writes, so nothing was tested"
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared control (the lock held; without it, the pair was seen half changed)"
         fi
     fi
 
@@ -864,12 +1011,14 @@ test_dos() {
 test_cx16() {
     tests/cx16-math.sh
     ./build.sh --cx16 > /dev/null
-    local name out status
+    local card name out status
+    card=$(find_x16_sdcard) || card=
+    unset X16_SDCARD        # the samples run on the host folder; those with files on the card too, below
     run_all "Commander X16 (x16emu)" cx16 check
     # Once more with all of their own code in banks: a runtime function that switches banks
     # must not have been built into it (FIXED_RAM in cx16/runtime.c). BankedDemo's Main is
     # larger than a bank, so the build has to leave it where it is (it once retried for ever).
-    for name in BanksFill BankedDemo; do
+    for name in BanksFill BankLoad DiskFiles BankedDemo; do
         ZERO_CX16_BANK=Program ./build.sh --cx16 "$name" > /dev/null
         status=0
         out=$(X16_TIMEOUT=60 ./run.sh --cx16 "$name" < /dev/null 2>&1) || status=$?
@@ -891,7 +1040,25 @@ test_cx16() {
         echo "FAIL the build doesn't name BankedListDemo's Main as too large for a bank"
         failures=$((failures + 1))
     fi
-
+    # The emulator's host folder is forgiving where the SD card's own DOS isn't: the
+    # samples that use the disk run on a card image too.
+    if [ -n "$card" ]; then
+        for name in DiskFiles DiskList DiskInfo DiskFolders DiskChange BankLoad; do
+            status=0
+            out=$(X16_SDCARD=$card ./run.sh --cx16 "$name" < /dev/null 2>&1) || status=$?
+            # (the emulator says that it has a card)
+            out=${out#SD card attached.$'\n'}
+            if [ "$status" = 0 ] && [ "$out" = "$(cat "$EXPECTED/$name.txt")" ]; then
+                echo "ok   $name (on an SD card)"
+            else
+                echo "FAIL $name on an SD card: exit code $status"
+                echo "$out" | tail -5 | sed 's/^/       /'
+                failures=$((failures + 1))
+            fi
+        done
+    else
+        echo "(skipping the SD card: no sdcard.img.zip next to x16emu; set X16_SDCARD)"
+    fi
 }
 
 test_c64() {

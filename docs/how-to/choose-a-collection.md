@@ -33,8 +33,8 @@ collections:
 
 | You store | You find it by | Use | Notes |
 |---|---|---|---|
-| numbers, structs (unmanaged) | position | `ArenaList<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
-| strings, objects, arrays | position | `RefList<T>` | same API as `ArenaList`, plus `foreach` |
+| numbers, structs (unmanaged) | position | `ArenaList<T>` | `Add`, `AddRange`, `Get`, `Set`, `RemoveAt`, `Sort`, `AsSpan` |
+| strings, objects, arrays | position | `RefList<T>` | `Add`, `Get`, `Set`, `RemoveAt`, `Sort`, plus `foreach` |
 | unmanaged values | an unmanaged key | `Dict<TKey, TValue>` | keys compared as .NET's `Dictionary` does |
 | unmanaged values | whether it's there | `ArenaHashSet<T>` | `Add`, `Contains`, `UnionWith`, `IntersectWith`, `ExceptWith` |
 | unmanaged values | first in, first out | `ArenaQueue<T>` | `Enqueue`, `TryDequeue`, `TryPeek` |

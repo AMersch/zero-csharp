@@ -8,6 +8,9 @@
 //       what the processor needs before anything else runs (Cortex-M: VTOR)
 //   static void protect_flash(void)
 //       makes flash read-only, after zero_start (see arm/runtime.c)
+//   static uint32_t interrupts_off(void), interrupts_restore(uint32_t)
+//       hold interrupts off and back as they were, each a full barrier
+//       (for the 64-bit Volatile and Interlocked operations below)
 //
 // The C# code is NativeAOT-LLVM's WebAssembly bitcode, compiled by clang for
 // the processor, as for DOS (dos/runtime.c): 32-bit little-endian on both
@@ -155,8 +158,91 @@ int closedir(void *dir) { (void)dir; return -1; }
 // loop (on the C64 a polling loop stopped reading), and here each access is
 // exactly one load or store, where it's written.
 
-uint32_t zero_read32(uintptr_t address) { return *(volatile uint32_t *)address; }
-void zero_write32(uintptr_t address, uint32_t value) { *(volatile uint32_t *)address = value; }
+uint32_t ZeroRegisterRead32(uintptr_t address) { return *(volatile uint32_t *)address; }
+void ZeroRegisterWrite32(uintptr_t address, uint32_t value) { *(volatile uint32_t *)address = value; }
+
+// Volatile.Read and Write (zerocore/System/Threading.cs): an atomic load
+// that orders later accesses after it (acquire), an atomic store that orders
+// earlier ones before it (release). On Cortex-M zero-bitcode's arm-ir puts
+// that load or store in place of each call, as it does Board's above, so
+// these are only called by code it hasn't rewritten; RISC-V calls them.
+uint32_t ZeroVolatileRead8(const void *location) { return __atomic_load_n((const volatile uint8_t *)location, __ATOMIC_ACQUIRE); }
+uint32_t ZeroVolatileRead16(const void *location) { return __atomic_load_n((const volatile uint16_t *)location, __ATOMIC_ACQUIRE); }
+uint32_t ZeroVolatileRead32(const void *location) { return __atomic_load_n((const volatile uint32_t *)location, __ATOMIC_ACQUIRE); }
+void ZeroVolatileWrite8(void *location, uint32_t value) { __atomic_store_n((volatile uint8_t *)location, (uint8_t)value, __ATOMIC_RELEASE); }
+void ZeroVolatileWrite16(void *location, uint32_t value) { __atomic_store_n((volatile uint16_t *)location, (uint16_t)value, __ATOMIC_RELEASE); }
+void ZeroVolatileWrite32(void *location, uint32_t value) { __atomic_store_n((volatile uint32_t *)location, value, __ATOMIC_RELEASE); }
+
+// Interlocked.MemoryBarrier: a full barrier (arm-ir puts a fence in place of
+// the call).
+void ZeroMemoryBarrier(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+
+// 64 bits: neither processor has a 64-bit atomic load, store or exclusive
+// pair, so these hold interrupts off around a plain operation (the
+// processor's runtime.c: interrupts_off), full fences as Interlocked's are
+// in .NET. Enough on one core; with the second core running, a lock between
+// the cores must join this.
+uint64_t ZeroVolatileRead64(const void *location)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t value = *(const volatile uint64_t *)location;
+    interrupts_restore(saved);
+    return value;
+}
+
+void ZeroVolatileWrite64(void *location, uint64_t value)
+{
+    uint32_t saved = interrupts_off();
+    *(volatile uint64_t *)location = value;
+    interrupts_restore(saved);
+}
+
+uint64_t ZeroAtomicCompareExchange64(uint64_t *location, uint64_t value, uint64_t comparand)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t original = *(volatile uint64_t *)location;
+    if (original == comparand)
+        *(volatile uint64_t *)location = value;
+    interrupts_restore(saved);
+    return original;
+}
+
+uint64_t ZeroAtomicExchange64(uint64_t *location, uint64_t value)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t original = *(volatile uint64_t *)location;
+    *(volatile uint64_t *)location = value;
+    interrupts_restore(saved);
+    return original;
+}
+
+uint64_t ZeroAtomicAdd64(uint64_t *location, uint64_t value)
+{
+    uint32_t saved = interrupts_off();
+    uint64_t original = *(volatile uint64_t *)location;
+    *(volatile uint64_t *)location = original + value;
+    interrupts_restore(saved);
+    return original;
+}
+
+// Interlocked's 32-bit operations (zerocore/System/Threading.cs), each
+// returning what the variable held (Interlocked.Add adds the value again to
+// return the new one): an exclusive load and store (Cortex-M) or an AMO /
+// LR-SC pair (RISC-V), between full barriers. arm-ir replaces calls to these
+// too.
+uint32_t ZeroAtomicCompareExchange32(uint32_t *location, uint32_t value, uint32_t comparand)
+{
+    __atomic_compare_exchange_n(location, &comparand, value, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+    return comparand;
+}
+uint32_t ZeroAtomicExchange32(uint32_t *location, uint32_t value)
+{
+    return __atomic_exchange_n(location, value, __ATOMIC_SEQ_CST);
+}
+uint32_t ZeroAtomicAdd32(uint32_t *location, uint32_t value)
+{
+    return __atomic_fetch_add(location, value, __ATOMIC_SEQ_CST);
+}
 
 void zero_wait_for_interrupt(void) { __asm__ volatile("wfi" ::: "memory"); }
 
@@ -207,12 +293,37 @@ static char shadow_stack[SHADOW_STACK_SIZE] __attribute__((aligned(16)));
 // enough. A quarter of the other.
 static char interrupt_shadow_stack[SHADOW_STACK_SIZE / 4] __attribute__((aligned(16)));
 
+// One shadow stack for every C# handler holds only while none interrupts
+// another. A processor's runtime that can tell (arm/runtime.c: ICSR's
+// RETTOBASE) points this at its check once a program has handlers; null
+// otherwise, and on RISC-V. Not static: clang would see it can hold only one
+// function and call that directly, linking it into every program.
+void (*zero_nesting_check)(void);
+
+// The RP2350's second core (lib/Multicore.cs) has shadow stacks of its own,
+// which arm/rp2350.c points this at when it starts the core (so only
+// programs that start it have them); which core is running is in SIO's
+// CPUID. Null on every other board.
+struct zero_core_stacks { void *shadow, *interrupt_shadow; };
+struct zero_core_stacks *zero_core1_stacks;
+
+// The core running: 0, or 1 once the second has been started.
+int32_t zero_core_number(void)
+{
+    return zero_core1_stacks ? (int32_t)*(volatile uint32_t *)0xd0000000 : 0;
+}
+
 // Where C calls into C#: from main, or from an interrupt. A fiber starts
 // differently: each processor's ZeroFiberStart passes its entry its shadow
 // stack.
 static void *entry_shadow_stack(void)
 {
-    return current_exception() ? interrupt_shadow_stack : shadow_stack;
+    uint32_t exception = current_exception();
+    if (exception && zero_nesting_check)
+        zero_nesting_check();
+    if (zero_core1_stacks && *(volatile uint32_t *)0xd0000000 == 1)
+        return exception ? zero_core1_stacks->interrupt_shadow : zero_core1_stacks->shadow;
+    return exception ? interrupt_shadow_stack : shadow_stack;
 }
 
 // The program's entry point, which has a catch or fault block to register.
@@ -297,7 +408,9 @@ void RhpHandleUnhandledException(void *a, void *b)
 
 void RhpAssignRef(void **destination, void *reference) { *destination = reference; }
 void RhpCheckedAssignRef(void **destination, void *reference) { *destination = reference; }
-void RhpInitialDynamicInterfaceDispatch(void) { abort(); }
+// Says so, as every other way out does: an exit code 134 with nothing printed
+// is then the emulator's, not the program's.
+void RhpInitialDynamicInterfaceDispatch(void) { fatal("zero mode: an interface call no type answers\n"); }
 
 // ---- memory: no pages (fibers, lib/ArenaGuard.cs) --------------------------------
 //
@@ -329,7 +442,9 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
-int usleep(useconds_t microseconds)
+// Weak: a board with a timer to wake it does better (arm/rp2350.c sleeps on
+// TIMER0's alarm).
+__attribute__((weak)) int usleep(useconds_t microseconds)
 {
     struct { int64_t seconds, nanoseconds; } now;
     extern int clock_gettime(int clock, void *timespec);

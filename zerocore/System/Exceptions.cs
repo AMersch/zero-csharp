@@ -105,6 +105,11 @@ namespace System
             if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
         }
 
+        public static void ThrowIfNegative(long value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
+        {
+            if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
+        }
+
         public static void ThrowIfNegative(nint value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)
         {
             if (value < 0) throw new ArgumentOutOfRangeException(paramName, value, paramName + " ('" + value.ToString() + "') must be a non-negative value.");
@@ -189,5 +194,16 @@ namespace System.Collections.Generic
     {
         public KeyNotFoundException() : base("The given key was not present in the dictionary.") { }
         public KeyNotFoundException(string message) : base(message) { }
+    }
+}
+
+namespace System.Security.Cryptography
+{
+    // In .NET's CoreLib too: Guid.NewGuid throws it when the system has no
+    // random bytes to give. ../lib's cryptography throws it as well.
+    public class CryptographicException : Exception
+    {
+        public CryptographicException() : base("Error occurred during a cryptographic operation.") { }
+        public CryptographicException(string message) : base(message) { }
     }
 }

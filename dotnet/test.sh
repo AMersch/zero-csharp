@@ -110,6 +110,14 @@ if [ -n "$BCL" ]; then
         grep -E " error " "$OUT/ZeroCompat.build.txt" | sort -u | head -20
         exit 1
     fi
+else
+    # lib/'s [JsonSerializable] generator, which dotnet/Faithful loads (the
+    # samples are built without their references, so it must be built first).
+    echo "[dotnet] ZeroCSharp.Json"
+    if ! dotnet build -v q -c Release sdk/ZeroCSharp.Json > "$OUT/ZeroCSharp.Json.build.txt" 2>&1; then
+        grep -E " error " "$OUT/ZeroCSharp.Json.build.txt" | sort -u | head -20
+        exit 1
+    fi
 fi
 
 build_one() {

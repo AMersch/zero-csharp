@@ -2,3 +2,4 @@
 PASS reading text that isn't JSON (31 checks)
 PASS values asked for as what they aren't (15 checks)
 PASS writing what wouldn't be JSON (12 checks)
+PASS documents (11 checks)

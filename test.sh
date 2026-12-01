@@ -134,6 +134,7 @@ SAMPLES=(
     CryptoRandom
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -150,14 +151,17 @@ SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonSerialization
+    JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions, which Catch.Run can't do there.
+# and Catches, CryptoErrors, Cultures, JsonErrors and JsonSerializationErrors catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network Processes "
@@ -216,6 +220,7 @@ DOS_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -228,6 +233,9 @@ DOS_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonSerialization
+    JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -343,6 +351,7 @@ ARM_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -354,6 +363,9 @@ ARM_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonSerialization
+    JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers

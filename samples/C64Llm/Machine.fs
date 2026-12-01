@@ -59,11 +59,18 @@ let inline getI16 (p: nativeptr<byte>) (o: int) : int = int (NativePtr.read (cas
 // ---- what differs -----------------------------------------------------------
 
 #if C64
+// fetch and store aren't inlined: programming the REU is about 200 bytes of
+// 6502 code, which the optimizer would otherwise copy to places that call
+// them (320 bytes in all, measured). A call costs a few cycles; the copy, a
+// cycle a byte.
+
 /// Copies count bytes from the REU at at to p.
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let fetch (at: int<reu>) (p: nativeptr<byte>) (count: int) =
     C64.Reu.Read(int at, Span<byte>(NativePtr.toVoidPtr p, count))
 
 /// Copies count bytes from p to the REU at at.
+[<System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)>]
 let store (p: nativeptr<byte>) (at: int<reu>) (count: int) =
     C64.Reu.Write(int at, ReadOnlySpan<byte>(NativePtr.toVoidPtr p, count))
 
@@ -73,6 +80,11 @@ let dot (a: nativeptr<sbyte>) (b: nativeptr<sbyte>) (n: int) = Kernels.DotI8(a, 
 /// Tenths of seconds since the machine started (C64.Ticks counts sixtieths;
 /// with the ROM out the KERNAL's interrupt goes on counting them).
 let clock () = int (C64.Ticks / 6u)
+
+/// A number that is hard to predict: the sixtieths of a second since the
+/// machine started, which depend on when the user pressed RETURN, and the
+/// line the screen is drawing ($D012).
+let entropy () = int C64.Ticks ^^^ (C64.Peek 0xD012 <<< 8)
 
 /// Switches the KERNAL ROM out for the rest of the run, so that the RAM
 /// under it, where the buffers are, reads as itself. Printing and reading
@@ -100,6 +112,9 @@ let dot (a: nativeptr<sbyte>) (b: nativeptr<sbyte>) (n: int) =
 
 /// No clock on the host.
 let clock () = 0
+
+/// The host tool always gives a seed.
+let entropy () = 1
 
 /// Nothing to switch on the host.
 let init () = ()
@@ -146,6 +161,13 @@ module Map =
     let Number = 956
     [<Literal>]
     let Space = 958
+    /// The random number generator's state (uint32).
+    [<Literal>]
+    let Random = 960
+    /// Where the tokenizer's tables are in the REU (int32 each): offsets,
+    /// lengths, ranks, hash table, pieces.
+    [<Literal>]
+    let Tables = 964
     [<Literal>]
     let End = 1024
 
@@ -193,13 +215,41 @@ let matVecRows (at: int<reu>) (rows: int) (cols: int) (xq: nativeptr<sbyte>) (e:
     for r in 0 .. rows - 1 do
         set out r (rowTimes (at +. r * (cols + RowHeader)) cols xq e)
 
+/// Starts the random numbers from seed.
+let seed (seed: int) = set (high<uint32> Map.Random) 0 (uint32 seed)
+
+/// The next random number, from a linear congruential generator (Numerical
+/// Recipes' constants): one multiplication and an addition. Use its top
+/// bits: the low bits of one repeat soon.
+let random () =
+    let state = high<uint32> Map.Random
+    let s = get state 0 * 1664525u + 1013904223u
+    set state 0 s
+    s
+
 /// The row whose product with xq is largest (the first if several are):
-/// the classifier, without keeping its results.
-let classify (at: int<reu>) (rows: int) (cols: int) (xq: nativeptr<sbyte>) (e: int) =
+/// the classifier, without keeping its results. Drawing (draw true), each
+/// product first gets noise: an entry of the table at noise, the
+/// temperature t times -ln(-ln u) for a random u (the image is packed for
+/// one temperature, so the 6502 needn't multiply).
+///
+/// The largest of score / t - ln(-ln u) is a token drawn with probability
+/// softmax(score / t), as from the model's probabilities at temperature t
+/// (the "Gumbel-max" trick); times t, the largest of score - t ln(-ln u).
+/// One pass, nothing kept: drawing the usual way needs every score, their
+/// exponentials and their sum. (The 1,024 entries, for u = (i + 0.5) /
+/// 1024, keep the noise within -2.0 .. 7.6, so a token more than 9.6 t
+/// below the likeliest is never drawn: one in 15,000 at most.)
+let classify (at: int<reu>) (rows: int) (cols: int) (xq: nativeptr<sbyte>) (e: int) (noise: int<reu>) (draw: bool) =
+    let entry = high<byte> Map.Entries
     let mutable best = 0
     let mutable largest = 0
     for r in 0 .. rows - 1 do
-        let value = rowTimes (at +. r * (cols + RowHeader)) cols xq e
+        let mutable value = rowTimes (at +. r * (cols + RowHeader)) cols xq e
+        if draw then
+            // The top 10 bits pick an entry, 4 bytes each.
+            fetch (noise +. int ((random () >>> 20) &&& 0xFFCu)) entry 4
+            value <- value + getInt entry 0
         if r = 0 || value > largest then
             largest <- value
             best <- r
@@ -386,13 +436,9 @@ let add (x: nativeptr<int>) (y: nativeptr<int>) (n: int) =
 //   table    HashSize uint16: id + 1 by hash of the piece
 //   pieces   the bytes
 
+/// The hash table's slots (Model.Image.HashSize, which tool/Pack.fs uses).
 [<Literal>]
-let private Vocab = 512
-
-[<Literal>]
-let private HashSize = 1024
-
-let mutable private start = 0<reu>
+let private HashSize = 2048
 
 /// The uint16 in the REU at at.
 let private wordAt (at: int<reu>) =
@@ -400,10 +446,24 @@ let private wordAt (at: int<reu>) =
     fetch at number 2
     getU16 number 0
 
-let private offsetOf id = start +. (Vocab * 5 + HashSize * 2 + wordAt (start +. id * 2))
-let private lengthOf id = wordAt (start +. (Vocab * 2 + id)) &&& 0xFF
-let private rankOf id = wordAt (start +. (Vocab * 3 + id * 2))
-let private slotAt slot = wordAt (start +. (Vocab * 5 + slot * 2))
+/// Where table i of the tokenizer is (Map.Tables).
+let private table i = getInt (high<byte> Map.Tables) (i * 4) * 1<reu>
+
+let private offsetOf id = table 4 +. wordAt (table 0 +. id * 2)
+let private lengthOf id = wordAt (table 1 +. id) &&& 0xFF
+let private rankOf id = wordAt (table 2 +. id * 2)
+let private slotAt slot = wordAt (table 3 +. slot * 2)
+
+/// The tokenizer of vocab tokens is at at: works out where its tables are,
+/// once, so that each lookup only adds (the vocabulary is the image's: a
+/// multiplication by it would be a call each time).
+let tokenizer (at: int<reu>) (vocab: int) =
+    let tables = high<int> Map.Tables
+    set tables 0 (int at)
+    set tables 1 (int at + vocab * 2)
+    set tables 2 (int at + vocab * 3)
+    set tables 3 (int at + vocab * 5)
+    set tables 4 (int at + vocab * 5 + HashSize * 2)
 
 /// The hash of length bytes at p (tool/Pack.fs builds the table with it).
 let private hash (p: nativeptr<byte>) (length: int) =
@@ -445,8 +505,7 @@ let inline private (|Piece|_|) (length: int) (p: nativeptr<byte>) =
 /// whose joined piece ranks highest is merged. ids needs room for
 /// length + 2. Returns the count. (llama2.c takes a UTF-8 character at a
 /// time; the same for ASCII, which is all a C64 types.)
-let encode (tokenizer: int<reu>) (text: nativeptr<byte>) (length: int) (ids: nativeptr<int>) =
-    start <- tokenizer
+let encode (text: nativeptr<byte>) (length: int) (ids: nativeptr<int>) =
     let space = high<byte> Map.Space
     set space 0 ' 'B
     set ids 0 1 // BOS
@@ -511,13 +570,13 @@ let inline private (|ByteToken|_|) (length: int) (at: int) (out: nativeptr<byte>
     else ValueNone
 
 /// The text of token (after previous) into out, which needs room for 32
-/// bytes; returns its length. No leading space right after BOS, and the
-/// byte itself for a piece like "<0x0A>".
-let decode (tokenizer: int<reu>) (previous: int) (token: int) (out: nativeptr<byte>) =
-    start <- tokenizer
+/// bytes; returns its length. No leading space at the start of a line
+/// (right after BOS or "\n", the byte's token 13), and the byte itself for
+/// a piece like "<0x0A>".
+let decode (previous: int) (token: int) (out: nativeptr<byte>) =
     let length = lengthOf token
     fetch (offsetOf token) out length
-    let at = if previous = 1 && get out 0 = ' 'B then 1 else 0
+    let at = if (previous = 1 || previous = 13) && get out 0 = ' 'B then 1 else 0
     let rest = length - at
     match out with
     | ByteToken rest at b ->

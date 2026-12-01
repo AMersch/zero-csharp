@@ -62,7 +62,10 @@ namespace System
 
     public class ObjectDisposedException : InvalidOperationException
     {
-        public ObjectDisposedException(string objectName) : base("Cannot access a disposed object. Object name: '" + objectName + "'.") { }
+        // .NET's message: the object's name on a line of its own, when there is one.
+        public ObjectDisposedException(string objectName)
+            : base(string.IsNullOrEmpty(objectName) ? "Cannot access a disposed object."
+                : "Cannot access a disposed object." + Environment.NewLine + "Object name: '" + objectName + "'.") { }
         public ObjectDisposedException(string objectName, string message) : base(message) { }
     }
 
@@ -155,6 +158,13 @@ namespace System
         public ArrayTypeMismatchException(string message) : base(message) { }
     }
 
+    // Convert's, for a conversion that never works (Convert.ToChar(1.5m)).
+    public class InvalidCastException : Exception
+    {
+        public InvalidCastException() : base("Specified cast is not valid.") { }
+        public InvalidCastException(string message) : base(message) { }
+    }
+
     // decimal's (Decimal.cs).
     public class ArithmeticException : Exception
     {
@@ -176,7 +186,7 @@ namespace System
 
     public class FormatException : Exception
     {
-        public FormatException() : base("FormatException") { }
+        public FormatException() : base("One of the identified items was in an invalid format.") { }
         public FormatException(string message) : base(message) { }
     }
 }

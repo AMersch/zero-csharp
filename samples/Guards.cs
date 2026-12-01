@@ -65,6 +65,7 @@ public static class Program
             Console.WriteLine("  bad-pattern          Regex.Create with a pattern that isn't valid");
             Console.WriteLine("  scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one");
             Console.WriteLine("  scratch-outer-list   a ScratchList added to inside a nested Arena.Scratch");
+            Console.WriteLine("  scratch-outer-refs   a ScratchRefList added to inside a nested Arena.Scratch");
             Console.WriteLine("  scratch-outer-text   a ScratchText appended to inside a nested Arena.Scratch");
             Console.WriteLine("  ptr-null             the Value of a null Ptr");
             Console.WriteLine("  ptr-after-reset      a Ptr used after its arena was reset (DebugChecks)");
@@ -161,6 +162,7 @@ public static class Program
             case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;
             case "scratch-outer-scope": ScratchOuterScope(); break;
             case "scratch-outer-list": ScratchOuterList(); break;
+            case "scratch-outer-refs": ScratchOuterRefs(); break;
             case "scratch-outer-text": ScratchOuterText(); break;
             case "ptr-null": PtrNull(); break;
             case "ptr-after-reset": PtrAfterReset(); break;
@@ -529,6 +531,18 @@ public static class Program
             Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref OuterScratch state) =>
             {
                 state.Items.Add(1);
+            });
+        });
+    }
+
+    static void ScratchOuterRefs()
+    {
+        Arena.Scratch(static (scoped ScratchScope scratch) =>
+        {
+            var outer = new OuterScratch { Refs = scratch.RefList<string>() };
+            Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref OuterScratch state) =>
+            {
+                state.Refs.Add("kept too long");
             });
         });
     }
@@ -920,6 +934,7 @@ public ref struct OuterScratch
 {
     public ScratchScope Scope;
     public ScratchList<int> Items;
+    public ScratchRefList<string> Refs;
     public ScratchText Text;
     public ScratchPool<int> Pool;
     public ScratchDict<int, int> Dict;

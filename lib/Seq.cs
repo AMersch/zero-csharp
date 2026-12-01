@@ -23,7 +23,9 @@
 // RefList<T>, a Dictionary (or its Keys or Values), a HashSet, a Queue, a
 // Stack, a BitArray, an ArenaList<T>, an ArenaQueue, an ArenaStack, an
 // ArenaPriorityQueue, an ArenaLinkedList, a Dict or a StrDict (or their Keys
-// or Values), an ArenaHashSet, a Pool (its items, or Handles) (AsQuery) or
+// or Values), an ArenaHashSet, a Pool (its items, or Handles), a scratch
+// collection (ScratchList, ScratchRefList, ScratchDict, ScratchHashSet,
+// ScratchPool, ScratchText's chars), a StrBuilder's chars (AsQuery) or
 // Seq.Range. The generic .NET collections are read as .NET reads them:
 // changing one while a query runs throws, as foreach over it does. A BitArray
 // is read by index (its enumerator would box each bit), the arena collections
@@ -34,9 +36,10 @@
 // .NET's collections, Where, Select and AsParallel are left to .NET's LINQ and
 // PLINQ: these would win over Enumerable's (a closer type, or C# 14's array to
 // span conversion), and code using System.Linq on .NET would then get a Query,
-// with no OrderBy or ToList(), and stop compiling. The arena collections,
-// which .NET can't see, have Where, Select and AsParallel directly. Query
-// syntax works too: `from x in numbers.AsQuery() where x > 2 select x`.
+// with no OrderBy or ToList(), and stop compiling. The arena and scratch
+// collections, which .NET can't see, have Where, Select and AsParallel
+// directly. Query syntax works too: `from x in numbers.AsQuery() where x > 2
+// select x`.
 // ToList(arena) is the way to keep results.
 //
 // Like .NET's, the operators take shortcuts where the source allows: Count of
@@ -739,6 +742,178 @@ public static partial class Seq
         where TPredicate : struct, ISeqPredicate<T>, allows ref struct
         => pool.AsQuery().Where(predicate);
 
+    // A ScratchPool, as its Pool: its items (or, through Handles, their
+    // handles) in the order its foreach gives, with the same shortcuts.
+
+    /// <summary>A query over the items of <paramref name="pool"/>, in the order its foreach gives their handles.</summary>
+    public static Query<T, SlotSource<T, PoolSlots<T>>> AsQuery<T>(this ScratchPool<T> pool) where T : unmanaged
+        => pool.Pool.AsQuery();
+
+    /// <summary>The items of <paramref name="pool"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<T, WhereSource<T, SlotSource<T, PoolSlots<T>>>> Where<T>(this ScratchPool<T> pool, Func<T, bool> predicate) where T : unmanaged
+        => pool.Pool.AsQuery().Where(predicate);
+
+    /// <summary>The items of <paramref name="pool"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<T, WhereSource<T, TState, SlotSource<T, PoolSlots<T>>>> Where<T, TState>(this ScratchPool<T> pool, TState state, Func<TState, T, bool> predicate) where T : unmanaged
+        => pool.Pool.AsQuery().Where(state, predicate);
+
+    /// <summary>Each item of <paramref name="pool"/> turned into another by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<T, TResult, SlotSource<T, PoolSlots<T>>>> Select<T, TResult>(this ScratchPool<T> pool, Func<T, TResult> selector) where T : unmanaged
+        => pool.Pool.AsQuery().Select(selector);
+
+    /// <summary>Each item of <paramref name="pool"/> turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<T, TResult, TState, SlotSource<T, PoolSlots<T>>>> Select<T, TState, TResult>(this ScratchPool<T> pool, TState state, Func<TState, T, TResult> selector) where T : unmanaged
+        => pool.Pool.AsQuery().Select(state, selector);
+
+    /// <summary>The items of <paramref name="pool"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<T, WhereStructSource<T, TPredicate, SlotSource<T, PoolSlots<T>>>> Where<T, TPredicate>(this ScratchPool<T> pool, TPredicate predicate) where T : unmanaged
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => pool.Pool.AsQuery().Where(predicate);
+
+    // The scratch collections, as what they wrap: a ScratchList as its
+    // ArenaList, a ScratchDict as its Dict, a ScratchHashSet as its
+    // ArenaHashSet. They're ref structs, so their queries can't outlive the
+    // Arena.Scratch callback that frees them.
+
+    /// <summary>A query over the items of <paramref name="list"/>, as over its ArenaList.</summary>
+    public static Query<T, ArenaListSource<T>> AsQuery<T>(this ScratchList<T> list) where T : unmanaged
+        => list.List.AsQuery();
+
+    /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<T, WhereSource<T, ArenaListSource<T>>> Where<T>(this ScratchList<T> list, Func<T, bool> predicate) where T : unmanaged
+        => list.List.AsQuery().Where(predicate);
+
+    /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<T, WhereSource<T, TState, ArenaListSource<T>>> Where<T, TState>(this ScratchList<T> list, TState state, Func<TState, T, bool> predicate) where T : unmanaged
+        => list.List.AsQuery().Where(state, predicate);
+
+    /// <summary>Each of the items of <paramref name="list"/> turned into another by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<T, TResult, ArenaListSource<T>>> Select<T, TResult>(this ScratchList<T> list, Func<T, TResult> selector) where T : unmanaged
+        => list.List.AsQuery().Select(selector);
+
+    /// <summary>Each of the items of <paramref name="list"/> turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<T, TResult, TState, ArenaListSource<T>>> Select<T, TState, TResult>(this ScratchList<T> list, TState state, Func<TState, T, TResult> selector) where T : unmanaged
+        => list.List.AsQuery().Select(state, selector);
+
+    /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<T, WhereStructSource<T, TPredicate, ArenaListSource<T>>> Where<T, TPredicate>(this ScratchList<T> list, TPredicate predicate) where T : unmanaged
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => list.List.AsQuery().Where(predicate);
+
+    /// <summary>A query over the pairs of <paramref name="dict"/>, as over its Dict.</summary>
+    public static Query<Dict<TKey, TValue>.Pair, SlotSource<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>> AsQuery<TKey, TValue>(this ScratchDict<TKey, TValue> dict)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => dict.Map.AsQuery();
+
+    /// <summary>The pairs of <paramref name="dict"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<Dict<TKey, TValue>.Pair, WhereSource<Dict<TKey, TValue>.Pair, SlotSource<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>>> Where<TKey, TValue>(this ScratchDict<TKey, TValue> dict, Func<Dict<TKey, TValue>.Pair, bool> predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => dict.Map.AsQuery().Where(predicate);
+
+    /// <summary>The pairs of <paramref name="dict"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<Dict<TKey, TValue>.Pair, WhereSource<Dict<TKey, TValue>.Pair, TState, SlotSource<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>>> Where<TKey, TValue, TState>(this ScratchDict<TKey, TValue> dict, TState state, Func<TState, Dict<TKey, TValue>.Pair, bool> predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => dict.Map.AsQuery().Where(state, predicate);
+
+    /// <summary>Each of the pairs of <paramref name="dict"/> turned into another by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<Dict<TKey, TValue>.Pair, TResult, SlotSource<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>>> Select<TKey, TValue, TResult>(this ScratchDict<TKey, TValue> dict, Func<Dict<TKey, TValue>.Pair, TResult> selector)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => dict.Map.AsQuery().Select(selector);
+
+    /// <summary>Each of the pairs of <paramref name="dict"/> turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<Dict<TKey, TValue>.Pair, TResult, TState, SlotSource<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>>> Select<TKey, TValue, TState, TResult>(this ScratchDict<TKey, TValue> dict, TState state, Func<TState, Dict<TKey, TValue>.Pair, TResult> selector)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => dict.Map.AsQuery().Select(state, selector);
+
+    /// <summary>The pairs of <paramref name="dict"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<Dict<TKey, TValue>.Pair, WhereStructSource<Dict<TKey, TValue>.Pair, TPredicate, SlotSource<Dict<TKey, TValue>.Pair, DictSlots<TKey, TValue>>>> Where<TKey, TValue, TPredicate>(this ScratchDict<TKey, TValue> dict, TPredicate predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        where TPredicate : struct, ISeqPredicate<Dict<TKey, TValue>.Pair>, allows ref struct
+        => dict.Map.AsQuery().Where(predicate);
+
+    /// <summary>A query over the items of <paramref name="set"/>, as over its ArenaHashSet.</summary>
+    public static Query<T, SlotSource<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>> AsQuery<T>(this ScratchHashSet<T> set) where T : unmanaged
+        => set.Set.AsQuery();
+
+    /// <summary>The items of <paramref name="set"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<T, WhereSource<T, SlotSource<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>>> Where<T>(this ScratchHashSet<T> set, Func<T, bool> predicate) where T : unmanaged
+        => set.Set.AsQuery().Where(predicate);
+
+    /// <summary>The items of <paramref name="set"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<T, WhereSource<T, TState, SlotSource<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>>> Where<T, TState>(this ScratchHashSet<T> set, TState state, Func<TState, T, bool> predicate) where T : unmanaged
+        => set.Set.AsQuery().Where(state, predicate);
+
+    /// <summary>Each of the items of <paramref name="set"/> turned into another by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<T, TResult, SlotSource<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>>> Select<T, TResult>(this ScratchHashSet<T> set, Func<T, TResult> selector) where T : unmanaged
+        => set.Set.AsQuery().Select(selector);
+
+    /// <summary>Each of the items of <paramref name="set"/> turned into another by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<T, TResult, TState, SlotSource<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>>> Select<T, TState, TResult>(this ScratchHashSet<T> set, TState state, Func<TState, T, TResult> selector) where T : unmanaged
+        => set.Set.AsQuery().Select(state, selector);
+
+    /// <summary>The items of <paramref name="set"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<T, WhereStructSource<T, TPredicate, SlotSource<T, ArenaHashSetSlots<T, DefaultEqualityComparer<T>>>>> Where<T, TPredicate>(this ScratchHashSet<T> set, TPredicate predicate) where T : unmanaged
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => set.Set.AsQuery().Where(predicate);
+
+    /// <summary>A query over the chars of <paramref name="text"/> so far, as over its AsSpan().</summary>
+    public static Query<char, SpanSource<char>> AsQuery(this ScratchText text)
+        => text.AsSpan().AsQuery();
+
+    /// <summary>The chars of <paramref name="text"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<char, WhereSource<char, SpanSource<char>>> Where(this ScratchText text, Func<char, bool> predicate)
+        => text.AsSpan().AsQuery().Where(predicate);
+
+    /// <summary>The chars of <paramref name="text"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<char, WhereSource<char, TState, SpanSource<char>>> Where<TState>(this ScratchText text, TState state, Func<TState, char, bool> predicate)
+        => text.AsSpan().AsQuery().Where(state, predicate);
+
+    /// <summary>Each char of <paramref name="text"/> turned into something else by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<char, TResult, SpanSource<char>>> Select<TResult>(this ScratchText text, Func<char, TResult> selector)
+        => text.AsSpan().AsQuery().Select(selector);
+
+    /// <summary>Each char of <paramref name="text"/> turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<char, TResult, TState, SpanSource<char>>> Select<TState, TResult>(this ScratchText text, TState state, Func<TState, char, TResult> selector)
+        => text.AsSpan().AsQuery().Select(state, selector);
+
+    /// <summary>The chars of <paramref name="text"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<char, WhereStructSource<char, TPredicate, SpanSource<char>>> Where<TPredicate>(this ScratchText text, TPredicate predicate)
+        where TPredicate : struct, ISeqPredicate<char>, allows ref struct
+        => text.AsSpan().AsQuery().Where(predicate);
+
+    // A StrBuilder's chars, as a ScratchText's: through its AsSpan().
+
+    /// <summary>A query over the chars of <paramref name="text"/> so far, as over its AsSpan().</summary>
+    public static Query<char, SpanSource<char>> AsQuery(this StrBuilder text)
+        => text.AsSpan().AsQuery();
+
+    /// <summary>The chars of <paramref name="text"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<char, WhereSource<char, SpanSource<char>>> Where(this StrBuilder text, Func<char, bool> predicate)
+        => text.AsSpan().AsQuery().Where(predicate);
+
+    /// <summary>The chars of <paramref name="text"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<char, WhereSource<char, TState, SpanSource<char>>> Where<TState>(this StrBuilder text, TState state, Func<TState, char, bool> predicate)
+        => text.AsSpan().AsQuery().Where(state, predicate);
+
+    /// <summary>Each char of <paramref name="text"/> turned into something else by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<char, TResult, SpanSource<char>>> Select<TResult>(this StrBuilder text, Func<char, TResult> selector)
+        => text.AsSpan().AsQuery().Select(selector);
+
+    /// <summary>Each char of <paramref name="text"/> turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<char, TResult, TState, SpanSource<char>>> Select<TState, TResult>(this StrBuilder text, TState state, Func<TState, char, TResult> selector)
+        => text.AsSpan().AsQuery().Select(state, selector);
+
+    /// <summary>The chars of <paramref name="text"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<char, WhereStructSource<char, TPredicate, SpanSource<char>>> Where<TPredicate>(this StrBuilder text, TPredicate predicate)
+        where TPredicate : struct, ISeqPredicate<char>, allows ref struct
+        => text.AsSpan().AsQuery().Where(predicate);
+
     /// <summary>A query over the pairs of <paramref name="dict"/>, in the order foreach gives. As with foreach, don't add or remove meanwhile: items move.</summary>
     public static Query<StrDict<TValue>.Pair, SlotSource<StrDict<TValue>.Pair, StrDictSlots<TValue>>> AsQuery<TValue>(this StrDict<TValue> dict)
     {
@@ -873,6 +1048,80 @@ public static partial class Seq
         where TPredicate : struct, ISeqPredicate<TValue>, allows ref struct
         => values.AsQuery().Where(predicate);
 
+    /// <summary>A query over the keys in a ScratchDict, as over its Dict's.</summary>
+    public static Query<TKey, SlotSource<TKey, DictKeySlots<TKey, TValue, DefaultEqualityComparer<TKey>>>> AsQuery<TKey, TValue>(this ScratchDictKeys<TKey, TValue> keys)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => keys.Keys.AsQuery();
+
+    /// <summary>The keys in a ScratchDict that <paramref name="predicate"/> accepts.</summary>
+    public static Query<TKey, WhereSource<TKey, SlotSource<TKey, DictKeySlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Where<TKey, TValue>(this ScratchDictKeys<TKey, TValue> keys, Func<TKey, bool> predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => keys.Keys.AsQuery().Where(predicate);
+
+    /// <summary>The keys in a ScratchDict that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TKey, WhereSource<TKey, TState, SlotSource<TKey, DictKeySlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Where<TKey, TValue, TState>(this ScratchDictKeys<TKey, TValue> keys, TState state, Func<TState, TKey, bool> predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => keys.Keys.AsQuery().Where(state, predicate);
+
+    /// <summary>Each of the keys in a ScratchDict turned into something else by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<TKey, TResult, SlotSource<TKey, DictKeySlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Select<TKey, TValue, TResult>(this ScratchDictKeys<TKey, TValue> keys, Func<TKey, TResult> selector)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => keys.Keys.AsQuery().Select(selector);
+
+    /// <summary>Each of the keys in a ScratchDict turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<TKey, TResult, TState, SlotSource<TKey, DictKeySlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Select<TKey, TValue, TState, TResult>(this ScratchDictKeys<TKey, TValue> keys, TState state, Func<TState, TKey, TResult> selector)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => keys.Keys.AsQuery().Select(state, selector);
+
+    /// <summary>The keys in a ScratchDict that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<TKey, WhereStructSource<TKey, TPredicate, SlotSource<TKey, DictKeySlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Where<TKey, TValue, TPredicate>(this ScratchDictKeys<TKey, TValue> keys, TPredicate predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        where TPredicate : struct, ISeqPredicate<TKey>, allows ref struct
+        => keys.Keys.AsQuery().Where(predicate);
+
+    /// <summary>A query over the values in a ScratchDict, as over its Dict's.</summary>
+    public static Query<TValue, SlotSource<TValue, DictValueSlots<TKey, TValue, DefaultEqualityComparer<TKey>>>> AsQuery<TKey, TValue>(this ScratchDictValues<TKey, TValue> values)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => values.Values.AsQuery();
+
+    /// <summary>The values in a ScratchDict that <paramref name="predicate"/> accepts.</summary>
+    public static Query<TValue, WhereSource<TValue, SlotSource<TValue, DictValueSlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Where<TKey, TValue>(this ScratchDictValues<TKey, TValue> values, Func<TValue, bool> predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => values.Values.AsQuery().Where(predicate);
+
+    /// <summary>The values in a ScratchDict that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TValue, WhereSource<TValue, TState, SlotSource<TValue, DictValueSlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Where<TKey, TValue, TState>(this ScratchDictValues<TKey, TValue> values, TState state, Func<TState, TValue, bool> predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => values.Values.AsQuery().Where(state, predicate);
+
+    /// <summary>Each of the values in a ScratchDict turned into something else by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<TValue, TResult, SlotSource<TValue, DictValueSlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Select<TKey, TValue, TResult>(this ScratchDictValues<TKey, TValue> values, Func<TValue, TResult> selector)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => values.Values.AsQuery().Select(selector);
+
+    /// <summary>Each of the values in a ScratchDict turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<TValue, TResult, TState, SlotSource<TValue, DictValueSlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Select<TKey, TValue, TState, TResult>(this ScratchDictValues<TKey, TValue> values, TState state, Func<TState, TValue, TResult> selector)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        => values.Values.AsQuery().Select(state, selector);
+
+    /// <summary>The values in a ScratchDict that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<TValue, WhereStructSource<TValue, TPredicate, SlotSource<TValue, DictValueSlots<TKey, TValue, DefaultEqualityComparer<TKey>>>>> Where<TKey, TValue, TPredicate>(this ScratchDictValues<TKey, TValue> values, TPredicate predicate)
+        where TKey : unmanaged
+        where TValue : unmanaged
+        where TPredicate : struct, ISeqPredicate<TValue>, allows ref struct
+        => values.Values.AsQuery().Where(predicate);
+
     /// <summary>A query over the keys in a StrDict, in the order its foreach gives.</summary>
     public static Query<string, SlotSource<string, StrDictKeySlots<TValue>>> AsQuery<TValue>(this StrDictKeys<TValue> keys)
     {
@@ -953,6 +1202,31 @@ public static partial class Seq
     public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this RefList<T> list, TPredicate predicate) where T : class
         where TPredicate : struct, ISeqPredicate<T>, allows ref struct
         => list.AsQuery().Where(predicate);
+
+    /// <summary>A query over the references in <paramref name="list"/>, as over its RefList; it can't outlive the callback.</summary>
+    public static Query<T, RefListSource<T>> AsQuery<T>(this ScratchRefList<T> list) where T : class
+        => list.List.AsQuery();
+
+    /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts.</summary>
+    public static Query<T, WhereSource<T, RefListSource<T>>> Where<T>(this ScratchRefList<T> list, Func<T, bool> predicate) where T : class
+        => list.List.AsQuery().Where(predicate);
+
+    /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/> accepts, with <paramref name="state"/> passed to it.</summary>
+    public static Query<T, WhereSource<T, TState, RefListSource<T>>> Where<T, TState>(this ScratchRefList<T> list, TState state, Func<TState, T, bool> predicate) where T : class
+        => list.List.AsQuery().Where(state, predicate);
+
+    /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>.</summary>
+    public static Query<TResult, SelectSource<T, TResult, RefListSource<T>>> Select<T, TResult>(this ScratchRefList<T> list, Func<T, TResult> selector) where T : class
+        => list.List.AsQuery().Select(selector);
+
+    /// <summary>Each item of <paramref name="list"/> turned into something else by <paramref name="selector"/>, with <paramref name="state"/> passed to it.</summary>
+    public static Query<TResult, SelectSource<T, TResult, TState, RefListSource<T>>> Select<T, TState, TResult>(this ScratchRefList<T> list, TState state, Func<TState, T, TResult> selector) where T : class
+        => list.List.AsQuery().Select(state, selector);
+
+    /// <summary>The items of <paramref name="list"/> that <paramref name="predicate"/>, a struct, accepts.</summary>
+    public static Query<T, WhereStructSource<T, TPredicate, RefListSource<T>>> Where<T, TPredicate>(this ScratchRefList<T> list, TPredicate predicate) where T : class
+        where TPredicate : struct, ISeqPredicate<T>, allows ref struct
+        => list.List.AsQuery().Where(predicate);
 
     /// <summary>The <paramref name="count"/> numbers from <paramref name="start"/> up.</summary>
     public static Query<int, RangeSource> Range(int start, int count)

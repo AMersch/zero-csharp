@@ -18,21 +18,22 @@ while it runs. `samples/Queries.cs` uses all of them and checks the allocation c
 Queries start from a span, an array, a `string` (its chars), a `List<T>`, a `Dictionary` (or its `Keys` or
 `Values`), a `HashSet`, a `Queue`, a `Stack`, a `BitArray`, an `ArenaList<T>` (through `AsQuery()` or `AsSpan()`),
 a `RefList<T>`, an `ArenaQueue`, an `ArenaStack`, an `ArenaPriorityQueue`, an `ArenaLinkedList`, a `Dict` or a
-`StrDict` (or their `Keys` or `Values`), an `ArenaHashSet`, a `Pool` (its items, or its `Handles`) or `Seq.Range`,
-and chain like LINQ's. The generic .NET collections are read as .NET reads them: changing one while a query over it
-runs throws an `InvalidOperationException`, as `foreach` over it does, and the selector runs as often as on .NET. A
-`BitArray` is read by index (its enumerator would box each bit), with the answers of .NET's `bits.Cast<bool>()`;
-its `Where` and `Select` are this library's own, since .NET's LINQ needs the `Cast<bool>()` first. The arena
-collections are read in the order their `foreach` gives: an `ArenaQueue` oldest first, an `ArenaStack` newest
-first, an `ArenaLinkedList` first to last, a `Dict`, a `StrDict`, an `ArenaHashSet` or a `Pool` slot by slot. An
-`ArenaPriorityQueue` gives its elements with their priorities, as `(Element, Priority)` pairs in no particular
-order, as .NET's `UnorderedItems` does.
+`StrDict` (or their `Keys` or `Values`), an `ArenaHashSet`, a `Pool` (its items, or its `Handles`), a scratch
+collection (`ScratchList`, `ScratchRefList`, `ScratchDict`, `ScratchHashSet`, `ScratchPool`, or a `ScratchText`'s
+chars), a `StrBuilder`'s chars or `Seq.Range`, and chain like LINQ's. The generic .NET collections are read as .NET
+reads them: changing one while a query over it runs throws an `InvalidOperationException`, as `foreach` over it
+does, and the selector runs as often as on .NET. A `BitArray` is read by index (its enumerator would box each bit),
+with the answers of .NET's `bits.Cast<bool>()`; its `Where` and `Select` are this library's own, since .NET's LINQ
+needs the `Cast<bool>()` first. The arena collections are read in the order their `foreach` gives: an `ArenaQueue`
+oldest first, an `ArenaStack` newest first, an `ArenaLinkedList` first to last, a `Dict`, a `StrDict`, an
+`ArenaHashSet` or a `Pool` slot by slot. An `ArenaPriorityQueue` gives its elements with their priorities, as
+`(Element, Priority)` pairs in no particular order, as .NET's `UnorderedItems` does.
 
 A query starts from `AsQuery()`. On an array, a span, a `string` and .NET's collections, `Where`, `Select` and
 `AsParallel` are .NET's own LINQ and PLINQ, so code written with `using System.Linq` works here as it does on .NET,
 `.OrderBy`, `.ToList()` and the rest included. This library's operators, which allocate nothing, start from
-`numbers.AsQuery()`. The arena collections, which .NET's LINQ can't see, also have `Where`, `Select` and
-`AsParallel` directly.
+`numbers.AsQuery()`. The arena and scratch collections, which .NET's LINQ can't see, also have `Where`, `Select`
+and `AsParallel` directly.
 
 <!-- sample: samples/Queries.cs operators -->
 ```csharp

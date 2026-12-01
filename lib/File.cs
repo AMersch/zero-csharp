@@ -17,8 +17,8 @@
 // functions that return one, a FileError saying why.
 //
 // Copy, Move, Remove, GetInfo, CreateNew and the FileError forms of the open
-// functions work on Linux, macOS, Windows and WebAssembly; they use the calls
-// lib/FileSystem.cs describes. The rest works everywhere.
+// functions work on Linux, macOS, Windows, WebAssembly and the Commander X16;
+// they use the calls lib/FileSystem.cs describes. The rest works everywhere.
 //
 // Underneath are the C library's stdio functions (fopen, fread, fwrite,
 // fseeko, ftello, fclose, remove): the system's own on Linux, macOS, Windows

@@ -10,8 +10,9 @@
 // Universal CRT also has are linked with /wrap:, as fopen is, and take UTF-8.
 //
 // Directories, file information, moving and copying work on Linux, macOS,
-// Windows, Android and WebAssembly (under wasmtime, inside the directories given with
-// --dir). Path's functions work everywhere: they only look at text.
+// Windows, Android, WebAssembly (under wasmtime, inside the directories given with
+// --dir) and the Commander X16. Path's functions work everywhere: they only look
+// at text.
 // ZeroSystem(), in each target's assembly or runtime file, says which system
 // this is.
 

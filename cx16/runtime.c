@@ -43,7 +43,11 @@ i32 __managed__Main(i32 argc, char **argv);
 #define FIXED_RAM __attribute__((noinline))
 
 static char in_emulator;
-static int file_errno;          // what lib/FileSystem.cs reads after a failed call: C's error numbers
+// What lib/FileSystem.cs reads after a failed call: C's error numbers. C# reads and
+// clears it as an int of 4 bytes, where C's has 2, so it has room for 4: the upper
+// two are only ever 0.
+static union { int value; i32 csharp; } error_number;
+#define file_errno error_number.value
 static unsigned char program_device;    // the device the program was loaded from (set in main)
 #ifdef CX16_FILES
 static void files_shutdown(void);
@@ -569,6 +573,11 @@ static void read_wall_clock(void)
     wall_jiffies = jiffies();
     wall_known = 1;
 }
+
+// getentropy for Guid.NewGuid and lib/CryptoRandom.cs: a Commander X16 has nothing a key
+// could come from, so it always fails, and they throw CryptographicException
+// rather than hand out bytes that only look random (as on DOS).
+i32 cs_getentropy(void *buffer, u32 length) { (void)buffer; (void)length; return -1; }
 
 i32 cs_clock_gettime(i32 clock, i64 *timespec)
 {
@@ -1903,7 +1912,8 @@ float cs_rintf(float x) { return roundevenf(x); }
 // MAX_FILES) and this keeps the position itself. A file opened for reading can be moved
 // anywhere: forward by reading and throwing the bytes away, backward by opening it again,
 // and the end by reading to it. That is slow (File.Length reads a file through twice) but
-// it works. A file opened for writing or appending can only "move" to where it is.
+// it works. A file opened for writing or appending can only "move" to where it is, which is
+// its end.
 //
 // Every file is read and written byte for byte. CBM DOS won't write over a file, so one
 // that is written is removed first. Logical file numbers and secondary addresses: 2 to 5
@@ -2178,6 +2188,8 @@ FIXED_RAM i32 cs_fopen(const char *given, const char *mode)
     long size = 0;
     if (how == 'w')
         scratch(device, path);
+    // A file that is appended to is at its end, which only its folder's listing knows.
+    long length = how == 'a' ? file_size(device, path) : 0;
     if (both) {
         // ",M" makes a file that isn't there, which "r+" must not do; "w+" makes it first.
         if (!open_channel(slot, device, path, how))
@@ -2194,7 +2206,7 @@ FIXED_RAM i32 cs_fopen(const char *given, const char *mode)
     }
     files[slot].device = device;
     files[slot].mode = how;
-    files[slot].position = 0;
+    files[slot].position = length > 0 ? (unsigned long)length : 0;     // -1: it is a new file
     files[slot].size = (unsigned long)size;
     files[slot].ended = 0;
     files[slot].moved = 0;
@@ -2357,8 +2369,11 @@ FIXED_RAM i32 cs_fseeko(i32 handle, long long offset, i32 origin)
         }
         return 0;
     }
-    if (files[slot].mode != 'r')
-        return origin == 0 && offset == (long long)files[slot].position ? 0 : -1;
+    if (files[slot].mode != 'r') {
+        // Written front to back: the end is where it is, and there is no other place to be.
+        long long here = (long long)files[slot].position;
+        return offset + (origin == 0 ? 0 : here) == here ? 0 : -1;
+    }
 
     long long target;
     if (origin == 2) {      // SEEK_END: the end is where reading stops
@@ -2756,7 +2771,7 @@ static char look_up(unsigned char device, const char *given, u32 *size, long lon
     return kind;
 }
 
-static long file_size(unsigned char device, const char *path)
+__attribute__((noinline)) static long file_size(unsigned char device, const char *path)
 {
     u32 size;
     long long seconds;
@@ -3187,7 +3202,7 @@ __asm__(
 
 // lib/FileSystem.cs asks which system this is: 11, the Commander X16.
 i32 cs_ZeroSystem(void) { return 11; }
-void *cs___errno_location(void) { return &file_errno; }
+void *cs___errno_location(void) { return &error_number; }
 // FileStream buffers in C#: nothing to switch off or write out here.
 i32 cs_setvbuf(i32 stream, void *buffer, i32 how, u32 size) { (void)stream; (void)buffer; (void)how; (void)size; return 0; }
 i32 cs_fflush(i32 stream) { (void)stream; return 0; }
@@ -4853,7 +4868,7 @@ FIXED_RAM void cs_cx16_bank_fill(i32 bank, i32 offset, i32 value, i32 count)
 
 // A file straight into the banks, for Banks.Load: the KERNAL's headerless LOAD
 // (secondary address 2: every byte of the file counts), which carries on into
-// the next bank when one is full. None of the file functions further down are
+// the next bank when one is full. None of the file functions (CX16_FILES) are
 // needed for it, so a program that only loads stays small. The number of bytes
 // read, or -1.
 FIXED_RAM i32 cs_cx16_bank_load(i32 bank, i32 offset, const unsigned short *name, i32 length)

@@ -5,8 +5,9 @@
 //       Out.Line(entry.Name, entry.IsDirectory ? "/" : "");
 //   Directory.Delete("logs", recursive: true);
 //
-// Linux, macOS, Windows and WebAssembly (see lib/FileSystem.cs). Failures come
-// back as a FileError rather than ending the program.
+// Linux, macOS, Windows, WebAssembly and the Commander X16 (see
+// lib/FileSystem.cs). Failures come back as a FileError rather than ending the
+// program.
 
 using System;
 using System.Runtime.InteropServices;

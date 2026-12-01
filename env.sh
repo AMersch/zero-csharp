@@ -20,13 +20,24 @@ BFLAT_DIR=${BFLAT_DIR:-${BFLAT_FORK:-../bflat}/layouts/linux-glibc-$HOST_ARCH}
 # programs; ./build.sh --mac has it compile only, and links on the Mac.
 IMAGE="bflat-zero-build:2-$HOST_ARCH"
 
+# ensure_image [x64|arm64]: builds the image for that architecture (default
+# this machine's, $IMAGE) if it isn't there yet. Each architecture has its own
+# tag: an image is built for one platform, and docker run --platform with
+# another doesn't find it. sdk/trim-layout.sh runs an x64 layout's own bflat,
+# so it needs the x64 image on an Apple Silicon Mac too (emulated).
 ensure_image() {
+    local arch=${1:-$HOST_ARCH} platform
+    case "$arch" in
+        x64)   platform=linux/amd64 ;;
+        arm64) platform=linux/arm64 ;;
+        *) echo "Error: no build image for architecture '$arch'." >&2; exit 1 ;;
+    esac
     if ! command -v docker >/dev/null 2>&1; then
         echo "Error: Docker is required on macOS (bflat runs in a Linux container)." >&2
         exit 1
     fi
-    if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-        docker build --platform "$DOCKER_PLATFORM" -t "$IMAGE" docker
+    if ! docker image inspect "bflat-zero-build:2-$arch" >/dev/null 2>&1; then
+        docker build --platform "$platform" -t "bflat-zero-build:2-$arch" docker
     fi
 }
 
@@ -193,6 +204,27 @@ arm_board() {
             return 1 ;;
     esac
 }
+
+# 32-bit RISC-V microcontrollers (./build.sh, ./run.sh and ./test.sh with
+# --riscv): the same bitcode once more, for the RP2350's other cores, Hazard3
+# (RV32IMAC and bit manipulation, no floating-point unit). Ubuntu 24.04's
+# clang 18 compiles it (the LLVM that wrote the bitcode) and picolibc for
+# RISC-V is the C library; both are in the zero-riscv-tools image
+# (docker/riscv.Dockerfile), built on first use. The programs run in QEMU,
+# with semihosting, as the Cortex-M ones do: on its empty machine, a RISC-V
+# processor and 1 GB of RAM from address 0, laid out like the RP2350
+# (riscv/qemu.ld.in says why not on one of its RISC-V boards). No real board
+# yet.
+#
+# The empty machine has no timer (ZERO_MTIME 0: Board.StartTicks returns
+# false) and no LED (a word of RAM nothing else uses stands in).
+RISCV_IMAGE=zero-riscv-tools
+RISCV_TARGET=(--target=riscv32-unknown-elf -march=rv32imac_zicsr_zifencei_zba_zbb_zbs -mabi=ilp32)
+RISCV_MULTILIB=rv32imac/ilp32
+RISCV_LAYOUT=riscv/qemu.ld.in
+RISCV_MACHINE=(-M none -cpu rv32 -m 1G)
+RISCV_DEFINES=(-DSHADOW_STACK_SIZE=16384 -DZERO_LED_REGISTER=0x3fff0000 -DZERO_CPU_HZ=10000000
+    -DZERO_MTIME=0 -DZERO_MTIMECMP=0 -DZERO_MTIME_HZ=1)
 
 # UEFI (./build.sh --uefi, ./run.sh --uefi): programs the firmware starts,
 # run in QEMU with OVMF, the UEFI firmware from the EDK II project. QEMU ships

@@ -28,6 +28,10 @@ public static class Out
     static Buffer s_buffer;
     static int s_length;
 
+    // Whether Flush writes to standard error instead: set only while
+    // Console.Error writes its text through this buffer (lib/Console.cs).
+    internal static bool s_toError;
+
     public static void Write(ReadOnlySpan<char> text)
     {
         for (int i = 0; i < text.Length; i++)
@@ -158,7 +162,7 @@ public static class Out
         {
             // SAFETY: s_length <= Capacity, so write() reads only initialized buffer bytes.
             fixed (byte* p = s_buffer.Bytes)
-                write(1, p, (nuint)s_length);
+                write(s_toError ? 2 : 1, p, (nuint)s_length);
         }
         s_length = 0;
     }

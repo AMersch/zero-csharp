@@ -11,6 +11,9 @@ RAM and the VERA video chip. It is the Commodore 64 pipeline with another memory
 compiled to LLVM bitcode, rewritten for 16-bit addresses and compiled by llvm-mos, which has a `cx16`
 platform. [Build for the Commodore 64](build-for-c64.html) explains the pipeline and its limits.
 
+**This target is community-maintained,** by [AMersch](https://github.com/AMersch). CI doesn't wait for it
+(its tests need x16emu and the X16's ROM), and changes to the C64's runtime aren't carried over by themselves.
+
 The X16 has far more memory than a C64 (512 KB of banked RAM as the emulator starts, up to 2 MB), but a
 program's pointers are 16 bits, so what it can address directly is the fixed RAM from $0801 to $9EFF:
 38 KB, against about 50 KB on the C64. The rest is banked through an 8 KB window at $A000. Code that
@@ -128,14 +131,15 @@ File.TryReadAllText(arena, "//levels/:one.txt", out string text);
 - **Moving about:** a file opened for reading can be moved anywhere with `Seek`, and `Length` and
   `Position` work, but only by reading (forward) or opening it again (backward): `Length` reads a file
   through twice. A file opened for writing, or for appending, can only go on from where it is.
-  `File.OpenAppend` adds to a file; `File.Create` replaces one. A `FileStream` opened to read and write moves
+  `File.OpenAppend` adds to a file (it reads the folder's listing to find the end); `File.Create` replaces one. A `FileStream` opened to read and write moves
   anywhere at no cost (below).
 - **Limits:** four files open at once. `File.Delete` says false for a file that isn't there.
 
 ### The other file APIs
 
 The rest of `File`, `Directory`, `Path` and `FileStream` work as on the other systems, through
-`cx16/runtime.c`:
+`cx16/runtime.c`, except the asynchronous forms (`ReadAllTextAsync` and the like), which need threads: a program
+that calls them doesn't build.
 
 ```csharp no-sample
 File.GetInfo("a.txt", out FileInfo info);  // length, date, folder or not
@@ -154,7 +158,10 @@ using var save = new FileStream("save.bin", FileMode.OpenOrCreate,
   `Directory.Enumerate` holds the folder's entries on the heap until the loop ends.
 - **No `catch`:** on the 6502 an exception ends the program. Use the forms that return a `FileError`
   (`FileStream.TryOpen`).
-- **Names** don't tell capitals apart (FAT32), and can't hold a comma, `*` or `?`.
+- **Names** don't tell capitals apart (FAT32), and can't hold a comma, `*` or `?`. A path is at most 127 bytes:
+  the buffers for it are on the stack.
+- **Appending** finds the file's end in the folder's listing. A drive on the serial bus counts in blocks, so
+  there an appended file's `Position` and `Length` are only about right.
 
 ### Folders
 
@@ -179,18 +186,20 @@ Disk.Command("md:levels");  // make a folder; "cd:..", "rd:levels", "r:new=old"
   it was. The bank holds some 250 entries; `Disk.IsComplete` says false if there were more.
 - It says false for a folder or a device that isn't there.
 - A drive on the serial bus gives sizes in blocks of 254 bytes, not bytes. Nothing here was tried with one.
-- `samples/DiskFiles.cs` and `DiskList.cs` test all of it; `samples/Files.cs` is for the other targets (it wants
-  64 KB arenas and writes into the middle of files).
+- `samples/DiskList.cs` and `DiskFolders.cs` test it. `samples/DiskFiles.cs`, `DiskInfo.cs` and `DiskChange.cs`
+  test the files; `samples/Files.cs` is for the other targets (it wants 64 KB arenas and writes into the middle
+  of files).
 
 ### On the emulator and on a card
 
 Without a card image the emulator serves a folder of the computer as the disk (`-fsroot`, which `run.sh` points
 at `bin/cx16/`). That is more forgiving than the SD card's own DOS, and different with folders: a listing of a
-named folder shows the root, so `Directory.Enumerate` and `Disk` can't list one there. It also takes no folder in
+named folder shows the root, so `Directory.Enumerate` and `Disk` can't list one there, and
+`Directory.Delete(path, recursive: true)` fails with `NotFound`. It also takes no folder in
 CBM DOS's `folder/:name` form: the library sends plain paths, and so should `Disk.Command`
 (`"s:folder/name"`), or a file of the same name in the root is removed, which is a file on your computer. `X16_SDCARD=sdcard.img.zip ./run.sh --cx16 Name` runs a program with a copy of a card
-image instead (the emulator's release has an empty one), and `./test.sh --cx16` runs `samples/DiskFiles.cs` and
-`DiskList.cs` both ways.
+image instead (the emulator's release has an empty one), and where there is one, `./test.sh --cx16` runs the
+samples that use the disk both ways.
 
 ## Screen modes
 
@@ -613,9 +622,10 @@ int length = Banks.Load(0, "level1.bin");     // or "data/level1.bin"
 ```
 
 It is one KERNAL `LOAD`, without the code behind `File`: a program that only loads a file came out at
-13 KB where one that opens and reads it was 27 KB. The name is ASCII, in the current folder of the drive
-the program came from. Leave room: the length isn't known before the file is read, and a file longer than
-the banks from that address on overwrites what is there. `samples/BankLoad.cs` checks it.
+6 KB, where one that reads it with `File` and writes it to the banks was 24 KB. The name is ASCII, in the
+current folder of the drive the program came from. Leave room: the length isn't known before the file is
+read, and a file longer than the banks from that address on overwrites what is there.
+`samples/BankLoad.cs` checks it.
 
 ### Arrays in the banks
 

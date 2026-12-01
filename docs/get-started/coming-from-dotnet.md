@@ -36,6 +36,7 @@ instead, and lists what compiles as usual but behaves differently.
 | `Process.Start` | `Process`, with .NET 11's API | [Start programs](../how-to/start-programs.html) |
 | `Utf8JsonReader`, `Utf8JsonWriter` | The same, in `System.Text.Json` | [Read and write JSON](../how-to/read-and-write-json.html) |
 | `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeZoneInfo`, `Stopwatch` | The same, in zerocore; local time from the system's zone, with no time zone database for other zones | [Work with dates and times](../how-to/work-with-dates-and-times.html) |
+| `Guid`, `Guid.NewGuid`, `Guid.CreateVersion7` | The same, in zerocore; new ones need a source of random bytes, which DOS, microcontrollers and the C64 don't have | [Unique identifiers](../how-to/use-cryptography.html#unique-identifiers) |
 | `Random` | `Random`, a struct with .NET's method names: pass it by `ref` | [Use the clock and random numbers](../how-to/use-the-clock-and-random-numbers.html) |
 | `Environment.Exit`, `GetEnvironmentVariable`, `ProcessorCount`, `TickCount64`, `NewLine` | The same, in zerocore; `NewLine` is `"\n"` on every target | [Read environment variables and exit](../how-to/use-the-environment.html) |
 | `Vector128.IsHardwareAccelerated`, `Avx2.IsSupported` at run time | Decided when building, by `ZeroInstructionSet` (`-m`) | [Use SIMD](../how-to/use-simd.html) |

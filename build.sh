@@ -59,6 +59,7 @@
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
+#         ./build.sh --generate [Sample...]  only the source generators' code (bin/gen/<Sample>.g.cs)
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS),
@@ -174,14 +175,16 @@ ALL_SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonSerialization
+    JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions with Catch.Run,
+# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors and JsonSerializationErrors catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -242,6 +245,8 @@ DOS_SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonSerialization
+    JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -315,9 +320,10 @@ CX16_SAMPLES=(
 # the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
 # NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
 # SPI driver on QEMU's PL022: Pico 2 only), PioAsm (the PIO assembler: Pico
-# 2 only), and Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
+# 2 only), Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
 # buses, second core, PIO, DMA and USB: Pico 2 only, and run only on the
-# chip: test.sh leaves them out). The Uno R4
+# chip: test.sh leaves them out), and PicoHardware (the examples of
+# docs/how-to/use-pico2-hardware.md, also only on the chip). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -374,6 +380,8 @@ ARM_SAMPLES=(
     Json
     JsonErrors
     JsonDocuments
+    JsonSerialization
+    JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers
@@ -386,6 +394,7 @@ ARM_SAMPLES=(
     PioAsm
     Pio
     UsbConsole
+    PicoHardware
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
@@ -422,8 +431,8 @@ R4_SAMPLES=(
 # these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
 # Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
-# UsbConsole attaches its handler to the NVIC.
-NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole "
+# UsbConsole and PicoHardware attach handlers to the NVIC.
+NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")
@@ -574,6 +583,10 @@ sample_sources() {
         return
     fi
     echo "samples/$1.cs"
+    # A [JsonSerializable] context's code, from generate_sources.
+    if grep -q '\[JsonSerializable' "samples/$1.cs"; then
+        echo "bin/gen/$1.g.cs"
+    fi
     if [ "$1" = Llama ]; then
         scripts/llama-model-cs.sh bin/gen/Stories260K.cs
         echo bin/gen/Stories260K.cs
@@ -792,6 +805,30 @@ build_bitcode_tool() {
 
 zero_bitcode() {
     dotnet bin/tools/zero-bitcode/zero-bitcode.dll "$@"
+}
+
+# The source generators of the SDK (sdk/ZeroCSharp.Json, for [JsonSerializable]
+# contexts), which bflat can't run: zero-generate (sdk/ZeroCSharp.Generate)
+# runs them on the host before the build, for the samples that need them, and
+# writes what they generate to bin/gen/<sample>.g.cs (sample_sources).
+generate_sources() {
+    local wanted=() name
+    for name in "$@"; do
+        if [ -f "samples/$name.cs" ] && grep -q '\[JsonSerializable' "samples/$name.cs"; then
+            wanted+=("samples/$name.cs")
+        fi
+    done
+    [ ${#wanted[@]} -gt 0 ] || return 0
+    if ! command -v dotnet >/dev/null 2>&1; then
+        echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of ${wanted[*]} (sdk/ZeroCSharp.Generate)" >&2
+        exit 1
+    fi
+    mkdir -p bin/tools
+    if ! dotnet build sdk/ZeroCSharp.Generate -c Release -o bin/tools/zero-generate -v q -nologo > bin/tools/zero-generate.log 2>&1; then
+        cat bin/tools/zero-generate.log >&2
+        exit 1
+    fi
+    dotnet bin/tools/zero-generate/zero-generate.dll bin/gen "${wanted[@]}" -- $(find zerocore -name '*.cs' | sort) lib/*.cs || exit 1
 }
 
 DOS_CORE=bin/dos/System.Private.CoreLib.dll
@@ -1787,6 +1824,7 @@ case "${1:-}" in
     --uefi) TARGET=uefi; shift ;;
     --must-not-compile) TARGET=must-not-compile; shift ;;
     --il) TARGET=il; shift ;;
+    --generate) TARGET=generate; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -1868,6 +1906,10 @@ for name in "$@"; do
         check_sample "$name"
     fi
 done
+
+# (Not where the macos job links objects built elsewhere: they were built
+# with the generated sources already.)
+[ -n "${MAC_OBJECTS_PREBUILT:-}" ] || generate_sources "$@"
 
 case "$TARGET" in
     wasm)   output() { echo "bin/wasm/$1.wasm"; } ;;
@@ -2001,6 +2043,9 @@ case "$TARGET" in
         # The [LibraryImport] generator, which the C# compiler loads.
         echo "[dotnet] sdk/ZeroCSharp.LibraryImport -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.LibraryImport -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The [JsonSerializable] generator, for lib/'s JsonSerializer.
+        echo "[dotnet] sdk/ZeroCSharp.Json -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Json -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         rm -f "$PAYLOAD_DIR/analyzers/"*.pdb "$PAYLOAD_DIR/analyzers/"*.deps.json
         # UEFI: efi/'s objects for each architecture, and libm as one library.
         for arch in x64 arm64; do
@@ -2020,6 +2065,10 @@ case "$TARGET" in
         ;;
     il)
         if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
+        exit 0 ;;
+    generate)
+        # Only the generated sources (done above), for a build that runs
+        # an inner target itself (CI's mac-objects job).
         exit 0 ;;
     must-not-compile)
         status=0

@@ -1,0 +1,53 @@
+person: {"Name":"Ada","Age":36,"Email":null,"Active":true}
+back: Person Ada, 36, (null), True
+employee: {"Company":"Navy","Name":"Grace","Age":45,"Email":null,"Active":true}
+read: Person Exact, 7, (null), True
+read null: null
+read spaces: Person (null), 1, (null), False
+shape: {"Kind":"square","Corners":[{"X":0,"Y":0},{"X":0,"Y":2},{"X":2,"Y":2},{"X":2,"Y":0}],"Fill":10,"Stroke":null,"Bounds":{"Width":2,"Height":2.5},"Tags":["flat","four \u0022sides\u0022","\u00E9 \u2713"],"Counts":{"edges":4,"faces":1}}
+shape again: {"Kind":"square","Corners":[{"X":0,"Y":0},{"X":0,"Y":2},{"X":2,"Y":2},{"X":2,"Y":0}],"Fill":10,"Stroke":null,"Bounds":{"Width":2,"Height":2.5},"Tags":["flat","four \u0022sides\u0022","\u00E9 \u2713"],"Counts":{"edges":4,"faces":1}}
+corner: Point { X = 2, Y = 2 }, 4 corners, {"Width":2,"Height":2.5}
+record: {"X":3,"Y":5}
+book: {"Id":7,"book_title":"Dune","Isbn":"none","Length":4,"Price":9.5}
+book 2: {"Id":0,"book_title":"Emma","Subtitle":"A Novel","Pages":474,"Isbn":"none","Length":4,"Price":0}
+book 3: It 3 hidden 125 0 none 2
+numbers: {"B":255,"Sb":-128,"S":-32768,"Us":65535,"Ui":4294967295,"L":-9223372036854775808,"Ul":18446744073709551615,"F":1.1,"D":0.30000000000000004,"M":79228162514264337593543950335,"C":"\u00E9","Maybe":42,"Nothing":null,"Values":[1,-2,3000000000]}
+numbers again: {"B":255,"Sb":-128,"S":-32768,"Us":65535,"Ui":4294967295,"L":-9223372036854775808,"Ul":18446744073709551615,"F":1.1,"D":0.30000000000000004,"M":79228162514264337593543950335,"C":"\u00E9","Maybe":42,"Nothing":null,"Values":[1,-2,3000000000]}
+inventory: {"Owner":"Lin","Version":2,"Shapes":[{"Kind":"dot","Corners":null,"Fill":0,"Stroke":null,"Bounds":{"Width":0,"Height":0},"Tags":null,"Counts":null}],"People":{"ada":{"Name":"Ada","Age":36,"Email":null,"Active":true},"none":null}}
+inventory again: {"Owner":"Lin","Version":2,"Shapes":[{"Kind":"dot","Corners":null,"Fill":0,"Stroke":null,"Bounds":{"Width":0,"Height":0},"Tags":null,"Counts":null}],"People":{"ada":{"Name":"Ada","Age":36,"Email":null,"Active":true},"none":null}}
+settings: {"Level":3,"Mode":"auto","Verbose":true}
+settings 2: {"Level":3,"Mode":"fast","Verbose":false}
+list: [{"Name":"Ada","Age":36,"Email":null,"Active":true},null,{"Name":null,"Age":0,"Email":null,"Active":true}]
+list count: 3
+int: -17
+int back: 13
+string: "tab\there \u003Cb\u003E"
+string back: A
+
+camel: {
+  "name": "Ada",
+  "age": 36,
+  "active": true
+}
+camel shape: {
+  "kind": "x",
+  "fill": 1,
+  "bounds": {
+    "width": 0,
+    "height": 0
+  }
+}
+camel read: Person C, 3, (null), True
+snake: {"company":"Navy","name":"Grace","age":45,"email":null,"active":true}
+insensitive: Person Up, 5, (null), True
+indented: {
+    "X": 1,
+    "Y": 2
+}
+web: {"x":1,"y":2}
+web read: Person W, 2, (null), True
+bytes: 13 {"X":4,"Y":5}
+from bytes: Point { X = 4, Y = 5 }
+writer: {"first":{"Name":"Ada","Age":36,"Email":null,"Active":true},"second":{"X":7,"Y":8}}
+reader: Person Ada, 36, (null), True, at its end: True
+reader 2: Point { X = 7, Y = 8 }

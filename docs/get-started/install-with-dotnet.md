@@ -206,6 +206,10 @@ There is no marshalling: what the method takes and returns is what C sees. That'
 method, or one in a type that isn't `partial`, is `ZERO012`. A method marked neither `safe` nor
 `unsafe` is safe to call, as in .NET.
 
+The SDK runs a second generator, for `JsonSerializer`'s `[JsonSerializable]` contexts, the same way
+(see [Turn objects into JSON and back](../how-to/serialize-json.html)). A member it can't serialize
+yet, such as a `DateTime` or an interface, is an error that names the member, `ZERO019`.
+
 ## The iOS simulator
 
 An `iossimulator-arm64` program is built the same way as a macOS one, on any machine: iOS runs the

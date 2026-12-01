@@ -723,6 +723,8 @@ public partial struct Arena
         return false;
     }
 
+    const string BufferFreed = "Arena.DebugChecks: collection's buffer was freed (it grew after Save() and was used after Restore(), or its arena was reset)";
+
     /// <summary>
     /// For collections: under DebugChecks, ends the program if any of the
     /// <paramref name="size"/> bytes of <paramref name="buffer"/>, which the
@@ -738,7 +740,7 @@ public partial struct Arena
         if (arena._state != null && !arena.IsLive(buffer, size))
         {
             // SAFETY: the state is live; see the note above BlockCount.
-            unsafe { Fail(arena._state, "Arena.DebugChecks: collection's buffer was freed (it grew after Save() and was used after Restore(), or its arena was reset)"); }
+            unsafe { Fail(arena._state, BufferFreed); }
         }
     }
 
@@ -1734,13 +1736,20 @@ public partial struct Arena
     internal static void CheckLive(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
     {
         if (ThreadsChecked && DebugChecks)
-            unsafe { CheckGrownByOther(arena, buffer, size, busy, current, twoThreads); } // SAFETY: the caller's live header
-        CheckLive(arena, buffer, size);
+            unsafe { CheckLiveOrTwoThreads(arena, buffer, size, busy, current, twoThreads); } // SAFETY: the caller's live header
+        else
+            CheckLive(arena, buffer, size);
     }
 
-    static void CheckGrownByOther(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
+    // One look at the buffer decides both messages. Looking twice (two
+    // threads first, then freed) let another thread grow the collection and
+    // free the buffer in between: the second look reported a stale buffer
+    // for what was two threads at once.
+    static void CheckLiveOrTwoThreads(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
     {
-        if (arena._state == null || (nuint)arena._state == PoisonPointer || arena.IsLive(buffer, size))
+        if ((nuint)arena._state == PoisonPointer)
+            Environment.FailFast("Arena.DebugChecks: collection used after its arena was reset or restored");
+        if (arena._state == null || arena.IsLive(buffer, size))
             return;
         nint holder;
         unsafe { holder = System.Threading.Volatile.Read(ref *busy); } // SAFETY: busy points into the live header
@@ -1748,6 +1757,13 @@ public partial struct Arena
         unsafe { now = (void*)System.Threading.Volatile.Read(ref *(nint*)current); } // SAFETY: as busy
         if ((holder != 0 && holder != ThreadIdentity()) || now != buffer)
             unsafe { StopTwoThreads(arena._state, twoThreads); } // SAFETY: a live state
+        // A thread that finds the buffer freed while another is reporting two
+        // threads at once is seeing that thread's growth: let it report.
+        int stopping;
+        unsafe { stopping = System.Threading.Volatile.Read(ref TwoThreadsStop.s_set); } // SAFETY: a static field
+        if (stopping != 0)
+            while (true) { }
+        unsafe { Fail(arena._state, BufferFreed); } // SAFETY: a live state
     }
 
     // Set by the first thread that finds two threads at once (Claim). In a

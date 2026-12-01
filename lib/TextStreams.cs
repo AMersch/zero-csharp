@@ -276,8 +276,20 @@ public class StreamReader : TextReader
 /// <summary>Writes characters: the base of <see cref="StreamWriter"/>.</summary>
 public abstract class TextWriter : IDisposable
 {
-    /// <summary>What WriteLine ends a line with: "\n", or "\r\n" on Windows, as .NET.</summary>
-    public virtual string NewLine { get; set; } = FileSystem.System == SystemKind.Windows ? "\r\n" : "\n";
+    /// <summary>The encoding it writes in.</summary>
+    public abstract Text.Encoding Encoding { get; }
+
+    // Null until set: the default is looked up when read, so that the
+    // constructor does nothing and a writer kept in a static (Console.Error)
+    // can be built at compile time.
+    string? _newLine;
+
+    /// <summary>What WriteLine ends a line with: "\n", or "\r\n" on Windows, as .NET. Null sets it back to that.</summary>
+    public virtual string NewLine
+    {
+        get => _newLine ?? (FileSystem.System == SystemKind.Windows ? "\r\n" : "\n");
+        set => _newLine = value;
+    }
 
     /// <summary>Writes a character.</summary>
     public abstract void Write(char value);
@@ -299,11 +311,58 @@ public abstract class TextWriter : IDisposable
     /// <summary>Writes count characters of buffer from index.</summary>
     public virtual void Write(char[] buffer, int index, int count) => Write(new ReadOnlySpan<char>(buffer, index, count));
 
-    /// <summary>Writes a number, as ToString() gives it.</summary>
-    public virtual void Write(int value) => Write(value.ToString());
+    /// <summary>Writes the characters; nothing for null.</summary>
+    public virtual void Write(char[]? buffer)
+    {
+        if (buffer != null)
+            Write(new ReadOnlySpan<char>(buffer));
+    }
+
+    /// <summary>Writes "True" or "False".</summary>
+    public virtual void Write(bool value) => Write(value ? "True" : "False");
+
+    // The numbers are formatted on the stack, in the current culture, as
+    // .NET's ToString() does: nothing is allocated.
 
     /// <summary>Writes a number, as ToString() gives it.</summary>
-    public virtual void Write(long value) => Write(value.ToString());
+    public virtual void Write(int value) => Formatted(value, false);
+
+    /// <summary>Writes a number, as ToString() gives it.</summary>
+    public virtual void Write(uint value) => Formatted(value, false);
+
+    /// <summary>Writes a number, as ToString() gives it.</summary>
+    public virtual void Write(long value) => Formatted(value, false);
+
+    /// <summary>Writes a number, as ToString() gives it.</summary>
+    public virtual void Write(ulong value) => Formatted(value, false);
+
+    /// <summary>Writes a number, as ToString() gives it.</summary>
+    public virtual void Write(float value) => Formatted(value, false);
+
+    /// <summary>Writes a number, as ToString() gives it.</summary>
+    public virtual void Write(double value) => Formatted(value, false);
+
+    /// <summary>Writes a number, as ToString() gives it.</summary>
+    public virtual void Write(decimal value) => Formatted(value, false);
+
+    /// <summary>Writes value.ToString(); nothing for null.</summary>
+    public virtual void Write(object? value)
+    {
+        if (value != null)
+            Write(value.ToString());
+    }
+
+    /// <summary>Writes string.Format(format, arg0).</summary>
+    public virtual void Write(string format, object? arg0) => Write(string.Format(format, arg0));
+
+    /// <summary>Writes string.Format(format, arg0, arg1).</summary>
+    public virtual void Write(string format, object? arg0, object? arg1) => Write(string.Format(format, arg0, arg1));
+
+    /// <summary>Writes string.Format(format, arg0, arg1, arg2).</summary>
+    public virtual void Write(string format, object? arg0, object? arg1, object? arg2) => Write(string.Format(format, arg0, arg1, arg2));
+
+    /// <summary>Writes string.Format(format, arg).</summary>
+    public virtual void Write(string format, params object?[] arg) => Write(string.Format(format, arg));
 
     /// <summary>Writes NewLine.</summary>
     public virtual void WriteLine() => Write(NewLine);
@@ -322,11 +381,75 @@ public abstract class TextWriter : IDisposable
         Write(NewLine);
     }
 
-    /// <summary>Writes a number, then NewLine.</summary>
-    public virtual void WriteLine(int value) => WriteLine(value.ToString());
+    /// <summary>Writes the character, then NewLine.</summary>
+    public virtual void WriteLine(char value)
+    {
+        Span<char> one = stackalloc char[1];
+        one[0] = value;
+        WriteLine(one);
+    }
+
+    /// <summary>Writes the characters, then NewLine.</summary>
+    public virtual void WriteLine(char[]? buffer) => WriteLine(new ReadOnlySpan<char>(buffer));
+
+    /// <summary>Writes count characters of buffer from index, then NewLine.</summary>
+    public virtual void WriteLine(char[] buffer, int index, int count) => WriteLine(new ReadOnlySpan<char>(buffer, index, count));
+
+    /// <summary>Writes "True" or "False", then NewLine.</summary>
+    public virtual void WriteLine(bool value) => WriteLine(value ? "True" : "False");
 
     /// <summary>Writes a number, then NewLine.</summary>
-    public virtual void WriteLine(long value) => WriteLine(value.ToString());
+    public virtual void WriteLine(int value) => Formatted(value, true);
+
+    /// <summary>Writes a number, then NewLine.</summary>
+    public virtual void WriteLine(uint value) => Formatted(value, true);
+
+    /// <summary>Writes a number, then NewLine.</summary>
+    public virtual void WriteLine(long value) => Formatted(value, true);
+
+    /// <summary>Writes a number, then NewLine.</summary>
+    public virtual void WriteLine(ulong value) => Formatted(value, true);
+
+    /// <summary>Writes a number, then NewLine.</summary>
+    public virtual void WriteLine(float value) => Formatted(value, true);
+
+    /// <summary>Writes a number, then NewLine.</summary>
+    public virtual void WriteLine(double value) => Formatted(value, true);
+
+    /// <summary>Writes a number, then NewLine.</summary>
+    public virtual void WriteLine(decimal value) => Formatted(value, true);
+
+    /// <summary>Writes value.ToString(), then NewLine.</summary>
+    public virtual void WriteLine(object? value) => WriteLine(value?.ToString());
+
+    /// <summary>Writes string.Format(format, arg0), then NewLine.</summary>
+    public virtual void WriteLine(string format, object? arg0) => WriteLine(string.Format(format, arg0));
+
+    /// <summary>Writes string.Format(format, arg0, arg1), then NewLine.</summary>
+    public virtual void WriteLine(string format, object? arg0, object? arg1) => WriteLine(string.Format(format, arg0, arg1));
+
+    /// <summary>Writes string.Format(format, arg0, arg1, arg2), then NewLine.</summary>
+    public virtual void WriteLine(string format, object? arg0, object? arg1, object? arg2) => WriteLine(string.Format(format, arg0, arg1, arg2));
+
+    /// <summary>Writes string.Format(format, arg), then NewLine.</summary>
+    public virtual void WriteLine(string format, params object?[] arg) => WriteLine(string.Format(format, arg));
+
+    private protected void WriteText(ReadOnlySpan<char> text, bool line)
+    {
+        if (line)
+            WriteLine(text);
+        else
+            Write(text);
+    }
+
+    void Formatted<T>(T value, bool line) where T : ISpanFormattable
+    {
+        Span<char> buffer = stackalloc char[64];
+        ReadOnlySpan<char> text = value.TryFormat(buffer, out int written, default, null)
+            ? buffer.Slice(0, written)
+            : value.ToString(null, null); // longer than the buffer: a string
+        WriteText(text, line);
+    }
 
     /// <summary>Sends what's buffered on.</summary>
     public virtual void Flush() { }
@@ -388,6 +511,9 @@ public class StreamWriter : TextWriter
 
     /// <summary>The stream it writes to.</summary>
     public virtual Stream BaseStream => _stream;
+
+    /// <summary>UTF-8, without a byte order mark.</summary>
+    public override Text.Encoding Encoding => Text.Encoding.Default;
 
     /// <summary>Whether every Write is flushed at once, as Process's StandardInput is.</summary>
     public virtual bool AutoFlush { get; set; }

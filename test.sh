@@ -85,6 +85,7 @@ SAMPLES=(
     VirtualTest
     Casts
     Core
+    ModuleInitializers
     Bits
     Tables
     Files
@@ -178,6 +179,7 @@ DOS_SAMPLES=(
     Casts
     Core
     Bits
+    ModuleInitializers
     Files
     Paths
     Streams

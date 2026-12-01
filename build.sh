@@ -106,6 +106,7 @@ ALL_SAMPLES=(
     VirtualTest
     Casts
     Core
+    ModuleInitializers
     Bits
     Tables
     Files
@@ -190,6 +191,7 @@ DOS_SAMPLES=(
     Casts
     Core
     Bits
+    ModuleInitializers
     Files
     Paths
     Streams
@@ -949,7 +951,8 @@ build_cx16_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$CX16_CORE" -d WASM
+    # No [ModuleInitializer] support, as on the C64 (zerocore/Runtime/Startup.cs).
+    build_core "$CX16_CORE" -d WASM -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[cx16]  $name -> bitcode"
@@ -996,7 +999,9 @@ build_arm_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$ARM_CORE" -d WASM
+    # No [ModuleInitializer] support: its startup loop would cost every
+    # program ~270 bytes of flash (zerocore/Runtime/Startup.cs).
+    build_core "$ARM_CORE" -d WASM -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"

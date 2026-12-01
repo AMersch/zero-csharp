@@ -31,8 +31,8 @@
 #   SIZE_WAIT=<seconds>   how long to wait for the sizes of the master commit
 #                         this build is based on while CI on master is still
 #                         making them (default 1200 on CI, else 0)
-#   SIZE_CREEP=<bytes>    growth allowed against the oldest sizes CI keeps, or
-#                         master's just after the last size-ok merge (below)
+#   SIZE_CREEP=<bytes>    growth allowed against the oldest sizes CI keeps,
+#                         past what size-ok pull requests grew it by (below)
 #                         (default 2048)
 #   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards, which
 #                         grows by design with every guard case added; it
@@ -112,25 +112,33 @@ if [ -z "${SIZE_BASELINE:-}" ] && [ "${SIZE_CHECK:-}" != record ] && command -v 
 fi
 
 # Growth a pull request was let through with (size-ok) isn't counted again
-# against the ones after it: for each program the oldest size is raised to
-# its size on master just after the newest such pull request merged, when CI
-# still keeps those sizes. That pull request's check showed every program's
-# growth over the oldest sizes, and someone said it was worth it.
+# against the ones after it: for each such pull request merged since the
+# oldest sizes, what each program grew by in its merge (master's sizes just
+# after it against those just before) is added to that program's allowance.
+# Only the programs it grew get more room; slow growth in the others still
+# counts.
 accepted=
 if [ -n "$oldest" ]; then
-    accepted=$dir/sizes-accepted.txt
-    rm -f "$accepted"
-    merges=$(gh pr list --state merged --label size-ok --limit 20 --json mergeCommit,mergedAt \
-               --jq 'sort_by(.mergedAt) | reverse | .[].mergeCommit.oid' 2> /dev/null || true)
-    found=no
-    for merge in $merges; do
-        if fetch_sizes "map(select(.workflow_run.head_sha == \"$merge\")) | .[0]" "$accepted"; then
-            found=yes
-            echo "     sizes ($target): growth over the oldest sizes allowed up to master at ${merge:0:7} (size-ok)"
-            break
+    accepted=$dir/size-ok
+    rm -rf "$accepted"
+    mkdir -p "$accepted"
+    since=$(gh api "repos/{owner}/{repo}/actions/artifacts?name=sizes-$target&per_page=100" \
+              --jq '[.artifacts[] | select(.workflow_run.head_branch == "master" and (.expired | not))] | .[-1].created_at // empty' \
+              2> /dev/null || true)
+    merges=$(gh pr list --state merged --label size-ok --limit 50 --json number,mergeCommit,mergedAt \
+               --jq ".[] | select(.mergedAt > \"$since\") | \"\\(.number) \\(.mergeCommit.oid)\"" 2> /dev/null || true)
+    while read -r number merge; do
+        [ -n "$merge" ] || continue
+        before=$(gh api "repos/{owner}/{repo}/commits/$merge" --jq '.parents[0].sha' 2> /dev/null || true)
+        if [ -n "$before" ] \
+            && fetch_sizes "map(select(.workflow_run.head_sha == \"$merge\")) | .[0]" "$accepted/$number.after" \
+            && fetch_sizes "map(select(.workflow_run.head_sha == \"$before\")) | .[0]" "$accepted/$number.before"; then
+            echo "     sizes ($target): growth in #$number (size-ok) allowed"
+        else
+            echo "note sizes ($target): no master sizes around #$number (size-ok); its growth still counts"
+            rm -f "$accepted/$number.after" "$accepted/$number.before"
         fi
-    done
-    [ "$found" = yes ] || { rm -f "$accepted"; accepted=; }
+    done <<< "$merges"
 fi
 
 # The label that lets a pull request grow programs, read now, not from the
@@ -216,12 +224,22 @@ if oldest and os.path.exists(oldest):
     checked = True
     then = load(oldest)
     since = "the oldest sizes CI keeps"
-    if accepted and os.path.exists(accepted):
-        later = load(accepted)
-        for name, sizes in later.items():
-            if name in then:
-                then[name] = [max(a, b) for a, b in zip(then[name], sizes)]
-        since += " or the last size-ok merge"
+    # Plus what each size-ok pull request since grew each program by.
+    if accepted and os.path.isdir(accepted):
+        raised = False
+        for entry in sorted(os.listdir(accepted)):
+            if not entry.endswith(".after"):
+                continue
+            after = load(os.path.join(accepted, entry))
+            before = load(os.path.join(accepted, entry[: -len(".after")] + ".before"))
+            for name, sizes in after.items():
+                if name in then and name in before:
+                    grown = [max(0, a - b) for a, b in zip(sizes, before[name])]
+                    if any(grown):
+                        then[name] = [t + g for t, g in zip(then[name], grown)]
+                        raised = True
+        if raised:
+            since += " plus what size-ok pull requests grew it by"
     for name in built:
         if name in creep_skip.split():
             continue

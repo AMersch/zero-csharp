@@ -63,6 +63,13 @@ public ref struct In : ISeqPredicate<int>
     }
 }
 
+// A key whose CompareTo answers int.MinValue for "smaller", as it may.
+public struct Steep : IComparable<Steep>
+{
+    public int Value;
+    public int CompareTo(Steep other) => Value < other.Value ? int.MinValue : Value > other.Value ? 1 : 0;
+}
+
 public struct Order
 {
     public int Id;
@@ -123,6 +130,9 @@ public static class Program
     static readonly long[] s_longs = { 1, 2, 4 };
     static readonly double[] s_doubles = { 0.1, 0.2, 0.3, 1e16, -1e16 };
     static readonly string[] s_letters = { "b", null, "a", "c", "a" };
+    static readonly Steep[] s_steep = { new() { Value = 5 }, new() { Value = 1 }, new() { Value = 3 } };
+    static readonly double[] s_signedZeros = { -0.0, -0.0, 0.0 };
+    static readonly double[] s_negativeZeros = { -0.0, -0.0 };
 
     static readonly Order[] s_orders =
     {
@@ -663,6 +673,15 @@ public static class Program
             && numbers.AsQuery().LongCount() == 8 && numbers.AsQuery().LongCount(static x => x % 2 == 0) == 3);
         Check("Aggregate without a seed, and with a result", Seq.Range(1, 5).Aggregate(static (a, b) => a * b) == 120
             && numbers.AsQuery().Aggregate(0, static (a, x) => a + x, static a => a * 2) == 78);
+        Check("MinBy, MaxBy with a comparer that answers int.MinValue",
+            s_steep.AsQuery().MinBy(static k => k).Value == 1 && s_steep.AsQuery().MaxBy(static k => k).Value == 5);
+        ArenaList<KeyValuePair<double, int>> zeros = s_signedZeros.AsQuery().CountBy(arena, static x => x);
+        ArenaList<KeyValuePair<double, double>> seeded = s_signedZeros.AsQuery().AggregateBy(arena, static x => x, static k => 1 / k, static (s, x) => s);
+        Check("CountBy and AggregateBy keep a key as it first came", zeros.Count == 1 && 1 / zeros.Get(0).Key < 0
+            && zeros.Get(0).Value == 3 && 1 / seeded.Get(0).Key < 0 && seeded.Get(0).Value == double.NegativeInfinity);
+        Check("Average of -0.0s: 0.0 over a span, -0.0 one by one", 1 / s_negativeZeros.AsQuery().Average() > 0
+            && 1 / s_negativeZeros.AsQuery().Where(static x => true).Average() < 0
+            && 1 / s_negativeZeros.AsQuery().Average(static x => x) < 0);
         Section("aggregates");
 
         // docs:allocation-check

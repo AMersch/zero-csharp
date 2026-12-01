@@ -382,7 +382,9 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
         {
             T next = _source.Current;
             TKey nextKey = keySelector(next);
-            if ((default(TKey) is not null || nextKey is not null) && comparer.Compare(nextKey, key) * sign > 0)
+            // The sign checked, not multiplied: a comparer may answer int.MinValue.
+            int order = (default(TKey) is not null || nextKey is not null) ? comparer.Compare(nextKey, key) : 0;
+            if (sign < 0 ? order < 0 : order > 0)
             {
                 key = nextKey;
                 value = next;
@@ -1615,7 +1617,11 @@ public static partial class Seq
             TAccumulate value;
             if (indexOf.TryGet(key, out int index))
             {
-                value = results.Get(index).Value;
+                // The key as it first came, as .NET's: an equal one may differ
+                // (-0.0 and 0.0).
+                KeyValuePair<TKey, TAccumulate> stored = results.Get(index);
+                key = stored.Key;
+                value = stored.Value;
             }
             else
             {
@@ -1707,15 +1713,27 @@ public static partial class Seq
     /// <summary>The average of the items. Throws an InvalidOperationException if there are none, as .NET's Average does.</summary>
     public static double Average<TSource>(this Query<double, TSource> query) where TSource : ISeqSource<double>, allows ref struct
     {
-        double sum = 0;
-        long count = 0;
-        foreach (double item in query)
+        // As .NET: over a span, the sum starts from 0; one item at a time, it
+        // starts from the first item, so items that are all -0.0 average to
+        // -0.0 there and to 0.0 over a span.
+        if (query.TryGetSpan(out ReadOnlySpan<double> span))
         {
-            sum += item;
+            if (span.Length == 0)
+                ThrowNoElements();
+            double total = 0;
+            foreach (double item in span)
+                total += item;
+            return total / span.Length;
+        }
+        if (!query.MoveNext())
+            ThrowNoElements();
+        double sum = query.Current;
+        long count = 1;
+        while (query.MoveNext())
+        {
+            sum += query.Current;
             count++;
         }
-        if (count == 0)
-            ThrowNoElements();
         return sum / count;
     }
 

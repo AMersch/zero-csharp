@@ -132,6 +132,14 @@ public ref struct ScratchScope
     public ScratchList<T> List<T>(int initialCapacity = 16) where T : unmanaged
         => new ScratchList<T>(global::ArenaList<T>.Create(Allocator(), initialCapacity), _thread, _depth);
 
+    /// <summary>
+    /// An empty list of references whose memory lives until the callback
+    /// returns. The objects it holds must outlive its use of them, as in
+    /// RefList.
+    /// </summary>
+    public ScratchRefList<T> RefList<T>(int initialCapacity = 16) where T : class
+        => new ScratchRefList<T>(global::RefList<T>.Create(Allocator(), initialCapacity), _thread, _depth);
+
     /// <summary>An empty dictionary whose entries live until the callback returns.</summary>
     public ScratchDict<TKey, TValue> Dict<TKey, TValue>(int capacity = 32)
         where TKey : unmanaged
@@ -221,8 +229,68 @@ public ref struct ScratchList<T> where T : unmanaged
     /// <summary>A copy in <paramref name="target"/>, an arena you keep: how the result leaves the callback.</summary>
     public ArenaList<T> Clone(Arena target) => _list.Clone(target);
 
+    internal ArenaList<T> List => _list; // for AsQuery and AsParallel
+
     void CheckInnermost() => ScratchThread.CheckInnermost(_thread, _depth,
         "Arena.Scratch: a ScratchList added to inside a nested Arena.Scratch, which would free its memory early");
+}
+
+/// <summary>
+/// A list of references from <see cref="ScratchScope.RefList{T}"/>, freed when
+/// the Arena.Scratch callback returns: a RefList whose memory is the
+/// callback's. The objects it holds stay wherever they were allocated and must
+/// outlive its use of them. Copies share the same items.
+/// </summary>
+public ref struct ScratchRefList<T> where T : class
+{
+    readonly RefList<T> _list;
+    readonly ScratchThread* _thread;
+    readonly int _depth;
+
+    internal ScratchRefList(RefList<T> list, ScratchThread* thread, int depth)
+    {
+        _list = list;
+        _thread = thread;
+        _depth = depth;
+    }
+
+    /// <summary>How many references the list holds.</summary>
+    public int Count => _list.Count;
+
+    /// <summary>The reference at <paramref name="index"/>; out of range stops the program.</summary>
+    public T this[int index]
+    {
+        get => _list.Get(index);
+        set => _list.Set(index, value);
+    }
+
+    /// <summary>The reference at <paramref name="index"/>; out of range stops the program.</summary>
+    public T Get(int index) => _list.Get(index);
+
+    /// <summary>Replaces the reference at <paramref name="index"/>; out of range stops the program.</summary>
+    public void Set(int index, T value) => _list.Set(index, value);
+
+    /// <summary>Appends a reference, growing the list if it is full.</summary>
+    public void Add(T item)
+    {
+        ScratchThread.CheckInnermost(_thread, _depth,
+            "Arena.Scratch: a ScratchRefList added to inside a nested Arena.Scratch, which would free its memory early");
+        _list.Add(item); // the scratch arena stops the program rather than fail
+    }
+
+    /// <summary>Removes the reference at <paramref name="index"/>, moving the later ones down. False if out of range.</summary>
+    public bool RemoveAt(int index) => _list.RemoveAt(index);
+
+    /// <summary>Removes every reference; the memory stays the list's.</summary>
+    public void Clear() => _list.Clear();
+
+    /// <summary>For foreach: the references, in order.</summary>
+    public RefList<T>.Enumerator GetEnumerator() => _list.GetEnumerator();
+
+    /// <summary>A copy in <paramref name="target"/>, an arena you keep: how the result leaves the callback.</summary>
+    public RefList<T> Clone(Arena target) => _list.Clone(target);
+
+    internal RefList<T> List => _list; // for AsQuery and AsParallel
 }
 
 /// <summary>
@@ -277,6 +345,14 @@ public ref struct ScratchDict<TKey, TValue>
     /// <summary>For foreach: every key and value, in no particular order.</summary>
     public Dict<TKey, TValue>.Enumerator GetEnumerator() => _map.GetEnumerator();
 
+    /// <summary>The keys, for foreach and queries; like the dictionary, they can't outlive the callback.</summary>
+    public ScratchDictKeys<TKey, TValue> Keys => new(_map.Keys);
+
+    /// <summary>The values, for foreach and queries; like the dictionary, they can't outlive the callback.</summary>
+    public ScratchDictValues<TKey, TValue> Values => new(_map.Values);
+
+    internal Dict<TKey, TValue> Map => _map; // for AsQuery and AsParallel
+
     /// <summary>A copy in <paramref name="target"/>, an arena you keep: how the result leaves the callback.</summary>
     public Dict<TKey, TValue> Clone(Arena target) => _map.Clone(target);
 
@@ -294,6 +370,41 @@ public ref struct ScratchDict<TKey, TValue>
             ScratchThread.CheckInnermost(_thread, _depth,
                 "Arena.Scratch: a ScratchDict added to inside a nested Arena.Scratch, which would free its memory early");
     }
+}
+
+/// <summary>
+/// A ScratchDict's keys, as its Dict's Keys: a ref struct, so neither they
+/// nor a query over them outlive the Arena.Scratch callback that frees them.
+/// </summary>
+public ref struct ScratchDictKeys<TKey, TValue>
+    where TKey : unmanaged
+    where TValue : unmanaged
+{
+    internal readonly DictKeys<TKey, TValue, DefaultEqualityComparer<TKey>> Keys;
+
+    internal ScratchDictKeys(DictKeys<TKey, TValue, DefaultEqualityComparer<TKey>> keys) => Keys = keys;
+
+    /// <summary>How many keys there are.</summary>
+    public int Count => Keys.Count;
+
+    /// <summary>For foreach: every key.</summary>
+    public DictKeys<TKey, TValue, DefaultEqualityComparer<TKey>>.Enumerator GetEnumerator() => Keys.GetEnumerator();
+}
+
+/// <summary>A ScratchDict's values, as its Dict's Values, which can't outlive the callback either.</summary>
+public ref struct ScratchDictValues<TKey, TValue>
+    where TKey : unmanaged
+    where TValue : unmanaged
+{
+    internal readonly DictValues<TKey, TValue, DefaultEqualityComparer<TKey>> Values;
+
+    internal ScratchDictValues(DictValues<TKey, TValue, DefaultEqualityComparer<TKey>> values) => Values = values;
+
+    /// <summary>How many values there are.</summary>
+    public int Count => Values.Count;
+
+    /// <summary>For foreach: every value.</summary>
+    public DictValues<TKey, TValue, DefaultEqualityComparer<TKey>>.Enumerator GetEnumerator() => Values.GetEnumerator();
 }
 
 /// <summary>
@@ -342,6 +453,8 @@ public ref struct ScratchHashSet<T> where T : unmanaged
 
     /// <summary>For foreach: every item, in no particular order.</summary>
     public ArenaHashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
+
+    internal ArenaHashSet<T> Set => _set; // for AsQuery and AsParallel
 
     /// <summary>A copy in <paramref name="target"/>, an arena you keep: how the result leaves the callback.</summary>
     public ArenaHashSet<T> Clone(Arena target) => _set.Clone(target);
@@ -406,6 +519,14 @@ public ref struct ScratchPool<T> where T : unmanaged
 
     /// <summary>For foreach: the handle of each item.</summary>
     public Pool<T>.Enumerator GetEnumerator() => _pool.GetEnumerator();
+
+    /// <summary>
+    /// The handles of the items, for queries: Handles.AsQuery() gives what
+    /// foreach gives, and AsQuery() the items themselves.
+    /// </summary>
+    public PoolHandles<T> Handles => new(_pool);
+
+    internal Pool<T> Pool => _pool; // for AsQuery and AsParallel
 }
 
 /// <summary>

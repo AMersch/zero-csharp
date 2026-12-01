@@ -103,13 +103,6 @@ namespace System
 
 namespace System.Collections.Generic
 {
-    // Comparer<T>.Default as a struct, so a sort over it is compiled for T and
-    // the call to Compare is direct.
-    internal struct DefaultComparer<T> : IComparer<T>
-    {
-        public int Compare(T x, T y) => Comparer<T>.Default.Compare(x, y);
-    }
-
     internal struct FunctionPointerComparer<T> : IComparer<T>
     {
         private readonly delegate*<T, T, int> _compare;

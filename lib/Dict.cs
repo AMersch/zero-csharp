@@ -297,11 +297,45 @@ public struct Dict<TKey, TValue, TComparer>
     /// <code>foreach (var pair in scores) total += pair.Value;</code>
     /// </summary>
     /// <remarks>Don't Set or Remove during the loop: entries move, so some may be skipped or seen twice.</remarks>
+    /// <summary>The keys, as .NET's Dictionary.Keys: for foreach and queries, in foreach's order.</summary>
+    public DictKeys<TKey, TValue, TComparer> Keys => new(this);
+
+    /// <summary>The values, as .NET's Dictionary.Values: for foreach and queries, in foreach's order.</summary>
+    public DictValues<TKey, TValue, TComparer> Values => new(this);
+
     public Enumerator GetEnumerator()
     {
         if (_header != null)
             DebugCheck();
         return new Enumerator(this);
+    }
+
+    // For AsParallel (SeqParallel.cs), which cuts the table into ranges of
+    // slots: how many slots there are now, and what one holds. A slot index
+    // below this count stays valid while the arena lives: the table only
+    // grows, and growing leaves the old entries where they were.
+    internal int SlotCount
+    {
+        get
+        {
+            if (_header == null)
+                return 0;
+            DebugCheck();
+            unsafe { return _header->Capacity; } // SAFETY: a live header.
+        }
+    }
+
+    internal bool TryGetSlot(int slot, out TKey key, out TValue value)
+    {
+        unsafe
+        {
+            // SAFETY: slot is below a SlotCount read earlier, and the
+            // entries only grow.
+            Entry* entry = &_header->Entries[slot];
+            key = entry->Key;
+            value = entry->Value;
+            return entry->Used;
+        }
     }
 
     public struct Enumerator
@@ -528,7 +562,15 @@ public struct Dict<TKey, TValue>
     /// <code>foreach (var pair in scores) total += pair.Value;</code>
     /// </summary>
     /// <remarks>Don't Set or Remove during the loop: entries move, so some may be skipped or seen twice.</remarks>
+    /// <summary>The keys, as .NET's Dictionary.Keys: for foreach and queries, in foreach's order.</summary>
+    public DictKeys<TKey, TValue, DefaultEqualityComparer<TKey>> Keys => _map.Keys;
+
+    /// <summary>The values, as .NET's Dictionary.Values: for foreach and queries, in foreach's order.</summary>
+    public DictValues<TKey, TValue, DefaultEqualityComparer<TKey>> Values => _map.Values;
+
     public Enumerator GetEnumerator() => new Enumerator(_map.GetEnumerator());
+
+    internal Dict<TKey, TValue, DefaultEqualityComparer<TKey>> Map => _map; // for AsParallel
 
     public struct Enumerator
     {
@@ -601,6 +643,62 @@ public struct ByteEqualityComparer<T> : IEqualityComparer<T> where T : unmanaged
     }
 }
 
+/// <summary>A Dict's keys, in the order its foreach gives them: see <see cref="Dict{TKey, TValue}.Keys"/>.</summary>
+public readonly struct DictKeys<TKey, TValue, TComparer>
+    where TKey : unmanaged
+    where TValue : unmanaged
+    where TComparer : unmanaged, IEqualityComparer<TKey>
+{
+    internal readonly Dict<TKey, TValue, TComparer> Dict;
+
+    internal DictKeys(Dict<TKey, TValue, TComparer> dict) => Dict = dict;
+
+    /// <summary>How many keys there are.</summary>
+    public int Count => Dict.Count;
+
+    /// <summary>For foreach: every key.</summary>
+    public Enumerator GetEnumerator() => new(Dict.GetEnumerator());
+
+    public struct Enumerator
+    {
+        Dict<TKey, TValue, TComparer>.Enumerator _pairs;
+
+        internal Enumerator(Dict<TKey, TValue, TComparer>.Enumerator pairs) => _pairs = pairs;
+
+        public bool MoveNext() => _pairs.MoveNext();
+
+        public TKey Current => _pairs.Current.Key;
+    }
+}
+
+/// <summary>A Dict's values, in the order its foreach gives them: see <see cref="Dict{TKey, TValue}.Values"/>.</summary>
+public readonly struct DictValues<TKey, TValue, TComparer>
+    where TKey : unmanaged
+    where TValue : unmanaged
+    where TComparer : unmanaged, IEqualityComparer<TKey>
+{
+    internal readonly Dict<TKey, TValue, TComparer> Dict;
+
+    internal DictValues(Dict<TKey, TValue, TComparer> dict) => Dict = dict;
+
+    /// <summary>How many values there are.</summary>
+    public int Count => Dict.Count;
+
+    /// <summary>For foreach: every value.</summary>
+    public Enumerator GetEnumerator() => new(Dict.GetEnumerator());
+
+    public struct Enumerator
+    {
+        Dict<TKey, TValue, TComparer>.Enumerator _pairs;
+
+        internal Enumerator(Dict<TKey, TValue, TComparer>.Enumerator pairs) => _pairs = pairs;
+
+        public bool MoveNext() => _pairs.MoveNext();
+
+        public TValue Current => _pairs.Current.Value;
+    }
+}
+
 // Compares keys by EqualityComparer<T>.Default, as .NET's Dictionary and
 // ArenaHashSet do: what Dict<TKey, TValue> and ArenaHashSet<T> use.
 public struct DefaultEqualityComparer<T> : IEqualityComparer<T>
@@ -608,4 +706,12 @@ public struct DefaultEqualityComparer<T> : IEqualityComparer<T>
     public bool Equals(T x, T y) => EqualityComparer<T>.Default.Equals(x, y);
 
     public int GetHashCode(T value) => EqualityComparer<T>.Default.GetHashCode(value);
+}
+
+// Comparer<T>.Default as a struct, so a sort or a heap over it is compiled for
+// T and the call to Compare is direct: what Sort() and
+// ArenaPriorityQueue<TElement, TPriority> use, as .NET's do.
+public struct DefaultComparer<T> : IComparer<T>
+{
+    public int Compare(T x, T y) => Comparer<T>.Default.Compare(x, y);
 }

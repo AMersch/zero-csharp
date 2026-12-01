@@ -113,6 +113,22 @@ public struct ArenaQueue<T> where T : unmanaged
     /// <summary>For foreach: the items from front to back. Don't change the queue during the loop.</summary>
     public Enumerator GetEnumerator() => new Enumerator(this);
 
+    // For AsQuery (Seq.cs): the item index places after the oldest.
+    internal T ItemAt(int index)
+    {
+        unsafe { return _header->Items.Get(_header->Head + index); } // SAFETY: callers checked index < Count.
+    }
+
+    // For AsParallel (SeqParallel.cs): the items now, oldest first, in the
+    // list's buffer, which stays where it is until the arena is reset.
+    internal ReadOnlySpan<T> ItemsNow()
+    {
+        if (_header == null)
+            return default;
+        // SAFETY: a live header; read at once by AsParallel's Run.
+        unsafe { return _header->Items.AsSpan().Slice(_header->Head); }
+    }
+
     public struct Enumerator
     {
         readonly ArenaQueue<T> _queue;
@@ -197,6 +213,8 @@ public struct ArenaStack<T> where T : unmanaged
 
     /// <summary>For foreach: the items from the top down, as .NET's Stack. Don't change the stack during the loop.</summary>
     public Enumerator GetEnumerator() => new Enumerator(_items);
+
+    internal ArenaList<T> Items => _items; // for AsParallel
 
     public struct Enumerator
     {
@@ -324,6 +342,14 @@ public struct ArenaPriorityQueue<TElement, TPriority, TComparer>
 
     public void Clear() => _nodes.Clear();
 
+    // For AsQuery and AsParallel (Seq.cs): the node at index in heap order,
+    // .NET's UnorderedItems order.
+    internal (TElement Element, TPriority Priority) ItemAt(int index)
+    {
+        Node node = _nodes.Get(index);
+        return (node.Element, node.Priority);
+    }
+
     /// <summary>
     /// Returns an independent copy in <paramref name="target"/>, or a not-created
     /// queue if this one isn't created or the target is out of memory.
@@ -358,6 +384,8 @@ public struct ArenaPriorityQueue<TElement, TPriority>
     public bool TryPeek(out TElement element, out TPriority priority) => _queue.TryPeek(out element, out priority);
 
     public void Clear() => _queue.Clear();
+
+    internal ArenaPriorityQueue<TElement, TPriority, DefaultComparer<TPriority>> Queue => _queue; // for AsQuery and AsParallel
 
     /// <summary>
     /// Returns an independent copy in <paramref name="target"/>, or a not-created

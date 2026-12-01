@@ -74,6 +74,8 @@ public struct ArenaHashSet<T, TComparer>
     /// <summary>For foreach: every item, in no particular order. Don't Add or Remove during the loop.</summary>
     public Enumerator GetEnumerator() => new Enumerator(_map.GetEnumerator());
 
+    internal Dict<T, byte, TComparer> Map => _map; // for AsParallel
+
     public struct Enumerator
     {
         Dict<T, byte, TComparer>.Enumerator _inner;
@@ -129,6 +131,8 @@ public struct ArenaHashSet<T> where T : unmanaged
 
     /// <summary>For foreach: every item, in no particular order. Don't Add or Remove during the loop.</summary>
     public ArenaHashSet<T, DefaultEqualityComparer<T>>.Enumerator GetEnumerator() => _set.GetEnumerator();
+
+    internal ArenaHashSet<T, DefaultEqualityComparer<T>> Set => _set; // for AsParallel
 
     /// <summary>
     /// Returns an independent copy in <paramref name="target"/>, or a not-created

@@ -1279,7 +1279,7 @@ public static partial class Seq
     // overflow, but a throw can be caught by Catch.Run, as on .NET.
     internal static void ThrowOverflow() => throw new OverflowException("Arithmetic operation resulted in an overflow.");
 
-    internal static void ThrowNoElements() => throw new InvalidOperationException("Sequence contains no elements.");
+    internal static void ThrowNoElements() => throw new InvalidOperationException("Sequence contains no elements");
 
     /// <summary>The sum of the items.</summary>
     public static double Sum<TSource>(this Query<double, TSource> query) where TSource : ISeqSource<double>, allows ref struct

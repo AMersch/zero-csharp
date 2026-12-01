@@ -59,6 +59,7 @@ public static class Program
         ReadingValues();
         ReadingOptions();
         RoundTrip();
+        Guids();
         return s_failures;
     }
 
@@ -476,5 +477,42 @@ public static class Program
         Check("decimal.MaxValue read back", reader.GetDecimal() == decimal.MaxValue);
         Check("the end", reader.Read() && reader.TokenType == JsonTokenType.EndArray && !reader.Read());
         Section("round trip");
+    }
+
+    // Guids as .NET writes and reads them: strings in the "D" format.
+    static void Guids()
+    {
+        var id = new Guid("ca761232-ed42-11ce-bacd-00aa0057b223");
+        var output = new ArrayBufferWriter<byte>();
+        // docs:guids
+        using (var json = new Utf8JsonWriter(output))
+        {
+            json.WriteStartObject();
+            json.WriteString("id", id);
+            json.WriteEndObject();
+        }
+        // {"id":"ca761232-ed42-11ce-bacd-00aa0057b223"}
+        var reader = new Utf8JsonReader(output.WrittenSpan);
+        reader.Read();
+        reader.Read();
+        reader.Read();
+        Guid back = reader.GetGuid();
+        // docs:end
+        Same("written", "{\"id\":\"ca761232-ed42-11ce-bacd-00aa0057b223\"}", Encoding.UTF8.GetString(output.WrittenSpan));
+        Check("read back", back == id);
+
+        reader = new Utf8JsonReader("[\"CA761232-ED42-11CE-BACD-00AA0057B223\", "u8
+            + "\"\\u0063a761232-ed42-11ce-bacd-00aa0057b223\", "u8
+            + "\"{ca761232-ed42-11ce-bacd-00aa0057b223}\", \"ca761232ed4211cebacd00aa0057b223\"]"u8);
+        reader.Read();
+        reader.Read();
+        Check("upper case", reader.GetGuid() == id);
+        reader.Read();
+        Check("escaped", reader.ValueIsEscaped && reader.GetGuid() == id);
+        reader.Read();
+        Check("only D: not B", !reader.TryGetGuid(out Guid none) && none == Guid.Empty);
+        reader.Read();
+        Check("only D: not N", !reader.TryGetGuid(out _));
+        Section("Guids");
     }
 }

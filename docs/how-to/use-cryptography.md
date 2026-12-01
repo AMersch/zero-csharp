@@ -124,6 +124,21 @@ The last row isn't an oversight: a PC under DOS has nothing a key could safely c
 an error, not bytes that only look random. The hashes, `ChaCha20Poly1305` and `X25519` with keys you
 give still work there.
 
+## Unique identifiers
+
+<!-- sample: samples/CryptoRandom.cs guids -->
+```csharp
+Guid first = Guid.NewGuid();       // 122 random bits
+Guid sorted = Guid.CreateVersion7(); // the time, then 74 random bits
+```
+
+`Guid.NewGuid` and `Guid.CreateVersion7` take their random bits from the same place as
+`RandomNumberGenerator`, so on the table's last row they throw `CryptographicException` too.
+A version 7 Guid starts with the Unix time in milliseconds, so sorting them puts them in the order
+they were made, to the millisecond; that keeps a database index on them from scattering new rows.
+Parsing (all five of .NET's formats, from strings and UTF-8), formatting, `ToByteArray` and
+comparing work on every target, with .NET's results and messages.
+
 ## Agree on a key, then encrypt a connection
 
 `X25519` lets two programs agree on a secret over an open connection: each sends a public key, and

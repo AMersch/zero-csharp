@@ -167,6 +167,10 @@ public static class Program
             First("true", b => { var r = new Utf8JsonReader(b); r.Read(); r.ValueTextEquals("true"); }));
         Same("not Base64", "FormatException: Cannot decode JSON text that is not encoded as valid Base64 to bytes.",
             First("\"*\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetBytesFromBase64(); }));
+        Same("not a Guid", "FormatException: The JSON value is not in a supported Guid format.",
+            First("\"{ca761232-ed42-11ce-bacd-00aa0057b223}\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
+        Same("a number as a Guid", "InvalidOperationException: Cannot get the value of a token type 'Number' as a string.",
+            First("1", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetGuid(); }));
         Same("a lone escaped surrogate", "InvalidOperationException: Cannot read incomplete UTF-16 JSON text as string with missing low surrogate.",
             First("\"\\ud800\"", b => { var r = new Utf8JsonReader(b); r.Read(); r.GetString(); }));
         Same("a lone low surrogate", "InvalidOperationException: Cannot read invalid UTF-16 JSON text as string. Invalid surrogate value: '0xDC00'.",

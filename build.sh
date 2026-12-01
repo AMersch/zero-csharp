@@ -92,6 +92,8 @@ SMALL_SAMPLES=(
     SmallDoubleFormats
     SmallDecimalFormats
     SmallParsing
+    SmallGuids
+    SmallGuidParsing
     SmallKeys
     SmallFibers
     SmallChannels
@@ -100,6 +102,7 @@ SMALL_SAMPLES=(
     SmallScratchBuffer
     SmallDot
     SmallStack
+    SmallConsoleError
 )
 ALL_SAMPLES=(
     Tiny

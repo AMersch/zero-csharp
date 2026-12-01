@@ -153,7 +153,7 @@ static partial class Program
                 {
                     Z.ECDsa.Create(new Z.ECParameters { Curve = zCurve, Q = new Z.ECPoint { X = x, Y = yy } });
                 }
-                catch (Z.CryptographicException)
+                catch (System.Security.Cryptography.CryptographicException) // zerocore's, which is .NET's here
                 {
                     threw = true;
                 }

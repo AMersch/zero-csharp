@@ -36,7 +36,10 @@
 #                         (default 2048)
 #   SIZE_CREEP_SKIP=...   programs left out of that (default: Guards, which
 #                         grows by design with every guard case added; it
-#                         still has the slack against its master)
+#                         still has the slack against its master). Growth a
+#                         size-ok pull request was let through with, such as
+#                         Blink's atomic and ordering tests (#222), needs no
+#                         entry here: it is allowed for (below).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

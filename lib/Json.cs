@@ -36,8 +36,8 @@
 // - The reader takes the whole document as one span: no ReadOnlySequence, no
 //   reading in pieces (isFinalBlock, JsonReaderState).
 // - The writer writes to a Stream or an IBufferWriter<byte>; there is no
-//   FlushAsync or DisposeAsync, no JsonEncodedText, and no DateTime or Guid
-//   values yet.
+//   FlushAsync or DisposeAsync, no JsonEncodedText, and no DateTime values
+//   yet. Guids are read and written as .NET does: the "D" format only.
 // - JavaScriptEncoder has .NET's two ready-made encoders, Default and
 //   UnsafeRelaxedJsonEscaping, but no way to make another.
 // - A comment (WriteCommentValue) with a lone surrogate names that surrogate

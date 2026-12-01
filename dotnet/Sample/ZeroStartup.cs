@@ -13,6 +13,9 @@ static class ZeroStartup
         // Async methods' continuations run on the main thread, one at a time,
         // as in zero mode (dotnet/ZeroCompat/Async.cs).
         Fiber.UseThisThreadForContinuations();
+        // Console.Out and Error write what lib/'s Out holds first, as lib/'s
+        // Console does (dotnet/ZeroCompat/Shims.cs).
+        ZeroConsole.PutOutFirst();
         StartInvariant();
         StressGC();
     }

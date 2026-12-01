@@ -1,7 +1,7 @@
 // Example: random bytes from the system (lib/CryptoRandom.cs), for keys and
-// nonces, and X25519 key agreement with fresh keys. Only for the targets with
-// a source of random bytes: not DOS, microcontrollers or the C64, where
-// RandomNumberGenerator throws.
+// nonces, X25519 key agreement with fresh keys, and random Guids. Only for
+// the targets with a source of random bytes: not DOS, microcontrollers or the
+// C64, where RandomNumberGenerator and Guid.NewGuid throw.
 // Exit code = number of failed checks.
 // Build: ./build.sh CryptoRandom
 
@@ -100,6 +100,29 @@ public static class Program
         X25519.TryGetSharedSecret(eve, bobPublic, eveShared);
         Check("another key, another secret", !Same(eveShared, bobShared));
         Section("X25519 with fresh keys");
+
+        // Random identifiers, from the same source.
+        // docs:guids
+        Guid first = Guid.NewGuid();       // 122 random bits
+        Guid sorted = Guid.CreateVersion7(); // the time, then 74 random bits
+        // docs:end
+        Guid second = Guid.NewGuid();
+        Check("two NewGuids differ", first != second);
+        Check("version 4, variant 10xx", first.Version == 4 && first.Variant >> 2 == 2);
+        // A version 7 starts with its Unix time in milliseconds, so they sort by time.
+        Guid stamped = Guid.CreateVersion7(DateTimeOffset.FromUnixTimeMilliseconds(0x0123456789AB));
+        Check("CreateVersion7 timestamp", stamped.ToString().Substring(0, 15) == "01234567-89ab-7");
+        Check("version 7, variant 10xx", stamped.Version == 7 && stamped.Variant >> 2 == 2);
+        long before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        Guid now = Guid.CreateVersion7();
+        long after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        byte[] big = now.ToByteArray(bigEndian: true);
+        long stamp = 0;
+        for (int i = 0; i < 6; i++)
+            stamp = stamp << 8 | big[i];
+        Check("CreateVersion7 now", stamp >= before && stamp <= after);
+        Check("earlier sorts first", stamped < now && stamped < sorted);
+        Section("Guid.NewGuid and CreateVersion7");
         return s_failures;
     }
 }

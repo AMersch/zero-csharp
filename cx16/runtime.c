@@ -553,6 +553,11 @@ static void read_wall_clock(void)
     wall_known = 1;
 }
 
+// getentropy for Guid.NewGuid and lib/CryptoRandom.cs: a Commander X16 has nothing a key
+// could come from, so it always fails, and they throw CryptographicException
+// rather than hand out bytes that only look random (as on DOS).
+i32 cs_getentropy(void *buffer, u32 length) { (void)buffer; (void)length; return -1; }
+
 i32 cs_clock_gettime(i32 clock, i64 *timespec)
 {
     // The wall clock is read before the jiffies are looked at: reading it takes a while, and

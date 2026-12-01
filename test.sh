@@ -70,6 +70,8 @@ SMALL_SAMPLES=(
     SmallDoubleFormats
     SmallDecimalFormats
     SmallParsing
+    SmallGuids
+    SmallGuidParsing
     SmallKeys
     SmallFibers
     SmallChannels
@@ -78,6 +80,7 @@ SMALL_SAMPLES=(
     SmallScratchBuffer
     SmallDot
     SmallStack
+    SmallConsoleError
 )
 SAMPLES=(
     Tiny
@@ -478,6 +481,14 @@ run_all() {
         # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
         # nothing grows in place, so the bytes an arena used differ: those
         # lines (Collections prints one) are left out of the comparison.
+        # On UEFI the shell can't send standard output and standard error to
+        # one file, so efi/run.sh prints the program's OUT.TXT, then its
+        # ERR.TXT: SmallConsoleError's "out" lines come first, each stream
+        # still in its own order.
+        if [ "$target" = uefi ] && [ "$name" = SmallConsoleError ] && [ "$mode" != update ]; then
+            expected=$(mktemp)
+            { grep '^out ' "$EXPECTED/$name.txt"; grep -v '^out ' "$EXPECTED/$name.txt"; } > "$expected"
+        fi
         if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
             out=$(echo "$out" | grep -v '^Arena used:' || true)
             expected=$(mktemp)
@@ -585,6 +596,27 @@ run_all() {
         fi
     done < "$EXPECTED/Guards.fail"
 
+    # Console.Error writes to standard error, not standard output: with it
+    # thrown away, only SmallConsoleError's "out" lines are left. (Where the
+    # runner joins the two, or the system has no standard error, as DOS and
+    # the C64, the sample's expected output above is the whole check.)
+    if [[ " ${samples[*]} " == *" SmallConsoleError "* ]]; then
+        case "$target" in
+            native|mac|win|wasm)
+                status=0
+                out=$("${run[@]}" SmallConsoleError < /dev/null 2> /dev/null) || status=$?
+                [ "$target" = win ] && out=${out//$'\r'/}
+                expected=$(grep '^out ' "$EXPECTED/SmallConsoleError.txt")
+                if [ "$status" != 0 ] || [ "$out" != "$expected" ]; then
+                    echo "FAIL SmallConsoleError without standard error (exit code $status)"
+                    diff <(echo "$expected") <(echo "$out") | head -5 | sed 's/^/       /'
+                    failures=$((failures + 1))
+                else
+                    echo "ok   SmallConsoleError without standard error"
+                fi
+                ;;
+        esac
+    fi
 
     # A file name outside ASCII must reach the system as it was written: Files
     # makes one and leaves it, and it must be here under exactly that name.

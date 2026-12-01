@@ -119,29 +119,62 @@ fi
 # oldest sizes, what each program grew by in its merge (master's sizes just
 # after it against those just before) is added to that program's allowance.
 # Only the programs it grew get more room; slow growth in the others still
-# counts.
+# counts. When CI on master saved no sizes for the merge or the commit before
+# it (a newer merge cancels master's waiting run, so a burst of merges leaves
+# gaps), the nearest master sizes after and before it stand in, and the
+# growth between them is allowed once, however many size-ok merges share it.
 accepted=
 if [ -n "$oldest" ]; then
     accepted=$dir/size-ok
     rm -rf "$accepted"
     mkdir -p "$accepted"
-    since=$(gh api "repos/{owner}/{repo}/actions/artifacts?name=sizes-$target&per_page=100" \
-              --jq '[.artifacts[] | select(.workflow_run.head_branch == "master" and (.expired | not))] | .[-1].created_at // empty' \
-              2> /dev/null || true)
-    merges=$(gh pr list --state merged --label size-ok --limit 50 --json number,mergeCommit,mergedAt \
+    artifacts=$(gh api "repos/{owner}/{repo}/actions/artifacts?name=sizes-$target&per_page=100" \
+                  --jq '.artifacts[] | select(.workflow_run.head_branch == "master" and (.expired | not)) | "\(.created_at) \(.workflow_run.head_sha)"' \
+                  2> /dev/null || true)
+    since=$(tail -1 <<< "$artifacts" | cut -d' ' -f1)
+    merges=$(gh pr list --state merged --base master --label size-ok --limit 50 --json number,mergeCommit,mergedAt \
                --jq ".[] | select(.mergedAt > \"$since\") | \"\\(.number) \\(.mergeCommit.oid)\"" 2> /dev/null || true)
-    while read -r number merge; do
-        [ -n "$merge" ] || continue
-        before=$(gh api "repos/{owner}/{repo}/commits/$merge" --jq '.parents[0].sha' 2> /dev/null || true)
-        if [ -n "$before" ] \
-            && fetch_sizes "map(select(.workflow_run.head_sha == \"$merge\")) | .[0]" "$accepted/$number.after" \
-            && fetch_sizes "map(select(.workflow_run.head_sha == \"$before\")) | .[0]" "$accepted/$number.before"; then
-            echo "     sizes ($target): growth in #$number (size-ok) allowed"
-        else
-            echo "note sizes ($target): no master sizes around #$number (size-ok); its growth still counts"
-            rm -f "$accepted/$number.after" "$accepted/$number.before"
-        fi
-    done <<< "$merges"
+    if [ -n "$merges" ]; then
+        # Master's commits, newest first, back past the oldest sizes.
+        commits=$(mktemp)
+        for page in 1 2 3 4 5; do
+            gh api "repos/{owner}/{repo}/commits?sha=master&per_page=100&page=$page" --jq '.[].sha' >> "$commits" 2> /dev/null || break
+            grep -qx "$(tail -1 <<< "$artifacts" | cut -d' ' -f2)" "$commits" && break
+        done
+        # For each merge: the nearest commits with sizes at or after it and
+        # before it; "-" when there is none.
+        pairs=$(python3 - "$commits" <(cut -d' ' -f2 <<< "$artifacts") <(echo "$merges") <<'PY'
+import sys
+commits = [l.strip() for l in open(sys.argv[1]) if l.strip()]
+sized = {l.strip() for l in open(sys.argv[2]) if l.strip()}
+for line in open(sys.argv[3]):
+    if not line.strip():
+        continue
+    number, merge = line.split()
+    if merge not in commits:
+        print(number, "-", "-")
+        continue
+    i = commits.index(merge)
+    after = next((c for c in reversed(commits[: i + 1]) if c in sized), "-")
+    before = next((c for c in commits[i + 1 :] if c in sized), "-")
+    print(number, before, after)
+PY
+)
+        rm -f "$commits"
+        while read -r number before after; do
+            [ -n "$number" ] || continue
+            if [ -e "$accepted/$before-$after.after" ]; then
+                echo "     sizes ($target): growth in #$number (size-ok) allowed, with the other size-ok merges between the same sizes"
+            elif [ "$before" != - ] && [ "$after" != - ] \
+                && fetch_sizes "map(select(.workflow_run.head_sha == \"$after\")) | .[0]" "$accepted/$before-$after.after" \
+                && fetch_sizes "map(select(.workflow_run.head_sha == \"$before\")) | .[0]" "$accepted/$before-$after.before"; then
+                echo "     sizes ($target): growth in #$number (size-ok) allowed, master ${before:0:7} to ${after:0:7}"
+            else
+                echo "note sizes ($target): no master sizes around #$number (size-ok); its growth still counts"
+                rm -f "$accepted/$before-$after.after" "$accepted/$before-$after.before"
+            fi
+        done <<< "$pairs"
+    fi
 fi
 
 # The label that lets a pull request grow programs, read now, not from the

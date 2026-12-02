@@ -47,6 +47,15 @@ public sealed class Isolation
     public bool OtherSawCalloc;
 }
 
+// Two fibers with object scopes on one arena, closed in the order they
+// opened rather than the reverse: each Dispose puts its own fiber back.
+public sealed class SharedArena
+{
+    public Arena Arena = Arena.Create(4096);
+    public bool FirstBack;
+    public bool SecondBack;
+}
+
 public static class Program
 {
     static int s_failures;
@@ -419,6 +428,34 @@ public static class Program
         }
         Check("the fiber kept its arena", isolation.SawOwnSetting);
         Check("the other fiber didn't get it", isolation.OtherSawCalloc);
+        var shared = new SharedArena();
+        Fiber.Spawn(shared, static sh =>
+        {
+            Arena.ObjectScope objects;
+            unsafe { objects = sh.Arena.AllocateObjectsHere(); } // SAFETY: nothing from the arena is kept
+            Fiber.Yield();
+            objects.Dispose();
+            unsafe
+            {
+                ObjectAllocator.Get(out var allocate, out void* _);
+                sh.FirstBack = allocate == null;
+            }
+        });
+        Fiber.Spawn(shared, static sh =>
+        {
+            Arena.ObjectScope objects;
+            unsafe { objects = sh.Arena.AllocateObjectsHere(); } // SAFETY: nothing from the arena is kept
+            Fiber.Yield();
+            Fiber.Yield();
+            objects.Dispose();
+            unsafe
+            {
+                ObjectAllocator.Get(out var allocate, out void* _);
+                sh.SecondBack = allocate == null;
+            }
+        });
+        Fiber.Run();
+        Check("scopes on one arena closed out of order", shared.FirstBack && shared.SecondBack);
         Section("Allocator settings");
 
         // docs:scratch

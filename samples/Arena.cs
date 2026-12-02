@@ -424,6 +424,43 @@ public static class Program
 
         Console.WriteLine();
         Console.WriteLine($"Static kept from a scope on a lasting arena: {s_kept.Length == 4}, a second Dispose left the newer scope: {stillInFrame}");
+
+        // `using (copied)` disposes a copy of the variable: its own Dispose
+        // afterwards, the scope's second, does nothing either. It frees
+        // nothing allocated since, and leaves a newer scope in place.
+        Arena other = Arena.Create(1024, "other");
+        Arena.ObjectScope copied;
+        unsafe { copied = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        using (copied)
+            Opaque(new int[4]);
+        unsafe { frame.Alloc(64); } // SAFETY: only counted.
+        nuint used = frame.Used;
+        Arena.ObjectScope newer;
+        unsafe { newer = other.AllocateObjectsHere(); } // SAFETY: freed below.
+        copied.Dispose();
+        nuint otherBefore = other.Used;
+        Opaque(new int[4]);
+        bool newerKept = other.Used > otherBefore;
+        newer.Dispose();
+        Console.WriteLine($"Dispose after using: kept what came after: {frame.Used == used}, left the newer scope: {newerKept}");
+        // The same with the newer scope on the same arena, opened after the
+        // first one closed: the stale copy's Dispose leaves it open, and
+        // frees none of its objects.
+        Arena.ObjectScope first2;
+        unsafe { first2 = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        using (first2)
+            Opaque(new int[4]);
+        Arena.ObjectScope second2;
+        unsafe { second2 = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        int[] inSecond = new int[4];
+        nuint usedInSecond = frame.Used;
+        first2.Dispose();
+        nuint beforeNext = frame.Used;
+        Opaque(new int[4]);
+        bool secondOpen = frame.Used > beforeNext && beforeNext == usedInSecond;
+        second2.Dispose();
+        Console.WriteLine($"Dispose after using, newer scope on the same arena: left it open with its objects: {secondOpen && inSecond.Length == 4}");
+        unsafe { frame.Reset(); other.Destroy(); } // SAFETY: nothing from them is kept.
         unsafe { frame.Destroy(); } // SAFETY: as above.
 
         // zerocore's own caches (the default comparers, the encodings) made for

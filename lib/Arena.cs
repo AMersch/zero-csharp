@@ -943,6 +943,8 @@ public partial struct Arena
             // SAFETY: ObjectAllocator only stores the pointers; AllocateObject
             // is given this arena's live state, which the caller keeps alive.
             _state->BeforeFree = &CheckObjectsBeforeFree;
+            scope.Record = ScopeRecords.Take();
+            scope.Generation = scope.Record->Generation;
             System.Runtime.ObjectAllocator.Get(out scope.PreviousAllocate, out scope.PreviousContext);
             System.Runtime.ObjectAllocator.Set(&AllocateObject, _state);
         }
@@ -1001,6 +1003,8 @@ public partial struct Arena
         internal void* PreviousContext;
         internal void* State;
         internal Mark Mark;
+        internal ScopeRecord* Record; // as ObjectScope's
+        internal uint Generation;
     }
 
     internal OpenedObjects OpenObjectsForBuilder()
@@ -1015,6 +1019,8 @@ public partial struct Arena
             PreviousContext = scope.PreviousContext,
             State = scope.State,
             Mark = scope.Mark,
+            Record = scope.Record,
+            Generation = scope.Generation,
         };
     }
 
@@ -1037,6 +1043,8 @@ public partial struct Arena
         scope.PreviousContext = opened.PreviousContext;
         scope.State = opened.State;
         scope.Mark = opened.Mark;
+        scope.Record = opened.Record;
+        scope.Generation = opened.Generation;
         scope.FreeOnDispose = true;
         scope.Open = true;
         return scope;
@@ -1083,6 +1091,77 @@ public partial struct Arena
     {
         // SAFETY: the allocator in effect before the scope.
         unsafe { System.Runtime.ObjectAllocator.Set(opened.PreviousAllocate, opened.PreviousContext); }
+        ScopeRecords.Close(opened.Record, opened.Generation);
+    }
+
+    // What says whether an object scope is still open, whichever copy of it
+    // asks (`using (objects)` disposes a copy, and a scope may be closed
+    // through one and disposed again through another). A record per open
+    // scope, from calloc and never freed, only reused: each time it's given
+    // back its Generation changes, so a copy of a scope closed already finds
+    // it changed, even after a newer scope took the record. Open scopes need
+    // not close in the order they opened: fibers each have their own.
+    internal struct ScopeRecord
+    {
+        internal ScopeRecord* Next; // on the free list
+        internal uint Generation;
+    }
+
+    // In a class of its own, so programs without object scopes don't lay out
+    // the list (on the C64 statics sit in front of the heap).
+    internal static class ScopeRecords
+    {
+        // The records not in use, every thread's, under a spin lock held for
+        // a few pointer writes (a [ThreadStatic] list would cost each thread
+        // a block of thread-local memory, counted as heap).
+        static ScopeRecord* s_free;
+        static int s_lock;
+
+        // Straight from the C library, as Catch.Run's records: bookkeeping,
+        // not objects, so GC.GetTotalAllocatedBytes doesn't count it.
+        [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
+
+        internal static ScopeRecord* Take()
+        {
+            unsafe
+            {
+                // SAFETY: records are never freed; the list changes under the lock.
+                while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0)
+                {
+                }
+                ScopeRecord* record = s_free;
+                if (record != null)
+                    s_free = record->Next;
+                System.Threading.Volatile.Write(ref s_lock, 0);
+                if (record == null)
+                {
+                    record = (ScopeRecord*)calloc(1, (nuint)sizeof(ScopeRecord));
+                    if (record == null)
+                        Environment.FailFast("Arena.AllocateObjectsHere: out of memory");
+                }
+                return record;
+            }
+        }
+
+        // Closes the scope whose record and generation these are, if it is
+        // still open: true then, false if it was closed already.
+        internal static bool Close(ScopeRecord* record, uint generation)
+        {
+            unsafe
+            {
+                // SAFETY: as in Take. Only the scope's own thread closes it.
+                if (record == null || record->Generation != generation)
+                    return false;
+                record->Generation = generation + 1;
+                while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0)
+                {
+                }
+                record->Next = s_free;
+                s_free = record;
+                System.Threading.Volatile.Write(ref s_lock, 0);
+                return true;
+            }
+        }
     }
 
     // The object allocator in effect, as a value F#'s async code keeps across
@@ -1140,7 +1219,9 @@ public partial struct Arena
         internal void* State; // the arena's State*
         internal Mark Mark;
         internal bool FreeOnDispose; // from OpenObjectScope
-        internal bool Open;          // until the first Dispose
+        internal bool Open;          // until the first Dispose of this copy
+        internal ScopeRecord* Record; // whether the scope is open, for every copy
+        internal uint Generation;     // the Record's when the scope opened
 
         /// <summary>
         /// A copy of <paramref name="text"/> made outside the scope, by the
@@ -1172,13 +1253,16 @@ public partial struct Arena
         /// <summary>
         /// Puts back the previous allocator. From OpenObjectScope, then frees
         /// everything allocated inside. A second Dispose, or one of a scope
-        /// that was never opened, does nothing.
+        /// that was never opened, does nothing, on any copy of the scope:
+        /// after <c>using (objects) { }</c>, <c>objects.Dispose()</c> too.
         /// </summary>
         public void Dispose()
         {
             if (!Open)
                 return;
             Open = false;
+            if (!ScopeRecords.Close(Record, Generation))
+                return; // closed already, through another copy
             // SAFETY: puts back what AllocateObjectsHere found.
             unsafe { System.Runtime.ObjectAllocator.Set(PreviousAllocate, PreviousContext); }
             if (FreeOnDispose)

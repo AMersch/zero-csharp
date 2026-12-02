@@ -1004,7 +1004,7 @@ build_c64_bitcode() {
 c64_shadow_stack() {
     case "$1" in
         SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
-        SmallScratch | SmallFormats) echo 512 ;; # use 112, 164; their heaps need the room
+        SmallScratch | SmallFormats | SmallConsoleError) echo 512 ;; # use 112, 164, 172; their heaps need the room
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
 }

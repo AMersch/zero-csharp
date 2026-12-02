@@ -1325,8 +1325,18 @@ IMPORT i64 _get_osfhandle(int fd);
 
 #define HANDLE_FD_BASE 0x40000000
 #define HANDLE_FDS 1024
-static struct { Handle handle; int kind; int full; } handle_fds[HANDLE_FDS];
+// users: polls looking at the entry now; closing: closed while they were,
+// so the handle is closed (and the entry free to reuse) when the last ends.
+static struct { Handle handle; int kind; int full; int users; int closing; } handle_fds[HANDLE_FDS];
 static int handle_lock;
+
+static void lock_handles(void)
+{
+    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+
+static void unlock_handles(void) { __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE); }
 
 static int handle_kind(int fd)
 {
@@ -1340,27 +1350,43 @@ static Handle handle_of(int fd) { return handle_fds[fd - HANDLE_FD_BASE].handle;
 // The handle's new fd, or -1 (EMFILE) if the table is full.
 static int add_handle_fd(Handle handle, int kind)
 {
-    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
-        Sleep(0);
+    lock_handles();
     int fd = -1;
     for (int i = 0; i < HANDLE_FDS; i++)
-        if (handle_fds[i].kind == HANDLE_FREE) {
+        if (handle_fds[i].kind == HANDLE_FREE && !handle_fds[i].closing) {
             handle_fds[i].handle = handle;
             handle_fds[i].full = 0;
             __atomic_store_n(&handle_fds[i].kind, kind, __ATOMIC_RELEASE);
             fd = HANDLE_FD_BASE + i;
             break;
         }
-    __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE);
+    unlock_handles();
     if (fd < 0)
         *_errno() = 24; // EMFILE
     return fd;
 }
 
+// Closing an fd a poll in another thread is looking at: the poll sees it
+// closed (POLLNVAL), and the handle stays open until that poll ends, so it
+// never waits on a handle that was closed, or given to something else. A
+// second close of the same fd is EBADF, not a close of whatever has the
+// handle now.
 static int handle_close(int fd)
 {
-    CloseHandle(handle_of(fd));
-    __atomic_store_n(&handle_fds[fd - HANDLE_FD_BASE].kind, HANDLE_FREE, __ATOMIC_RELEASE);
+    int i = fd - HANDLE_FD_BASE;
+    lock_handles();
+    if (handle_fds[i].kind == HANDLE_FREE) {
+        unlock_handles();
+        *_errno() = 9; // EBADF
+        return -1;
+    }
+    Handle handle = handle_fds[i].handle;
+    __atomic_store_n(&handle_fds[i].kind, HANDLE_FREE, __ATOMIC_RELEASE);
+    int in_use = handle_fds[i].users != 0;
+    handle_fds[i].closing = in_use;
+    unlock_handles();
+    if (!in_use)
+        CloseHandle(handle);
     return 0;
 }
 
@@ -1427,57 +1453,81 @@ static short handle_revents(int fd, short events)
     return 0;
 }
 
+// Which entries are the table's and which are sockets is decided once, at
+// the start: an fd closed meanwhile is POLLNVAL from then on, as on Linux,
+// never taken for a socket. The table's entries are held (users) until the
+// poll ends, so their handles stay open.
 static int poll_handles(LinuxPoll *in, unsigned long long count, int timeout)
 {
     u64 start = GetTickCount64();
     u32 nap = 1;
-    LinuxPoll *sockets = 0;
-    unsigned long long socket_count = 0;
-    for (unsigned long long i = 0; i < count; i++)
-        if (!handle_kind(in[i].fd))
-            socket_count++;
-    if (socket_count) {
-        sockets = HeapAlloc(GetProcessHeap(), 0, socket_count * sizeof(LinuxPoll));
-        if (!sockets) {
-            *_errno() = 12; // ENOMEM
-            return -1;
-        }
+    // The sockets' entries for poll_sockets, then a byte per entry: the table's?
+    LinuxPoll *sockets = HeapAlloc(GetProcessHeap(), 0, count * (sizeof(LinuxPoll) + 1));
+    if (!sockets) {
+        *_errno() = 12; // ENOMEM
+        return -1;
     }
+    unsigned char *table = (unsigned char *)(sockets + count);
+    unsigned long long socket_count = 0;
+    lock_handles();
+    for (unsigned long long i = 0; i < count; i++) {
+        table[i] = handle_kind(in[i].fd) != HANDLE_FREE;
+        if (table[i])
+            handle_fds[in[i].fd - HANDLE_FD_BASE].users++;
+        else
+            socket_count++;
+    }
+    unlock_handles();
+    int ready;
     for (;;) {
-        int ready = 0;
+        ready = 0;
         unsigned long long k = 0;
         for (unsigned long long i = 0; i < count; i++) {
-            if (handle_kind(in[i].fd)) {
-                in[i].revents = handle_revents(in[i].fd, in[i].events);
-                if (in[i].revents)
-                    ready++;
-            } else {
+            if (!table[i]) {
                 sockets[k++] = in[i];
+                continue;
             }
+            in[i].revents = handle_kind(in[i].fd) == HANDLE_FREE
+                ? 0x20 // POLLNVAL: closed meanwhile
+                : handle_revents(in[i].fd, in[i].events);
+            if (in[i].revents)
+                ready++;
         }
         if (socket_count) {
             int found = poll_sockets(sockets, socket_count, 0);
             k = 0;
             for (unsigned long long i = 0; i < count; i++)
-                if (!handle_kind(in[i].fd))
+                if (!table[i])
                     in[i].revents = found < 0 ? 1 : sockets[k++].revents;
             ready += found < 0 ? (int)socket_count : found;
         }
         u64 waited = GetTickCount64() - start;
-        if (ready || timeout == 0 || (timeout > 0 && waited >= (u64)timeout)) {
-            if (sockets)
-                HeapFree(GetProcessHeap(), 0, sockets);
-            return ready;
-        }
+        if (ready || timeout == 0 || (timeout > 0 && waited >= (u64)timeout))
+            break;
         u32 left = timeout < 0 ? 0xFFFFFFFF : (u32)((u64)timeout - waited);
-        if (count == 1 && handle_kind(in[0].fd) == HANDLE_PROCESS) {
-            WaitForSingleObject(handle_of(in[0].fd), left); // nothing else to watch: wait for it
+        if (count == 1 && table[0] && handle_kind(in[0].fd) == HANDLE_PROCESS) {
+            // Nothing else to watch: wait for it. The handle is held open
+            // (users) even if another thread closes the fd meanwhile.
+            WaitForSingleObject(handle_of(in[0].fd), left);
             continue;
         }
         Sleep(nap < left ? nap : left);
         if (nap < 10)
             nap++;
     }
+    lock_handles();
+    for (unsigned long long i = 0; i < count; i++) {
+        if (!table[i])
+            continue;
+        int e = in[i].fd - HANDLE_FD_BASE;
+        if (--handle_fds[e].users == 0 && handle_fds[e].closing) {
+            CloseHandle(handle_fds[e].handle);
+            handle_fds[e].closing = 0;
+        }
+    }
+    unlock_handles();
+    HeapFree(GetProcessHeap(), 0, sockets);
+    return ready;
 }
 
 // pipe2: a real anonymous pipe, both ends kept to this program (not

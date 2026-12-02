@@ -72,10 +72,55 @@ i64 write(int fd, const void *buffer, u64 count)
 #define KEYS_POLL keys_poll
 #include "console-keys.h"
 
+// A typed line from the console, as UTF-8. ReadFile would give it in the
+// console's input code page (OEM: 437, 850...), where lib/In reads UTF-8,
+// so "café" came out as "caf\uFFFD"; ReadConsoleW gives UTF-16, as .NET
+// reads it, and that is converted here. What doesn't fit the caller's
+// buffer waits for the next read; a high surrogate at the end of a batch
+// waits for its other half. A line that starts with Ctrl+Z is the end, as
+// ReadFile and .NET have it.
+static char console_text[3 * 1024];
+static u32 console_text_at, console_text_end;
+static wchar console_high; // a surrogate's first half, held over
+
+static i64 read_console(Handle file, char *bytes, u32 chunk)
+{
+    while (console_text_at == console_text_end) {
+        wchar wide[1025];
+        u32 held = console_high != 0, got = 0;
+        if (held)
+            wide[0] = console_high;
+        console_high = 0;
+        if (!ReadConsoleW(file, wide + held, 1024 - held, &got, 0))
+            return -1;
+        if (got == 0)
+            return 0;
+        if (wide[held] == 0x1A) // Ctrl+Z
+            return 0;
+        got += held;
+        if (wide[got - 1] >= 0xD800 && wide[got - 1] <= 0xDBFF)
+            console_high = wide[--got];
+        u32 kept = 0;
+        for (u32 i = 0; i < got; i++)
+            if (wide[i] != '\r')
+                wide[kept++] = wide[i];
+        console_text_at = 0;
+        console_text_end = kept ? (u32)WideCharToMultiByte(CP_UTF8, 0, wide, (int)kept, console_text, sizeof console_text, 0, 0) : 0;
+    }
+    u32 n = console_text_end - console_text_at;
+    if (n > chunk)
+        n = chunk;
+    for (u32 i = 0; i < n; i++)
+        bytes[i] = console_text[console_text_at + i];
+    console_text_at += n;
+    return n;
+}
+
 // A console hands over typed lines ending in "\r\n", so carriage returns from
-// a console are dropped. In raw mode (Console.ReadKey) it hands over keys, as
-// console-keys.h has them. A file or a pipe is passed through as it is: its
-// bytes may not be text (lib/In's Read), and In's ReadLine handles "\r\n".
+// a console are dropped (read_console above). In raw mode (Console.ReadKey)
+// it hands over keys, as console-keys.h has them. A file or a pipe is passed
+// through as it is: its bytes may not be text (lib/In's Read), and In's
+// ReadLine handles "\r\n".
 i64 read(int fd, void *buffer, u64 count)
 {
     if (handle_kind(fd))
@@ -88,22 +133,12 @@ i64 read(int fd, void *buffer, u64 count)
     if (fd == 0 && keys_raw)
         return keys_read(buffer, chunk);
     u32 mode;
-    int console = GetConsoleMode(file, &mode);
-    for (;;) {
-        u32 got = 0;
-        if (!ReadFile(file, bytes, chunk, &got, 0))
-            return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
-        if (got == 0)
-            return 0;
-        if (!console)
-            return got;
-        u32 kept = 0;
-        for (u32 i = 0; i < got; i++)
-            if (bytes[i] != '\r')
-                bytes[kept++] = bytes[i];
-        if (kept > 0)
-            return kept;
-    }
+    if (GetConsoleMode(file, &mode))
+        return read_console(file, bytes, chunk);
+    u32 got = 0;
+    if (!ReadFile(file, bytes, chunk, &got, 0))
+        return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return got;
 }
 
 // ---- threads, as pthreads ---------------------------------------------------

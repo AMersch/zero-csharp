@@ -163,6 +163,9 @@ public static class Program
         Check("half the size, wrapping round", AsTheRuleSays(50 * 256, 40 * 256, 512, 0, 0, 512, false));
         Check("turned a quarter", AsTheRuleSays(30 * 256, 5 * 256, 0, 256, -256, 0, false));
         Check("turned and scaled by fractions", AsTheRuleSays(3000, 700, 221, 128, -128, 221, false));
+        // 35 source pixels a pixel: more than the helper's step takes, so the software draws it.
+        Check("a step past the helper's", AsTheRuleSays(0, 0, 9000, 0, 0, 9000, false)
+            && AsTheRuleSays(40000, 0, -9000, 0, 0, 256, false));
         Check("mirrored", AsTheRuleSays(63 * 256, 0, -256, 0, 0, 256, false));
         Check("see-through color 0", AsTheRuleSays(0, 0, 256, 0, 0, 256, true) && AsTheRuleSays(900, 300, 200, 90, -90, 200, true));
 

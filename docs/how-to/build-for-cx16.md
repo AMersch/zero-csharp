@@ -90,8 +90,9 @@ while (CX16.ReadKey() == 0)
   controllers.
 - **Time:** `WaitFrame` and `Ticks`, at 60 Hz.
 - **Ending:** a program that returns from `Main` leaves the screen mode, the mouse driver and the sound
-  voices as it set them, and BASIC comes back with them. Put them back first: `SetMode(Text80x60)`, `MouseOff()`,
-  and `Tone` with volume 0 (the PCM and the interrupt it hooks are put back for you).
+  voices as it set them, and BASIC comes back with them: so with the FM chip's notes, the tile layer and a text page
+  that `ShowText` has switched to. Put them back first: `SetMode(Text80x60)`, `MouseOff()`, `Silence` or `Tone` with
+  volume 0, `Fm.NoteOff`, `ShowText(0)` (the PCM and the interrupt it hooks are put back for you).
 
 `samples/CX16Demo.cs` uses most of it: `./run.sh --cx16 --window CX16Demo`. `samples/Mouse.cs` is a
 pointer, an arrow as an 8-bit sprite that the mouse moves, with the wheel counted: `./run.sh --cx16 --window --capture Mouse`: `--capture` keeps the mouse in the window, whose
@@ -398,7 +399,7 @@ CX16.SetCharset(CX16.CharsetIso);
   bitmap would be, so it is for the text modes. `TextColumns` draws into either; draw into the hidden one,
   then `ShowText` it. `Print` writes to the page that is shown.
 - **Codes** are screen codes, not characters: what is in the video memory.
-- **Character sets:** `SetCharset` loads ISO (the one at startup), PETSCII with graphics characters or
+- **Character sets:** `SetCharset` loads ISO (what `Clear` switches the screen to), PETSCII with graphics characters or
   PETSCII with small letters. Go back to `CharsetIso` before printing.
 - A full screen of runs (80 columns of up to 11 runs) takes about 170,000 cycles.
 

@@ -76,10 +76,11 @@ def rms(x, start, end):
 
 def pcm(samples, rate, mono, found):
     """samples/PcmDemo.cs: six sounds."""
-    failures = 0
+    failures = checks = 0
 
     def check(name, ok, detail):
-        nonlocal failures
+        nonlocal failures, checks
+        checks += 1
         print("%s %s: %s" % ("ok  " if ok else "FAIL", name, detail))
         if not ok:
             failures += 1
@@ -111,7 +112,7 @@ def pcm(samples, rate, mono, found):
     check("4 lasts 40000 samples", near(length(3), 40000 / chip(64), 0.03), "%.3f s" % length(3))
     loud, quiet = rms(mono, *found[4]), rms(mono, *found[5])
     check("6 volume 7 is quieter than 15", 0.02 * loud < quiet < 0.4 * loud, "%.3f of the full volume" % (quiet / loud))
-    print("%d of 7 checks failed" % failures if failures else "all 7 checks passed")
+    print("%d of %d checks failed" % (failures, checks) if failures else "all %d checks passed" % checks)
     return 1 if failures else 0
 
 
@@ -122,10 +123,11 @@ def main():
     print("%d sounds found in %.1f s of sound (%d Hz)" % (len(found), len(samples) / rate, rate))
     if sys.argv[2:] == ["pcm"]:
         return pcm(samples, rate, mono, found)
-    failures = 0
+    failures = checks = 0
 
     def check(name, ok, detail):
-        nonlocal failures
+        nonlocal failures, checks
+        checks += 1
         print("%s %s: %s" % ("ok  " if ok else "FAIL", name, detail))
         if not ok:
             failures += 1
@@ -159,7 +161,7 @@ def main():
     p = top(7)
     want = 440 * 2 ** (0.5 / 12)
     check("7 half a semitone up: %.2f Hz" % want, near(p[0][0], want, 1.5), "%.2f Hz" % p[0][0])
-    print("%d of 8 checks failed" % failures if failures else "all 8 checks passed")
+    print("%d of %d checks failed" % (failures, checks) if failures else "all %d checks passed" % checks)
     return 1 if failures else 0
 
 

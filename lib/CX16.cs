@@ -339,11 +339,18 @@ public static partial class CX16
         cx16_vpoke(attributes + 5, (y >> 8) & 3);
     }
 
-    /// <summary>Hides a sprite: its shape, flips and collision mask stay, and Sprite shows it again.</summary>
+    /// <summary>Hides a sprite: its shape, flips and collision mask stay, and ShowSprite shows it again.</summary>
     public static void HideSprite(int sprite)
     {
         if ((uint)sprite <= 127)
             cx16_vpoke(SpriteAttributes + sprite * 8 + 6, cx16_vpeek(SpriteAttributes + sprite * 8 + 6) & ~0x0C);   // z-depth 0: off
+    }
+
+    /// <summary>Shows a sprite that HideSprite hid, in front of the text, as it was (its flips and collision mask are as they were). Sprite shows one too, but starts it without flips and mask.</summary>
+    public static void ShowSprite(int sprite)
+    {
+        if ((uint)sprite <= 127)
+            cx16_vpoke(SpriteAttributes + sprite * 8 + 6, cx16_vpeek(SpriteAttributes + sprite * 8 + 6) | 0x0C);   // z-depth 3: in front
     }
 
     // ---- sine and cosine, from a table --------------------------------------------------

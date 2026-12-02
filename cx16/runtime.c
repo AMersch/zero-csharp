@@ -3462,7 +3462,7 @@ static void fx_fill_groups(u32 address, unsigned groups, unsigned char value)
 
 static char in_bitmap(void)
 {
-    if (current_mode < 0)
+    if (current_mode == -1)             // not asked yet (mode $80 is -128 here: known)
         cs_cx16_mode_number();
     return (unsigned char)current_mode == 0x80;
 }
@@ -3679,7 +3679,7 @@ void cs_cx16_bitmap_line(i32 x0, i32 y0, i32 x1, i32 y1, i32 color)
     if (!in_bitmap())
         return;
     if (y0 == y1) {                                 // across: one run
-        i32 left = x0 < x1 ? x0 : x1, right = x0 < x1 ? x1 : x0;
+        i32 left = near_screen(x0 < x1 ? x0 : x1), right = near_screen(x0 < x1 ? x1 : x0);
         cs_cx16_bitmap_fill(left, y0, right - left + 1, 1, color);
         return;
     }
@@ -3930,9 +3930,7 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
         shortSlope = ((i32)(x[2] - x[1]) << 16) / (y[2] - y[1]);
         shortX = ((i32)x[1] << 16) + shortSlope / 2;
     }
-    char cache = has_fx() && (y[2] - y[0]) >= 6;
-    if (cache)
-        fx_begin(value);
+    char cache = has_fx() && (y[2] - y[0]) >= 6, begun = 0;
     for (int row = y[0]; row < y[2] && row < BITMAP_HEIGHT; row++) {
         if (row == y[1] && y[1] > y[0]) {           // the middle: the short edge goes on from the middle vertex
             shortSlope = ((i32)(x[2] - x[1]) << 16) / (y[2] - y[1]);
@@ -3945,6 +3943,10 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
             if (end > BITMAP_WIDTH) end = BITMAP_WIDTH;
             if (first < end) {
                 if (cache) {
+                    if (!begun) {           // not before the first row that shows: the helper keeps interrupts off
+                        fx_begin(value);
+                        begun = 1;
+                    }
                     fx_row((unsigned)first, (unsigned)end, (unsigned)row);
                 } else {
                     vera_at_pixel((unsigned)first, (unsigned)row, 1);
@@ -3955,7 +3957,7 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
         shortX += shortSlope;
         longX += longSlope;
     }
-    if (cache)
+    if (begun)
         fx_end();
 }
 
@@ -3969,7 +3971,7 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
 #define L1_MAPBASE (*(volatile unsigned char *)0x9F35)
 #define L0_TILEBASE (*(volatile unsigned char *)0x9F2F)
 
-// The character set's pictures: 1 ISO (the one at startup), 2 PETSCII with the graphics
+// The character set's pictures: 1 ISO (what CX16.Clear switches to), 2 PETSCII with the graphics
 // characters, 3 PETSCII with small letters. What is on the screen stays: only its looks change.
 i32 cs_cx16_set_charset(i32 charset)
 {
@@ -4173,7 +4175,8 @@ void cs_cx16_affine(i32 x, i32 y, i32 width, i32 height, i32 u, i32 v, i32 du, i
     if (width <= 0 || height <= 0)
         return;
 
-    if (!has_fx()) {
+    // The helper's step is 15 bits with 9 after the point: up to 32 source pixels a pixel.
+    if (!has_fx() || du > 8191 || du < -8192 || dv > 8191 || dv < -8192) {
         for (unsigned row = 0; row < (unsigned)height; row++, u += u_row, v += v_row) {
             long pu = u, pv = v;
             for (unsigned i = 0; i < (unsigned)width; i++, pu += du, pv += dv) {

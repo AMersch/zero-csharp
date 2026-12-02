@@ -470,6 +470,49 @@ public static class Program
         return lost && untouched;
     }
 
+    // CancelAfter's cancel runs a turn later, on its own fiber. TryReset in
+    // that turn stops it, as before the timer fired; and a source whose scope
+    // ended in that turn isn't touched. Both delays are due by the time
+    // Task.Delay's fiber runs again (BusyFor), the gate's first, so the
+    // waiting fiber runs before the cancel's.
+    static bool ResetBeforeTheCancelRuns()
+    {
+        Task gate = Task.Delay(10);
+        var source = new CancellationTokenSource();
+        source.CancelAfter(10);
+        BusyFor(30);
+        gate.Wait();
+        bool reset = source.TryReset();
+        Task.Delay(20).Wait(); // the cancel's fiber has had its turn
+        return reset && !source.IsCancellationRequested;
+    }
+
+    static bool SourceFreedBeforeTheCancelRuns()
+    {
+        Task gate = Task.Delay(10);
+        Arena frame = Arena.Create(4096, "cancel");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); } // SAFETY: nothing made inside is used after the block
+        using (objects)
+        {
+            var source = new CancellationTokenSource();
+            source.CancelAfter(10);
+            BusyFor(30);
+            gate.Wait();
+            source.Dispose();
+        }
+        byte[] filler; // zeros, where the source was: a Cancel would set its flag
+        unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: filler is used only until Destroy
+        using (objects)
+            filler = new byte[1024];
+        Task.Delay(20).Wait();
+        bool untouched = true;
+        foreach (byte b in filler)
+            untouched &= b == 0;
+        unsafe { frame.Destroy(); } // SAFETY: filler isn't used after
+        return untouched;
+    }
+
     // Under Arena.DebugChecks, a Task.Delay made in an object scope and still
     // pending when the scope ends stops the program: the timer fiber would
     // complete freed memory.
@@ -852,6 +895,8 @@ public static class Program
         Check("WaitAsync with time to spare", await Twice("q", 3, 1).WaitAsync(new CancellationTokenSource().Token) == 6);
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
+        Check("TryReset stops a CancelAfter that fired", ResetBeforeTheCancelRuns());
+        Check("a CancelAfter that fired leaves a disposed source", SourceFreedBeforeTheCancelRuns());
 
         // CancelAfter's callbacks run on a fiber of their own: one that
         // blocks (until TakeAfter, which waits on a delay first, receives)

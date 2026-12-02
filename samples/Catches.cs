@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 
 namespace CatchesSample;
@@ -192,6 +193,14 @@ public static class Program
         Check(e is ArrayTypeMismatchException, "and a Memory<object> over it");
         e = Catch.Run(static () => { new Memory<object>(Objects(), 0, 1).Span[0] = Boxed(1); });
         Check(e is ArrayTypeMismatchException, "and a Memory<object> over part of it");
+        e = Catch.Run(static () => { new TensorSpan<object>(Objects()).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and a TensorSpan<object> over it");
+        e = Catch.Run(static () => { Objects().AsTensorSpan([1]).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and AsTensorSpan");
+        e = Catch.Run(static () => { Tensor.Create(Objects()).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and Tensor.Create");
+        e = Catch.Run(static () => { Tensor.Create(Objects(), 0, [1], []).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and Tensor.Create over part of it");
         e = Catch.Run(static () => { ReadOnlySpan<object> r = Objects(); Words[0] = (string)r[0]; });
         Check(e == null, "a ReadOnlySpan<object> over it is fine");
         e = Catch.Run(static () => { Span<object> s = RealObjects(); s[0] = Boxed(Numbers); });

@@ -84,6 +84,32 @@ static void protect_flash(void)
     __asm__ volatile("dsb\n\tisb" ::: "memory");
 }
 
+// The shadow stack's guard (arm/bare-metal.c): MPU region 1, which writes
+// fault in (ARMv8-M has no way to stop privileged reads; ARMv7-M stops
+// both). MemManage faults on, so arm_memmanage_isr below sees the address.
+// Only where protect_flash turned the MPU on.
+#define SCB_SHCSR (*(volatile uint32_t *)0xE000ED24)
+
+static void protect_guard(uint32_t start, uint32_t size)
+{
+    if ((MPU_CTRL & MPU_CTRL_ENABLE) == 0 || size < 32 || (size & (size - 1)) || (start & (size - 1)))
+        return;
+    MPU_RNR = 1;
+#if defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
+    MPU_RBAR = start | (2u << 1) | 1u;                                // AP = read-only, privileged; XN
+    *(volatile uint32_t *)0xE000EDA0 = ((start + size - 1) & ~31u) | 1u; // MPU_RLAR: attribute 0, enabled
+#else
+    MPU_RBAR = start;
+    uint32_t log2 = 5;
+    while ((1u << log2) < size)
+        log2++;
+    // XN; AP = 000: no access; C; SIZE = log2 - 1; enabled.
+    *(volatile uint32_t *)0xE000EDA0 = (1u << 28) | (1u << 17) | ((log2 - 1) << 1) | 1u; // MPU_RASR
+#endif
+    SCB_SHCSR |= 1u << 16; // MEMFAULTENA
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+}
+
 // For bare-metal.c's 64-bit Volatile and Interlocked operations, which no
 // Cortex-M has an instruction for: interrupts held off (PRIMASK), with a
 // barrier on each side, and a lock the other core takes too (the RP2350's
@@ -123,6 +149,31 @@ void zero_irq_restore(uint32_t primask)
 }
 
 #include "bare-metal.c"
+
+// A MemManage fault: one in the shadow stack's guard stops the program with
+// a message; any other goes on to picolibc's HardFault handler, as it did
+// before MemManage faults were turned on (CFSR's MMARVALID says MMFAR holds
+// the address).
+void zero_memmanage_check(void)
+{
+    uint32_t status = *(volatile uint32_t *)0xE000ED28; // CFSR
+    if ((status & 0x80u) && in_shadow_guard(*(volatile uint32_t *)0xE000ED34)) { // MMFAR
+        uint32_t sp;
+        __asm__ volatile("mrs %0, msp" : "=r"(sp));
+        shadow_stack_overflow(sp);
+    }
+}
+
+void arm_hardfault_isr(void);
+
+__attribute__((naked)) void arm_memmanage_isr(void)
+{
+    __asm__ volatile(
+        "push    {r0, lr}\n"
+        "bl      zero_memmanage_check\n"
+        "pop     {r0, lr}\n"
+        "b       arm_hardfault_isr\n");
+}
 
 // ---- the timer, for lib/Board.cs ------------------------------------------------
 //

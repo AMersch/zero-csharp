@@ -134,6 +134,22 @@ public static class Program
     static readonly double[] s_signedZeros = { -0.0, -0.0, 0.0 };
     static readonly double[] s_negativeZeros = { -0.0, -0.0 };
     static readonly int[] s_repeats = { 5, 3, 8, 3, 9, 5, 7, 8 };
+    static readonly Order[] s_sales =
+    {
+        new Order { Id = 1, Customer = 7, Amount = 120 },
+        new Order { Id = 2, Customer = 3, Amount = 40 },
+        new Order { Id = 3, Customer = 7, Amount = 300 },
+        new Order { Id = 4, Customer = 5, Amount = 75 },
+        new Order { Id = 5, Customer = 3, Amount = 210 },
+        new Order { Id = 6, Customer = 5, Amount = 75 },
+    };
+    static readonly (double Value, int Position)[] s_numbered =
+        { (1, 0), (double.NaN, 1), (-0.0, 2), (0.0, 3), (-1, 4), (double.NaN, 5), (0.0, 6), (-0.0, 7) };
+    static int s_keyCalls;
+    static int s_thenCalls;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int[] NoNumbers() => [];
     static readonly double[] s_zeros = { 0.0, -0.0, double.NaN, 1, double.NaN, 1 };
 
     // Whether a query gives exactly these items.
@@ -734,6 +750,29 @@ public static class Program
             && amounts.Get(1).Items.AsQuery().Sum() == 250 && amounts.Get(2).Items.Get(0) == 75);
         Check("GroupBy compares keys as .NET", s_zeros.AsQuery().GroupBy(arena, static x => x).Count == 3);
         Section("distinct and lookups");
+
+        // The answers are .NET 11's on the same items.
+        Check("OrderBy, OrderByDescending: stable", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).Select(static o => o.Id), 2, 5, 4, 6, 1, 3)
+            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Customer).Select(static o => o.Id), 1, 3, 4, 6, 2, 5));
+        Check("ThenBy, ThenByDescending", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).ThenByDescending(static o => o.Amount).Select(static o => o.Id), 5, 2, 4, 6, 3, 1)
+            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Amount > 100).ThenBy(static o => o.Amount).ThenByDescending(static o => o.Id).Select(static o => o.Id), 1, 5, 3, 2, 6, 4));
+        Check("Order, OrderDescending", Listed(s_repeats.AsQuery().Order(arena), 3, 3, 5, 5, 7, 8, 8, 9)
+            && Listed(s_repeats.AsQuery().OrderDescending(arena), 9, 8, 8, 7, 5, 5, 3, 3));
+        Check("doubles: NaN first, 0 and -0 equal and stable", Listed(s_numbered.AsQuery().OrderBy(arena, static p => p.Value).Select(static p => p.Position), 1, 5, 4, 2, 3, 6, 7, 0)
+            && Listed(s_numbered.AsQuery().OrderByDescending(arena, static p => p.Value).Select(static p => p.Position), 0, 2, 3, 6, 7, 4, 1, 5));
+        Check("Take, Skip, Where after ordering", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Take(2).Select(static o => o.Id), 2, 4)
+            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Skip(4).Select(static o => o.Id), 5, 3)
+            && s_repeats.AsQuery().Order(arena).Where(static x => x > 4).Sum() == 42 && NoNumbers().AsQuery().Order(arena).Count() == 0);
+        var ordered = s_repeats.AsQuery().OrderDescending(arena);
+        Check("an ordered query run twice gives the same items twice", Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3) && Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3));
+        s_keyCalls = 0;
+        s_thenCalls = 0;
+        s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).ThenBy(static o => { s_thenCalls++; return o.Amount; }).ToList(arena);
+        int sortCalls = s_keyCalls * 10 + s_thenCalls;
+        s_keyCalls = 0;
+        int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
+        Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+        Section("ordering");
 
         // docs:allocation-check
         Arena scratch = Arena.Create(1024);

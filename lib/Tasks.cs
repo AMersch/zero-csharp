@@ -365,6 +365,28 @@ namespace System.Threading.Tasks
             _observers = observer;
         }
 
+        // Takes target's Forward off the observers, once target has stopped
+        // waiting for this task (WhenAny won by another, WaitAsync canceled):
+        // target and its Forward may be in an object scope that ends before
+        // this task completes.
+        internal void RemoveObserver(IObserved target)
+        {
+            Observer? previous = null;
+            for (Observer? o = _observers; o != null; o = o.Next)
+            {
+                if (o is Forward forward && forward.Target == target)
+                {
+                    if (previous == null)
+                        _observers = o.Next;
+                    else
+                        previous.Next = o.Next;
+                    o.Next = null;
+                    return;
+                }
+                previous = o;
+            }
+        }
+
         /// <summary>
         /// Waits for the task to complete. In a fiber, the fiber waits and the
         /// others run; outside one, the fibers run until the task is done.
@@ -1144,7 +1166,14 @@ namespace System.Threading.Tasks
         CancellationTokenRegistration _registration;
 
         // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
-        static readonly Action<object?> s_canceled = static w => ((WaitAsyncTask<TResult>)w!).Complete(true);
+        static readonly Action<object?> s_canceled = static w => ((WaitAsyncTask<TResult>)w!).Canceled();
+
+        // The token won: the task waited for no longer tells this one.
+        void Canceled()
+        {
+            task.RemoveObserver(this);
+            Complete(true);
+        }
 
         internal void Start(CancellationToken token)
         {
@@ -1174,7 +1203,8 @@ namespace System.Threading.Tasks
 
     sealed class Forward(IObserved target) : Observer
     {
-        internal override void Completed(Task task) => target.Completed(task);
+        internal readonly IObserved Target = target;
+        internal override void Completed(Task task) => Target.Completed(task);
     }
 
     interface IObserved
@@ -1292,6 +1322,9 @@ namespace System.Threading.Tasks
 
     sealed class WhenAnyTask<TTask> : Task<TTask>, IObserved where TTask : Task
     {
+        // The tasks watched, to leave the others once one has completed.
+        TTask[]? _watched;
+
         internal void Watch(TTask[] tasks)
         {
             if (tasks.Length == 0)
@@ -1302,14 +1335,28 @@ namespace System.Threading.Tasks
                     TrySetResult(t);
                     return;
                 }
+            _watched = tasks;
             foreach (TTask t in tasks)
                 t.AddObserver(new Forward(this));
         }
 
-        // The first to complete wins; later ones find the task done.
+        // The first to complete wins, and the others stop telling this task
+        // (as .NET removes its continuations from them): this task and its
+        // Forwards may be in an object scope that ends before they complete.
         public void Completed(Task task)
         {
-            unsafe { TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)); } // SAFETY: only tasks of this type are given this observer
+            unsafe
+            {
+                // SAFETY: only tasks of this type are given this observer.
+                if (!TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)))
+                    return;
+            }
+            TTask[]? watched = _watched;
+            _watched = null;
+            if (watched != null)
+                foreach (TTask t in watched)
+                    if (t != task)
+                        t.RemoveObserver(this);
         }
     }
 }

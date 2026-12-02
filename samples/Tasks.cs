@@ -419,6 +419,41 @@ public static class Program
         semaphore.Release();
     }
 
+    // A WhenAny and a WaitAsync made in an object scope, on tasks from outside
+    // it that complete only after the scope has ended: those tasks must not
+    // keep the observers the scope made, which it frees. The memory is
+    // handed out again at once, filled with 0xFF, so completing a task that
+    // still had one would call through garbage.
+    static bool ObserversLeaveWithTheirScope()
+    {
+        var pending = new TaskCompletionSource();
+        var pendingResult = new TaskCompletionSource<int>();
+        Arena frame = Arena.Create(4096, "observers");
+        Arena.ObjectScope objects;
+        bool lost;
+        unsafe { objects = frame.OpenObjectScope(); } // SAFETY: what's made inside is done with before the block ends
+        using (objects)
+        {
+            Task winner = Task.WhenAny(pending.Task, Task.Delay(1)).Result;
+            var tokens = new CancellationTokenSource();
+            Task<int> gaveUp = pendingResult.Task.WaitAsync(tokens.Token);
+            tokens.Cancel();
+            lost = winner != pending.Task && gaveUp.IsCanceled;
+        }
+        byte[] filler;
+        unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: filler is used only until Destroy
+        using (objects)
+            filler = new byte[2048];
+        filler.AsSpan().Fill(0xFF);
+        pending.SetResult();
+        pendingResult.SetResult(1);
+        bool untouched = true;
+        foreach (byte b in filler)
+            untouched &= b == 0xFF;
+        unsafe { frame.Destroy(); } // SAFETY: filler isn't used after
+        return lost && untouched;
+    }
+
     // Under Arena.DebugChecks, a Task.Delay made in an object scope and still
     // pending when the scope ends stops the program: the timer fiber would
     // complete freed memory.
@@ -768,6 +803,7 @@ public static class Program
         never.SetResult(5);
         Check("WaitAsync with time to spare", await Twice("q", 3, 1).WaitAsync(new CancellationTokenSource().Token) == 6);
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
+        Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
         End("Cancellation");
 
         // Fibers' own waits take a token too.

@@ -29,7 +29,7 @@ debug-assert|Debug.Assert failed: count > 0: the queue is empty|  in DebugAssert
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
 range-too-long|Range: out of range for the length
 array-variance-cast|Casts that need generic variance aren't supported
-array-variance-store|Casts that need generic variance aren't supported
+array-variance-store|ArrayTypeMismatchException
 delegate-variance|Casts that need generic variance aren't supported
 array-as-ilist|Casts that need generic variance aren't supported
 sum-overflow|Unhandled exception: Arithmetic operation resulted in an overflow.

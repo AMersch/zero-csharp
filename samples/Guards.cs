@@ -55,7 +55,7 @@ public static class Program
             Console.WriteLine("  range-too-long       an array range that ends past the array");
             Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
             Console.WriteLine("  array-variance-store a List<string> stored in an IEnumerable<object>[] (generic variance)");
-            Console.WriteLine("  delegate-variance    a Func<string> tested as a Func<object> (generic variance)");
+            Console.WriteLine("  delegate-variance    a Func<string> cast to a Func<object> (generic variance)");
             Console.WriteLine("  array-as-ilist       a string[] tested as an IList<object> (arrays implement it for every base type)");
             Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
             Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");

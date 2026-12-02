@@ -31,6 +31,8 @@ Usage: Guards <case>, where the case is one of:
   range-too-long       an array range that ends past the array
   array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)
   array-variance-store a List<string> stored in an IEnumerable<object>[] (generic variance)
+  delegate-variance    a Func<string> cast to a Func<object> (generic variance)
+  array-as-ilist       a string[] tested as an IList<object> (arrays implement it for every base type)
   sum-overflow         a query Sum that doesn't fit in an int
   seq-range-negative   Seq.Range with a negative count
   min-of-none          a query Min with no items

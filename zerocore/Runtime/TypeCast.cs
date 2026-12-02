@@ -41,7 +41,10 @@ namespace System.Runtime
             if (!target->IsParameterized)
                 return IsInstanceOfClass(target, obj);
 
-            return ArrayFits(obj.m_pEEType, target) ? obj : null;
+            if (ArrayFits(obj.m_pEEType, target))
+                return obj;
+            ArrayMayVary(obj.m_pEEType, target);
+            return null;
         }
 
         // Whether an object of array type `type` is a `target`, an array
@@ -68,14 +71,35 @@ namespace System.Runtime
             if (from == to || !IsReference(from) || !IsReference(to))
                 return false;
             if (to->IsInterface)
-                return Implements(from, to) || NoVariance(to);
+                return Implements(from, to);
             if (to->IsParameterized)
                 return ArrayFits(from, to);
             // An array of interfaces is an object[] (an interface's method
             // table has no base type to follow).
             if (from->IsInterface)
                 return to->BaseType == null;
-            return DerivedOrFails(from, to);
+            return IsDerivedFrom(from, to);
+        }
+
+        // type is no array of target's kind by ArrayFits: stop where generic
+        // variance, which it doesn't follow, could make it one (an
+        // IEnumerable<string>[] is an IEnumerable<object>[]). Not part of
+        // ArrayFits, which StelemRef uses: a program that stores into arrays
+        // must not carry the variance code, a program that casts to them does.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ArrayMayVary(MethodTable* type, MethodTable* target)
+        {
+            // Down to the element types, while both are arrays of one kind.
+            while (type->ElementTypeKind == target->ElementTypeKind && type->BaseSize == target->BaseSize
+                && type->IsParameterized && target->IsParameterized
+                && (type->ElementTypeKind == SzArrayKind || type->ElementTypeKind == ArrayKind))
+            {
+                type = type->ElementType;
+                target = target->ElementType;
+            }
+            if (!target->IsInterface || type->IsParameterized || !IsReference(type))
+                return;
+            ImplementsOrFails(type, target);
         }
 
         private static bool IsInstanceOfException(MethodTable* target, object obj)
@@ -135,17 +159,6 @@ namespace System.Runtime
         private static bool IsReference(MethodTable* type)
             => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
 
-        // Where a store or an array cast meets a variant interface the type
-        // doesn't implement outright, the answer could be yes by variance:
-        // stop, as a cast does, rather than say no. (No MayVary here: a
-        // program that stores into arrays must not carry it.)
-        private static bool NoVariance(MethodTable* target)
-        {
-            if (target->HasGenericVariance)
-                Environment.FailFast("Casts that need generic variance aren't supported");
-            return false;
-        }
-
         // Generic variance isn't supported: rather than a wrong answer (an
         // IEnumerable<string>[] is an IEnumerable<object>[] in .NET), the
         // program stops, as for a cast to such an interface; but only where
@@ -158,7 +171,7 @@ namespace System.Runtime
             if (type->IsParameterized && target->IsGeneric)
                 Varies(type, target);
             if (target->HasGenericVariance && MayVary(type, target))
-                Environment.FailFast("Casts that need generic variance aren't supported");
+                StopForVariance();
             return false;
         }
 
@@ -187,18 +200,21 @@ namespace System.Runtime
         {
             MethodTable* definition = target->GenericDefinition;
             if (type->IsGeneric && type->GenericDefinition == definition)
-                Environment.FailFast("Casts that need generic variance aren't supported");
-            if (type->IsParameterized && definition->BaseSize == 1
-                && IsReference(type->ElementType) && IsReference(target->FirstGenericArgument))
+                StopForVariance();
+            if (type->IsParameterized && definition->BaseSize == 1 && IsReference(type->ElementType))
             {
                 MethodTable** map = type->InterfaceMap;
-                for (int i = 0; i < type->NumInterfaces; i++)
+                for (int i = type->NumInterfaces; --i >= 0;)
                 {
                     if (map[i]->IsGeneric && map[i]->GenericDefinition == definition)
-                        Environment.FailFast("Casts that need generic variance aren't supported");
+                        StopForVariance();
                 }
             }
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void StopForVariance()
+            => Environment.FailFast("Casts that need generic variance aren't supported");
 
         // Whether variance might turn type into target, told cheaply (a
         // program with interface casts carries this): type, or one of its
@@ -262,9 +278,9 @@ namespace System.Runtime
 
         private static bool Fits(MethodTable* type, MethodTable* elementType)
             => type == elementType ? true
-                : elementType->IsInterface ? Implements(type, elementType) || NoVariance(elementType)
+                : elementType->IsInterface ? Implements(type, elementType)
                 : elementType->IsParameterized ? ArrayFits(type, elementType)
-                : DerivedOrFails(type, elementType);
+                : IsDerivedFrom(type, elementType);
 
         // ref array[index], for arrays of reference types.
         private static ref object LdelemaRef(object[] array, nint index, MethodTable* elementType)

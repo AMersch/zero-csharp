@@ -919,6 +919,29 @@ public static class Program
         Check("ReceiveAsync canceled", gaveUp2.IsCanceled);
         Fiber.Spawn(quiet, static ch => ch.Send(9));
         Check("the channel still works", await quiet.ReceiveAsync() == 9);
+
+        // A canceled wait that throws when read frees its reused task: the
+        // next wait gets it (so the old ValueTask sees it running again),
+        // rather than a new one each time.
+        var cancelReceive = new CancellationTokenSource();
+        ValueTask<int> canceledReceive = quiet.ReceiveAsync(cancelReceive.Token);
+        cancelReceive.Cancel();
+        Exception readCanceled = Catch.Run(() => canceledReceive.Result, out int _);
+        ValueTask<int> nextReceive = quiet.ReceiveAsync();
+        Check("a canceled receive's task is reused", readCanceled is TaskCanceledException && !canceledReceive.IsCompleted);
+        Fiber.Spawn(quiet, static ch => ch.Send(10));
+        Check("and the next receive works", await nextReceive == 10);
+        var fullChannel = new Channel<int>(1);
+        fullChannel.Send(1);
+        var cancelSend = new CancellationTokenSource();
+        ValueTask canceledSend = fullChannel.SendAsync(2, cancelSend.Token);
+        cancelSend.Cancel();
+        Exception sendCanceled = await Catch.RunAsync(async () => await canceledSend);
+        ValueTask nextSend = fullChannel.SendAsync(3);
+        Check("a canceled send's task is reused", sendCanceled is TaskCanceledException && !canceledSend.IsCompleted);
+        Check("and the next send works", fullChannel.Receive(out int sent1) && sent1 == 1);
+        await nextSend;
+        Check("in order", fullChannel.Receive(out int sent3) && sent3 == 3);
         End("Channels, async");
 
         // Waits that loop forever allocate nothing per round: the timer and

@@ -1,5 +1,5 @@
-// Where List<T>, Dictionary<TKey, TValue>, HashSet<T>, Queue<T> and Stack<T>
-// keep their items.
+// Where List<T>, Dictionary<TKey, TValue>, HashSet<T>, Queue<T>, Stack<T> and
+// BitArray keep their items.
 //
 // A collection notes, when it is made, where objects come from at that moment
 // (its home): the heap (calloc), or an arena while a scope sends objects

@@ -10,6 +10,7 @@
 // Build: ./build.sh NetCollections
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 
 namespace NetCollectionsSample;
@@ -223,6 +224,18 @@ public static class Program
         Check("a heap list growing in an arena scope takes nothing from the arena", frame.Used == before);
         unsafe { frame.Reset(); } // SAFETY: nothing from frame is kept
         Same("still usable after the arena is reset", "100 128", kept.Count + " " + kept.Capacity);
+
+        // The same for a BitArray made longer inside the scope.
+        var bits = new BitArray(8);
+        bits[3] = true;
+        unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: nothing made here is kept
+        using (objects)
+            bits.Length = 256;
+        Check("a heap BitArray made longer in an arena scope takes nothing from the arena", frame.Used == before);
+        unsafe { frame.Reset(); } // SAFETY: nothing from frame is kept
+        unsafe { frame.AllocSpan<int>(64).Fill(-1); } // SAFETY: the arena's memory, used again
+        bits[200] = true;
+        Same("still its own bits after the arena is reset", "True True False", bits[3] + " " + bits[200] + " " + bits[100]);
         unsafe { frame.Destroy(); } // SAFETY: done with it
         Section("memory");
     }

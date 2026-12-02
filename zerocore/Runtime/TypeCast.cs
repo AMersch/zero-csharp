@@ -20,8 +20,15 @@ namespace System.Runtime
     {
         private static object IsInstanceOfClass(MethodTable* target, object obj)
         {
-            if (obj == null || DerivedOrFails(obj.m_pEEType, target))
+            if (obj == null || IsDerivedFrom(obj.m_pEEType, target))
                 return obj;
+            // A generic delegate type is a class that can be variant (a
+            // Func<string> is a Func<object>); no other class is. The program
+            // stops saying so, instead of an answer .NET wouldn't give. (The
+            // compiler answers `is` and `as` for a sealed delegate type
+            // itself, so only a cast gets here.)
+            if (target->HasGenericVariance)
+                StopForVariance();
             return null;
         }
 
@@ -168,19 +175,6 @@ namespace System.Runtime
             // element's base types too, as .NET does (a string[] is an
             // IList<object>, though IList<T> isn't variant).
             if ((target->HasGenericVariance || (type->IsParameterized && target->IsGeneric)) && MayVary(type, target))
-                StopForVariance();
-            return false;
-        }
-
-        // A generic delegate type is a class that can be variant (a Func<string>
-        // is a Func<object>); no other class is. Where a cast to one fails,
-        // the program stops saying so, instead of an InvalidCastException
-        // that .NET wouldn't throw.
-        private static bool DerivedOrFails(MethodTable* type, MethodTable* target)
-        {
-            if (IsDerivedFrom(type, target))
-                return true;
-            if (target->HasGenericVariance)
                 StopForVariance();
             return false;
         }

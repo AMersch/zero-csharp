@@ -1574,7 +1574,7 @@ public static partial class Seq
     /// </summary>
     public static ArenaList<Group<TKey, T>> GroupBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
         where T : unmanaged where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
-        => Build<T, TKey, T, IdentitySelector<T>, TSource>(ref query, arena, keySelector, default).Groups;
+        => Build<T, TKey, T, IdentitySelector<T>, TSource>(ref query, arena, keySelector, default).List;
 
     /// <summary>
     /// The items grouped by key, as the other GroupBy, each turned into the
@@ -1582,7 +1582,7 @@ public static partial class Seq
     /// </summary>
     public static ArenaList<Group<TKey, TElement>> GroupBy<T, TKey, TElement, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector, Func<T, TElement> elementSelector)
         where TKey : unmanaged where TElement : unmanaged where TSource : ISeqSource<T>, allows ref struct
-        => Build<T, TKey, TElement, FuncSelector<T, TElement>, TSource>(ref query, arena, keySelector, new(elementSelector)).Groups;
+        => Build<T, TKey, TElement, FuncSelector<T, TElement>, TSource>(ref query, arena, keySelector, new(elementSelector)).List;
 
     /// <summary>
     /// The items grouped by the key <paramref name="keySelector"/> gives, as
@@ -1606,6 +1606,9 @@ public static partial class Seq
     {
         ArenaList<Group<TKey, TElement>> groups = ArenaList<Group<TKey, TElement>>.Create(arena);
         Dict<TKey, int> indexOf = Dict<TKey, int>.Create(arena);
+        // Both, even with no items, when the loop below checks nothing.
+        if (!groups.IsCreated || !indexOf.IsCreated)
+            return default;
         foreach (T item in query)
         {
             TKey key = keySelector(item);
@@ -1948,8 +1951,18 @@ public readonly struct ArenaLookup<TKey, T> where TKey : unmanaged where T : unm
     /// <summary>The number of keys.</summary>
     public int Count => _groups.Count;
 
-    /// <summary>The groups, in the order their keys first appear.</summary>
-    public ArenaList<Group<TKey, T>> Groups => _groups;
+    // GroupBy's result: the list itself, which GroupBy's caller owns.
+    internal ArenaList<Group<TKey, T>> List => _groups;
+
+    /// <summary>
+    /// The groups, in the order their keys first appear, as a query (read
+    /// only: the list itself isn't handed out, so changing it can't leave
+    /// the lookup's index pointing at the wrong group).
+    /// </summary>
+    public Query<Group<TKey, T>, ArenaListSource<Group<TKey, T>>> AsQuery() => _groups.AsQuery();
+
+    /// <summary>For foreach: the groups, in the order their keys first appear, as .NET's lookup gives them.</summary>
+    public Query<Group<TKey, T>, ArenaListSource<Group<TKey, T>>> GetEnumerator() => _groups.AsQuery();
 
     /// <summary>Whether some item has <paramref name="key"/>.</summary>
     public bool Contains(TKey key) => _indexOf.ContainsKey(key);

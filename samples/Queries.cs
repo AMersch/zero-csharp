@@ -716,10 +716,16 @@ public static class Program
         Check("ToDictionary", ordersById.Count == 5 && third.Amount == 300 && fifthAmount == 210 && customerThrees == 2 && fourthCustomer == 5);
         ArenaLookup<int, Order> lookup = s_orders.AsQuery().ToLookup(arena, static o => o.Customer);
         Check("ToLookup", lookup.Count == 3 && lookup[7].Count == 2 && lookup[9].Count == 0
-            && lookup.Contains(5) && !lookup.Contains(4) && lookup.Groups.Get(2).Key == 5
+            && lookup.Contains(5) && !lookup.Contains(4) && lookup.AsQuery().Skip(2).TryFirst(out Group<int, Order> third3) && third3.Key == 5
             && lookup[3].Get(0).Id == 2 && lookup[3].Get(1).Id == 5
             && s_orders.AsQuery().ToLookup(arena, static o => o.Customer, static o => o.Amount)[7].AsQuery().Sum() == 420);
         ArenaList<Group<int, int>> amounts = s_orders.AsQuery().GroupBy(arena, static o => o.Customer, static o => o.Amount);
+        int lookupKeys = 0;
+        foreach (Group<int, Order> group in lookup)
+            lookupKeys = lookupKeys * 10 + group.Key;
+        Check("a lookup's groups by foreach, keys in first-seen order", lookupKeys == 735);
+        Check("a lookup of no items is made, or reports it isn't", Seq.Range(0, 0).ToLookup(arena, static x => x).IsCreated
+            && !Seq.Range(0, 0).ToLookup(Arena.Create(512, maxCapacity: 512), static x => x).IsCreated);
         Check("GroupBy with an element selector", amounts.Count == 3 && amounts.Get(0).Items.Get(1) == 300
             && amounts.Get(1).Items.AsQuery().Sum() == 250 && amounts.Get(2).Items.Get(0) == 75);
         Check("GroupBy compares keys as .NET", s_zeros.AsQuery().GroupBy(arena, static x => x).Count == 3);

@@ -131,7 +131,7 @@ namespace System
             return -1;
         }
 
-        internal override void ClearItems() => new Span<T>(Items).Clear();
+        internal override void ClearItems() => ArrayTypeCheck.Own(Items, 0, Length).Clear();
 
         // As .NET's Array.Copy into destination at index, with its checks.
         internal override void CopyItemsTo(Array destination, int index)

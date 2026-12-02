@@ -202,7 +202,7 @@ namespace System.Collections.Generic
             _version++;
             if (_size > 0)
             {
-                new Span<T>(_items, 0, _size).Clear();
+                ArrayTypeCheck.Own(_items, 0, _size).Clear();
                 _size = 0;
             }
         }
@@ -286,7 +286,7 @@ namespace System.Collections.Generic
             if (_items == null || _size == _items.Length)
                 Grow(_size + 1);
             if (index < _size)
-                new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(new Span<T>(_items, index + 1, _size - index));
+                new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index + 1, _size - index));
             _items[index] = item;
             _size++;
             _version++;
@@ -307,12 +307,12 @@ namespace System.Collections.Generic
                     if (Capacity - _size < count)
                         Grow(checked(_size + count));
                     if (index < _size)
-                        new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(new Span<T>(_items, index + count, _size - index));
+                        new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index + count, _size - index));
                     if (ReferenceEquals(this, c))
                     {
                         // Inserting the list into itself: its items before and after index.
-                        new ReadOnlySpan<T>(_items, 0, index).CopyTo(new Span<T>(_items, index, index));
-                        new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(new Span<T>(_items, index * 2, _size - index));
+                        new ReadOnlySpan<T>(_items, 0, index).CopyTo(ArrayTypeCheck.Own(_items, index, index));
+                        new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index * 2, _size - index));
                     }
                     else
                     {
@@ -346,7 +346,7 @@ namespace System.Collections.Generic
                 ThrowIndex();
             _size--;
             if (index < _size)
-                new ReadOnlySpan<T>(_items, index + 1, _size - index).CopyTo(new Span<T>(_items, index, _size - index));
+                new ReadOnlySpan<T>(_items, index + 1, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index, _size - index));
             _items[_size] = default;
             _version++;
         }
@@ -359,9 +359,9 @@ namespace System.Collections.Generic
             {
                 _size -= count;
                 if (index < _size)
-                    new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(new Span<T>(_items, index, _size - index));
+                    new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index, _size - index));
                 _version++;
-                new Span<T>(_items, _size, count).Clear();
+                ArrayTypeCheck.Own(_items, _size, count).Clear();
             }
         }
 
@@ -383,7 +383,7 @@ namespace System.Collections.Generic
                 if (current < _size)
                     _items[free++] = _items[current++];
             }
-            new Span<T>(_items, free, _size - free).Clear();
+            ArrayTypeCheck.Own(_items, free, _size - free).Clear();
             int removed = _size - free;
             _size = free;
             _version++;
@@ -395,7 +395,7 @@ namespace System.Collections.Generic
         {
             CheckRange(index, count);
             var list = new List<T>(count);
-            new ReadOnlySpan<T>(_items, index, count).CopyTo(new Span<T>(list._items, 0, count));
+            new ReadOnlySpan<T>(_items, index, count).CopyTo(ArrayTypeCheck.Own(list._items, 0, count));
             list._size = count;
             return list;
         }
@@ -592,7 +592,7 @@ namespace System.Collections.Generic
         {
             CheckRange(index, count);
             if (count > 1)
-                ArraySortHelper.Sort(new Span<T>(_items, index, count), comparer);
+                ArraySortHelper.Sort(ArrayTypeCheck.Own(_items, index, count), comparer);
             _version++;
         }
 
@@ -602,7 +602,7 @@ namespace System.Collections.Generic
             if (comparison == null)
                 throw new ArgumentNullException("comparison");
             if (_size > 1)
-                ArraySortHelper.Sort(new Span<T>(_items, 0, _size), comparison);
+                ArraySortHelper.Sort(ArrayTypeCheck.Own(_items, 0, _size), comparison);
             _version++;
         }
 
@@ -707,7 +707,7 @@ namespace System.Collections.Generic
             {
                 if (list.Capacity - list._size < source.Length)
                     list.EnsureCapacity(checked(list._size + source.Length));
-                source.CopyTo(new Span<T>(list._items, list._size, source.Length));
+                source.CopyTo(ArrayTypeCheck.Own(list._items, list._size, source.Length));
                 list._size += source.Length;
                 list._version++;
             }
@@ -733,8 +733,8 @@ namespace System.Collections.Generic
                 if (list.Capacity - list._size < source.Length)
                     list.EnsureCapacity(checked(list._size + source.Length));
                 if (index < list._size)
-                    new ReadOnlySpan<T>(list._items, index, list._size - index).CopyTo(new Span<T>(list._items, index + source.Length, list._size - index));
-                source.CopyTo(new Span<T>(list._items, index, source.Length));
+                    new ReadOnlySpan<T>(list._items, index, list._size - index).CopyTo(ArrayTypeCheck.Own(list._items, index + source.Length, list._size - index));
+                source.CopyTo(ArrayTypeCheck.Own(list._items, index, source.Length));
                 list._size += source.Length;
                 list._version++;
             }

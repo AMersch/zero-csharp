@@ -11,6 +11,6 @@ namespace System.Runtime.InteropServices
         /// and nothing checks that the list isn't changed while it's in use.
         /// </summary>
         public static Span<T> AsSpan<T>(List<T> list)
-            => list == null ? default : new Span<T>(list._items, 0, list._size);
+            => list == null ? default : ArrayTypeCheck.Own(list._items, 0, list._size);
     }
 }

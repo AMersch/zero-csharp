@@ -1,4 +1,4 @@
-PASS List<T> (13 checks)
+PASS List<T> (14 checks)
 PASS Dictionary<TKey, TValue> (10 checks)
 PASS HashSet<T> (7 checks)
 PASS Queue<T>, Stack<T> (8 checks)

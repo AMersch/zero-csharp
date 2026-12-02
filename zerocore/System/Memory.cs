@@ -70,7 +70,7 @@ namespace System
             return new Memory<T>(_array, _index + start, length, true);
         }
 
-        Memory(T[]? array, int start, int length, bool _)
+        internal Memory(T[]? array, int start, int length, bool _)
         {
             _array = array;
             _index = start;

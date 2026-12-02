@@ -313,6 +313,22 @@ namespace System
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
         }
 
+        // A span over part of an array the collection made itself, so exactly
+        // a T[] (or null, as an empty list's): the range is checked, the type
+        // needn't be.
+        internal static Span<T> Own<T>(T[] array, int start, int length)
+        {
+            if (array == null)
+            {
+                if (start != 0 || length != 0)
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
+                return default;
+            }
+            if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
+            return new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start), length);
+        }
+
         // source into destination from index, which the caller checked fits:
         // in one go when destination is exactly a T[], else (a string[] seen
         // as object[]) one element at a time, each cast to the destination's

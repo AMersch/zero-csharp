@@ -89,17 +89,13 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ArrayMayVary(MethodTable* type, MethodTable* target)
         {
-            // Down to the element types, while both are arrays of one kind.
-            while (type->ElementTypeKind == target->ElementTypeKind && type->BaseSize == target->BaseSize
-                && type->IsParameterized && target->IsParameterized
-                && (type->ElementTypeKind == SzArrayKind || type->ElementTypeKind == ArrayKind))
-            {
-                type = type->ElementType;
-                target = target->ElementType;
-            }
-            if (!target->IsInterface || type->IsParameterized || !IsReference(type))
+            // One-dimensional arrays of an interface and of a class (not of
+            // arrays of them: those are answered no).
+            if (type->ElementTypeKind != SzArrayKind || target->ElementTypeKind != SzArrayKind)
                 return;
-            ImplementsOrFails(type, target);
+            MethodTable* from = type->ElementType, to = target->ElementType;
+            if (to->IsInterface && !from->IsParameterized && IsReference(from))
+                ImplementsOrFails(from, to);
         }
 
         private static bool IsInstanceOfException(MethodTable* target, object obj)
@@ -168,48 +164,25 @@ namespace System.Runtime
         {
             if (Implements(type, target))
                 return true;
-            if (type->IsParameterized && target->IsGeneric)
-                Varies(type, target);
-            if (target->HasGenericVariance && MayVary(type, target))
+            // An array of classes implements the generic interfaces of its
+            // element's base types too, as .NET does (a string[] is an
+            // IList<object>, though IList<T> isn't variant).
+            if ((target->HasGenericVariance || (type->IsParameterized && target->IsGeneric)) && MayVary(type, target))
                 StopForVariance();
             return false;
         }
 
-        // A delegate type is a class, and a generic one can be variant
-        // (Func<string> is a Func<object>): where type isn't derived from
-        // target, but is another instantiation of the same generic delegate,
-        // the program stops instead of answering no.
+        // A generic delegate type is a class that can be variant (a Func<string>
+        // is a Func<object>); no other class is. Where a cast to one fails,
+        // the program stops saying so, instead of an InvalidCastException
+        // that .NET wouldn't throw.
         private static bool DerivedOrFails(MethodTable* type, MethodTable* target)
         {
             if (IsDerivedFrom(type, target))
                 return true;
             if (target->HasGenericVariance)
-                Varies(type, target);
-            return false;
-        }
-
-        // type isn't assignable to the generic target outright: stop where .NET
-        // would still say yes. A generic delegate (Func<string> as
-        // Func<object>), and an array of classes, which .NET lets implement
-        // its generic interfaces for every base type of its element (a
-        // string[] is an IList<object>; IList<T> isn't variant, the array is
-        // special). Whether the base type is one of the element's isn't told:
-        // a string[] as an IList<Exception> stops too.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Varies(MethodTable* type, MethodTable* target)
-        {
-            MethodTable* definition = target->GenericDefinition;
-            if (type->IsGeneric && type->GenericDefinition == definition)
                 StopForVariance();
-            if (type->IsParameterized && definition->BaseSize == 1 && IsReference(type->ElementType))
-            {
-                MethodTable** map = type->InterfaceMap;
-                for (int i = type->NumInterfaces; --i >= 0;)
-                {
-                    if (map[i]->IsGeneric && map[i]->GenericDefinition == definition)
-                        StopForVariance();
-                }
-            }
+            return false;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

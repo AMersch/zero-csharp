@@ -283,17 +283,19 @@ namespace System
                 Write(ref w, what, value, offset, format, false);
             if (w.Fits)
                 return Number.FromChars(stack, w.Length);
-            // Longer: again, into a buffer of the length it needs.
-            char[] buffer = new char[w.Length];
-            fixed (char* p = buffer)
+            // Longer: again, straight into a string of the length it needs
+            // (which refuses one longer than a string can be before any of
+            // it is written).
+            string result = string.Allocate(w.Length);
+            fixed (char* p = &result.FirstChar)
             {
                 Writer again = new Writer(new Span<char>(p, w.Length)) { Info = info };
                 if (what == What.Interval)
                     WriteInterval(ref again, ticks, format);
                 else
                     Write(ref again, what, value, offset, format, false);
-                return Number.FromChars(p, w.Length);
             }
+            return result;
         }
 
         // ---- DateTime, DateTimeOffset, DateOnly, TimeOnly ----

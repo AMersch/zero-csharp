@@ -2,6 +2,7 @@ using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
+using System.Runtime.InteropServices;
 
 namespace System
 {
@@ -40,11 +41,16 @@ namespace System
     // in .NET. Where the bytes decide that (numbers, bools, nested structs of
     // them, no gaps between fields) the bytes are compared. Otherwise the
     // compiler overrides __GetFieldHelper in the struct (.NET's NativeAOT
-    // contract) to list its fields, and each is compared by its own rule: a
-    // reference by its Equals (two equal strings at different addresses are
-    // equal), a float or double by its Equals (0.0 equals -0.0, NaN equals
-    // NaN), a nested struct by its Equals. Nothing is allocated: a nested
-    // struct is boxed on the stack. A Nullable field compares by its bytes.
+    // contract) to list its fields, and each is compared where it is, by its
+    // own rule: a reference by its Equals (two equal strings at different
+    // addresses are equal), a float or double as float.Equals and
+    // double.Equals do (0.0 equals -0.0, NaN equals NaN), a nested struct or
+    // Nullable field likewise, field by field, or by its own Equals if it
+    // has one. The same for GetHashCode.
+    //
+    // Nothing is allocated. A struct's own Equals, GetHashCode, ToString or
+    // CompareTo(object) is called on a copy boxed on the stack (see Boxes),
+    // as .NET calls it on a copy boxed on the heap.
     public abstract unsafe class ValueType
     {
         // What __GetFieldHelper returns for a struct compared by its bytes,
@@ -67,37 +73,115 @@ namespace System
         {
             if (obj == null || obj.m_pEEType != m_pEEType)
                 return false;
-            ref byte mine = ref Unsafe.As<RawData>(this).Data;
-            ref byte theirs = ref Unsafe.As<RawData>(obj).Data;
-            int fields = __GetFieldHelper(GetNumFields, out _);
+            return FieldsEqual(m_pEEType, ref Unsafe.As<RawData>(this).Data, ref Unsafe.As<RawData>(obj).Data);
+        }
+
+        public override int GetHashCode() => FieldsHash(m_pEEType, ref Unsafe.As<RawData>(this).Data);
+
+        // A type's __GetFieldHelper, without one of its objects: the
+        // compiler's override only works out field addresses from `this`,
+        // never reading them, so an object that is just the method table
+        // pointer will do.
+        private static int FieldHelper(MethodTable* type, int index, out MethodTable* fieldType)
+        {
+            nint* header = stackalloc nint[2];
+            header[0] = (nint)type;
+            header[1] = 0;
+            nint address = (nint)header;
+            return Unsafe.As<nint, ValueType>(ref address).__GetFieldHelper(index, out fieldType);
+        }
+
+        // Equal by ValueType's rule, for a struct of the given type at a and b.
+        internal static bool FieldsEqual(MethodTable* type, ref byte a, ref byte b)
+        {
+            int fields = FieldHelper(type, GetNumFields, out _);
             if (fields == UseFastHelper)
-                return BytesEqual(ref mine, ref theirs, m_pEEType->ValueTypeSize);
+                return BytesEqual(ref a, ref b, type->ValueTypeSize);
             for (int i = 0; i < fields; i++)
             {
-                int offset = __GetFieldHelper(i, out MethodTable* type);
-                if (!FieldEquals(type, ref Unsafe.Add(ref mine, offset), ref Unsafe.Add(ref theirs, offset)))
+                int offset = FieldHelper(type, i, out MethodTable* fieldType);
+                if (!FieldEquals(fieldType, ref Unsafe.Add(ref a, offset), ref Unsafe.Add(ref b, offset)))
                     return false;
             }
             return true;
         }
 
-        public override int GetHashCode()
+        internal static int FieldsHash(MethodTable* type, ref byte data)
         {
-            ref byte data = ref Unsafe.As<RawData>(this).Data;
-            int fields = __GetFieldHelper(GetNumFields, out _);
+            int fields = FieldHelper(type, GetNumFields, out _);
             if (fields == UseFastHelper)
-                return Number.HashBytes((byte*)Unsafe.AsPointer(ref data), (int)m_pEEType->ValueTypeSize);
+                return Number.HashBytes((byte*)Unsafe.AsPointer(ref data), (int)type->ValueTypeSize);
             uint hash = 2166136261;
             for (int i = 0; i < fields; i++)
             {
-                int offset = __GetFieldHelper(i, out MethodTable* type);
-                hash = (hash ^ (uint)FieldHash(type, ref Unsafe.Add(ref data, offset))) * 16777619;
+                int offset = FieldHelper(type, i, out MethodTable* fieldType);
+                hash = (hash ^ (uint)FieldHash(fieldType, ref Unsafe.Add(ref data, offset))) * 16777619;
             }
             return (int)hash;
         }
 
+        // Equals and GetHashCode of a struct: its own, if it has them, or
+        // ValueType's, field by field where the struct is.
+        internal static bool StructEquals(MethodTable* type, ref byte a, ref byte b)
+        {
+            if (type->ElementTypeKind != NullableKind && Overrides(type, Slots.Equals))
+                return Boxes.Equal(type, ref a, ref b);
+            return FieldsEqual(type, ref a, ref b);
+        }
+
+        internal static int StructHash(MethodTable* type, ref byte data)
+        {
+            if (type->ElementTypeKind != NullableKind && Overrides(type, Slots.Hash))
+                return Boxes.Hash(type, ref data);
+            return FieldsHash(type, ref data);
+        }
+
+        // Whether a struct's GetHashCode is its own: for EqualityComparer<T>,
+        // which hashes the bytes of a struct the compiler says compare by
+        // them (that looks at Equals only).
+        internal static bool HasOwnHash(MethodTable* type) => Overrides(type, Slots.Hash);
+
+        // Where in a method table Equals and GetHashCode are: the first entry
+        // in which a struct that overrides one differs from one that doesn't.
+        // A struct has no virtual methods of its own, so the entries line up.
+        private static class Slots
+        {
+            internal static readonly int Equals = Differing(MethodTable.Of<OwnEquals>());
+            internal static readonly int Hash = Differing(MethodTable.Of<OwnHash>());
+
+            private static int Differing(MethodTable* type)
+            {
+                MethodTable* plain = MethodTable.Of<NoOverrides>();
+                for (int i = 0; i < plain->NumVtableSlots && i < type->NumVtableSlots; i++)
+                {
+                    if (type->VTable[i] != plain->VTable[i])
+                        return i;
+                }
+                return -1;
+            }
+        }
+
+        private static bool Overrides(MethodTable* type, int slot)
+            => slot >= 0 && type->VTable[slot] != MethodTable.Of<NoOverrides>()->VTable[slot];
+
+        private struct NoOverrides { public int Value; }
+
+#pragma warning disable CS0659 // Equals without GetHashCode: on purpose, see Slots
+        private struct OwnEquals
+        {
+            public int Value;
+            public override bool Equals(object obj) => obj is OwnEquals other && other.Value == Value;
+        }
+#pragma warning restore CS0659
+
+        private struct OwnHash
+        {
+            public int Value;
+            public override int GetHashCode() => Value;
+        }
+
         // .NET's EETypeElementType of a field's type.
-        private const uint SingleKind = 14, DoubleKind = 15, StructKind = 16, ClassKind = 20;
+        private const uint SingleKind = 14, DoubleKind = 15, StructKind = 16, NullableKind = 18, ClassKind = 20;
 
         private static bool FieldEquals(MethodTable* type, ref byte a, ref byte b)
         {
@@ -117,8 +201,8 @@ namespace System
                 return x == y || ((x | y) << 1) == 0
                     || ((x & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000 && (y & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000);
             }
-            if (kind == StructKind)
-                return BoxedEquals(type, ref a, ref b);
+            if (kind == StructKind || kind == NullableKind)
+                return StructEquals(type, ref a, ref b);
             if (kind >= ClassKind)
             {
                 object x = Unsafe.As<byte, object>(ref a);
@@ -128,15 +212,26 @@ namespace System
             return BytesEqual(ref a, ref b, type->ValueTypeSize);
         }
 
+        // float.GetHashCode and double.GetHashCode, on the bits likewise.
         private static int FieldHash(MethodTable* type, ref byte data)
         {
             uint kind = type->ElementTypeKind;
             if (kind == SingleKind)
-                return Unsafe.As<byte, float>(ref data).GetHashCode();
+            {
+                uint bits = Unsafe.As<byte, uint>(ref data);
+                if (((bits - 1) & 0x7FFFFFFF) >= 0x7F800000)
+                    bits &= 0x7F800000;
+                return (int)bits;
+            }
             if (kind == DoubleKind)
-                return Unsafe.As<byte, double>(ref data).GetHashCode();
-            if (kind == StructKind)
-                return BoxedHash(type, ref data);
+            {
+                ulong bits = Unsafe.As<byte, ulong>(ref data);
+                if (((bits - 1) & 0x7FFFFFFFFFFFFFFF) >= 0x7FF0000000000000)
+                    bits &= 0x7FF0000000000000;
+                return unchecked((int)bits ^ (int)(bits >> 32));
+            }
+            if (kind == StructKind || kind == NullableKind)
+                return StructHash(type, ref data);
             if (kind >= ClassKind)
             {
                 object x = Unsafe.As<byte, object>(ref data);
@@ -155,39 +250,6 @@ namespace System
             return true;
         }
 
-        // Equals and GetHashCode of a struct of the given type, called on
-        // copies boxed on the stack: a method table pointer, then the bytes,
-        // as a boxed struct is laid out. Nothing here keeps the objects past
-        // the call, so nothing needs allocating. The struct's own Equals runs
-        // if it has one, ValueType's otherwise.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static bool BoxedEquals(MethodTable* type, ref byte a, ref byte b)
-        {
-            // Each box rounded up to whole pointers, so the second is aligned.
-            int stride = (2 * sizeof(nint) - 1 + (int)type->ValueTypeSize) & -sizeof(nint);
-            byte* boxes = stackalloc byte[2 * stride];
-            object x = BoxOnStack(boxes, type, ref a);
-            object y = BoxOnStack(boxes + stride, type, ref b);
-            return x.Equals(y);
-        }
-
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int BoxedHash(MethodTable* type, ref byte data)
-        {
-            byte* box = stackalloc byte[sizeof(nint) + (int)type->ValueTypeSize];
-            return BoxOnStack(box, type, ref data).GetHashCode();
-        }
-
-        // Comparer<T>.Default for a struct without IComparable<T>: its
-        // non-generic IComparable, as .NET's.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        internal static int BoxedCompare(MethodTable* type, ref byte a, ref byte b)
-        {
-            int stride = (2 * sizeof(nint) - 1 + (int)type->ValueTypeSize) & -sizeof(nint);
-            byte* boxes = stackalloc byte[2 * stride];
-            return CompareObjects(BoxOnStack(boxes, type, ref a), BoxOnStack(boxes + stride, type, ref b));
-        }
-
         // .NET's Comparer.Default, for two objects that aren't null.
         internal static int CompareObjects(object a, object b)
         {
@@ -198,8 +260,20 @@ namespace System
             ThrowHelpers.Fail(RuntimeFailure.Argument, "At least one object must implement IComparable.");
             return 0;
         }
+    }
 
-        private static object BoxOnStack(byte* box, MethodTable* type, ref byte data)
+    // A struct's own virtual methods, called on copies of it boxed on the
+    // stack: a method table pointer, then the bytes, as a boxed struct is laid
+    // out. Nothing keeps the objects past the call. A struct too big for a
+    // small stack (a C64's, a fiber's) is copied to memory from malloc
+    // instead, and freed after the call.
+    internal static unsafe class Boxes
+    {
+        private const int OnStack = 64;
+
+        private static int Stride(MethodTable* type) => (2 * sizeof(nint) - 1 + (int)type->ValueTypeSize) & -sizeof(nint);
+
+        private static object Box(byte* box, MethodTable* type, ref byte data)
         {
             *(MethodTable**)box = type;
             byte* target = box + sizeof(nint);
@@ -207,6 +281,66 @@ namespace System
                 target[i] = Unsafe.Add(ref data, (nint)i);
             nint address = (nint)box;
             return Unsafe.As<nint, object>(ref address);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool Equal(MethodTable* type, ref byte a, ref byte b)
+        {
+            int stride = Stride(type);
+            byte* small = stackalloc byte[OnStack];
+            byte* boxes = 2 * stride <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * stride));
+            bool equal = Box(boxes, type, ref a).Equals(Box(boxes + stride, type, ref b));
+            if (boxes != small)
+                NativeMemory.Free(boxes);
+            return equal;
+        }
+
+        // The struct's Equals(object), with any object.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool Equal(MethodTable* type, ref byte data, object other)
+        {
+            byte* small = stackalloc byte[OnStack];
+            byte* box = Stride(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Stride(type));
+            bool equal = Box(box, type, ref data).Equals(other);
+            if (box != small)
+                NativeMemory.Free(box);
+            return equal;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Hash(MethodTable* type, ref byte data)
+        {
+            byte* small = stackalloc byte[OnStack];
+            byte* box = Stride(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Stride(type));
+            int hash = Box(box, type, ref data).GetHashCode();
+            if (box != small)
+                NativeMemory.Free(box);
+            return hash;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static string Text(MethodTable* type, ref byte data)
+        {
+            byte* small = stackalloc byte[OnStack];
+            byte* box = Stride(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Stride(type));
+            string text = Box(box, type, ref data).ToString();
+            if (box != small)
+                NativeMemory.Free(box);
+            return text;
+        }
+
+        // Comparer<T>.Default for a struct without IComparable<T>: its
+        // non-generic IComparable, as .NET's.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Compare(MethodTable* type, ref byte a, ref byte b)
+        {
+            int stride = Stride(type);
+            byte* small = stackalloc byte[OnStack];
+            byte* boxes = 2 * stride <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * stride));
+            int order = ValueType.CompareObjects(Box(boxes, type, ref a), Box(boxes + stride, type, ref b));
+            if (boxes != small)
+                NativeMemory.Free(boxes);
+            return order;
         }
     }
 
@@ -260,17 +394,24 @@ namespace System
         public static explicit operator T(T? value) => value.Value;
 
         // .NET's overrides. Without them, calling one would box the Nullable
-        // itself, which zero mode refuses; these call T's, on a T.
+        // itself, which zero mode refuses. These call T's, on a copy of the
+        // value boxed on the stack (Boxes), where .NET boxes it on the heap.
         public override bool Equals(object other)
         {
             if (!hasValue)
                 return other == null;
-            return other != null && value.Equals(other);
+            unsafe { return other != null && Boxes.Equal(MethodTable.Of<T>(), ref Unsafe.As<T, byte>(ref value), other); }
         }
 
-        public override int GetHashCode() => hasValue ? value.GetHashCode() : 0;
+        public override int GetHashCode()
+        {
+            unsafe { return hasValue ? Boxes.Hash(MethodTable.Of<T>(), ref Unsafe.As<T, byte>(ref value)) : 0; }
+        }
 
-        public override string ToString() => hasValue ? value.ToString() : "";
+        public override string ToString()
+        {
+            unsafe { return hasValue ? Boxes.Text(MethodTable.Of<T>(), ref Unsafe.As<T, byte>(ref value)) : ""; }
+        }
     }
 
     public struct RuntimeTypeHandle

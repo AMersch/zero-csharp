@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using Internal.Runtime;
 
 namespace System
 {
@@ -9,9 +11,16 @@ namespace System
     // makes for other structs (ValueType) for these, as in .NET, so a tuple
     // compares only through the methods here. Each is compiled only for the
     // tuple types a program calls it on.
-    internal static class ValueTupleText
+    internal static unsafe class ValueTupleText
     {
-        internal static string Of<T>(T item) => item == null ? "" : item.ToString();
+        // A struct's ToString is called on a copy boxed on the stack (Boxes),
+        // where .NET boxes it on the heap.
+        internal static string Of<T>(T item)
+        {
+            if (default(T) != null)
+                return Boxes.Text(MethodTable.Of<T>(), ref Unsafe.As<T, byte>(ref item));
+            return item == null ? "" : item.ToString();
+        }
     }
 
     // A tuple of one: the compiler's for an eighth item (TRest below), and

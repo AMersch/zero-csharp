@@ -22,6 +22,24 @@ public struct ByLastDigit
     public override int GetHashCode() => A % 10;
 }
 
+public struct WithNullable { public double? X; }
+public struct Pair { public int A, B; }
+public struct OwnHashOnly
+{
+    public int A;
+    public override int GetHashCode() => 42;
+}
+
+// Too big to copy onto a small stack: its own Equals is called on a copy
+// made elsewhere.
+public struct Wide
+{
+    public long A0, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15;
+    public string Name;
+    public override bool Equals(object obj) => obj is Wide other && other.Name == Name && other.A15 == A15;
+    public override int GetHashCode() => Name.Length;
+}
+
 // Ordered only through the non-generic IComparable.
 public class Rank : IComparable
 {
@@ -97,6 +115,15 @@ public static class Program
         Check("Nullable.Equals",
             none.Equals(null) && some.Equals(5) && !some.Equals(null) && !some.Equals(5L));
         Check("and in generic code", Show(some) == "5" && Show(none) == "");
+        Pair? pair = new Pair { A = Opaque(1), B = 2 };
+        object samePair = new Pair { A = 1, B = 2 };
+        long before = GC.GetTotalAllocatedBytes();
+        bool nullableCalls = pair.Equals(samePair) && pair.GetHashCode() == pair.GetHashCode();
+        bool nullableAllocated = GC.GetTotalAllocatedBytes() != before;
+#if ZERO_DOTNET
+        nullableAllocated = false; // .NET boxes the value here
+#endif
+        Check("Equals and GetHashCode without allocating", nullableCalls && !nullableAllocated);
         Section("Nullable methods");
 
         string a = new string('a', Opaque(3)), b = new string('a', Opaque(3));
@@ -144,7 +171,20 @@ public static class Program
                 new WithInner { Inner = new WithName { Name = b }, X = -Opaque(0f) }));
         Check("a gap between fields doesn't count",
             EqualityComparer<Gapped>.Default.Equals(new Gapped { B = 1, I = 2 }, new Gapped { B = 1, I = Opaque(2) }));
-        long before = GC.GetTotalAllocatedBytes();
+        var nullables = EqualityComparer<WithNullable>.Default;
+        Check("a Nullable field compares its value by its rules",
+            nullables.Equals(new WithNullable { X = 0.0 }, new WithNullable { X = -Opaque(0.0) })
+            && nullables.GetHashCode(new WithNullable { X = 0.0 }) == nullables.GetHashCode(new WithNullable { X = -Opaque(0.0) })
+            && nullables.Equals(new WithNullable(), new WithNullable { X = null })
+            && !nullables.Equals(new WithNullable(), new WithNullable { X = Opaque(0.0) }));
+        Check("a struct's own GetHashCode, without its own Equals",
+            EqualityComparer<OwnHashOnly>.Default.GetHashCode(new OwnHashOnly { A = Opaque(1) }) == 42);
+        var wide = EqualityComparer<Wide>.Default;
+        Check("a big struct's own Equals and GetHashCode",
+            wide.Equals(new Wide { Name = a, A15 = 1 }, new Wide { Name = b, A15 = Opaque(1) })
+            && !wide.Equals(new Wide { Name = a, A15 = 1 }, new Wide { Name = b, A15 = Opaque(2) })
+            && wide.GetHashCode(new Wide { Name = a }) == 3);
+        before = GC.GetTotalAllocatedBytes();
         bool compared = doubles.Equals(zero, negativeZero)
             && named.Equals(new WithName { Name = a }, new WithName { Name = b })
             && named.GetHashCode(new WithName { Name = a }) != 0;

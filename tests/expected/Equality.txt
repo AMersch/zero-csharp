@@ -1,6 +1,6 @@
 PASS NaN hash codes (3 checks)
-PASS Nullable methods (4 checks)
+PASS Nullable methods (5 checks)
 PASS tuples (6 checks)
-PASS struct equality (8 checks)
+PASS struct equality (11 checks)
 PASS Comparer<object> (3 checks)
 All checks passed.

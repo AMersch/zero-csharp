@@ -285,7 +285,10 @@ public abstract class TextWriter : IDisposable
     string? _newLine;
 
     // The provider given to the constructor; null for the current culture.
-    // Formatting reads FormatProvider, as .NET's, so a subclass can override it.
+    // TextWriter's own Write methods format with null (the current culture),
+    // so that a program that never uses a provider doesn't carry the code for
+    // one; StringWriter, the writer that takes a provider, overrides them to
+    // format with FormatProvider, as .NET does.
     readonly IFormatProvider? _formatProvider;
 
     /// <summary>A writer that formats in the current culture.</summary>
@@ -294,7 +297,11 @@ public abstract class TextWriter : IDisposable
     /// <summary>A writer that formats with <paramref name="formatProvider"/> (null: the current culture).</summary>
     protected TextWriter(IFormatProvider? formatProvider) => _formatProvider = formatProvider;
 
-    /// <summary>What numbers and composite formats are formatted with: the constructor's provider, or the current culture.</summary>
+    /// <summary>
+    /// The constructor's provider, or the current culture. StringWriter formats numbers, composite formats
+    /// and IFormattable values with it; TextWriter's own Write methods use the current culture (a writer of
+    /// your own that wants another provider overrides the Write methods it uses).
+    /// </summary>
     public virtual IFormatProvider FormatProvider => _formatProvider ?? Globalization.CultureInfo.CurrentCulture;
 
     /// <summary>What WriteLine ends a line with: "\n", or "\r\n" on Windows, as .NET. Null sets it back to that.</summary>
@@ -362,20 +369,20 @@ public abstract class TextWriter : IDisposable
     public virtual void Write(object? value)
     {
         if (value != null)
-            Write(value is IFormattable formattable ? formattable.ToString(null, FormatProvider) : value.ToString());
+            Write(value.ToString());
     }
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg0).</summary>
-    public virtual void Write(string format, object? arg0) => Write(string.Format(FormatProvider, format, arg0));
+    /// <summary>Writes string.Format(format, arg0).</summary>
+    public virtual void Write(string format, object? arg0) => Write(string.Format(format, arg0));
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg0, arg1).</summary>
-    public virtual void Write(string format, object? arg0, object? arg1) => Write(string.Format(FormatProvider, format, arg0, arg1));
+    /// <summary>Writes string.Format(format, arg0, arg1).</summary>
+    public virtual void Write(string format, object? arg0, object? arg1) => Write(string.Format(format, arg0, arg1));
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg0, arg1, arg2).</summary>
-    public virtual void Write(string format, object? arg0, object? arg1, object? arg2) => Write(string.Format(FormatProvider, format, arg0, arg1, arg2));
+    /// <summary>Writes string.Format(format, arg0, arg1, arg2).</summary>
+    public virtual void Write(string format, object? arg0, object? arg1, object? arg2) => Write(string.Format(format, arg0, arg1, arg2));
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg).</summary>
-    public virtual void Write(string format, params object?[] arg) => Write(string.Format(FormatProvider, format, arg));
+    /// <summary>Writes string.Format(format, arg).</summary>
+    public virtual void Write(string format, params object?[] arg) => Write(string.Format(format, arg));
 
     /// <summary>Writes NewLine.</summary>
     public virtual void WriteLine() => Write(NewLine);
@@ -434,19 +441,19 @@ public abstract class TextWriter : IDisposable
 
     /// <summary>Writes value.ToString(), then NewLine.</summary>
     public virtual void WriteLine(object? value)
-        => WriteLine(value is IFormattable formattable ? formattable.ToString(null, FormatProvider) : value?.ToString());
+        => WriteLine(value?.ToString());
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg0), then NewLine.</summary>
-    public virtual void WriteLine(string format, object? arg0) => WriteLine(string.Format(FormatProvider, format, arg0));
+    /// <summary>Writes string.Format(format, arg0), then NewLine.</summary>
+    public virtual void WriteLine(string format, object? arg0) => WriteLine(string.Format(format, arg0));
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg0, arg1), then NewLine.</summary>
-    public virtual void WriteLine(string format, object? arg0, object? arg1) => WriteLine(string.Format(FormatProvider, format, arg0, arg1));
+    /// <summary>Writes string.Format(format, arg0, arg1), then NewLine.</summary>
+    public virtual void WriteLine(string format, object? arg0, object? arg1) => WriteLine(string.Format(format, arg0, arg1));
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg0, arg1, arg2), then NewLine.</summary>
-    public virtual void WriteLine(string format, object? arg0, object? arg1, object? arg2) => WriteLine(string.Format(FormatProvider, format, arg0, arg1, arg2));
+    /// <summary>Writes string.Format(format, arg0, arg1, arg2), then NewLine.</summary>
+    public virtual void WriteLine(string format, object? arg0, object? arg1, object? arg2) => WriteLine(string.Format(format, arg0, arg1, arg2));
 
-    /// <summary>Writes string.Format(FormatProvider, format, arg), then NewLine.</summary>
-    public virtual void WriteLine(string format, params object?[] arg) => WriteLine(string.Format(FormatProvider, format, arg));
+    /// <summary>Writes string.Format(format, arg), then NewLine.</summary>
+    public virtual void WriteLine(string format, params object?[] arg) => WriteLine(string.Format(format, arg));
 
     private protected void WriteText(ReadOnlySpan<char> text, bool line)
     {
@@ -459,9 +466,9 @@ public abstract class TextWriter : IDisposable
     void Formatted<T>(T value, bool line) where T : ISpanFormattable
     {
         Span<char> buffer = stackalloc char[64];
-        ReadOnlySpan<char> text = value.TryFormat(buffer, out int written, default, FormatProvider)
+        ReadOnlySpan<char> text = value.TryFormat(buffer, out int written, default, null)
             ? buffer.Slice(0, written)
-            : value.ToString(null, FormatProvider); // longer than the buffer: a string
+            : value.ToString(null, null); // longer than the buffer: a string
         WriteText(text, line);
     }
 
@@ -799,6 +806,51 @@ public class StringWriter : TextWriter
         Open();
         if (value != null)
             _sb.Append(value);
+    }
+
+    // Numbers, composite formats and IFormattable values with FormatProvider,
+    // as .NET's TextWriter formats them. Here rather than in TextWriter: only
+    // programs that make a StringWriter carry the provider's formatting.
+    public override void Write(int value) => Formatted(value, false);
+    public override void Write(uint value) => Formatted(value, false);
+    public override void Write(long value) => Formatted(value, false);
+    public override void Write(ulong value) => Formatted(value, false);
+    public override void Write(float value) => Formatted(value, false);
+    public override void Write(double value) => Formatted(value, false);
+    public override void Write(decimal value) => Formatted(value, false);
+    public override void Write(object? value)
+    {
+        if (value != null)
+            Write(value is IFormattable formattable ? formattable.ToString(null, FormatProvider) : value.ToString());
+    }
+    public override void Write(string format, object? arg0) => Write(string.Format(FormatProvider, format, arg0));
+    public override void Write(string format, object? arg0, object? arg1) => Write(string.Format(FormatProvider, format, arg0, arg1));
+    public override void Write(string format, object? arg0, object? arg1, object? arg2) => Write(string.Format(FormatProvider, format, arg0, arg1, arg2));
+    public override void Write(string format, params object?[] arg) => Write(string.Format(FormatProvider, format, arg));
+    public override void WriteLine(int value) => Formatted(value, true);
+    public override void WriteLine(uint value) => Formatted(value, true);
+    public override void WriteLine(long value) => Formatted(value, true);
+    public override void WriteLine(ulong value) => Formatted(value, true);
+    public override void WriteLine(float value) => Formatted(value, true);
+    public override void WriteLine(double value) => Formatted(value, true);
+    public override void WriteLine(decimal value) => Formatted(value, true);
+    public override void WriteLine(object? value)
+        => WriteLine(value is IFormattable formattable ? formattable.ToString(null, FormatProvider) : value?.ToString());
+    public override void WriteLine(string format, object? arg0) => WriteLine(string.Format(FormatProvider, format, arg0));
+    public override void WriteLine(string format, object? arg0, object? arg1) => WriteLine(string.Format(FormatProvider, format, arg0, arg1));
+    public override void WriteLine(string format, object? arg0, object? arg1, object? arg2) => WriteLine(string.Format(FormatProvider, format, arg0, arg1, arg2));
+    public override void WriteLine(string format, params object?[] arg) => WriteLine(string.Format(FormatProvider, format, arg));
+
+    void Formatted<T>(T value, bool line) where T : ISpanFormattable
+    {
+        Span<char> buffer = stackalloc char[64];
+        ReadOnlySpan<char> text = value.TryFormat(buffer, out int written, default, FormatProvider)
+            ? buffer.Slice(0, written)
+            : value.ToString(null, FormatProvider);
+        if (line)
+            WriteLine(text);
+        else
+            Write(text);
     }
 
     // Closed, it refuses writes, as .NET's; ToString and GetStringBuilder still work.

@@ -61,6 +61,7 @@ public static class Program
         Sets();
         QueuesAndStacks();
         Memory();
+        NearMaxLength();
         return s_failures;
     }
 
@@ -226,4 +227,26 @@ public static class Program
         unsafe { frame.Destroy(); } // SAFETY: done with it
         Section("memory");
     }
+
+    // Doubling stops at Array.MaxLength (0x7FFFFFC7): a StringBuilder of
+    // 0x3FFFFFF0 characters asked for one more grows to it, where twice its
+    // length would be more than an array can hold. It asks for 6 GB in all
+    // (none of it written), which only Linux and macOS give lazily: 32-bit
+    // targets haven't the address space, UEFI (1 GB in QEMU) and Windows
+    // (commit charge, page heap in CI) and Android may refuse it. Those pass
+    // it by.
+    static void NearMaxLength()
+    {
+        bool grew = true;
+        if (IntPtr.Size == 8 && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()))
+        {
+            var builder = new System.Text.StringBuilder(Opaque(0x3FFFFFF0));
+            grew = builder.EnsureCapacity(0x3FFFFFF1) >= 0x3FFFFFF1;
+        }
+        Check("a StringBuilder past half of Array.MaxLength grows (64-bit Linux and macOS)", grew);
+        Section("growing near Array.MaxLength");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Opaque(int value) => value;
 }

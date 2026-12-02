@@ -45,7 +45,7 @@
 //   allocates nothing. With a TimeProvider (lib/TimeProvider.cs) other than
 //   the system's, it ticks on the provider's timer. WaitForNextTick needs no Fiber.Run:
 //   in a fiber the wait lets the others run, outside one it sleeps the
-//   thread.
+//   thread (with a provider, it runs the fibers until the tick).
 // - StackSize, the size of the timer's fiber's stack, is new on both.
 // - Not on WebAssembly, which has no fibers.
 
@@ -661,6 +661,11 @@ namespace System.Threading
                 return false;
             if (_waiting)
                 throw new InvalidOperationException("Operation is not valid due to the current state of the object.");
+            // The provider's timer fires on a fiber, inside Fiber.Run: outside
+            // a fiber, a sleep would wait for it forever. Waiting for the task
+            // runs the fibers until the tick.
+            if (_provider != null && Fiber.CurrentRecord == null)
+                return WaitForNextTickAsync().Result;
             _waiting = true;
             _waiter = Fiber.CurrentRecord;
             bool ticked = false;

@@ -453,6 +453,16 @@ public static class Program
             End("Disposed");
         }
 
+        // PeriodicTimer on a provider's timer (a fiber timer: OffsetClock
+        // keeps TimeProvider's CreateTimer), waited for outside a fiber: the
+        // wait runs the fibers until the tick.
+        {
+            using var periodic = new PeriodicTimer(TimeSpan.FromMilliseconds(20), new OffsetClock());
+            Check("first tick", periodic.WaitForNextTick());
+            Check("second tick", periodic.WaitForNextTick());
+            End("Provider outside a fiber");
+        }
+
         return s_failures;
     }
 
@@ -565,6 +575,12 @@ public sealed class ManualTimer(ManualTime time, TimerCallback callback, object 
         Dispose();
         return default;
     }
+}
+
+// A provider with the system's clock that doesn't override CreateTimer: its
+// timers are TimeProvider's, which are System.Threading.Timer.
+public sealed class OffsetClock : TimeProvider
+{
 }
 
 public sealed class Counted

@@ -641,8 +641,8 @@ run_all() {
                 *) continue ;;
             esac
         fi
-        # The big- cases need megabytes of memory (and the format one, some
-        # seconds of work): more than DOS and the microcontrollers have.
+        # The big- cases need up to 8 MB of memory: more than DOS and the
+        # microcontrollers have.
         if [[ "$name" == big-* ]]; then
             case "$target" in
                 dos|pico2|r4|riscv) continue ;;

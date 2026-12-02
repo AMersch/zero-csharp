@@ -101,13 +101,13 @@ public static class Program
             Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
             Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
             Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
-            Console.WriteLine("  array-too-long       an array longer than Array.MaxLength");
-            Console.WriteLine("  string-builder-too-long  a StringBuilder with a capacity longer than Array.MaxLength");
-            Console.WriteLine("  wrap32-array-size    an array whose size in bytes is past 4 GB (32-bit targets)");
-            Console.WriteLine("  big-concat-too-long  a string.Concat whose length is past 2^32 characters");
-            Console.WriteLine("  big-format-too-long  a number formatted to more than int.MaxValue characters");
-            Console.WriteLine("  big-date-too-long    a date formatted to more than int.MaxValue characters");
-            Console.WriteLine("  byte-count-too-large Encoding.Unicode.GetByteCount of more bytes than an int holds");
+            Console.WriteLine("  array-too-long             an array longer than Array.MaxLength");
+            Console.WriteLine("  string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength");
+            Console.WriteLine("  wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)");
+            Console.WriteLine("  big-concat-too-long        a string.Concat whose length is past 2^32 characters");
+            Console.WriteLine("  big-format-too-long        a number formatted to more than int.MaxValue characters");
+            Console.WriteLine("  big-date-too-long          a date formatted to more than int.MaxValue characters");
+            Console.WriteLine("  byte-count-too-large       Encoding.Unicode.GetByteCount of more bytes than an int holds");
             return 0;
         }
 

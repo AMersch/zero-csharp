@@ -1,5 +1,5 @@
 // Example and test: the rest of the video chip's helpers (VERA FX): the multiplier (CX16.Multiply and Dot) and
-// the affine helper, which draws a picture made of tiles rotated and scaled into the bitmap (lib/CX16.Affine.cs).
+// the affine helper, which draws a picture made of tiles rotated and scaled into the bitmap (lib/Affine.cs).
 // Everything is done with the helpers and again without them (CX16.UseVeraFx = false), which has to give the
 // very same pixels. At the end a picture turns until a key is pressed. Exit code = number of failed checks.
 // Build: ./build.sh --cx16 VeraFxDemo    Run: ./run.sh --cx16 --window VeraFxDemo

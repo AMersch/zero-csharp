@@ -68,6 +68,26 @@ public static class Program
         CX16.Bitmap.Clear(9);
         CX16.Bitmap.Columns(20, 16, s_first, new byte[] { 8 }, s_middle, 5, 6);
         Check("as many as the shortest span", ColumnIs(20, 3, 8, 16, 5, 1, 6) && Pixel(21, 0) == 9);
+
+        // Columns as tall as the picture go past 64 KB of its memory: the next one starts below it again.
+        CX16.Bitmap.Clear(9);
+        CX16.Bitmap.Columns(10, 240, s_first, s_second, s_middle, 5, 6);
+        Check("columns of the picture's height", ColumnIs(10, 3, 8, 240, 5, 1, 6) && ColumnIs(11, 0, 30, 240, 5, 2, 6)
+            && ColumnIs(12, 20, 20, 240, 5, 3, 6) && ColumnIs(13, 7, 7, 240, 5, 4, 6) && Pixel(14, 0) == 9);
+    }
+
+    // Sizes that would wrap around when added to a position: a width of int.MaxValue goes to the edge.
+    static void BitmapEdges()
+    {
+        CX16.Bitmap.Clear(9);
+        CX16.Bitmap.Fill(10, 0, int.MaxValue, 5, 5);
+        CX16.Bitmap.Fill(0, 100, 20, int.MaxValue, 6);
+        Check("a fill as wide as int goes to the edge", Pixel(10, 0) == 5 && Pixel(319, 4) == 5 && Pixel(9, 0) == 9
+            && Pixel(319, 5) == 9 && Pixel(0, 100) == 6 && Pixel(19, 239) == 6 && Pixel(20, 100) == 9);
+        CX16.Bitmap.Clear(9);
+        CX16.Bitmap.Rectangle(10, 10, int.MaxValue, 3, 5);
+        Check("a rectangle that ends past the picture", Pixel(10, 10) == 5 && Pixel(319, 10) == 5 && Pixel(10, 11) == 5
+            && Pixel(319, 11) == 9 && Pixel(319, 12) == 5 && Pixel(9, 10) == 9);
     }
 
     // The source of the textured columns: a map of 2 by 2 tiles, all of them tile 0, whose pixels each say
@@ -212,6 +232,10 @@ public static class Program
             && !CX16.Sprite(0, 0x1F960, shape, 16, 16));
         Check("a map's address that wraps around", !CX16.Affine.Source(128, 0x15000, 0x7FFFF800)
             && !CX16.Affine.Source(128, 0x15000, -2048) && CX16.Affine.Source(2));
+
+        CX16.SetMode(CX16.Text40x30);
+        Check("text pages in the 40-column modes too", CX16.ShowText(1) && CX16.Peek(Layer1MapBase) == 0 && CX16.ShowText(0));
+        CX16.SetMode(CX16.Text80x60);
     }
 
     static void TextColumnsAndPages()
@@ -278,6 +302,7 @@ public static class Program
         CX16.Bitmap.Enable();
         bool chip = CX16.HasVeraFx;
         FlatColumns();
+        BitmapEdges();
 
         CX16.Affine.Source(2);
         MakeSource();

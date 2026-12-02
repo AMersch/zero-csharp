@@ -134,7 +134,7 @@ public static partial class CX16
     /// <summary>Sets the color of the frame around the screen.</summary>
     public static void Border(int color) => cx16_poke(BorderRegister, color);
 
-    /// <summary>The character sets for SetCharset: ISO (the one at startup), PETSCII with the graphics characters, PETSCII with small letters.</summary>
+    /// <summary>The character sets for SetCharset: ISO (what the first Clear switches the screen to; SetCharset(CharsetIso) does too), PETSCII with the graphics characters, PETSCII with small letters.</summary>
     public const int CharsetIso = 1, CharsetGraphics = 2, CharsetLowercase = 3;
 
     /// <summary>
@@ -294,8 +294,8 @@ public static partial class CX16
     /// <summary>
     /// Gives sprite 0-127 a shape of any size and shows it in front of the text.
     /// The shape goes to an address of the video chip's memory (a multiple of 32, below
-    /// $1F9C0; the text screen and its font are above $1B000, and lib/CX16.cs's own
-    /// shapes at $13000-$14FFF; the KERNAL keeps sprites in $13000-$1AFFF and a bitmap in $00000-$12BFF). Its width and height are each 8, 16, 32 or 64 pixels, with 4 or
+    /// $1F9C0, the sound chip's registers; the text screen and its font are above $1B000, and lib/CX16.cs's own
+    /// shapes at $13000-$14FFF; the KERNAL keeps sprites in $13000-$1AFFF and a bitmap in $00000-$12BFF; nothing stops a shape from going over them, so a program keeps off them itself). Its width and height are each 8, 16, 32 or 64 pixels, with 4 or
     /// 8 bits a pixel, the leftmost pixel in the highest bits, row after row. With 8
     /// bits a pixel, a pixel's value is a color of the palette (0 is see-through); with
     /// 4, it is one of the 16 colors that start at 16 times the palette offset (0-15).
@@ -339,11 +339,11 @@ public static partial class CX16
         cx16_vpoke(attributes + 5, (y >> 8) & 3);
     }
 
-    /// <summary>Hides a sprite.</summary>
+    /// <summary>Hides a sprite: its shape, flips and collision mask stay, and Sprite shows it again.</summary>
     public static void HideSprite(int sprite)
     {
         if ((uint)sprite <= 127)
-            cx16_vpoke(SpriteAttributes + sprite * 8 + 6, 0);   // z-depth 0: off
+            cx16_vpoke(SpriteAttributes + sprite * 8 + 6, cx16_vpeek(SpriteAttributes + sprite * 8 + 6) & ~0x0C);   // z-depth 0: off
     }
 
     // ---- sine and cosine, from a table --------------------------------------------------
@@ -401,10 +401,13 @@ public static partial class CX16
     /// <summary>Sixtieths of a second since the machine was switched on.</summary>
     public static uint Ticks => cx16_ticks();
 
+    static int DaysIn(int year, int month) => month == 2 ? (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28)
+        : month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31;
+
     /// <summary>Sets the real-time clock, which keeps the date and the time of day while the machine is off (if it has a battery). Clock.UtcNow reads it, as the time that was set: the X16 knows no time zone. The year is 1900 to 2155.</summary>
     public static void SetDateTime(int year, int month, int day, int hour, int minute, int second)
     {
-        if (year < 1900 || year > 2155 || month < 1 || month > 12 || day < 1 || day > 31
+        if (year < 1900 || year > 2155 || month < 1 || month > 12 || day < 1 || day > DaysIn(year, month)
             || (uint)hour > 23 || (uint)minute > 59 || (uint)second > 59)
             return;
         cx16_set_date_time(year, month, day, hour, minute, second);
@@ -423,10 +426,10 @@ public static partial class CX16
 
     // ---- sound -----------------------------------------------------------------------
 
-    /// <summary>Plays a note on one of the 16 voices (0-15): a frequency in hertz (about 0-12000) at a volume of 0-63, in a wave shape: Pulse, Sawtooth, Triangle or Noise. Volume 0 silences it.</summary>
+    /// <summary>Plays a note on one of the 16 voices (0-15): a frequency in hertz (0-24000) at a volume of 0-63, in a wave shape: Pulse, Sawtooth, Triangle or Noise. Volume 0 silences it. Does nothing for a number outside these.</summary>
     public static void Tone(int voice, int hertz, int volume, int waveform = Pulse)
     {
-        if ((uint)voice > 15 || (uint)waveform > 3)
+        if ((uint)voice > 15 || (uint)waveform > 3 || (uint)hertz > 24000 || (uint)volume > 63)
             return;
         // The chip's frequency word: hertz * 2^17 / 48828 (its sample rate).
         int word = (int)(((uint)hertz * 2684 + 500) / 1000);      // rounded: 440 Hz is 1181, which plays 439.96

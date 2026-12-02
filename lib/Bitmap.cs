@@ -73,7 +73,7 @@ public static partial class CX16
         /// <summary>The color of a pixel, or -1 outside the picture.</summary>
         public static int Get(int x, int y) => cx16_bitmap_get(x, y);
 
-        /// <summary>Fills a rectangle with its top left corner at x, y.</summary>
+        /// <summary>Fills a rectangle with its top left corner at x, y. What is outside the picture is cut off: a width of int.MaxValue fills to the right edge.</summary>
         public static void Fill(int x, int y, int width, int height, int color) => cx16_bitmap_fill(x, y, width, height, color);
 
         /// <summary>
@@ -101,18 +101,22 @@ public static partial class CX16
         {
             if (width <= 0 || height <= 0)
                 return;
+            // In long numbers: a rectangle can end far outside the picture, where its edges don't show.
+            long right = (long)x + width - 1, bottom = (long)y + height - 1;
             cx16_bitmap_fill(x, y, width, 1, color);
-            if (height > 1)
-                cx16_bitmap_fill(x, y + height - 1, width, 1, color);
-            if (height > 2)
+            if (height > 1 && bottom < Height)
+                cx16_bitmap_fill(x, (int)bottom, width, 1, color);
+            long from = (long)y + 1 > 0 ? (long)y + 1 : 0;      // the rows between the top and the bottom that show
+            long to = bottom < Height ? bottom : Height;
+            if (from < to)
             {
-                cx16_bitmap_fill(x, y + 1, 1, height - 2, color);
-                if (width > 1)
-                    cx16_bitmap_fill(x + width - 1, y + 1, 1, height - 2, color);
+                cx16_bitmap_fill(x, (int)from, 1, (int)(to - from), color);
+                if (width > 1 && right >= 0 && right < Width)
+                    cx16_bitmap_fill((int)right, (int)from, 1, (int)(to - from), color);
             }
         }
 
-        /// <summary>Draws a line between two points, both included.</summary>
+        /// <summary>Draws a line between two points, both included. A coordinate more than 8000 away from the picture is taken as 8000 (the line is still cut at the picture's edge, at a slightly different angle).</summary>
         public static void Line(int x0, int y0, int x1, int y1, int color) => cx16_bitmap_line(x0, y0, x1, y1, color);
 
         /// <summary>Draws the outline of a triangle, three lines, the corners included.</summary>
@@ -127,7 +131,7 @@ public static partial class CX16
         public static void FillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, int color)
             => cx16_bitmap_triangle(x0, y0, x1, y1, x2, y2, color);
 
-        /// <summary>Draws the outline of a circle, a pixel thick.</summary>
+        /// <summary>Draws the outline of a circle, a pixel thick. A radius above 8000 is taken as 8000.</summary>
         public static void Circle(int centerX, int centerY, int radius, int color) => cx16_bitmap_circle(centerX, centerY, radius, color);
 
         /// <summary>Draws text with its top left corner at x, y, 8 pixels to a character, in the glyphs of the character set (ISO text, as CX16.Print has it). With a background color (0-255), the characters' boxes are filled with it; without, the picture shows between the strokes. Returns the x after the text.</summary>

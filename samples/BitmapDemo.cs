@@ -1,4 +1,4 @@
-// Example and test: the Commander X16's bitmap (lib/CX16.Bitmap.cs): a picture of lines,
+// Example and test: the Commander X16's bitmap (lib/Bitmap.cs): a picture of lines,
 // circles, rectangles, a gradient made with the palette and some text, 320 by 240
 // pixels of 256 colors, with the 40 by 30 text screen in front. The program reads
 // the picture back from the video memory (the headless emulator of ./test.sh --cx16

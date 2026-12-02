@@ -1,4 +1,4 @@
-// Example and test: sampled sound on the Commander X16 (lib/CX16.Pcm.cs): a square wave from 8-bit samples, a sine
+// Example and test: sampled sound on the Commander X16 (lib/Pcm.cs): a square wave from 8-bit samples, a sine
 // from 16-bit samples, one speaker of a stereo sound, a long sound from the banked RAM, a loop, and two volumes.
 // About 8 seconds. ./test.sh --cx16 runs it through with no sound (the emulator plays none without a screen,
 // and its buffer never empties) and checks what Pcm answers and what it tells the chip; ./test.sh --cx16-audio
@@ -125,7 +125,8 @@ public static class Program
         Check("a short sound", CX16.Pcm.Play(new byte[1000], 8000) && CX16.Pcm.Remaining == 0 && !Interrupting);
         CX16.Pcm.Stop();
 
-        // Left playing: the end of the program ends it.
+        // A loop goes on until it is stopped. (The program's end unhooks the interrupt by itself, which only a
+        // real run can show: BASIC comes back and goes on working.)
         CX16.Pcm.Play(square, 8000, loop: true);
         Check("a loop goes on", CX16.Pcm.IsPlaying && Interrupting);
         CX16.Pcm.Stop();

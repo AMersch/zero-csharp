@@ -1,4 +1,4 @@
-// Example and test: the Commander X16's tile layer (lib/CX16.Tiles.cs): a map of 64 by 64
+// Example and test: the Commander X16's tile layer (lib/Tiles.cs): a map of 64 by 64
 // tiles of 8 by 8 pixels, four tiles drawn in code, a wall and a floor, and a layer
 // that scrolls until a key is pressed, with the text screen in front of it. The
 // program reads the video chip's registers and memory back (the headless emulator of

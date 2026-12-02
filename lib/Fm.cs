@@ -163,6 +163,9 @@ public static partial class CX16
         // MIDI 69 is 440 Hz, which is $4A. The chip is tuned for a 3.58 MHz clock, which the X16 has.
         static int KeyCode(int note, out bool ok)
         {
+            ok = (uint)(note - 13) <= 95;           // 13 to 108: the chip's range (and no wrapping around below)
+            if (!ok)
+                return 0;
             int above = note - 61;                  // semitones above C sharp in octave 4, which is $40
             int octave = 4 + (above >= 0 ? above / 12 : -((11 - above) / 12));
             int within = above - (octave - 4) * 12;

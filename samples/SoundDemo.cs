@@ -112,7 +112,8 @@ public static class Program
         byte[] short25 = new byte[25];
         Check("a channel that doesn't exist", !CX16.Fm.SetPatch(8, CX16.Fm.Sine) && !CX16.Fm.NoteOn(8, 69) && !CX16.Fm.NoteOn(-1, 69));
         Check("an instrument of the wrong size", !CX16.Fm.SetPatch(0, short25) && !CX16.Fm.SetPatch(0, new byte[27]));
-        Check("notes the chip can't play", !CX16.Fm.NoteOn(0, 12) && !CX16.Fm.NoteOn(0, 109) && !CX16.Fm.NoteOn(0, -5));
+        Check("notes the chip can't play", !CX16.Fm.NoteOn(0, 12) && !CX16.Fm.NoteOn(0, 109) && !CX16.Fm.NoteOn(0, -5)
+            && !CX16.Fm.NoteOn(0, int.MinValue + 61) && !CX16.Fm.NoteOn(0, int.MaxValue));
         Check("a fine tuning out of range", !CX16.Fm.NoteOn(0, 69, 64) && !CX16.Fm.NoteOn(0, 69, -1));
         Check("the lowest and the highest note", CX16.Fm.NoteOn(7, 13) && CX16.Fm.NoteOn(7, 108));
         CX16.Fm.AllOff();

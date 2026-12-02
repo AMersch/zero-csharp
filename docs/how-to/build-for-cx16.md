@@ -89,6 +89,9 @@ while (CX16.ReadKey() == 0)
 - **Input:** `ReadKey`, and `Joystick(0)` for the keyboard's cursor keys, Ctrl and Alt, or 1-4 for
   controllers.
 - **Time:** `WaitFrame` and `Ticks`, at 60 Hz.
+- **Ending:** a program that returns from `Main` leaves the screen mode, the mouse driver and the sound
+  voices as it set them, and BASIC comes back with them. Put them back first: `SetMode(Text80x60)`, `MouseOff()`,
+  and `Tone` with volume 0 (the PCM and the interrupt it hooks are put back for you).
 
 `samples/CX16Demo.cs` uses most of it: `./run.sh --cx16 --window CX16Demo`. `samples/Mouse.cs` is a
 pointer, an arrow as an 8-bit sprite that the mouse moves, with the wheel counted: `./run.sh --cx16 --window --capture Mouse`: `--capture` keeps the mouse in the window, whose
@@ -225,7 +228,7 @@ follow it. The modes (the KERNAL's, as BASIC's `SCREEN` has them):
 ## Bitmap and palette
 
 `CX16.Bitmap.Enable()` switches to the mode with a bitmap (`Graphics320x240`): 320 by 240 pixels of 256 colors,
-a byte a pixel, with the 40x30 text screen in front (text color 0 is see-through there). `lib/CX16.Bitmap.cs`:
+a byte a pixel, with the 40x30 text screen in front (text color 0 is see-through there). `lib/Bitmap.cs`:
 
 ```csharp no-sample
 CX16.Bitmap.Enable();
@@ -339,7 +342,7 @@ in software.
 
 ### Rotating and scaling
 
-`CX16.Affine` (`lib/CX16.Affine.cs`) draws a rectangle of the bitmap from a picture made of tiles, rotated, scaled, sheared or
+`CX16.Affine` (`lib/Affine.cs`) draws a rectangle of the bitmap from a picture made of tiles, rotated, scaled, sheared or
 mirrored:
 
 ```csharp no-sample
@@ -404,7 +407,7 @@ CX16.SetCharset(CX16.CharsetIso);
 
 ## Tiles
 
-`CX16.Tiles` (`lib/CX16.Tiles.cs`) is layer 0 of the video chip as a map of tiles that scrolls smoothly: the background
+`CX16.Tiles` (`lib/Tiles.cs`) is layer 0 of the video chip as a map of tiles that scrolls smoothly: the background
 of most games. It is behind the text and the sprites, and it is the layer the bitmap uses, so each takes it from
 the other; a screen mode change switches it off (`Enable` again after one).
 
@@ -446,7 +449,7 @@ The X16 makes sound in three ways, all reached from C#.
 
 - **The video chip's sound generator (PSG)**, `CX16.Tone(voice, hertz, volume, waveform)`: 16 voices of pulse, sawtooth,
   triangle or noise waves, `CX16.Silence(voice)`. The frequency is rounded to the chip's steps of 0.37 Hz.
-- **The FM chip (YM2151)**, `CX16.Fm` (`lib/CX16.Fm.cs`): 8 channels of 4 operators that modulate each other.
+- **The FM chip (YM2151)**, `CX16.Fm` (`lib/Fm.cs`): 8 channels of 4 operators that modulate each other.
 
 ```csharp no-sample
 CX16.Fm.Reset();  // silences everything, sets every channel to a sine
@@ -473,7 +476,7 @@ CX16.Fm.NoteOff(0);  // it dies away as the instrument's release says
 
 ### Sampled sound
 
-`CX16.Pcm` (`lib/CX16.Pcm.cs`) plays samples on the video chip's PCM channel, in the background:
+`CX16.Pcm` (`lib/Pcm.cs`) plays samples on the video chip's PCM channel, in the background:
 
 ```csharp no-sample
 // a byte[] of signed 8-bit samples; returns at once

@@ -59,6 +59,9 @@ public static class Program
         CX16.SetDateTime(2031, 13, 3, 0, 0, 0);
         CX16.SetDateTime(1800, 1, 1, 0, 0, 0);
         CX16.SetDateTime(2031, 1, 1, 24, 0, 0);
+        CX16.SetDateTime(2031, 2, 29, 0, 0, 0);
+        CX16.SetDateTime(2100, 2, 29, 0, 0, 0);
+        CX16.SetDateTime(2031, 4, 31, 0, 0, 0);
         Check("dates that don't exist change nothing", Clock.UtcNow.Year == 2024);
 
         // The random bits.

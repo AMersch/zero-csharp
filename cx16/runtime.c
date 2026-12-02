@@ -58,6 +58,10 @@ static void files_shutdown(void);
 // nowhere to go on an X16, so in the emulator it is written to $9FB9, where
 // cx16/run.sh finds it ("User debug 1: $xx" on the emulator's standard output)
 // and ends the emulator.
+//
+// What the program may have changed and BASIC needs back: the PCM's interrupt and the
+// screen's ISO text. Only in a program that uses them (the build defines CX16_PCM and
+// CX16_ISO then), so that the others stay as small as they were.
 static char iso_mode;       // cs_cx16_clear switched the screen to ISO text
 
 // Set by the PCM code once it has hooked the interrupt, which must not stay hooked.
@@ -65,13 +69,17 @@ static void (*pcm_shutdown)(void);
 
 static void leave(int code)
 {
+#ifdef CX16_PCM
     if (pcm_shutdown)
         pcm_shutdown();
+#endif
 #ifdef CX16_FILES
     files_shutdown();
 #endif
+#ifdef CX16_ISO
     if (iso_mode)
         cbm_k_chrout(0x8F); // back to PETSCII, for BASIC
+#endif
     if (in_emulator)
         EMU_DEBUG1 = (unsigned char)code;
     exit(code);
@@ -443,6 +451,8 @@ static unsigned char keys_bytes(unsigned char key, char *out)
         c = 8; // DEL: backspace
     else if (key == 3)
         c = 0x1B; // RUN/STOP: Escape
+    else if (iso_mode && key >= 0x20 && key <= 0x7E)
+        c = (char)key; // after CX16.Clear the keyboard gives ISO: the letters are where they are
     else if (key >= 0x41 && key <= 0x5A)
         c = (char)(key + 0x20); // unshifted letters are lower case here
     else if (key >= 0xC1 && key <= 0xDA)
@@ -3284,6 +3294,15 @@ void cs_cx16_vfill2(u32 address, i32 count, i32 first, i32 second)
     }
 }
 
+// Switches the screen to ISO text the first time (leave puts it back).
+static void iso_start(void)
+{
+    if (!iso_mode) {
+        cbm_k_chrout(0x0F);
+        iso_mode = 1;
+    }
+}
+
 // The text screen is ISO text: a character's code in screen memory is its
 // Latin-1 code, and the KERNAL's own "clear screen" character empties it and
 // puts the cursor that Out writes at in the top left corner.
@@ -3294,10 +3313,7 @@ void cs_cx16_clear(i32 background)
         0x90, 0x05, 0x1C, 0x9F, 0x9C, 0x1E, 0x1F, 0x9E,
         0x81, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B };
     background &= 15;
-    if (!iso_mode) {
-        cbm_k_chrout(0x0F);
-        iso_mode = 1;
-    }
+    iso_start();
     cbm_k_chrout(0x01);                         // swap: the background is now the text color
     cbm_k_chrout(color_char[background]);
     cbm_k_chrout(0x01);                         // and back: that is the background
@@ -3515,7 +3531,6 @@ void cs_cx16_bitmap_columns(i32 x, i32 height, const unsigned char *first, const
     unsigned char end = height > BITMAP_HEIGHT ? BITMAP_HEIGHT : (unsigned char)height;
     unsigned char color_above = (unsigned char)above, color_below = (unsigned char)below;
     VERA.control &= ~1;                 // data port 0
-    VERA.address_hi = 14 << 4;          // 14: the address goes up by 320, a row
     for (unsigned column = (unsigned)x; left; column++, left--) {
         unsigned char top = *first++, bottom = *second++, color = *middle++;
         if (top > end)
@@ -3525,6 +3540,8 @@ void cs_cx16_bitmap_columns(i32 x, i32 height, const unsigned char *first, const
         if (bottom < top)
             bottom = top;
         VERA.address = column;
+        VERA.address_hi = 14 << 4;      // 14: the address goes up by 320, a row; and starts below 64 KB again,
+                                        // which a column down to row 205 or lower has gone past
         unsigned char y = 0;
         for (; y < top; y++)
             VERA.data0 = color_above;
@@ -3573,13 +3590,13 @@ void cs_cx16_bitmap_fill(i32 x, i32 y, i32 width, i32 height, i32 color)
 {
     if (width <= 0 || height <= 0 || !in_bitmap())
         return;
-    i32 x1 = x + width, y1 = y + height;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    if (x1 > BITMAP_WIDTH) x1 = BITMAP_WIDTH;
-    if (y1 > BITMAP_HEIGHT) y1 = BITMAP_HEIGHT;
-    if (x >= x1 || y >= y1)
+    // Cut to the picture without adding what could wrap around: a width of 2 billion means "to the edge".
+    if (x < 0) { width += x; x = 0; }
+    if (y < 0) { height += y; y = 0; }
+    if (width <= 0 || height <= 0 || x >= BITMAP_WIDTH || y >= BITMAP_HEIGHT)
         return;
+    i32 x1 = width > BITMAP_WIDTH - x ? BITMAP_WIDTH : x + width;
+    i32 y1 = height > BITMAP_HEIGHT - y ? BITMAP_HEIGHT : y + height;
     unsigned count = (unsigned)(x1 - x);
     unsigned char value = (unsigned char)color;
     if (has_fx() && (count >= 16 || (y1 - y) >= 32)) {
@@ -3958,6 +3975,8 @@ i32 cs_cx16_set_charset(i32 charset)
 {
     if (charset < 1 || charset > 3)
         return 0;
+    if (charset == 1)
+        iso_start();                // the ISO font and the KERNAL's ISO text go together
     cx16_k_screen_set_charset((unsigned char)charset, 0);
     return 1;
 }
@@ -4335,10 +4354,7 @@ void cs_cx16_bitmap_text(i32 x, i32 y, const unsigned short *text, i32 count, i3
     unsigned char glyph[8], line[8];
     if (!in_bitmap())
         return;
-    if (!iso_mode) {
-        cbm_k_chrout(0x0F);
-        iso_mode = 1;
-    }
+    iso_start();
     for (i32 i = 0; i < count; i++, x += 8) {
         if (x <= -8 || x >= BITMAP_WIDTH || y <= -8 || y >= BITMAP_HEIGHT)
             continue;

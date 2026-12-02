@@ -436,6 +436,38 @@ public static class Program
             End("Sleep in a handler");
         }
 
+        // Stopped and started again by another fiber while its handler
+        // sleeps: the timer goes on from the same fiber once the handler
+        // returns, so two calls of its handlers still never overlap.
+        {
+            var timer = new Timer(10);
+            var counts = new int[3]; // inside now, most inside at once, ticks
+            timer.Elapsed += (sender, e) =>
+            {
+                // Interlocked for .NET's own timers (--bcl-types), whose
+                // handlers can overlap on pool threads.
+                int inside = Interlocked.Increment(ref counts[0]);
+                if (inside > counts[1])
+                    counts[1] = inside;
+                int tick = Interlocked.Increment(ref counts[2]);
+                if (tick == 1)
+                    Fiber.Sleep(100);
+                Interlocked.Decrement(ref counts[0]);
+                if (tick >= 3)
+                    timer.Stop();
+            };
+            timer.Start();
+            Fiber.Spawn(timer, static t => { Fiber.Sleep(40); t.Stop(); t.Start(); });
+            Fiber.Run();
+            // Done by now; with .NET's own timers (dotnet/test.sh
+            // --bcl-types) the handler runs on a pool thread.
+            for (int waited = 0; Volatile.Read(ref counts[2]) < 3 && waited < 200; waited++)
+                Fiber.Sleep(10);
+            Check($"one handler at a time: {counts[1]}", counts[1] == 1);
+            Check($"three ticks: {counts[2]}", Volatile.Read(ref counts[2]) == 3);
+            End("Restarted in a handler");
+        }
+
         // Change after Dispose returns false, as in .NET, and still checks
         // its arguments.
         {

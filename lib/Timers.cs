@@ -59,14 +59,20 @@ using System.Threading.Tasks;
 //
 // The fiber doesn't keep the timer object, which may be in an object scope
 // (lib/Arena.cs) that ends as soon as the timer is stopped or disposed,
-// while the fiber, asleep, wakes only later. What it reads is in a block of
-// its own (Control), from NativeMemory, which it frees when it ends. Stop
-// and Dispose cut the timer loose from that block: the fiber then finds the
-// timer stopped and ends without touching it again.
+// while the fiber, asleep or in a handler, wakes only later. What it reads
+// is in a block of its own (Control), from native memory that is never
+// freed, only reused (Pool). Stop and Dispose cut the timer loose from the
+// block: the fiber then finds the timer stopped and ends without touching
+// it. The timer keeps the block's address and use count (_uses), to know
+// whether it's still its fiber's: a timer started again while the old
+// fiber is still in a handler takes the same block back, so that fiber
+// goes on with it, and two calls of the handlers never overlap.
 internal abstract class TimerFiber
 {
-    struct Control
+    internal struct Control
     {
+        public Control* NextFree;       // in Pool, while spare
+        public uint Uses;               // goes up each time the block is given back
         public long DueMs;
         public long PeriodMs;           // 0: fire once
         // Bumped by every Schedule: the fiber then starts counting again.
@@ -87,8 +93,59 @@ internal abstract class TimerFiber
 #endif
     }
 
-    Control* _control;          // its fiber's, while it has one
+    Control* _control;          // its fiber's while _uses matches the block's
+    uint _uses;
     internal int StackSize;
+
+    // Spare blocks, from every thread. In a class of its own, without a
+    // static constructor, so these are plain statics.
+    static class Pool
+    {
+        internal static Control* s_free;
+        internal static int s_lock;
+
+        internal static Control* Take()
+        {
+            unsafe
+            {
+                // SAFETY: spare blocks are this list's alone, under the lock.
+                while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
+                Control* control = s_free;
+                if (control != null)
+                    s_free = control->NextFree;
+                System.Threading.Volatile.Write(ref s_lock, 0);
+                if (control == null)
+                    return (Control*)NativeMemory.AllocZeroed((nuint)sizeof(Control));
+                uint uses = control->Uses;
+                *control = default;
+                control->Uses = uses;
+                return control;
+            }
+        }
+
+        internal static void Give(Control* control)
+        {
+            unsafe
+            {
+                // SAFETY: the fiber's block, which it no longer uses.
+                control->Engine = null;
+                control->Uses++;
+                while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
+                control->NextFree = s_free;
+                s_free = control;
+                System.Threading.Volatile.Write(ref s_lock, 0);
+            }
+        }
+    }
+
+    // The block of this timer's fiber, or null if it has none.
+    Control* Live
+    {
+        get
+        {
+            unsafe { return _control != null && _control->Uses == _uses ? _control : null; } // SAFETY: blocks are never freed, only reused
+        }
+    }
 
     // Timers running, on every thread, for the check when Main returns.
     static int s_running;
@@ -97,7 +154,7 @@ internal abstract class TimerFiber
     {
         get
         {
-            unsafe { return _control != null && _control->Running; } // SAFETY: the fiber frees it only after cutting it loose from here
+            unsafe { Control* control = Live; return control != null && control->Running; } // SAFETY: a live block
         }
     }
 
@@ -112,16 +169,18 @@ internal abstract class TimerFiber
     {
         unsafe
         {
-            // SAFETY: the block is the fiber's until it ends, and it ends only
-            // after cutting it loose from here (or Cancel did that first).
-            Control* control = _control;
+            // SAFETY: a live block, the fiber's until it ends.
+            Control* control = Live;
             bool spawn = control == null;
             if (spawn)
             {
-                control = (Control*)NativeMemory.AllocZeroed((nuint)sizeof(Control));
-                control->Engine = this;
+                control = Pool.Take();
                 _control = control;
+                _uses = control->Uses;
             }
+            // Tied again if Cancel cut it loose while the fiber was in a
+            // handler: that fiber goes on, after the handler.
+            control->Engine = this;
             control->DueMs = dueMs;
             control->PeriodMs = periodMs;
             SetRunning(control, true);
@@ -139,11 +198,10 @@ internal abstract class TimerFiber
     {
         unsafe
         {
-            // SAFETY: as in Schedule.
-            Control* control = _control;
+            // SAFETY: a live block.
+            Control* control = Live;
             if (control == null)
                 return;
-            _control = null;
             control->Engine = null;
             SetRunning(control, false);
             WakeFiber(control);
@@ -205,7 +263,7 @@ internal abstract class TimerFiber
     {
         unsafe
         {
-            // SAFETY: the block is this fiber's: freed here, at the end.
+            // SAFETY: the block is this fiber's until it gives it back, at the end.
             control->Record = Fiber.CurrentRecord;
             int generation = control->Generation - 1; // so the first pass starts the count
             long due = 0;
@@ -241,16 +299,9 @@ internal abstract class TimerFiber
                 if (due < now)
                     due = now; // late: fire once now, and keep the rhythm from here
             }
-            // Stopped by Cancel, which cut the timer loose, or a timer that
-            // fired once and wasn't started again, still tied to the block:
-            // then this fiber had it running until just now.
-            TimerFiber? owner = control->Engine;
-            if (owner != null)
-            {
-                owner._control = null;
-                control->Engine = null;
-            }
-            NativeMemory.Free(control);
+            // Stopped (by Cancel, or a timer that fired once): the timer, if
+            // it's still there, sees by the use count that it has no fiber.
+            Pool.Give(control);
         }
     }
 }

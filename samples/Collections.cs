@@ -116,6 +116,29 @@ public static class Program
         foreach (var pair in before)
             seen++;
         Console.WriteLine($"A query from before a Clear sees {seen} item, as many as the map holds: {map.Count}");
+
+        // A query made before an add reads the new item too, and its Count
+        // agrees with its foreach, as a query over a .NET Dictionary.
+        var pairs = map.AsQuery();
+        var items = set.AsQuery();
+        var names = named.AsQuery();
+        var keys = map.Keys.AsQuery();
+        map.Set(9, 90);
+        set.Add(9);
+        named.Set("9", 9);
+        int read = 0;
+        foreach (var pair in pairs)
+            read++;
+        foreach (int item in items)
+            read++;
+        foreach (var pair in names)
+            read++;
+        foreach (int key in keys)
+            read++;
+        int counted = pairs.Count() + items.Count() + names.Count() + keys.Count();
+        int filtered = pairs.Where(static _ => true).Count() + items.Where(static _ => true).Count()
+            + names.Where(static _ => true).Count() + keys.Where(static _ => true).Count();
+        Console.WriteLine($"Queries made before an add: foreach reads {read}, Count says {counted}, Where-Count {filtered}");
         unsafe { order.Destroy(); } // SAFETY: nothing from it is used after this.
     }
 

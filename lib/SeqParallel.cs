@@ -218,7 +218,11 @@ public struct SlotSource<T, TSlots> : ISeqSource<T> where TSlots : struct, ISeqS
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool MoveNext()
     {
-        while (++_index < _end)
+        // The whole table reads to its end as it is now (a map's grows as
+        // keys are added, and its Count, which TryGetCount gives, counts
+        // them); a chunk of AsParallel reads its own range.
+        int end = _whole ? _slots.Length : _end;
+        while (++_index < end)
         {
             if (_slots.TryGet(_index, out _current))
             {
@@ -288,10 +292,9 @@ public readonly struct DictSlots<TKey, TValue, TComparer> : ISeqSlots<Dict<TKey,
     internal DictSlots(Dict<TKey, TValue, TComparer> dict)
     {
         _dict = dict;
-        Length = dict.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _dict.Count;
 
@@ -312,10 +315,9 @@ public readonly struct DictSlots<TKey, TValue> : ISeqSlots<Dict<TKey, TValue>.Pa
     internal DictSlots(Dict<TKey, TValue> dict)
     {
         _map = dict.Map;
-        Length = _map.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _map.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _map.Count;
 
@@ -334,10 +336,9 @@ public readonly struct StrDictSlots<TValue> : ISeqSlots<StrDict<TValue>.Pair>
     internal StrDictSlots(StrDict<TValue> dict)
     {
         _dict = dict;
-        Length = dict.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _dict.Count;
 
@@ -355,10 +356,9 @@ public readonly struct DictKeySlots<TKey, TValue, TComparer> : ISeqSlots<TKey>
     internal DictKeySlots(Dict<TKey, TValue, TComparer> dict)
     {
         _dict = dict;
-        Length = dict.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _dict.Count;
 
@@ -376,10 +376,9 @@ public readonly struct DictValueSlots<TKey, TValue, TComparer> : ISeqSlots<TValu
     internal DictValueSlots(Dict<TKey, TValue, TComparer> dict)
     {
         _dict = dict;
-        Length = dict.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _dict.Count;
 
@@ -394,10 +393,9 @@ public readonly struct StrDictKeySlots<TValue> : ISeqSlots<string>
     internal StrDictKeySlots(StrDict<TValue> dict)
     {
         _dict = dict;
-        Length = dict.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _dict.Count;
 
@@ -417,10 +415,9 @@ public readonly struct StrDictValueSlots<TValue> : ISeqSlots<TValue>
     internal StrDictValueSlots(StrDict<TValue> dict)
     {
         _dict = dict;
-        Length = dict.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _dict.Count;
 
@@ -442,10 +439,9 @@ public readonly struct ArenaHashSetSlots<T, TComparer> : ISeqSlots<T>
     internal ArenaHashSetSlots(ArenaHashSet<T, TComparer> set)
     {
         _map = set.Map;
-        Length = _map.SlotCount;
     }
 
-    public int Length { get; }
+    public int Length => _map.SlotEnd; // live: entries added since the query was made are read too
 
     public int Count => _map.Count;
 

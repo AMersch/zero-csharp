@@ -321,6 +321,19 @@ public struct Dict<TKey, TValue, TComparer>
         }
     }
 
+    // The end of the entries as they are now, for a query over the whole
+    // map (SlotSource), which reads up to it as it goes: no DebugCheck, as
+    // it's read for every item.
+    internal int SlotEnd
+    {
+        get
+        {
+            if (_header == null)
+                return 0;
+            unsafe { return _header->Used; } // SAFETY: a created map's header
+        }
+    }
+
     internal bool TryGetSlot(int slot, out TKey key, out TValue value)
     {
         unsafe

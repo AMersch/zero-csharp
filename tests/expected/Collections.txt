@@ -46,6 +46,7 @@ Dict order: 4=40 7=70 2=20 1=11 6=60 100=100 101=101 102=102 103=103 104=104 105
 ArenaHashSet order: 4 7 2 1 6 100 101 102 103 104 105 106
 StrDict order: 4=4 7=7 2=2 1=11 6=6
 A query from before a Clear sees 1 item, as many as the map holds: 1
+Queries made before an add: foreach reads 56, Count says 56, Where-Count 56
 
 --- Dict with a comparer ---
 By bytes: 2 keys; by value: 1

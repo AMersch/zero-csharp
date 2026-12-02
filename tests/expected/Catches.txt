@@ -12,6 +12,7 @@ ok   and one before a ReadOnlySpan's start
 ok   a slice past a Span's end throws ArgumentOutOfRangeException
 ok   and so does a range past a ReadOnlySpan's end
 ok   and a Span made over more than its array
+ok   and the Span of a torn Memory whose range is past its array
 ok   and a range past an array's end
 ok   a CopyTo into a shorter span throws ArgumentException
 ok   a range of a null array throws ArgumentNullException

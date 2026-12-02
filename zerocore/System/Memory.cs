@@ -5,7 +5,6 @@
 // Pin.
 
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 
 namespace System
 {
@@ -51,10 +50,11 @@ namespace System
         public bool IsEmpty => _length == 0;
 
         /// <summary>The elements, as a span.</summary>
-        public Span<T> Span => _array == null ? default
-            // Not through Span(T[], int, int): the constructor checked the
-            // array's type and range already.
-            : new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(_array), _index), _length);
+        // Not through Span(T[], int, int): the constructor checked the
+        // array's type already. The range is checked again, as .NET does: a
+        // Memory written by one thread while another reads it can be torn,
+        // one value's array with another's start and length.
+        public Span<T> Span => ArrayTypeCheck.Own(_array, _index, _length);
 
         public Memory<T> Slice(int start)
         {

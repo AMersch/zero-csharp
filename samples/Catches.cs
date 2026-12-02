@@ -15,6 +15,15 @@ using System.Runtime.CompilerServices;
 
 namespace CatchesSample;
 
+// Memory<T>'s fields, in its order: a Memory torn by two threads writing it
+// at once can hold one value's array with another's start and length.
+public struct TornMemory
+{
+    public byte[] Array;
+    public int Index;
+    public int Length;
+}
+
 public struct Counter
 {
     public int Calls;
@@ -169,6 +178,13 @@ public static class Program
         Check(e is ArgumentOutOfRangeException, "and so does a range past a ReadOnlySpan's end");
         e = Catch.Run(static () => { Numbers[0] = new Span<int>(Numbers, Opaque(1), 3)[0]; });
         Check(e is ArgumentOutOfRangeException, "and a Span made over more than its array");
+        e = Catch.Run(static () =>
+        {
+            TornMemory torn = new() { Array = new byte[Opaque(10)], Index = 900, Length = 100 };
+            // SAFETY: TornMemory has Memory<byte>'s layout; the span is only measured.
+            unsafe { Numbers[0] = Unsafe.As<TornMemory, Memory<byte>>(ref torn).Span.Length; }
+        });
+        Check(e is ArgumentOutOfRangeException, "and the Span of a torn Memory whose range is past its array");
         e = Catch.Run(static () => { Numbers[0] = Numbers[1..Opaque(4)][0]; });
         Check(e is ArgumentOutOfRangeException, "and a range past an array's end");
         e = Catch.Run(static () => { ReadOnlySpan<int> all = Numbers; all.CopyTo(stackalloc int[Opaque(2)]); });

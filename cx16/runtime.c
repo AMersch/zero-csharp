@@ -451,8 +451,15 @@ static unsigned char keys_bytes(unsigned char key, char *out)
         c = 8; // DEL: backspace
     else if (key == 3)
         c = 0x1B; // RUN/STOP: Escape
+#ifdef CX16_ISO
     else if (iso_mode && key >= 0x20 && key <= 0x7E)
         c = (char)key; // after CX16.Clear the keyboard gives ISO: the letters are where they are
+    else if (iso_mode && key >= 0xA0) { // and its Latin-1 signs, which a terminal has as UTF-8
+        out[0] = (char)(0xC0 | (key >> 6));
+        out[1] = (char)(0x80 | (key & 0x3F));
+        return 2;
+    }
+#endif
     else if (key >= 0x41 && key <= 0x5A)
         c = (char)(key + 0x20); // unshifted letters are lower case here
     else if (key >= 0xC1 && key <= 0xDA)
@@ -3336,11 +3343,11 @@ i32 cs_cx16_mode(i32 mode)
 {
     if ((u32)mode > 255)
         return 0;
-    VERA.control &= ~2;                             // DCSEL 0: the register with the sprite bit
+    VERA.control &= ~0x7E;                          // DCSEL 0: the register with the sprite bit
     unsigned char sprites = VERA.display.video & 0x40;
     if (cx16_k_screen_mode_set((unsigned char)mode) != 0)
         return 0;
-    VERA.control &= ~2;
+    VERA.control &= ~0x7E;
     VERA.display.video |= sprites;
     current_mode = (signed char)mode;
     if (mouse_on)

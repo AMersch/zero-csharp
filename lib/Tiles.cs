@@ -87,6 +87,10 @@ public static partial class CX16
             return true;
         }
 
+        // A screen mode change switches the layer off and the video memory is used for something else: SetMode calls
+        // this, so that what is written to the old map and tiles stops (they return false until Enable again).
+        internal static void Forget() => s_columns = 0;
+
         /// <summary>Whether layer 0 is on and was set up by Enable.</summary>
         public static bool IsEnabled => s_columns != 0 && (cx16_peek(Video) & 0x10) != 0 && (cx16_peek(Config) & 4) == 0;
 

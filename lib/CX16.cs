@@ -117,7 +117,13 @@ public static partial class CX16
     /// and in Graphics320x240 the whole picture is 320 by 240 pixels, sprites and the mouse
     /// included.
     /// </summary>
-    public static bool SetMode(int mode) => cx16_mode(mode) != 0;
+    public static bool SetMode(int mode)
+    {
+        if (cx16_mode(mode) == 0)
+            return false;
+        Tiles.Forget();
+        return true;
+    }
 
     /// <summary>Characters across the text screen: 80 at startup.</summary>
     public static int Columns => cx16_columns();

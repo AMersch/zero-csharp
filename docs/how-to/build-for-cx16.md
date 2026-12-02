@@ -89,7 +89,7 @@ while (CX16.ReadKey() == 0)
 - **Input:** `ReadKey`, and `Joystick(0)` for the keyboard's cursor keys, Ctrl and Alt, or 1-4 for
   controllers.
 - **Time:** `WaitFrame` and `Ticks`, at 60 Hz.
-- **Ending:** a program that returns from `Main` leaves the screen mode, the mouse driver and the sound
+- **Ending:** a program that returns from `Main` (or stops on a failed guard) leaves the screen mode, the mouse driver and the sound
   voices as it set them, and BASIC comes back with them: so with the FM chip's notes, the tile layer and a text page
   that `ShowText` has switched to. Put them back first: `SetMode(Text80x60)`, `MouseOff()`, `Silence` or `Tone` with
   volume 0, `Fm.NoteOff`, `ShowText(0)` (the PCM and the interrupt it hooks are put back for you).

@@ -17,6 +17,9 @@
 // each (flip the top bit). 16-bit samples are the low byte first, stereo is left before
 // right. The rate is in Hz, up to 48828; the chip has steps of 381 Hz.
 //
+// The sound is played by an interrupt that this hooks on first use: nothing else may hook the interrupt vector
+// above it (the program's end puts the old one back only if this is the last).
+//
 // The array is read while the sound plays: don't change it, and don't let go of an Arena
 // it was made in. For sounds that don't fit in the program's memory, put them in the
 // banked RAM (Banks.Write, a piece at a time from a File) and use PlayBanked.

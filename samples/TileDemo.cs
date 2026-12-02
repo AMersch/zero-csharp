@@ -164,6 +164,10 @@ public static class Program
         }
         Check("it scrolled", CX16.Tiles.ScrollX == (frames - 1) % 4096);
 
+        // A mode change ends the layer: no writing into the old map after it.
+        CX16.SetMode(CX16.Text80x60);
+        Check("tiles after a mode change", !CX16.Tiles.IsEnabled && !CX16.Tiles.Set(0, 0, 1) && CX16.Tiles.Columns == 0);
+
         // Leave the machine as BASIC expects it.
         CX16.Tiles.Hide();
         CX16.Clear(CX16.Blue);

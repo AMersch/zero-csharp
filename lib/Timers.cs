@@ -512,7 +512,7 @@ namespace System.Threading
         /// <summary>
         /// Fires <paramref name="dueTime"/> ms from now (Timeout.Infinite: stops
         /// the timer), then every <paramref name="period"/> ms (Timeout.Infinite
-        /// or 0: once). Returns true.
+        /// or 0: once). Returns true; false once the timer is disposed.
         /// </summary>
         public bool Change(int dueTime, int period) => Change((long)dueTime, (long)period);
 
@@ -532,7 +532,7 @@ namespace System.Threading
             if (period > MaxTime)
                 throw new ArgumentOutOfRangeException(nameof(period), "Time-out interval must be less than 2^32-2.");
             if (_disposed)
-                throw new ObjectDisposedException("Timer");
+                return false; // as .NET 11 does
             if (dueTime == Timeout.Infinite)
                 _engine.Cancel();
             else
@@ -540,7 +540,7 @@ namespace System.Threading
             return true;
         }
 
-        /// <summary>Stops the timer for good: Change then throws ObjectDisposedException.</summary>
+        /// <summary>Stops the timer for good: Change then returns false.</summary>
         public void Dispose()
         {
             if (_disposed)

@@ -436,6 +436,23 @@ public static class Program
             End("Sleep in a handler");
         }
 
+        // Change after Dispose returns false, as in .NET, and still checks
+        // its arguments.
+        {
+            TimerCallback nothing = static _ => { };
+            var disposed = new System.Threading.Timer(nothing, null, Infinite, Infinite);
+            disposed.Dispose();
+            Check("Change after Dispose", !disposed.Change(10, Infinite));
+            Check("bad arguments still throw",
+                Catch.Run(() => disposed.Change(-5, Infinite)) is ArgumentOutOfRangeException);
+            ITimer provided = TimeProvider.System.CreateTimer(nothing, null,
+                System.Threading.Timeout.InfiniteTimeSpan, System.Threading.Timeout.InfiniteTimeSpan);
+            provided.Dispose();
+            Check("ITimer.Change after Dispose", !provided.Change(TimeSpan.FromMilliseconds(10),
+                System.Threading.Timeout.InfiniteTimeSpan));
+            End("Disposed");
+        }
+
         return s_failures;
     }
 

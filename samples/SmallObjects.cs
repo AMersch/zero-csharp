@@ -190,6 +190,10 @@ public static class Program
         jagged[1] = (object[])Opaque(new IShape[1]);
         IComparable[][] comparables = (IComparable[][])Opaque(new IComparable[1][]);
         comparables[0] = (string[])words;
+        // Generic variance isn't supported, but these need none: a string is
+        // an IComparable<string>, which no variance makes an IComparable<int>.
+        Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
+            && !(Opaque(circle) is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
         Check("covariant stores into arrays of arrays", jagged[0].Length == 2 && jagged[1].Length == 1
             && comparables[0].Length == 2);
         End("interfaces and casts");

@@ -24,10 +24,8 @@ namespace System.Runtime
 
         private static object IsInstanceOfInterface(MethodTable* target, object obj)
         {
-            if (obj == null || Implements(obj.m_pEEType, target))
+            if (obj == null || ImplementsOrFails(obj.m_pEEType, target))
                 return obj;
-            if (target->HasGenericVariance)
-                Environment.FailFast("Casts that need generic variance aren't supported");
             return null;
         }
 
@@ -130,18 +128,42 @@ namespace System.Runtime
 
         // A type an object can be, or an element of an array of references:
         // not a struct, a pointer or a byref.
+        [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool IsReference(MethodTable* type)
             => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
 
         // Generic variance isn't supported: rather than a wrong answer (an
         // IEnumerable<string>[] is an IEnumerable<object>[] in .NET), the
-        // program stops, as for a cast to such an interface.
+        // program stops, as for a cast to such an interface; but only where
+        // variance could change the answer (an Exception is no
+        // IComparable<string> whatever the variance).
         private static bool ImplementsOrFails(MethodTable* type, MethodTable* target)
         {
             if (Implements(type, target))
                 return true;
-            if (target->HasGenericVariance)
+            if (target->HasGenericVariance && MayVary(type, target))
                 Environment.FailFast("Casts that need generic variance aren't supported");
+            return false;
+        }
+
+        // Whether variance might turn type into target, told cheaply (a
+        // program with interface casts carries this): type, or one of its
+        // interfaces, must have variance itself, and variance never applies
+        // to structs, so an IEnumerable<int> (one type parameter, a struct
+        // for it) is never reached by variance. Otherwise it may be.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool MayVary(MethodTable* type, MethodTable* target)
+        {
+            if (target->GenericDefinition->BaseSize == 1 && !IsReference(target->FirstGenericArgument))
+                return false;
+            if (type->HasGenericVariance)
+                return true;
+            MethodTable** map = type->InterfaceMap;
+            for (int i = 0; i < type->NumInterfaces; i++)
+            {
+                if (map[i]->HasGenericVariance)
+                    return true;
+            }
             return false;
         }
 

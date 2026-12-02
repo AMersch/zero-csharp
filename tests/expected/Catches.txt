@@ -42,6 +42,9 @@ ok   and an object[] of strings into an IComparable[]
 ok   but a string[] into an int[] throws ArrayTypeMismatchException
 ok   an int*[] isn't an object[]
 ok   and storing one in an object[][] throws ArrayTypeMismatchException
+ok   a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException
+ok   an Exception[] isn't an IComparable<string>[]
+ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have

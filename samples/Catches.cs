@@ -243,6 +243,15 @@ public static class Program
         Check(e == null && (string)Things[0] == "no", "an int*[] isn't an object[]");
         e = Catch.Run(static () => { unsafe { ((object[])Boxed(new object[1][]))[0] = Boxed(new int*[1]); } });
         Check(e is ArrayTypeMismatchException, "and storing one in an object[][] throws ArrayTypeMismatchException");
+
+        // Generic variance isn't supported and stops the program, but only
+        // where it could change the answer: here no variance could.
+        e = Catch.Run(static () => { ((object[])Boxed(new IEnumerable<int>[1]))[0] = Boxed("x"); });
+        Check(e is ArrayTypeMismatchException, "a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { Things[0] = Boxed(new Exception[1]) is IComparable<string>[] ? "yes" : "no"; });
+        Check(e == null && (string)Things[0] == "no", "an Exception[] isn't an IComparable<string>[]");
+        e = Catch.Run(static () => { Things[0] = Boxed(new Exception("x")) is IComparable<string> ? "yes" : "no"; });
+        Check(e == null && (string)Things[0] == "no", "nor is an Exception an IComparable<string>");
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));

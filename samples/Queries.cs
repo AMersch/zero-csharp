@@ -160,11 +160,13 @@ public static class Program
         new Customer { Id = 3, Region = 3 },
     };
     static int s_joinLog;
+    static int s_joinCalls;
 
     // Notes a call (1 an inner key, 2 an outer key, 3 a result) and gives value.
     static int Logged(int call, int value)
     {
         s_joinLog = s_joinLog * 10 + call;
+        s_joinCalls++;
         return value;
     }
 
@@ -733,6 +735,14 @@ public static class Program
         var joined = s_sales.AsQuery().Join(arena, s_customers.AsQuery(), static o => o.Customer, static c => c.Id, static (o, c) => o.Amount);
         Check("Where and Take after a Join; a Join run twice", Listed(joined.Where(static v => v > 50).Take(3), 120, 300, 75)
             && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75) && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75));
+        s_joinCalls = 0;
+        int noOuter = s_sales.AsQuery().Take(0).Join(arena, s_customers.AsQuery(), static o => o.Customer, static c => Logged(1, c.Id), static (o, c) => 1).Count()
+            + s_sales.AsQuery().Take(0).GroupJoin(arena, s_customers.AsQuery(), static o => o.Customer, static c => Logged(1, c.Id), static (o, cs) => 1).Count();
+        Check("no outer items: no lookup made, no inner key selector run, as .NET", noOuter == 0 && s_joinCalls == 0);
+        s_joinCalls = 0;
+        int groupsCounted = s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
+            static c => Logged(2, c.Id), static o => Logged(1, o.Customer), static (c, orders) => Logged(3, 0)).Count();
+        Check("GroupJoin's Count runs every selector, as .NET's", groupsCounted == 5 && s_joinCalls == 6 + 5 + 5);
         Section("joins");
     }
 

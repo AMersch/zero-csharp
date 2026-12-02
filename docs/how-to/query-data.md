@@ -302,13 +302,16 @@ as `Dict` compares them, which is as .NET's `Dictionary` does. `AsQuery()` turns
 thousand times in a loop without using any memory. Sorting, grouping, removing duplicates and joining
 can't work that way: `OrderBy` has to see every item before it can give the first, `Distinct` has to
 remember the items it has seen, and `Join` groups the inner items by key before it reads the outer
-ones. So these operators take an arena and keep what they need there.
+ones. So these operators take an arena and keep what they need there. They come in two kinds, which
+run out of memory differently.
 
-Each run takes its memory afresh: a query that is run twice (two `foreach` loops, or `Sum` and then
-`Count`) copies its items twice, so the second run gives the same answer as the first. Nothing gives
-that memory back but the arena. A loop that runs such a query keeps filling the arena until the query
-throws an `OutOfMemoryException`, soon on a microcontroller or the C64. Give the query a scratch arena
-and reset it after each run, once nothing from it is still in use:
+`OrderBy`, `ThenBy`, `Order`, `Distinct`, `DistinctBy`, `Join` and `GroupJoin` are part of a query:
+they take their memory when the query runs, afresh each time. A query that is run twice (two
+`foreach` loops, or `Sum` and then `Count`) copies its items twice, so the second run gives the same
+answer as the first. Nothing gives that memory back but the arena. A loop that runs such a query
+keeps filling the arena until a run throws an `OutOfMemoryException`, soon on a microcontroller or
+the C64. Give the query a scratch arena and reset it after each run, once nothing from it is still in
+use:
 
 <!-- sample: samples/Queries.cs sort-in-loop -->
 ```csharp
@@ -324,8 +327,11 @@ for (int round = 0; round < 1000; round++)
 }
 ```
 
-`GroupBy`, `CountBy`, `AggregateBy`, `ToLookup`, `ToHashSet` and `ToDictionary` return what they
-built, in the arena: reset it once you are done with the result, not before.
+`GroupBy`, `CountBy`, `AggregateBy`, `ToLookup`, `ToHashSet` and `ToDictionary` (and `ToList`)
+end a query instead: they run it once, there and then, and return what they built, in the arena.
+Reading that result again doesn't build it again. If the arena runs out while they build it, they
+don't throw: the result is not created. An empty result and a failed one look alike unless you ask,
+so check `IsCreated` before using one. Reset the arena once you are done with the result, not before.
 
 ## Check that a loop allocates nothing
 

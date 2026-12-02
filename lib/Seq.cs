@@ -3215,22 +3215,25 @@ public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : 
 
     public bool MoveNext()
     {
+        bool first = false;
         if (!_started)
         {
             _started = true;
-            _lookup = Seq.JoinLookup(_inner, _arena, _innerKey);
-            // As .NET: no inner keys, no reading the outer items at all.
-            if (_lookup.Count == 0)
-                return false;
-        }
-        else if (_lookup.Count == 0)
-        {
-            return false;
-        }
-        while (_match >= _matches.Count)
-        {
+            // As .NET: no outer items, no lookup made (no inner key selector
+            // run, no memory taken); no inner keys, no outer key selector run.
             if (!_outer.MoveNext())
                 return false;
+            _lookup = Seq.JoinLookup(_inner, _arena, _innerKey);
+            first = true;
+        }
+        if (_lookup.Count == 0)
+            return false;
+        while (_match >= _matches.Count)
+        {
+            // The first outer item was read above, before the lookup.
+            if (!first && !_outer.MoveNext())
+                return false;
+            first = false;
             _item = _outer.Current;
             TKey key = _outerKey(_item);
             _matches = _lookup[key];
@@ -3286,13 +3289,15 @@ public ref struct GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResul
 
     public bool MoveNext()
     {
+        // As .NET: the outer item first, and the lookup made only if there is
+        // one (no inner key selector run, no memory taken, for none).
+        if (!_outer.MoveNext())
+            return false;
         if (!_started)
         {
             _started = true;
             _lookup = Seq.JoinLookup(_inner, _arena, _innerKey);
         }
-        if (!_outer.MoveNext())
-            return false;
         T item = _outer.Current;
         TKey key = _outerKey(item);
         _current = _result(item, new ReadOnlyArenaList<TInner>(_lookup[key]));
@@ -3307,8 +3312,12 @@ public ref struct GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResul
         return false;
     }
 
-    // One result per item, so the count is the items' (without running a lambda).
-    public bool TryGetCount(out int count) => _outer.TryGetCount(out count);
+    // Not known without running the selectors, which .NET's Count runs too.
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
 
     public bool TrySkip(int count) => false;
 }

@@ -434,7 +434,7 @@ namespace System.Collections.Generic
             if ((uint)(arrayIndex + count) > (uint)array.Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
             if (count > 0)
-                new ReadOnlySpan<T>(_items, index, count).CopyTo(new Span<T>(array, arrayIndex, count));
+                ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_items, index, count), array, arrayIndex);
         }
 
         /// <summary>Whether match is true for some item.</summary>

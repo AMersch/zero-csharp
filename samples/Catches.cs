@@ -54,6 +54,9 @@ public static class Program
     static readonly string[][] WordRows = [null];
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[][] Rows() => WordRows;
+    static readonly string[] TwoWords = ["a", "b"];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object[] Pair() => TwoWords;
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int[] NoNumbers() => null;
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -216,6 +219,25 @@ public static class Program
         Words[0] = "a";
         e = Catch.Run(static () => { ((ICollection<object>)RealObjects()).CopyTo(Objects(), 0); });
         Check(e is InvalidCastException, "and copying an int[] into it throws InvalidCastException");
+        e = Catch.Run(static () => { new List<object> { Boxed("c") }.CopyTo(Objects(), 0); });
+        Check(e == null && Words[0] == "c", "and so is a List<object>'s CopyTo into it");
+        e = Catch.Run(static () => { new List<object> { Boxed(Numbers) }.CopyTo(0, Objects(), 0, 1); });
+        Check(e is InvalidCastException, "which throws InvalidCastException for an item that isn't a string");
+        Queue<object> queue = new Queue<object>();
+        queue.Enqueue("d");
+        e = Catch.Run(() => queue.CopyTo(Objects(), 0));
+        Check(e == null && Words[0] == "d", "and a Queue<object>'s CopyTo into it");
+        queue.Enqueue(Numbers);
+        e = Catch.Run(() => queue.CopyTo(Pair(), 0));
+        Check(e is InvalidCastException, "which throws InvalidCastException for an item that isn't a string");
+        Words[0] = "a";
+        e = Catch.Run(static () => { ((System.Collections.ICollection)new string[] { "e" }).CopyTo(RealObjects(), 0); });
+        Check(e == null && (string)Things[0] == "e", "copying a string[] into an object[] works, as in .NET");
+        e = Catch.Run(static () => { ((System.Collections.ICollection)RealObjects()).CopyTo(new IComparable[1], 0); });
+        Check(e == null, "and an object[] of strings into an IComparable[]");
+        e = Catch.Run(static () => { ((System.Collections.ICollection)new string[] { "e" }).CopyTo(new int[1], 0); });
+        Check(e is ArrayTypeMismatchException, "but a string[] into an int[] throws ArrayTypeMismatchException");
+
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));

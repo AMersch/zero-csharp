@@ -184,9 +184,9 @@ namespace System.Collections.Generic
             if (_size == 0)
                 return;
             int first = Math.Min(_array.Length - _head, _size);
-            new ReadOnlySpan<T>(_array, _head, first).CopyTo(new Span<T>(array, arrayIndex, first));
+            ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_array, _head, first), array, arrayIndex);
             if (first < _size)
-                new ReadOnlySpan<T>(_array, 0, _size - first).CopyTo(new Span<T>(array, arrayIndex + first, _size - first));
+                ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_array, 0, _size - first), array, arrayIndex + first);
         }
 
         /// <summary>Makes room for at least capacity items: the capacity.</summary>

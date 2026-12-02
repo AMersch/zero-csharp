@@ -311,5 +311,23 @@ namespace System
                 && array.m_pEEType != MethodTable.Of<T[]>())
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
         }
+
+        // source into destination from index, which the caller checked fits:
+        // in one go when destination is exactly a T[], else (a string[] seen
+        // as object[]) one element at a time, each cast to the destination's
+        // element type, as .NET's Array.Copy does: one that isn't throws
+        // InvalidCastException. For a struct T the test folds away.
+        internal static unsafe void CopyInto<T>(ReadOnlySpan<T> source, T[] destination, int index)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null
+                && destination.m_pEEType != MethodTable.Of<T[]>())
+            {
+                Array target = destination;
+                for (int i = 0; i < source.Length; i++)
+                    target.SetItem(index + i, source[i]);
+                return;
+            }
+            source.CopyTo(new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(destination), index), source.Length));
+        }
     }
 }

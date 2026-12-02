@@ -24,8 +24,9 @@
 //
 //   receiver  `this` (stores into other objects aren't followed)
 //   field     an instance field that can hold a reference
-//   value     newobj of a class, newarr, box, or an object (class, array,
-//             string) a call returned
+//   value     newobj of a class, newarr, box, or what a call returned that
+//             may be an object (a class, an array, a string, a type
+//             parameter: Func<T>.Invoke in a Lazy<object>)
 //   method    not a constructor or the creation path (private and assembly
 //             methods of the type only constructors call), not a method that
 //             calls ObjectAllocator.Lasting/Set or CollectionHome.Enter, nor
@@ -45,9 +46,10 @@
 //   cert.Subject        _subject ??= DistinguishedName.Format(...)    reported
 //
 // The check follows values through the evaluation stack and locals within
-// one method, in IL order (at a join it keeps a new object from either
-// way in); it doesn't follow calls, so a call result may be an object that
-// already existed. It can't tell an owner that lives for one call from one
+// one method, over its basic blocks until nothing changes: where two ways
+// meet (`v = b ? new X() : null`), a new object from either one is kept.
+// It doesn't follow calls, so a call result may be an object that already
+// existed. It can't tell an owner that lives for one call from one
 // that lives for good: allowed-fields.txt says which, one line each, with
 // the reason after " # ".
 
@@ -63,7 +65,8 @@ sealed partial class Module
     readonly record struct Val(Kind Kind, string What = null, int Token = 0, bool OnThis = false);
 
     // Parameter count, whether it takes `this`, whether it returns
-    // something, and whether that is an object (a class, an array, a string).
+    // something, and whether that may be an object (a class, an array, a
+    // string, or a type parameter, which may be any of those).
     (int Params, bool HasThis, bool Returns, bool ReturnsObject) Signature(EntityHandle handle, Dictionary<string, (Module, TypeDefinitionHandle)> types)
     {
         BlobHandle blob;
@@ -99,7 +102,9 @@ sealed partial class Module
             SignatureTypeCode.String or SignatureTypeCode.Object or SignatureTypeCode.SZArray or SignatureTypeCode.Array => true,
             SignatureTypeCode.TypeHandle => !IsValueType(r.ReadTypeHandle(), types, out _),
             SignatureTypeCode.GenericTypeInstance => r.ReadCompressedInteger() == 0x12,
-            _ => false, // value types, pointers, type parameters
+            // A type parameter (Func<T>.Invoke's T) may be a class: Lazy<object>.
+            SignatureTypeCode.GenericTypeParameter or SignatureTypeCode.GenericMethodParameter => true,
+            _ => false, // value types, pointers
         };
         return (count, header.IsInstance, code != SignatureTypeCode.Void, isObject);
     }
@@ -230,16 +235,63 @@ sealed partial class Module
         HashSet<MethodDefinitionHandle> routed, Dictionary<string, (Module, TypeDefinitionHandle)> types)
     {
         var result = new List<(string, string)>();
-        var stack = new List<Val>();
-        var locals = new Dictionary<int, Val>();
-        var at = new Dictionary<int, List<Val>>();
+        var reported = new HashSet<string>();
+
+        // A worklist over the basic blocks: each block starts from the merge
+        // of the states on every edge into it, and is run again when that
+        // merge changes. Merging keeps a new object that comes in from any
+        // edge (`v = b ? new X() : null; _f = v;`), so the states only grow
+        // and the walk ends.
+        var index = new Dictionary<int, int>();
+        for (int k = 0; k < il.Count; k++)
+            index[il[k].Offset] = k;
+        var leaders = new HashSet<int> { 0 };
+        foreach (Instruction i in il)
+        {
+            if (i.Op is 0x2B or 0x38 or 0xDD or 0xDE or (>= 0x2C and <= 0x37) or (>= 0x39 and <= 0x44))
+                leaders.Add(i.Next + i.Token);
+            if (i.Targets != null)
+                foreach (int t in i.Targets)
+                    leaders.Add(t);
+            if (i.Op is (>= 0x2B and <= 0x45) or 0x2A or 0x7A or 0xFE1A or 0xDC or 0xFE11 or 0xDD or 0xDE or 0x27)
+                leaders.Add(i.Next);
+        }
+        var entry = new Dictionary<int, State>();
+        var work = new Queue<int>();
+        var queued = new HashSet<int>();
+        var visits = new Dictionary<int, int>();
+        void Enqueue(int offset)
+        {
+            if (index.ContainsKey(offset) && queued.Add(offset))
+                work.Enqueue(offset);
+        }
+        // Merges a state into a block's entry; runs the block (again) if it changed.
+        void Flow(int offset, List<Val> stackIn, Dictionary<int, Val> localsIn)
+        {
+            if (!entry.TryGetValue(offset, out State known))
+            {
+                entry[offset] = new State(new List<Val>(stackIn), new Dictionary<int, Val>(localsIn));
+                Enqueue(offset);
+            }
+            else if (known.Merge(stackIn, localsIn))
+                Enqueue(offset);
+        }
         foreach (ExceptionRegion region in regions)
         {
             bool takesException = region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter;
-            at[region.HandlerOffset] = takesException ? [new Val(Kind.Other)] : [];
+            leaders.Add(region.HandlerOffset);
+            leaders.Add(region.TryOffset);
+            Flow(region.HandlerOffset, takesException ? [new Val(Kind.Other)] : [], new());
             if (region.Kind == ExceptionRegionKind.Filter)
-                at[region.FilterOffset] = [new Val(Kind.Other)];
+            {
+                leaders.Add(region.FilterOffset);
+                Flow(region.FilterOffset, [new Val(Kind.Other)], new());
+            }
         }
+        Flow(0, [], new());
+
+        List<Val> stack = null;
+        Dictionary<int, Val> locals = null;
         bool reachable = true;
 
         Val Pop() => stack.Count == 0 ? new Val(Kind.Other) : Pop1();
@@ -251,36 +303,62 @@ sealed partial class Module
         }
         void PopN(int n) { for (int k = 0; k < n; k++) Pop(); }
         void Push(Val v) => stack.Add(v);
-        void Branch(int target) => at.TryAdd(target, new List<Val>(stack));
+        void Branch(int target) => Flow(target, stack, locals);
+        // A handler can start from any point of its try block: what the
+        // locals hold there flows into it.
+        void IntoHandlers(int offset)
+        {
+            foreach (ExceptionRegion region in regions)
+                if (offset >= region.TryOffset && offset < region.TryOffset + region.TryLength)
+                {
+                    bool takesException = region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter;
+                    Flow(region.HandlerOffset, takesException ? [new Val(Kind.Other)] : [], locals);
+                    if (region.Kind == ExceptionRegionKind.Filter)
+                        Flow(region.FilterOffset, [new Val(Kind.Other)], locals);
+                }
+        }
 
-        bool Fresh(Val v) => v.Kind is Kind.New or Kind.Call;
         void Report(Val receiver, int fieldToken, Val value)
         {
-            if (receiver.Kind != Kind.This || !Fresh(value))
+            if (receiver.Kind != Kind.This || !State.Fresh(value))
                 return;
             var field = Field(fieldToken, types);
-            if (field is { Static: false, References: true } f)
+            if (field is { Static: false, References: true } f && reported.Add($"{f.Owner}::{f.Name}"))
                 result.Add(($"{f.Owner}::{f.Name}", value.What));
         }
 
-        foreach (Instruction i in il)
+        while (work.Count > 0)
         {
-            if (at.TryGetValue(i.Offset, out var saved))
-            {
-                if (!reachable)
-                    stack = new List<Val>(saved);
-                else if (saved.Count == stack.Count)
-                {
-                    // Two ways in (the arms of `?:`): a new object on either.
-                    for (int k = 0; k < stack.Count; k++)
-                        if (Fresh(saved[k]) && !Fresh(stack[k]))
-                            stack[k] = saved[k];
-                }
-            }
-            else if (!reachable)
-                stack = new List<Val>();
+            int start = work.Dequeue();
+            queued.Remove(start);
+            // A bound for safety; the merge can't grow forever anyway.
+            visits[start] = visits.GetValueOrDefault(start) + 1;
+            if (visits[start] > 100)
+                continue;
+            State from = entry[start];
+            stack = new List<Val>(from.Stack);
+            locals = new Dictionary<int, Val>(from.Locals);
             reachable = true;
+            for (int n = index[start]; n < il.Count; n++)
+            {
+                Instruction i = il[n];
+                if (n != index[start] && leaders.Contains(i.Offset))
+                {
+                    Branch(i.Offset); // falls through into the next block
+                    break;
+                }
+                if (n == index[start] || i.Op is 0x7D or 0x51 or 0x81 or 0x28 or 0x6F or 0x73)
+                    IntoHandlers(i.Offset);
+                Step(i);
+                if (!reachable)
+                    break;
+            }
+            IntoHandlers(start);
+        }
+        return result;
 
+        void Step(Instruction i)
+        {
             int op = i.Op;
             switch (op)
             {
@@ -395,11 +473,77 @@ sealed partial class Module
                 default: break;                                                    // nop, prefixes
             }
         }
-        return result;
 
         // `this`, or a parameter: one that can hold an object was passed in.
         Val Arg(int n) => n == 0 ? new Val(Kind.This) : n - 1 < objects.Length && objects[n - 1] ? new Val(Kind.Arg) : new Val(Kind.Other);
         Val Local(int n) => locals.TryGetValue(n, out Val v) ? v : new Val(Kind.Other);
+    }
+
+    // What the stack and the locals hold where a block starts.
+    sealed class State(List<Val> stack, Dictionary<int, Val> locals)
+    {
+        public readonly List<Val> Stack = stack;
+        public readonly Dictionary<int, Val> Locals = locals;
+
+        public static bool Fresh(Val v) => v.Kind is Kind.New or Kind.Call;
+
+        // Two values reaching the same place: the same one, or a new object
+        // from either side (the first by name, so the merge is stable), or
+        // something unknown.
+        static Val Join(Val a, Val b)
+        {
+            if (a == b)
+                return a;
+            if (Fresh(a) && Fresh(b))
+                return string.CompareOrdinal(a.What, b.What) <= 0 ? a : b;
+            if (Fresh(a))
+                return a;
+            if (Fresh(b))
+                return b;
+            return new Val(Kind.Other);
+        }
+
+        // Adds another way in; true if what the block starts from changed.
+        public bool Merge(List<Val> stack, Dictionary<int, Val> locals)
+        {
+            bool changed = false;
+            int depth = Math.Min(Stack.Count, stack.Count); // equal in valid IL
+            if (Stack.Count != depth)
+            {
+                Stack.RemoveRange(depth, Stack.Count - depth);
+                changed = true;
+            }
+            for (int k = 0; k < depth; k++)
+            {
+                Val v = Join(Stack[k], stack[k]);
+                if (v != Stack[k])
+                {
+                    Stack[k] = v;
+                    changed = true;
+                }
+            }
+            foreach (var (slot, value) in locals)
+            {
+                // A local not set on the other way in holds something unknown.
+                Val v = Locals.TryGetValue(slot, out Val old) ? Join(old, value) : Join(new Val(Kind.Other), value);
+                if (!Locals.TryGetValue(slot, out old) || v != old)
+                {
+                    Locals[slot] = v;
+                    changed = true;
+                }
+            }
+            foreach (int slot in Locals.Keys.ToList())
+                if (!locals.ContainsKey(slot))
+                {
+                    Val v = Join(Locals[slot], new Val(Kind.Other));
+                    if (v != Locals[slot])
+                    {
+                        Locals[slot] = v;
+                        changed = true;
+                    }
+                }
+            return changed;
+        }
     }
 
     // Whether a parameter's type is an object: a class, an array, a string,

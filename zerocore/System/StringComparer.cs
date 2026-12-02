@@ -61,7 +61,8 @@ namespace System
             if (comparer is StringComparer stringComparer)
                 return stringComparer.IsWellKnownOrdinalComparerCore(out ignoreCase);
             ignoreCase = false;
-            return comparer is StringEqualityComparer;
+            // EqualityComparer<string>.Default, and the same made by hand.
+            return comparer is StringEqualityComparer || comparer is GenericEqualityComparer<string>;
         }
 
         private protected virtual bool IsWellKnownOrdinalComparerCore(out bool ignoreCase)

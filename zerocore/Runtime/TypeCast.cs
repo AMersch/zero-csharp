@@ -12,12 +12,15 @@ namespace System.Runtime
     // array's exact type, and by covariance an array of classes (string[] as
     // object[], string[][] as object[][]). Not supported, and reported as such
     // instead of giving a wrong answer: generic variance (IEnumerable<string>
-    // as IEnumerable<object>) and the generic interfaces of arrays (IList<T>).
+    // as IEnumerable<object>, a Func<string> cast to a Func<object>) and the
+    // generic interfaces of arrays (a string[] as an IList<object>). The
+    // compiler answers `is` and `as` for a sealed class (a delegate type)
+    // itself, with an exact comparison: those say no, with no stop.
     internal static unsafe class TypeCast
     {
         private static object IsInstanceOfClass(MethodTable* target, object obj)
         {
-            if (obj == null || IsDerivedFrom(obj.m_pEEType, target))
+            if (obj == null || DerivedOrFails(obj.m_pEEType, target))
                 return obj;
             return null;
         }
@@ -72,7 +75,7 @@ namespace System.Runtime
             // table has no base type to follow).
             if (from->IsInterface)
                 return to->BaseType == null;
-            return IsDerivedFrom(from, to);
+            return DerivedOrFails(from, to);
         }
 
         private static bool IsInstanceOfException(MethodTable* target, object obj)
@@ -152,9 +155,49 @@ namespace System.Runtime
         {
             if (Implements(type, target))
                 return true;
+            if (type->IsParameterized && target->IsGeneric)
+                Varies(type, target);
             if (target->HasGenericVariance && MayVary(type, target))
                 Environment.FailFast("Casts that need generic variance aren't supported");
             return false;
+        }
+
+        // A delegate type is a class, and a generic one can be variant
+        // (Func<string> is a Func<object>): where type isn't derived from
+        // target, but is another instantiation of the same generic delegate,
+        // the program stops instead of answering no.
+        private static bool DerivedOrFails(MethodTable* type, MethodTable* target)
+        {
+            if (IsDerivedFrom(type, target))
+                return true;
+            if (target->HasGenericVariance)
+                Varies(type, target);
+            return false;
+        }
+
+        // type isn't assignable to the generic target outright: stop where .NET
+        // would still say yes. A generic delegate (Func<string> as
+        // Func<object>), and an array of classes, which .NET lets implement
+        // its generic interfaces for every base type of its element (a
+        // string[] is an IList<object>; IList<T> isn't variant, the array is
+        // special). Whether the base type is one of the element's isn't told:
+        // a string[] as an IList<Exception> stops too.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void Varies(MethodTable* type, MethodTable* target)
+        {
+            MethodTable* definition = target->GenericDefinition;
+            if (type->IsGeneric && type->GenericDefinition == definition)
+                Environment.FailFast("Casts that need generic variance aren't supported");
+            if (type->IsParameterized && definition->BaseSize == 1
+                && IsReference(type->ElementType) && IsReference(target->FirstGenericArgument))
+            {
+                MethodTable** map = type->InterfaceMap;
+                for (int i = 0; i < type->NumInterfaces; i++)
+                {
+                    if (map[i]->IsGeneric && map[i]->GenericDefinition == definition)
+                        Environment.FailFast("Casts that need generic variance aren't supported");
+                }
+            }
         }
 
         // Whether variance might turn type into target, told cheaply (a
@@ -221,7 +264,7 @@ namespace System.Runtime
             => type == elementType ? true
                 : elementType->IsInterface ? Implements(type, elementType) || NoVariance(elementType)
                 : elementType->IsParameterized ? ArrayFits(type, elementType)
-                : IsDerivedFrom(type, elementType);
+                : DerivedOrFails(type, elementType);
 
         // ref array[index], for arrays of reference types.
         private static ref object LdelemaRef(object[] array, nint index, MethodTable* elementType)

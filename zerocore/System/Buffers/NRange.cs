@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 
 namespace System.Buffers
 {
-    public readonly struct NRange : IEquatable<NRange>
+    public readonly struct NRange : IEquatable<NRange>, IKeepsNoArgument
     {
         public NIndex Start { get; }
 

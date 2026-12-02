@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 
 namespace System.Buffers
 {
-    public readonly struct NIndex : IEquatable<NIndex>
+    public readonly struct NIndex : IEquatable<NIndex>, IKeepsNoArgument
     {
         private readonly nint _value;
 

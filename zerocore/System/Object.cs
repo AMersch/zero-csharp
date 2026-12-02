@@ -50,8 +50,8 @@ namespace System
     //
     // The walk allocates nothing. A struct's own Equals, GetHashCode,
     // ToString or CompareTo(object) is called on a copy boxed on the stack;
-    // the object handed to its Equals(object) or CompareTo(object) is a real
-    // box, as in .NET (see Boxes).
+    // only a program's own struct that overrides Equals(object) gets a real
+    // box as the argument, as in .NET (see Boxes, which says when exactly).
     public abstract unsafe class ValueType
     {
         // What __GetFieldHelper returns for a struct compared by its bytes,
@@ -275,10 +275,18 @@ namespace System
     // table pointer, then the bytes, as a boxed struct is laid out, with the
     // bytes 8-byte aligned (as a boxed long's are on a 32-bit target). Only as
     // `this`, which a struct's method sees as a reference to the bytes and
-    // can't keep. An argument the method could keep (Equals(object),
-    // CompareTo(object)) is a real box, from the current allocator, as .NET
-    // boxes it. A struct too big for a small stack (a C64's, a fiber's) is
-    // copied to memory from malloc instead, freed after the call.
+    // can't keep. The argument of a struct's own Equals(object) or
+    // CompareTo(object) is a copy on the stack too when the struct is one of
+    // zerocore's (IKeepsNoArgument: decimal, DateTime, TimeSpan, Guid,
+    // tuples...) or the method is ValueType's; for any other struct, whose
+    // method could keep its argument, it is a real box from the current
+    // allocator, as .NET boxes it. That is the one case that allocates: a
+    // struct of the program's own that overrides Equals(object) (or has
+    // only the non-generic IComparable) and doesn't implement IEquatable<T>
+    // (IComparable<T>), compared by EqualityComparer<T>.Default
+    // (Comparer<T>.Default) or as a field of a struct compared by
+    // ValueType's rules. A struct too big for a small stack (a C64's, a
+    // fiber's) is copied to memory from malloc instead, freed after the call.
     internal static unsafe class Boxes
     {
         private const int OnStack = 48;
@@ -309,15 +317,16 @@ namespace System
             return box;
         }
 
-        // Equals of two structs, called on a: its own, with a real box of b;
-        // ValueType's (which keeps nothing), with b boxed on the stack too.
+        // Equals of two structs, called on a: with b boxed on the stack too
+        // where the method keeps nothing (ValueType's, zerocore's), with a
+        // real box of b otherwise.
         // Called through the method table, not FieldsEqual directly, so a
         // program whose structs all have their own Equals doesn't get the
         // field walk and the compiler's __GetFieldHelper for every struct.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool Equal(MethodTable* type, ref byte a, ref byte b)
         {
-            if (ValueType.OverridesEquals(type))
+            if (ValueType.OverridesEquals(type) && !KeepsNoArgument(type))
                 return Equal(type, ref a, Kept(type, ref b));
             int size = Size(type);
             byte* small = stackalloc byte[2 * OnStack];
@@ -379,20 +388,31 @@ namespace System
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int Compare(MethodTable* type, ref byte a, ref byte b)
         {
-            object other = Kept(type, ref b);
-            byte* small = stackalloc byte[OnStack];
-            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
-            object self = Box(memory, type, ref a);
-            int order = 0;
-            bool comparable = self is IComparable;
-            if (comparable)
-                order = ((IComparable)self).CompareTo(other);
+            if (!TypeCast.Implements(type, MethodTable.Of<IComparable>()))
+            {
+                ThrowHelpers.Fail(RuntimeFailure.Argument, "At least one object must implement IComparable.");
+                return 0;
+            }
+            int size = Size(type);
+            bool kept = !KeepsNoArgument(type);
+            byte* small = stackalloc byte[2 * OnStack];
+            byte* memory = size <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * size));
+            object other = kept ? Kept(type, ref b) : Box(memory + size, type, ref b);
+            int order = ((IComparable)Box(memory, type, ref a)).CompareTo(other);
             if (memory != small)
                 NativeMemory.Free(memory);
-            if (!comparable)
-                ThrowHelpers.Fail(RuntimeFailure.Argument, "At least one object must implement IComparable.");
             return order;
         }
+
+        // A struct whose Equals(object) and CompareTo(object) keep nothing.
+        private static bool KeepsNoArgument(MethodTable* type)
+            => TypeCast.Implements(type, MethodTable.Of<IKeepsNoArgument>());
+    }
+
+    // Says a struct's Equals(object) and CompareTo(object) don't keep their
+    // argument: zerocore's own, which Boxes then hands a copy on the stack.
+    internal interface IKeepsNoArgument
+    {
     }
 
     // With no names to look up, an enum prints its number.

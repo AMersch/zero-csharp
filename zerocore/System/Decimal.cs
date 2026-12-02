@@ -8,7 +8,7 @@ using System.Globalization;
 
 namespace System
 {
-    public readonly unsafe struct Decimal : IEquatable<Decimal>, IComparable<Decimal>, IComparable, ISpanFormattable
+    public readonly unsafe struct Decimal : IEquatable<Decimal>, IComparable<Decimal>, IComparable, ISpanFormattable, IKeepsNoArgument
     {
         private const int SignMask = unchecked((int)0x80000000);
         private const int ScaleShift = 16;

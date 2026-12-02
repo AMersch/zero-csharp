@@ -30,7 +30,7 @@ namespace System
 
     // What every ValueTuple is, so an eight-item one can tell whether its
     // Rest is a tuple (as .NET's ITupleInternal).
-    internal interface IValueTupleInternal { }
+    internal interface IValueTupleInternal : IKeepsNoArgument { }
 
     // A tuple of one: the compiler's for an eighth item (TRest below), and
     // F#'s for struct tuples.

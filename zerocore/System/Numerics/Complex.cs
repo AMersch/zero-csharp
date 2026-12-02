@@ -6,7 +6,7 @@ namespace System.Numerics
     // Acos, which use Kahan's ("Branch Cuts for Complex Elementary Functions",
     // 1987) in place of .NET's longer Hull et al. version: the same branch
     // cuts, accurate to a few units in the last place.
-    public readonly struct Complex : IEquatable<Complex>
+    public readonly struct Complex : IEquatable<Complex>, IKeepsNoArgument
     {
         private readonly double m_real;
         private readonly double m_imaginary;

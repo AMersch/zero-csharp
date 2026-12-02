@@ -21,7 +21,7 @@ using System.Runtime.CompilerServices;
 namespace System.Runtime.InteropServices
 {
     [Intrinsic]
-    public readonly struct CLong : IEquatable<CLong>
+    public readonly struct CLong : IEquatable<CLong>, IKeepsNoArgument
     {
         private readonly NativeType _value;
 
@@ -43,7 +43,7 @@ namespace System.Runtime.InteropServices
     }
 
     [Intrinsic]
-    public readonly struct CULong : IEquatable<CULong>
+    public readonly struct CULong : IEquatable<CULong>, IKeepsNoArgument
     {
         private readonly UnsignedNativeType _value;
 

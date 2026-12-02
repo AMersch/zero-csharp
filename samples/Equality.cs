@@ -42,6 +42,9 @@ public struct Wide
 
 public class Unordered { }
 
+// Fields of zerocore's own types that override Equals(object).
+public struct Stamped { public decimal Amount; public DateTime At; public string Note; }
+
 // Keeps what its Equals is handed: that must be a real object, not a copy on
 // a stack frame that's gone when Equals returns.
 public struct Keeper
@@ -236,6 +239,18 @@ public static class Program
         var measured = new Dictionary<Measured, int> { { new Measured { V = 1.5, L = 1L << 40 }, 7 } };
         Check("a struct with a long and a double, by its own methods",
             measured.TryGetValue(new Measured { V = Opaque(1.5), L = 1L << 40 }, out int seven) && seven == 7);
+        var stamps = EqualityComparer<Stamped>.Default;
+        var stamp = new Stamped { Amount = 1.5m, At = new DateTime(2026, 12, 2), Note = a };
+        var sameStamp = new Stamped { Amount = 1.50m, At = new DateTime(2026, 12, Opaque(2)), Note = b };
+        before = GC.GetTotalAllocatedBytes();
+        bool stampsEqual = true;
+        for (int i = 0; i < 1000; i++)
+            stampsEqual &= stamps.Equals(stamp, sameStamp) && stamps.GetHashCode(stamp) == stamps.GetHashCode(sameStamp);
+        bool stampsAllocated = GC.GetTotalAllocatedBytes() != before;
+#if ZERO_DOTNET
+        stampsAllocated = false; // .NET boxes the decimal and the DateTime
+#endif
+        Check("decimal and DateTime fields, 1000 times without allocating", stampsEqual && !stampsAllocated);
         before = GC.GetTotalAllocatedBytes();
         bool compared = doubles.Equals(zero, negativeZero)
             && named.Equals(new WithName { Name = a }, new WithName { Name = b })

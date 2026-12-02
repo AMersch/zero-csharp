@@ -10,7 +10,7 @@ namespace System
     // string[a..b] calls Substring and array[a..b] calls
     // RuntimeHelpers.GetSubArray, and both allocate a copy; text.AsSpan()[a..b]
     // doesn't.
-    public readonly struct Index : IEquatable<Index>
+    public readonly struct Index : IEquatable<Index>, IKeepsNoArgument
     {
         // The value, or its bitwise complement when counted from the end, as in .NET.
         private readonly int _value;
@@ -58,7 +58,7 @@ namespace System
         public override string ToString() => IsFromEnd ? "^" + Value.ToString() : Value.ToString();
     }
 
-    public readonly struct Range : IEquatable<Range>
+    public readonly struct Range : IEquatable<Range>, IKeepsNoArgument
     {
         public Index Start { get; }
 

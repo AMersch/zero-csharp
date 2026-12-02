@@ -464,11 +464,11 @@ namespace System.Collections.Generic
             }
             // Mark the items other has, then remove the rest, in order.
             int originalCount = _count;
-            bool[] found = new bool[originalCount];
+            bool[] found = new bool[MarkLength(originalCount)];
             foreach (T item in other)
             {
                 int i = FindItemIndex(item);
-                if (i >= 0)
+                if ((uint)i < (uint)found.Length) // other may add to the set
                     found[i] = true;
             }
             for (int i = 0; i < originalCount; i++)
@@ -540,6 +540,12 @@ namespace System.Collections.Generic
             CollectionMemory.Free(added, here);
         }
 
+        // How many marks IntersectWith and CountFound keep for count items:
+        // .NET's, which keeps them in whole ints of 32 bits. When other adds
+        // to the set while they look items up, an index past them is ignored,
+        // as .NET's are.
+        private static int MarkLength(int count) => (count + 31) & ~31;
+
         // How many of the set's items other has, and whether other has items
         // the set hasn't.
         private void CountFound(IEnumerable<T> other, out int found, out bool unfound)
@@ -555,13 +561,17 @@ namespace System.Collections.Generic
                 }
                 return;
             }
-            bool[] seen = new bool[_count];
+            bool[] seen = new bool[MarkLength(_count)];
             foreach (T item in other)
             {
                 int i = FindItemIndex(item);
                 if (i < 0)
                 {
                     unfound = true;
+                }
+                else if ((uint)i >= (uint)seen.Length) // other added it: counted each time, as in .NET
+                {
+                    found++;
                 }
                 else if (!seen[i])
                 {

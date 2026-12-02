@@ -101,6 +101,36 @@ public static class Program
         public override int GetHashCode() => 0;
     }
 
+    // 40 items it adds to set as its enumeration starts, then 1. (A
+    // collection: an iterator method's object, cast to ICollection<T> by
+    // IntersectWith, would stop the program, as casts that need generic
+    // variance do in zero mode.)
+    sealed class AddingWhileEnumerated : ICollection<int>
+    {
+        private readonly HashSet<int> _set;
+
+        public AddingWhileEnumerated(HashSet<int> set) => _set = set;
+
+        public int Count => 41;
+        public bool IsReadOnly => true;
+        public IEnumerator<int> GetEnumerator() => Items(_set);
+        IEnumerator IEnumerable.GetEnumerator() => Items(_set);
+        public void Add(int item) => throw new NotSupportedException();
+        public void Clear() => throw new NotSupportedException();
+        public bool Contains(int item) => throw new NotSupportedException();
+        public void CopyTo(int[] array, int index) => throw new NotSupportedException();
+        public bool Remove(int item) => throw new NotSupportedException();
+
+        static IEnumerator<int> Items(HashSet<int> set)
+        {
+            for (int i = 100; i < 140; i++)
+                set.Add(i);
+            for (int i = 100; i < 140; i++)
+                yield return i;
+            yield return 1;
+        }
+    }
+
     static void Lists()
     {
         var names = new List<string> { "Grace", "Ada", "Barbara" };
@@ -302,6 +332,16 @@ public static class Program
         growing.Action = () => source.EnsureCapacity(200);
         var copy = new HashSet<int>(source, growing); // copied item by item: the comparer runs
         Same("a copy whose comparer grows the source", "0 1 2 3 / 4 True", Join(copy) + " / " + source.Count + " " + source.Contains(3));
+        // other adds to the set while a set operation looks its items up:
+        // the indexes past those it marks are ignored, as .NET's are.
+        var subset = new HashSet<int> { 1, 2, 3 };
+        var superset = new HashSet<int> { 1, 2, 3 };
+        var equal = new HashSet<int> { 1, 2, 3 };
+        var intersected = new HashSet<int> { 1, 2, 3 };
+        intersected.IntersectWith(new AddingWhileEnumerated(intersected));
+        Same("set operations whose other adds to the set", "False True False 41",
+            subset.IsSubsetOf(new AddingWhileEnumerated(subset)) + " " + superset.IsProperSupersetOf(new AddingWhileEnumerated(superset)) + " "
+            + equal.SetEquals(new AddingWhileEnumerated(equal)) + " " + intersected.Count);
         Section("HashSet<T>");
     }
 

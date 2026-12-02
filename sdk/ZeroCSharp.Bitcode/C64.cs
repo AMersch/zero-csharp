@@ -418,7 +418,7 @@ static class C64
                 found.Add(m.Groups[2].Value);
         }
         if (found.Count > 0)
-            throw Fail($"{name} calls generic methods over classes from shared code (through a generic dictionary), which a C64's 16-bit pointers can't hold. A generic struct over a class that implements IEquatable<T> or IComparable<T>, used through EqualityComparer<T>.Default or Comparer<T>.Default (as Dictionary and HashSet do), is one way to get there:\n  {string.Join("\n  ", found)}");
+            throw Fail($"{name} calls generic methods over classes from shared code (through a generic dictionary). Those calls go through \"fat\" pointers, told apart by bit 31, a tag a C64's 16-bit pointers lose: the program would jump into data and hang, so it isn't built. A generic struct over a class that implements IEquatable<T> or IComparable<T>, compared through EqualityComparer<T>.Default or Comparer<T>.Default, gets there: a tuple holding a class, such as (string, int), as a Dictionary or HashSet key, or sorted. Use a struct of your own with IEquatable<T> instead:\n  {string.Join("\n  ", found)}");
     }
 
     public static (int Code, string Log) Capture(string program, IEnumerable<string> arguments)

@@ -1,4 +1,4 @@
-// expect: calls generic methods over classes from shared code
+// expect: a tag a C64's 16-bit pointers lose
 // A generic struct over a class compared through EqualityComparer<T>.Default:
 // the shared comparer calls Plain<__Canon>.Equals through a fat pointer in a
 // generic dictionary, whose tag a C64's 16-bit pointers can't hold (the call

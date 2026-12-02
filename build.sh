@@ -427,7 +427,8 @@ ARM_SAMPLES=(
     PicoHardware
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
-# Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
+# Scratch, Links, Unicode and Equality (SmallEquality is its part for small
+# machines) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
@@ -447,7 +448,6 @@ R4_SAMPLES=(
     Quiz
     Guards
     Records
-    Equality
     Shapes
     Refs
     Dates

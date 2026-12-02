@@ -404,7 +404,8 @@ ARM_SAMPLES=(
 NOT_RISCV=" Blink Interrupts Spi Shared "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
-# formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
+# formats are decoded onto the heap) and Equality (SmallEquality is its part
+# for small machines) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
@@ -424,7 +425,6 @@ R4_SAMPLES=(
     Quiz
     Guards
     Records
-    Equality
     Shapes
     Refs
     Dates

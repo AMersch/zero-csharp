@@ -224,20 +224,19 @@ int pthread_join(Handle thread, void **result)
 
 int pthread_key_create(u64 *key, void (*destructor)(void *))
 {
+    // A slot for the destructor, claimed without ever counting past the
+    // table: a thread ending meanwhile reads only slots below the count.
     int slot = 0;
     if (destructor) {
-        slot = __atomic_fetch_add(&key_destructor_count, 1, __ATOMIC_ACQ_REL);
-        if (slot >= MaxKeyDestructors) {
-            __atomic_fetch_sub(&key_destructor_count, 1, __ATOMIC_ACQ_REL);
-            return 11; // EAGAIN
-        }
+        slot = __atomic_load_n(&key_destructor_count, __ATOMIC_ACQUIRE);
+        do {
+            if (slot >= MaxKeyDestructors)
+                return 11; // EAGAIN
+        } while (!__atomic_compare_exchange_n(&key_destructor_count, &slot, slot + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
     }
     u32 index = TlsAlloc();
-    if (index == 0xFFFFFFFF) {
-        if (destructor) // the slot stays, with no destructor: skipped
-            key_destructors[slot].index = 0xFFFFFFFF;
-        return 11;
-    }
+    if (index == 0xFFFFFFFF)
+        return 11; // a claimed slot stays without a destructor: skipped
     *key = index;
     if (destructor) {
         key_destructors[slot].index = index;
@@ -512,9 +511,10 @@ static char *env_buffer(u64 size)
     if (state != 2) {
         int expected = 0;
         if (__atomic_compare_exchange_n(&env_key_state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            u64 key;
+            u64 key = 0;
             int made = pthread_key_create(&key, free_env_buffer) == 0;
-            env_key = (u32)key;
+            if (made)
+                env_key = (u32)key;
             __atomic_store_n(&env_key_state, made ? 2 : 3, __ATOMIC_RELEASE);
         }
         while ((state = __atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE)) == 1)
@@ -1542,8 +1542,10 @@ static int poll_handles(LinuxPoll *in, unsigned long long count, int timeout)
         u32 left = timeout < 0 ? 0xFFFFFFFF : (u32)((u64)timeout - waited);
         if (count == 1 && table[0] && handle_kind(in[0].fd) == HANDLE_PROCESS) {
             // Nothing else to watch: wait for it. The handle is held open
-            // (users) even if another thread closes the fd meanwhile.
-            WaitForSingleObject(handle_of(in[0].fd), left);
+            // (users) even if another thread closes the fd meanwhile; the
+            // wait goes in slices of 100 ms, after each of which the loop
+            // looks again and reports such a close (POLLNVAL).
+            WaitForSingleObject(handle_of(in[0].fd), left < 100 ? left : 100);
             continue;
         }
         Sleep(nap < left ? nap : left);

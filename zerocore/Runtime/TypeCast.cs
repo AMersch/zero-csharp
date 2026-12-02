@@ -54,16 +54,20 @@ namespace System.Runtime
         {
             if (type == target)
                 return true;
-            if (!type->IsParameterized)
+            // The same kind of array: a string[,] is no object[] (an
+            // array's base size grows with its rank).
+            if (!type->IsParameterized || type->ElementTypeKind != target->ElementTypeKind
+                || type->BaseSize != target->BaseSize
+                || (type->ElementTypeKind != SzArrayKind && type->ElementTypeKind != ArrayKind))
                 return false;
             MethodTable* from = type->ElementType, to = target->ElementType;
             // An array of structs matches no other array type (.NET also lets
             // int[] pass as uint[], and an enum's array as its underlying
-            // type's; not here).
-            if (from == to || IsValueType(from) || IsValueType(to))
+            // type's; not here), nor does an array of pointers.
+            if (from == to || !IsReference(from) || !IsReference(to))
                 return false;
             if (to->IsInterface)
-                return Implements(from, to);
+                return ImplementsOrFails(from, to);
             if (to->IsParameterized)
                 return ArrayFits(from, to);
             // An array of interfaces is an object[] (an interface's method
@@ -116,8 +120,30 @@ namespace System.Runtime
             return false;
         }
 
-        // .NET's EETypeElementType for System.Array.
+        // .NET's EETypeElementType for System.Array, a multi-dimensional
+        // array, a one-dimensional one, and a byref, pointer and function
+        // pointer.
         private const int SystemArrayKind = 0x16;
+        private const int ArrayKind = 0x17;
+        private const int SzArrayKind = 0x18;
+        private const int ByRefKind = 0x19;
+
+        // A type an object can be, or an element of an array of references:
+        // not a struct, a pointer or a byref.
+        private static bool IsReference(MethodTable* type)
+            => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
+
+        // Generic variance isn't supported: rather than a wrong answer (an
+        // IEnumerable<string>[] is an IEnumerable<object>[] in .NET), the
+        // program stops, as for a cast to such an interface.
+        private static bool ImplementsOrFails(MethodTable* type, MethodTable* target)
+        {
+            if (Implements(type, target))
+                return true;
+            if (target->HasGenericVariance)
+                Environment.FailFast("Casts that need generic variance aren't supported");
+            return false;
+        }
 
         // .NET's EETypeElementType: Boolean (2) up to Nullable (18) are structs.
         private static bool IsValueType(MethodTable* type)
@@ -145,7 +171,7 @@ namespace System.Runtime
             {
                 MethodTable* elementType = array.m_pEEType->ElementType;
                 MethodTable* type = obj.m_pEEType;
-                bool fits = elementType->IsInterface ? Implements(type, elementType)
+                bool fits = elementType->IsInterface ? ImplementsOrFails(type, elementType)
                     : elementType->IsParameterized ? ArrayFits(type, elementType)
                     : IsDerivedFrom(type, elementType);
                 if (!fits)

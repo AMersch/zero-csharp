@@ -238,6 +238,11 @@ public static class Program
         e = Catch.Run(static () => { ((System.Collections.ICollection)new string[] { "e" }).CopyTo(new int[1], 0); });
         Check(e is ArrayTypeMismatchException, "but a string[] into an int[] throws ArrayTypeMismatchException");
 
+        // An array of pointers is no object[], as in .NET.
+        e = Catch.Run(static () => { unsafe { Things[0] = Boxed(new int*[1]) is object[] ? "yes" : "no"; } });
+        Check(e == null && (string)Things[0] == "no", "an int*[] isn't an object[]");
+        e = Catch.Run(static () => { unsafe { ((object[])Boxed(new object[1][]))[0] = Boxed(new int*[1]); } });
+        Check(e is ArrayTypeMismatchException, "and storing one in an object[][] throws ArrayTypeMismatchException");
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));

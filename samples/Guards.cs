@@ -53,6 +53,8 @@ public static class Program
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
             Console.WriteLine("  range-too-long       an array range that ends past the array");
+            Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
+            Console.WriteLine("  array-variance-store a List<string> stored in an IEnumerable<object>[] (generic variance)");
             Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
             Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");
             Console.WriteLine("  min-of-none          a query Min with no items");
@@ -136,6 +138,8 @@ public static class Program
             case "debug-assert": DebugAssert(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
             case "range-too-long": RangeTooLong(Opaque(10)); break;
+            case "array-variance-cast": Console.WriteLine(Boxed(new IEnumerable<string>[1]) is IEnumerable<object>[]); break;
+            case "array-variance-store": ((object[])Boxed(new IEnumerable<object>[1]))[0] = Boxed(new List<string>()); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
@@ -930,6 +934,8 @@ public static class Program
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static object Boxed(object value) => value;
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static string NullText() => null;

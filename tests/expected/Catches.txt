@@ -40,6 +40,8 @@ ok   which throws InvalidCastException for an item that isn't a string
 ok   copying a string[] into an object[] works, as in .NET
 ok   and an object[] of strings into an IComparable[]
 ok   but a string[] into an int[] throws ArrayTypeMismatchException
+ok   an int*[] isn't an object[]
+ok   and storing one in an object[][] throws ArrayTypeMismatchException
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have

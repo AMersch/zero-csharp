@@ -392,6 +392,20 @@ public static class Program
         s_keyCalls = 0;
         int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
         Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+
+        // docs:sort-in-loop
+        Arena sorting = Arena.Create(1024);
+        int top = 0;
+        for (int round = 0; round < 1000; round++)
+        {
+            // Each run copies the items into the arena: reset it after.
+            top += s_sales.AsQuery()
+                .OrderByDescending(sorting, static o => o.Amount)
+                .Select(static o => o.Amount).Take(1).Sum();
+            unsafe { sorting.Reset(); } // SAFETY: nothing from it is kept
+        }
+        // docs:end
+        Check("a sort in a loop, its arena reset each run, keeps nothing", top == 300 * 1000 && sorting.Used == 0);
         Section("ordering");
     }
 

@@ -10,8 +10,11 @@ iterator, each lambda that captures a variable allocates a closure, and without 
 none of that memory comes back. A query in a loop would make the program grow until it runs out.
 
 `lib/Seq.cs` has the common operators with the same names (`Where`, `Select`, `Count`, `Sum`, `Min`,
-`Max`, `Any`, `All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `GroupBy`, `ToList`, `AsParallel`) built so that a query allocates nothing
-while it runs. `samples/Queries.cs` uses all of them and checks the allocation claim.
+`Max`, `Average`, `MinBy`, `MaxBy`, `Any`, `All`, `Take`, `Skip`, `Aggregate`, `TryFirst`, `ToList`, `AsParallel`) built so that a query allocates nothing
+while it runs. `samples/Queries.cs` uses all of them and checks the allocation claim. The operators
+that have to keep items while they work (`GroupBy`, `CountBy`, `AggregateBy`, `ToLookup`, `ToHashSet`,
+`ToDictionary`, `Distinct`, `DistinctBy`, `OrderBy`, `ThenBy`, `Order`, `Join` and `GroupJoin`) take
+an arena for them: see [Operators that use an arena](#operators-that-use-an-arena).
 
 ## Write a query
 
@@ -292,6 +295,37 @@ foreach (Group<int, Order> group in byCustomer.AsQuery())
 
 The keys and the items must be unmanaged types, as in `ArenaList` and `Dict`, and keys are compared
 as `Dict` compares them, which is as .NET's `Dictionary` does. `AsQuery()` turns an `ArenaList`, here each group's items, into a query.
+
+## Operators that use an arena
+
+`Where`, `Select` and `Sum` look at one item at a time and keep nothing, so a query of them can run a
+thousand times in a loop without using any memory. Sorting, grouping, removing duplicates and joining
+can't work that way: `OrderBy` has to see every item before it can give the first, `Distinct` has to
+remember the items it has seen, and `Join` groups the inner items by key before it reads the outer
+ones. So these operators take an arena and keep what they need there.
+
+Each run takes its memory afresh: a query that is run twice (two `foreach` loops, or `Sum` and then
+`Count`) copies its items twice, so the second run gives the same answer as the first. Nothing gives
+that memory back but the arena. A loop that runs such a query keeps filling the arena until the query
+throws an `OutOfMemoryException`, soon on a microcontroller or the C64. Give the query a scratch arena
+and reset it after each run, once nothing from it is still in use:
+
+<!-- sample: samples/Queries.cs sort-in-loop -->
+```csharp
+Arena sorting = Arena.Create(1024);
+int top = 0;
+for (int round = 0; round < 1000; round++)
+{
+    // Each run copies the items into the arena: reset it after.
+    top += s_sales.AsQuery()
+        .OrderByDescending(sorting, static o => o.Amount)
+        .Select(static o => o.Amount).Take(1).Sum();
+    unsafe { sorting.Reset(); } // SAFETY: nothing from it is kept
+}
+```
+
+`GroupBy`, `CountBy`, `AggregateBy`, `ToLookup`, `ToHashSet` and `ToDictionary` return what they
+built, in the arena: reset it once you are done with the result, not before.
 
 ## Check that a loop allocates nothing
 

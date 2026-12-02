@@ -292,6 +292,7 @@ public readonly struct DictSlots<TKey, TValue, TComparer> : ISeqSlots<Dict<TKey,
     internal DictSlots(Dict<TKey, TValue, TComparer> dict)
     {
         _dict = dict;
+        _ = _dict.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
@@ -315,6 +316,7 @@ public readonly struct DictSlots<TKey, TValue> : ISeqSlots<Dict<TKey, TValue>.Pa
     internal DictSlots(Dict<TKey, TValue> dict)
     {
         _map = dict.Map;
+        _ = _map.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _map.SlotEnd; // live: entries added since the query was made are read too
@@ -336,6 +338,7 @@ public readonly struct StrDictSlots<TValue> : ISeqSlots<StrDict<TValue>.Pair>
     internal StrDictSlots(StrDict<TValue> dict)
     {
         _dict = dict;
+        _ = _dict.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
@@ -356,6 +359,7 @@ public readonly struct DictKeySlots<TKey, TValue, TComparer> : ISeqSlots<TKey>
     internal DictKeySlots(Dict<TKey, TValue, TComparer> dict)
     {
         _dict = dict;
+        _ = _dict.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
@@ -376,6 +380,7 @@ public readonly struct DictValueSlots<TKey, TValue, TComparer> : ISeqSlots<TValu
     internal DictValueSlots(Dict<TKey, TValue, TComparer> dict)
     {
         _dict = dict;
+        _ = _dict.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
@@ -393,6 +398,7 @@ public readonly struct StrDictKeySlots<TValue> : ISeqSlots<string>
     internal StrDictKeySlots(StrDict<TValue> dict)
     {
         _dict = dict;
+        _ = _dict.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
@@ -415,6 +421,7 @@ public readonly struct StrDictValueSlots<TValue> : ISeqSlots<TValue>
     internal StrDictValueSlots(StrDict<TValue> dict)
     {
         _dict = dict;
+        _ = _dict.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _dict.SlotEnd; // live: entries added since the query was made are read too
@@ -439,6 +446,7 @@ public readonly struct ArenaHashSetSlots<T, TComparer> : ISeqSlots<T>
     internal ArenaHashSetSlots(ArenaHashSet<T, TComparer> set)
     {
         _map = set.Map;
+        _ = _map.SlotCount; // under Arena.DebugChecks, stops on a map whose memory was freed
     }
 
     public int Length => _map.SlotEnd; // live: entries added since the query was made are read too

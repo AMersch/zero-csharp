@@ -1231,6 +1231,14 @@ public static class Program
             // Fiber.Run (inside await here) waits for calls still out.
             Task<int> stillOut = Task.RunOnThread(() => { Spin(20); return 5; });
             Check("waits for the call", await stillOut == 5);
+
+            // A throw there faults the task, as Task.Run's does in .NET.
+            Task<int> bad = Task.RunOnThread<int>(() => throw new InvalidOperationException("on the worker"));
+            await ((Task)bad).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            Check("a throw faults the task", bad.IsFaulted && bad.Exception is InvalidOperationException);
+            Exception thrownThere = await Catch.RunAsync(() => Task.RunOnThread(() => { throw new FormatException("action"); }));
+            Check("and an Action's", thrownThere is FormatException && thrownThere.Message == "action");
+            Check("the pool still works", await Task.RunOnThread(() => 6) == 6);
         }
         End("RunOnThread");
         // ThreadCompletionSource (lib/ThreadCompletion.cs): completed on

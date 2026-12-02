@@ -104,6 +104,7 @@ public static class Program
             Console.WriteLine("  array-too-long             an array longer than Array.MaxLength");
             Console.WriteLine("  string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength");
             Console.WriteLine("  wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)");
+            Console.WriteLine("  wrap32-format-scope-array  an array of nearly 4 GB inside a format scope (32-bit targets)");
             Console.WriteLine("  big-concat-too-long        a string.Concat whose length is past 2^32 characters");
             Console.WriteLine("  big-format-too-long        a number formatted to more than int.MaxValue characters");
             Console.WriteLine("  big-date-too-long          a date formatted to more than int.MaxValue characters");
@@ -215,6 +216,7 @@ public static class Program
             case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
             case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
             case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
+            case "wrap32-format-scope-array": FormatScopeArray(Opaque(0x3FFFFFFC)); break;
             case "big-concat-too-long": ConcatTooLong(Opaque(1 << 17)); break;
             case "big-format-too-long": FormatTooLong(Opaque(4_000_000)); break;
             case "big-date-too-long": DateTooLong(Opaque(1 << 19)); break;
@@ -768,6 +770,21 @@ public static class Program
         long[] numbers = new long[length];
         numbers[length - 1] = 1;
         Console.WriteLine("got " + numbers.Length.ToString() + " longs");
+    }
+
+    // 0x3FFFFFFC ints: 0xFFFFFFFC bytes with the header, which fit a 32-bit
+    // size, but the format scope's allocator rounds sizes up to 8 bytes,
+    // which wrapped this one to 0: it "fitted", and zeroing it cleared all
+    // memory. 32-bit targets now refuse arrays past 2 GB.
+    static void FormatScopeArray(int length)
+    {
+        unsafe
+        {
+            using var scope = Arena.OpenFormatScope(); // SAFETY: nothing made inside is kept
+            int[] numbers = new int[length];
+            numbers[length - 1] = 1;
+            Console.WriteLine("got " + numbers.Length.ToString() + " ints");
+        }
     }
 
     // 32769 times one string of 2^17 characters: 2^32 + 2^17 in all, which

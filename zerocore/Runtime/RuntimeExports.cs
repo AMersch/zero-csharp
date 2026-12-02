@@ -24,7 +24,9 @@ namespace System.Runtime
         //
         // No longer than Array.MaxLength, where .NET throws OutOfMemoryException.
         // A 32-bit size mustn't wrap either: 0x20000001 longs would get 8
-        // bytes, with a Length that lets every index past them. The 6502s
+        // bytes, with a Length that lets every index past them. Nor come
+        // near: an allocator that rounds a size up (by 8 for objects) would
+        // wrap it, so 32-bit targets refuse past 2 GB, as .NET does there. The 6502s
         // (the C64, the Commander X16) have 64 KB in all: past 0xFFFF
         // elements nothing fits, and below that the size can't wrap, so one
         // compare does without a 64-bit multiply (a library call there, of
@@ -37,7 +39,7 @@ namespace System.Runtime
 #if MOS6502
             if (length > 0xFFFF)
 #else
-            if (length > ArrayMaxLength || sizeof(nuint) == 4 && (ulong)(uint)length * type->ComponentSize + type->BaseSize > uint.MaxValue)
+            if (length > ArrayMaxLength || sizeof(nuint) == 4 && (ulong)(uint)length * type->ComponentSize + type->BaseSize > int.MaxValue)
 #endif
                 Environment.FailFast("Out of memory");
             object array = Allocate(type, type->BaseSize + (nuint)(uint)length * type->ComponentSize);

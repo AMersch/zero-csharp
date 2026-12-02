@@ -1258,8 +1258,11 @@ public partial struct Arena
             // SAFETY: OpenFormatScope set this thread's live buffer as the
             // context; Ptr stays within [Start, End).
             FormatBuffer* buffer = (FormatBuffer*)context;
+            // Size first: rounding a size near the top of the address space
+            // up would wrap it to a few bytes, which would fit.
+            nuint left = (nuint)(buffer->End - buffer->Ptr);
             nuint rounded = (size + 7) & ~(nuint)7;
-            if ((nuint)(buffer->End - buffer->Ptr) >= rounded)
+            if (size <= left && left >= rounded)
             {
                 byte* at = buffer->Ptr;
                 buffer->Ptr = at + rounded;

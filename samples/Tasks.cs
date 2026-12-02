@@ -444,6 +444,7 @@ public static class Program
     {
         var pending = new TaskCompletionSource();
         var pendingResult = new TaskCompletionSource<int>();
+        var pendingSwapped = new TaskCompletionSource();
         Arena frame = Arena.Create(4096, "observers");
         Arena.ObjectScope objects;
         bool lost;
@@ -454,7 +455,12 @@ public static class Program
             var tokens = new CancellationTokenSource();
             Task<int> gaveUp = pendingResult.Task.WaitAsync(tokens.Token);
             tokens.Cancel();
-            lost = winner != pending.Task && gaveUp.IsCanceled;
+            // The caller's array changes after WhenAny: WhenAny still leaves
+            // the task that was in it.
+            Task[] watched = { pendingSwapped.Task, Task.Delay(1) };
+            Task<Task> any = Task.WhenAny(watched);
+            watched[0] = Task.CompletedTask;
+            lost = winner != pending.Task && gaveUp.IsCanceled && any.Result != pendingSwapped.Task;
         }
         byte[] filler;
         unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: filler is used only until Destroy
@@ -463,6 +469,7 @@ public static class Program
         filler.AsSpan().Fill(0xFF);
         pending.SetResult();
         pendingResult.SetResult(1);
+        pendingSwapped.SetResult();
         bool untouched = true;
         foreach (byte b in filler)
             untouched &= b == 0xFF;

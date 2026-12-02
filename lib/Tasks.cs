@@ -1337,7 +1337,8 @@ namespace System.Threading.Tasks
 
     sealed class WhenAnyTask<TTask> : Task<TTask>, IObserved where TTask : Task
     {
-        // The tasks watched, to leave the others once one has completed.
+        // The tasks watched, to leave the others once one has completed: a
+        // copy, since the caller may change its array after WhenAny returns.
         TTask[]? _watched;
 
         internal void Watch(TTask[] tasks)
@@ -1350,8 +1351,11 @@ namespace System.Threading.Tasks
                     TrySetResult(t);
                     return;
                 }
-            _watched = tasks;
-            foreach (TTask t in tasks)
+            var watched = new TTask[tasks.Length];
+            for (int i = 0; i < watched.Length; i++)
+                watched[i] = tasks[i];
+            _watched = watched;
+            foreach (TTask t in watched)
                 t.AddObserver(new Forward(this));
         }
 

@@ -22,7 +22,9 @@ for f in TimeSpan DateTime DateTimeKind DateTimeOffset DateOnly DateTimeFormat T
          Globalization/DateTimeFormatInfo Globalization/TextCasing Globalization/CharUnicodeInfo Globalization/UnicodeData; do
     perl -pe 'print "using System;\nusing System.Globalization;\nusing System.Runtime.InteropServices;\n" if $. == 1;
               s/^namespace System(\.Globalization)?$/namespace ZeroTest/;
-              s/DllImport\("\*"\)/DllImport("libc")/' \
+              s/DllImport\("\*"\)/DllImport("libc")/;
+              s/string\.Allocate\(/new string((char)0, /;
+              s/&result\.FirstChar/result/' \
         "$root/zerocore/System/$f.cs" > "$work/$(basename "$f").cs"
 done
 cat > "$work/check.csproj" <<'EOT'

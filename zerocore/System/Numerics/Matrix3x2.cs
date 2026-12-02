@@ -3,7 +3,7 @@ namespace System.Numerics
     // A 2D transform (rotation, scale, skew and translation) with .NET's
     // members. Row vectors, as in .NET: a point is transformed as
     // [x y 1] * M, so M31 and M32 are the translation.
-    public struct Matrix3x2 : IEquatable<Matrix3x2>
+    public struct Matrix3x2 : IEquatable<Matrix3x2>, IKeepsNoArgument
     {
         public float M11, M12;
         public float M21, M22;

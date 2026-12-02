@@ -35,7 +35,7 @@
 using System;
 
 /// <summary>A pointer to an item in an arena, from <see cref="Arena.New{T}(T)"/>.</summary>
-public readonly struct Ptr<T> : IEquatable<Ptr<T>> where T : unmanaged
+public readonly struct Ptr<T> : IEquatable<Ptr<T>>, IKeepsNoArgument where T : unmanaged
 {
     readonly T* _item;
     readonly Arena _arena;

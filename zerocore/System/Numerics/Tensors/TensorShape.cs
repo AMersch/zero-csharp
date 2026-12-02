@@ -41,7 +41,7 @@ namespace System.Numerics.Tensors
         IsPinned = (1 << 3),
     }
 
-    internal readonly struct TensorShape : IEquatable<TensorShape>
+    internal readonly struct TensorShape : IEquatable<TensorShape>, IKeepsNoArgument
     {
         // The layout of the fields here is very particular and is intentionally designed to
         // be compact and cache-friendly. The current size on a 64-bit system is 112 bytes

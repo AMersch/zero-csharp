@@ -9,7 +9,7 @@ using System.Runtime.CompilerServices;
 namespace System
 {
     /// <summary>A piece of an array, kept on the heap; Span gives its elements.</summary>
-    public readonly struct Memory<T> : IEquatable<Memory<T>>
+    public readonly struct Memory<T> : IEquatable<Memory<T>>, IKeepsNoArgument
     {
         internal readonly T[]? _array;
         internal readonly int _index;
@@ -96,7 +96,7 @@ namespace System
     }
 
     /// <summary>A read-only piece of an array (or a string, for char), kept on the heap.</summary>
-    public readonly struct ReadOnlyMemory<T> : IEquatable<ReadOnlyMemory<T>>
+    public readonly struct ReadOnlyMemory<T> : IEquatable<ReadOnlyMemory<T>>, IKeepsNoArgument
     {
         internal readonly T[]? _array;
         internal readonly string? _text;    // for ReadOnlyMemory<char> over a string

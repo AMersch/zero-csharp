@@ -42,6 +42,12 @@ public struct Wide
 
 public class Unordered { }
 
+// Keys whose fields are zerocore's and lib's own structs with their own
+// Equals(object), which keep nothing: compared without allocating.
+public struct Body { public System.Numerics.Vector2 Pos; public int Id; }
+public struct Node { public int Number; }
+public struct Edge { public Ptr<Node> A; public Ptr<Node> B; }
+
 // Fields of zerocore's own types that override Equals(object).
 public struct Stamped { public decimal Amount; public DateTime At; public string Note; }
 
@@ -260,6 +266,25 @@ public static class Program
         stampsAllocated = false; // .NET boxes the decimal and the DateTime
 #endif
         Check("decimal and DateTime fields, 1000 times without allocating", stampsEqual && !stampsAllocated);
+        var bodies = new Dictionary<Body, int> { { new Body { Pos = new System.Numerics.Vector2(1, 2), Id = 3 }, 4 } };
+        Arena nodes = Arena.Create(256);
+        Ptr<Node> from = nodes.New(new Node { Number = 1 }), to = nodes.New(new Node { Number = 2 });
+        var edges = new Dictionary<Edge, int> { { new Edge { A = from, B = to }, 5 } };
+        var body = new Body { Pos = new System.Numerics.Vector2(Opaque(1f), 2), Id = 3 };
+        var edge = new Edge { A = from, B = to };
+        before = GC.GetTotalAllocatedBytes();
+        int foundKeys = 0;
+        for (int i = 0; i < 1000; i++)
+        {
+            if (bodies.ContainsKey(body) && edges.ContainsKey(edge))
+                foundKeys++;
+        }
+        bool keysAllocated = GC.GetTotalAllocatedBytes() != before;
+#if ZERO_DOTNET
+        keysAllocated = false; // .NET boxes the fields
+#endif
+        Check("Vector2 and Ptr<T> fields in keys, 1000 lookups without allocating", foundKeys == 1000 && !keysAllocated);
+        unsafe { nodes.Destroy(); } // SAFETY: the Ptrs into it aren't used after this
         before = GC.GetTotalAllocatedBytes();
         bool compared = doubles.Equals(zero, negativeZero)
             && named.Equals(new WithName { Name = a }, new WithName { Name = b })

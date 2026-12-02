@@ -6,7 +6,7 @@ namespace System.Numerics
     // is transformed as [x y z 1] * M, so M41..M43 are the translation, and
     // A * B applies A first. The projections are right-handed (the camera
     // looks down -Z), with depth mapped to 0..1, as in .NET and Direct3D.
-    public struct Matrix4x4 : IEquatable<Matrix4x4>
+    public struct Matrix4x4 : IEquatable<Matrix4x4>, IKeepsNoArgument
     {
         public float M11, M12, M13, M14;
         public float M21, M22, M23, M24;

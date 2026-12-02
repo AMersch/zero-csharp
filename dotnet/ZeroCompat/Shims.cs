@@ -362,3 +362,11 @@ public static class NativeResolver
         });
     }
 }
+
+namespace System
+{
+    // zerocore's mark for a struct whose Equals(object) keeps nothing
+    // (System/Object.cs, Boxes), which lib's structs carry. Nothing reads it
+    // on .NET.
+    internal interface IKeepsNoArgument { }
+}

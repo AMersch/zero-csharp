@@ -1,7 +1,7 @@
 namespace System.Numerics
 {
     // The plane of points p with Dot(Normal, p) + D == 0, with .NET's members.
-    public struct Plane : IEquatable<Plane>
+    public struct Plane : IEquatable<Plane>, IKeepsNoArgument
     {
         public Vector3 Normal;
         public float D;

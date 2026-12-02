@@ -36,7 +36,7 @@ using System.Runtime.CompilerServices;
 namespace System.Security.Cryptography;
 
 /// <summary>Which hash: SHA256, SHA384 or SHA512 are the ones here.</summary>
-public readonly struct HashAlgorithmName
+public readonly struct HashAlgorithmName : IEquatable<HashAlgorithmName>, IKeepsNoArgument
 {
     readonly string _name;
 
@@ -55,7 +55,8 @@ public readonly struct HashAlgorithmName
 
     public static bool operator ==(HashAlgorithmName left, HashAlgorithmName right) => left._name == right._name;
     public static bool operator !=(HashAlgorithmName left, HashAlgorithmName right) => left._name != right._name;
-    public override bool Equals(object obj) => obj is HashAlgorithmName other && other._name == _name;
+    public bool Equals(HashAlgorithmName other) => other._name == _name;
+    public override bool Equals(object obj) => obj is HashAlgorithmName other && Equals(other);
     public override int GetHashCode() => _name == null ? 0 : _name.GetHashCode();
     public override string ToString() => _name ?? "";
 

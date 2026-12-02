@@ -339,7 +339,7 @@ namespace System
     }
 
     /// <summary>A key ReadKey returns: its character ('\0' for keys without one), the key, and Shift, Alt and Control.</summary>
-    public readonly struct ConsoleKeyInfo : IEquatable<ConsoleKeyInfo>
+    public readonly struct ConsoleKeyInfo : IEquatable<ConsoleKeyInfo>, IKeepsNoArgument
     {
         private readonly char _keyChar;
         private readonly ConsoleKey _key;

@@ -492,6 +492,15 @@ __attribute__((weak)) int usleep(useconds_t microseconds)
 // handler's own Catch.Run works.
 #include <setjmp.h>
 
+// Catch.Run's chain of marks, the innermost first (zerocore/Runtime/Catch.cs
+// keeps it here): one per core. One core here; arm/rp2350.c gives each of
+// the real Pico 2's two cores its own.
+__attribute__((weak)) void **ZeroCatchChain(void)
+{
+    static void *chain;
+    return &chain;
+}
+
 struct catch_mark
 {
     jmp_buf buffer;

@@ -32,6 +32,7 @@
 
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace System.Runtime
 {
@@ -47,10 +48,24 @@ namespace System.Runtime
 
     internal static unsafe class CatchFrames
     {
-#if WASM
-        // One thread (WebAssembly, DOS, microcontrollers, the C64): a plain
-        // static, which spares a small machine the thread-local storage code
-        // (1.2 KB on a C64).
+#if WASM && INTERRUPTS
+        // The microcontrollers: one thread, but the Pico 2 has two cores,
+        // which run at once. With one chain for both, a throw on one core
+        // could jump to a mark on the other's stack, and marks unlinked out
+        // of order left a dead one in the chain. ZeroCatchChain gives this
+        // core's own (arm/bare-metal.c; arm/rp2350.c on the real chip).
+        [DllImport("*"), SuppressGCTransition]
+        private static extern CatchFrame** ZeroCatchChain();
+
+        private static CatchFrame* t_innermost
+        {
+            get => *ZeroCatchChain();
+            set => *ZeroCatchChain() = value;
+        }
+#elif WASM
+        // One thread (WebAssembly, DOS, the C64): a plain static, which
+        // spares a small machine the thread-local storage code (1.2 KB on a
+        // C64).
         private static CatchFrame* t_innermost;
 #else
         [ThreadStatic]

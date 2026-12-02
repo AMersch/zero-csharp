@@ -128,8 +128,10 @@ namespace System
 
         private static class InvariantComparers
         {
-            internal static readonly CultureAwareComparer CaseSensitive = new CultureAwareComparer(CompareInfo.Invariant, CompareOptions.None);
-            internal static readonly CultureAwareComparer IgnoreCase = new CultureAwareComparer(CompareInfo.Invariant, CompareOptions.IgnoreCase);
+            // No CompareInfo yet (null stands for the invariant one), so ILC
+            // makes these while compiling: nothing runs at startup.
+            internal static readonly CultureAwareComparer CaseSensitive = new CultureAwareComparer((CompareInfo)null, CompareOptions.None);
+            internal static readonly CultureAwareComparer IgnoreCase = new CultureAwareComparer((CompareInfo)null, CompareOptions.IgnoreCase);
         }
     }
 
@@ -139,8 +141,10 @@ namespace System
         private const CompareOptions ValidOptions = CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols | CompareOptions.IgnoreNonSpace
             | CompareOptions.IgnoreKanaType | CompareOptions.IgnoreWidth | CompareOptions.NumericOrdering | CompareOptions.StringSort;
 
-        private readonly CompareInfo _compareInfo;
+        private readonly CompareInfo _compareInfo; // null: the invariant culture's, made when first used
         private readonly CompareOptions _options;
+
+        private CompareInfo Info => _compareInfo ?? CompareInfo.Invariant;
 
         internal CultureAwareComparer(CultureInfo culture, CompareOptions options) : this(culture.CompareInfo, options) { }
 
@@ -160,7 +164,7 @@ namespace System
                 return -1;
             if (y == null)
                 return 1;
-            return _compareInfo.Compare(x, y, _options);
+            return Info.Compare(x, y, _options);
         }
 
         public override bool Equals(string x, string y)
@@ -169,25 +173,25 @@ namespace System
                 return true;
             if (x == null || y == null)
                 return false;
-            return _compareInfo.Compare(x, y, _options) == 0;
+            return Info.Compare(x, y, _options) == 0;
         }
 
         public override int GetHashCode(string obj)
         {
             if (obj == null)
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'obj')");
-            return _compareInfo.GetHashCode(obj, _options);
+            return Info.GetHashCode(obj, _options);
         }
 
         // Two comparers are equal when they compare the same way.
         public override bool Equals(object obj)
-            => obj is CultureAwareComparer comparer && _options == comparer._options && _compareInfo.Equals(comparer._compareInfo);
+            => obj is CultureAwareComparer comparer && _options == comparer._options && Info.Equals(comparer.Info);
 
-        public override int GetHashCode() => _compareInfo.GetHashCode() ^ ((int)_options & 0x7FFFFFFF);
+        public override int GetHashCode() => Info.GetHashCode() ^ ((int)_options & 0x7FFFFFFF);
 
         private protected override bool IsWellKnownCultureAwareComparerCore(out CompareInfo compareInfo, out CompareOptions compareOptions)
         {
-            compareInfo = _compareInfo;
+            compareInfo = Info;
             compareOptions = _options;
             return true;
         }

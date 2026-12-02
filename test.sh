@@ -1113,6 +1113,7 @@ test_c64() {
 }
 
 test_pico2() {
+    tests/arm-vectors/run.sh || failures=$((failures + 1))
     ./build.sh --pico2 > /dev/null
     run_all "Raspberry Pi Pico 2, Cortex-M33 (QEMU mps2-an505)" pico2 check
 }

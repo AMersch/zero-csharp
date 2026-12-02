@@ -10,10 +10,9 @@ namespace System.Runtime
     //
     // Supported: casts to classes and to interfaces, and to array types: an
     // array's exact type, and by covariance an array of classes (string[] as
-    // object[]). Not supported, and reported as such instead of giving a wrong
-    // answer: generic variance (IEnumerable<string> as IEnumerable<object>),
-    // covariance of arrays of arrays, and the generic interfaces of arrays
-    // (IList<T>).
+    // object[], string[][] as object[][]). Not supported, and reported as such
+    // instead of giving a wrong answer: generic variance (IEnumerable<string>
+    // as IEnumerable<object>) and the generic interfaces of arrays (IList<T>).
     internal static unsafe class TypeCast
     {
         private static object IsInstanceOfClass(MethodTable* target, object obj)
@@ -41,29 +40,37 @@ namespace System.Runtime
             if (!target->IsParameterized)
                 return IsInstanceOfClass(target, obj);
 
-            // An array type: only an array of exactly that type matches.
-            MethodTable* type = obj.m_pEEType;
+            return ArrayFits(obj.m_pEEType, target) ? obj : null;
+        }
+
+        // Whether an object of array type `type` is a `target`, an array
+        // type: the same type, or by covariance, as in .NET, an array of
+        // classes as an array of their base class or interface (a string[] is
+        // an object[] and an IComparable[]), and an array of arrays as an
+        // array of arrays they are (a string[][] is an object[][]). Storing
+        // into one checks each element (StelemRef), and a Span or Memory over
+        // one checks the array's type (ArrayTypeCheck), so that stays safe.
+        private static bool ArrayFits(MethodTable* type, MethodTable* target)
+        {
             if (type == target)
-                return obj;
-            if (type->IsParameterized && type->ElementType != target->ElementType)
-            {
-                // An array of structs matches no other array type (.NET also
-                // lets int[] pass as uint[], and an enum's array as its
-                // underlying type's; not here).
-                MethodTable* from = type->ElementType, to = target->ElementType;
-                if (IsValueType(from) || IsValueType(to))
-                    return null;
-                // Arrays of classes match by covariance, as in .NET: a
-                // string[] is an object[] and an IComparable[]. Storing into
-                // one checks each element (StelemRef), so that stays safe.
-                if (to->IsInterface)
-                    return Implements(from, to) ? obj : null;
-                if (!to->IsParameterized)
-                    return IsDerivedFrom(from, to) ? obj : null;
-                // string[][] as object[][]: covariance one level down.
-                Environment.FailFast("Casts between arrays of arrays aren't supported");
-            }
-            return null;
+                return true;
+            if (!type->IsParameterized)
+                return false;
+            MethodTable* from = type->ElementType, to = target->ElementType;
+            // An array of structs matches no other array type (.NET also lets
+            // int[] pass as uint[], and an enum's array as its underlying
+            // type's; not here).
+            if (from == to || IsValueType(from) || IsValueType(to))
+                return false;
+            if (to->IsInterface)
+                return Implements(from, to);
+            if (to->IsParameterized)
+                return ArrayFits(from, to);
+            // An array of interfaces is an object[] (an interface's method
+            // table has no base type to follow).
+            if (from->IsInterface)
+                return to->BaseType == null;
+            return IsDerivedFrom(from, to);
         }
 
         private static bool IsInstanceOfException(MethodTable* target, object obj)
@@ -139,7 +146,7 @@ namespace System.Runtime
                 MethodTable* elementType = array.m_pEEType->ElementType;
                 MethodTable* type = obj.m_pEEType;
                 bool fits = elementType->IsInterface ? Implements(type, elementType)
-                    : elementType->IsParameterized ? type == elementType
+                    : elementType->IsParameterized ? ArrayFits(type, elementType)
                     : IsDerivedFrom(type, elementType);
                 if (!fits)
                     ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");

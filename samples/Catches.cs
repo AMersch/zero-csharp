@@ -51,6 +51,9 @@ public static class Program
     static readonly object[] Things = [null];
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] RealObjects() => Things;
+    static readonly string[][] WordRows = [null];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object[][] Rows() => WordRows;
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int[] NoNumbers() => null;
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -181,6 +184,8 @@ public static class Program
         Check(e is ArgumentNullException, "and Comparer.Create(null)");
         e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
         Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { Rows()[0] = (object[])Boxed(Things); });
+        Check(e is ArrayTypeMismatchException, "and so does an object[] stored in a string[][] seen as object[][]");
 
         // A Span or Memory over an array can store into it with no check
         // per element, so making one over a string[] seen as object[] throws

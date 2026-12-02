@@ -20,6 +20,7 @@ ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)
 ok   and Comparer.Create(null)
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
+ok   and so does an object[] stored in a string[][] seen as object[][]
 ok   a Span<object> over a string[] throws ArrayTypeMismatchException
 ok   and so does one over part of it
 ok   and a Memory<object> over it

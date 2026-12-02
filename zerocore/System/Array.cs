@@ -139,8 +139,10 @@ namespace System
             if (destination == null)
                 throw new ArgumentNullException("destinationArray");
             ArgumentOutOfRangeException.ThrowIfLessThan(index, 0, "destinationIndex");
-            // Between two arrays of reference types any way round, as .NET:
-            // a string[] into an object[] too, each element cast on the way.
+            // Between two arrays of reference types either way round, as
+            // .NET: a string[] into an object[] too, each element cast on the
+            // way. (Not .NET's boxing or unboxing between an array of structs
+            // and an object[]: that throws here.)
             bool references = RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null;
             if (destination is not T[] && !(references && destination is object[]))
                 throw new ArrayTypeMismatchException("Source array type cannot be assigned to destination array type.");
@@ -152,8 +154,9 @@ namespace System
                 return;
             }
             T[] items = Items;
+            object[] target = Unsafe.As<object[]>(destination);
             for (int i = 0; i < items.Length; i++)
-                destination.SetItem(index + i, items[i]);
+                System.Runtime.TypeCast.StoreCast(target, index + i, items[i]);
         }
 
         int ICollection<T>.Count => Length;

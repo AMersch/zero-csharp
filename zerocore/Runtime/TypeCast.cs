@@ -167,18 +167,27 @@ namespace System.Runtime
         private static void StelemRef(object[] array, nint index, object obj)
         {
             ref object element = ref ElementAt(array, index);
-            if (obj != null)
-            {
-                MethodTable* elementType = array.m_pEEType->ElementType;
-                MethodTable* type = obj.m_pEEType;
-                bool fits = elementType->IsInterface ? ImplementsOrFails(type, elementType)
-                    : elementType->IsParameterized ? ArrayFits(type, elementType)
-                    : IsDerivedFrom(type, elementType);
-                if (!fits)
-                    ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
-            }
+            if (obj != null && !Fits(obj.m_pEEType, array.m_pEEType->ElementType))
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
             element = obj;
         }
+
+        // array[index] = obj as .NET's Array.Copy stores between arrays of
+        // reference types: an object that isn't of the element type throws
+        // InvalidCastException. Not through the virtual Array.SetItem, which
+        // would be compiled for every array type in the program.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void StoreCast(object[] array, int index, object obj)
+        {
+            if (obj != null && !Fits(obj.m_pEEType, array.m_pEEType->ElementType))
+                ThrowInvalidCast();
+            array[index] = obj; // StelemRef, checked again: less code than a store of its own
+        }
+
+        private static bool Fits(MethodTable* type, MethodTable* elementType)
+            => elementType->IsInterface ? ImplementsOrFails(type, elementType)
+                : elementType->IsParameterized ? ArrayFits(type, elementType)
+                : IsDerivedFrom(type, elementType);
 
         // ref array[index], for arrays of reference types.
         private static ref object LdelemaRef(object[] array, nint index, MethodTable* elementType)

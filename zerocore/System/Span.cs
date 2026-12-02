@@ -1,5 +1,6 @@
 using Internal.Runtime;
 using Internal.Runtime.CompilerHelpers;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -322,9 +323,9 @@ namespace System
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null
                 && destination.m_pEEType != MethodTable.Of<T[]>())
             {
-                Array target = destination;
+                object[] target = Unsafe.As<object[]>(destination);
                 for (int i = 0; i < source.Length; i++)
-                    target.SetItem(index + i, source[i]);
+                    TypeCast.StoreCast(target, index + i, source[i]);
                 return;
             }
             source.CopyTo(new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(destination), index), source.Length));

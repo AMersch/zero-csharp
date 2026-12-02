@@ -82,3 +82,4 @@ pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the en
 array-too-long|Out of memory
 string-builder-too-long|Out of memory
 wrap32-array-size|Out of memory
+big-concat-too-long|Out of memory

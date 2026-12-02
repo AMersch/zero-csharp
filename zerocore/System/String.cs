@@ -150,10 +150,14 @@ namespace System
             return result;
         }
 
+        // A total past int.MaxValue turns negative, which Allocate refuses;
+        // the loop stops there, before more parts wrap it round to a length
+        // that fits. Up to four parts (at most MaxLength each) can't wrap
+        // that far.
         public static string Concat(params string[] values)
         {
             int length = 0;
-            for (int i = 0; i < values.Length; i++)
+            for (int i = 0; i < values.Length && length >= 0; i++)
                 length += LengthOf(values[i]);
             string result = Allocate(length);
             int at = 0;
@@ -174,8 +178,17 @@ namespace System
         }
 
         // A string of `length` characters, all zero, for the caller to fill in.
+        // No longer than .NET's longest string, where it throws
+        // OutOfMemoryException.
         internal static string Allocate(int length)
-            => Unsafe.As<string>(RuntimeExports.RhpNewArray(MethodTable.Of<string>(), length));
+        {
+            if ((uint)length > MaxLength)
+                Environment.FailFast("Out of memory");
+            return Unsafe.As<string>(RuntimeExports.RhpNewArray(MethodTable.Of<string>(), length));
+        }
+
+        // .NET's longest string.
+        internal const int MaxLength = 0x3FFFFFDF;
 
         internal ref char FirstChar => ref _firstChar;
 

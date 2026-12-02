@@ -80,3 +80,4 @@ Usage: Guards <case>, where the case is one of:
   array-too-long       an array longer than Array.MaxLength
   string-builder-too-long  a StringBuilder with a capacity longer than Array.MaxLength
   wrap32-array-size    an array whose size in bytes is past 4 GB (32-bit targets)
+  big-concat-too-long  a string.Concat whose length is past 2^32 characters

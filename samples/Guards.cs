@@ -104,6 +104,7 @@ public static class Program
             Console.WriteLine("  array-too-long       an array longer than Array.MaxLength");
             Console.WriteLine("  string-builder-too-long  a StringBuilder with a capacity longer than Array.MaxLength");
             Console.WriteLine("  wrap32-array-size    an array whose size in bytes is past 4 GB (32-bit targets)");
+            Console.WriteLine("  big-concat-too-long  a string.Concat whose length is past 2^32 characters");
             return 0;
         }
 
@@ -211,6 +212,7 @@ public static class Program
             case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
             case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
             case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
+            case "big-concat-too-long": ConcatTooLong(Opaque(1 << 17)); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -760,6 +762,17 @@ public static class Program
         long[] numbers = new long[length];
         numbers[length - 1] = 1;
         Console.WriteLine("got " + numbers.Length.ToString() + " longs");
+    }
+
+    // 32769 times one string of 2^17 characters: 2^32 + 2^17 in all, which
+    // an int wraps to 2^17. Takes about 400 KB, so not on microcontrollers.
+    static void ConcatTooLong(int length)
+    {
+        string part = new string('x', length);
+        string[] parts = new string[32769];
+        for (int i = 0; i < parts.Length; i++)
+            parts[i] = part;
+        Console.WriteLine("got " + string.Concat(parts).Length.ToString() + " characters");
     }
 
     // .NET throws ArgumentException.

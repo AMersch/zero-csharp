@@ -641,6 +641,13 @@ run_all() {
                 *) continue ;;
             esac
         fi
+        # The big- cases need megabytes of memory (and the format one, some
+        # seconds of work): more than DOS and the microcontrollers have.
+        if [[ "$name" == big-* ]]; then
+            case "$target" in
+                dos|pico2|r4|riscv) continue ;;
+            esac
+        fi
         status=0
         out=$("${run[@]}" Guards "$name" < /dev/null 2>&1) || status=$?
         missing=

@@ -194,6 +194,15 @@ public static class Program
         Check("boxed tuples order, through IComparable",
             Comparer<object>.Default.Compare((1, 2), (1, Opaque(3))) < 0
             && ((IComparable)(object)(1, Opaque(2))).CompareTo(null) > 0);
+        before = GC.GetTotalAllocatedBytes();
+        int eightLength = 0;
+        for (int i = 0; i < 100; i++)
+        {
+            var eightStrings = (a, b, a, b, a, b, a, Opaque("z"));
+            eightLength += eightStrings.Rest.Item1.Length;
+        }
+        Check("eight strings in a tuple, without allocating",
+            eightLength == 100 && GC.GetTotalAllocatedBytes() == before);
         Section("tuples");
 
         var doubles = EqualityComparer<WithDouble>.Default;

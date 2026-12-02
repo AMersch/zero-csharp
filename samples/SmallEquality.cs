@@ -21,7 +21,7 @@ public struct Named
     public short Weight;
 }
 
-// A struct inside one: compared by its own Equals, boxed on the stack.
+// A struct inside one: compared field by field too, where it is.
 public struct Tagged
 {
     public Named Inner;

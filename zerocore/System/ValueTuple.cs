@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
 using Internal.Runtime.CompilerHelpers;
+using System.Runtime;
 
 namespace System
 {
@@ -527,7 +528,7 @@ namespace System
 
         public ValueTuple(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5, T6 item6, T7 item7, TRest rest)
         {
-            if (!(default(TRest) is IValueTupleInternal))
+            if (!RestIsTuple())
                 ThrowHelpers.Fail(RuntimeFailure.Argument, "The last element of an eight element ValueTuple must be a ValueTuple.");
             Item1 = item1;
             Item2 = item2;
@@ -604,6 +605,12 @@ namespace System
             return CompareTo(tuple);
         }
 
+        // Whether TRest is a tuple, from its method table: `default(TRest) is
+        // IValueTupleInternal` would box where the code is shared between
+        // instantiations (TRest = ValueTuple<string>).
+        private static unsafe bool RestIsTuple()
+            => TypeCast.Implements(MethodTable.Of<TRest>(), MethodTable.Of<IValueTupleInternal>());
+
         // A tuple in Rest prints as "(8, 9)": its items go on after Item7's.
         // Anything else there (set without the constructor) prints whole.
         public override string ToString()
@@ -616,7 +623,7 @@ namespace System
                 + ValueTupleText.Of(Item5) + ", "
                 + ValueTupleText.Of(Item6) + ", "
                 + ValueTupleText.Of(Item7) + ", "
-                + (default(TRest) is IValueTupleInternal ? rest.Substring(1) : rest + ")");
+                + (RestIsTuple() ? rest.Substring(1) : rest + ")");
         }
     }
 }

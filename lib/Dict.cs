@@ -116,11 +116,17 @@ public struct Dict<TKey, TValue, TComparer>
         unsafe
         {
             // SAFETY: _header points at a live header (see ArenaList<T>.Add).
-            // Keep the load factor at or below 3/4.
-            if ((_header->Count + 1) * 4 > _header->Capacity * 3 && !Grow())
+            // A key that is there gets its new value and allocates nothing,
+            // as in .NET (ScratchDict counts on it); a new one keeps the load
+            // factor at or below 3/4.
+            uint hash = Hash(ref _header->Comparer, key);
+            Entry* entry = Find(_header, key, hash);
+            if (entry != null)
+                entry->Value = value;
+            else if ((_header->Count + 1) * 4 > _header->Capacity * 3 && !Grow())
                 set = false;
             else
-                Insert(_header, key, value, Hash(ref _header->Comparer, key), overwrite: true);
+                Insert(_header, key, value, hash);
         }
         if (mine)
             Unclaim();
@@ -145,7 +151,7 @@ public struct Dict<TKey, TValue, TComparer>
             uint hash = Hash(ref _header->Comparer, key);
             if (Find(_header, key, hash) == null && ((_header->Count + 1) * 4 <= _header->Capacity * 3 || Grow()))
             {
-                Insert(_header, key, value, hash, overwrite: false);
+                Insert(_header, key, value, hash);
                 added = true;
             }
         }
@@ -445,24 +451,18 @@ public struct Dict<TKey, TValue, TComparer>
         }
     }
 
-    // overwrite: false when the caller knows the key isn't there (growing,
-    // TryAdd), which saves comparing it with the keys on its way.
-    static unsafe void Insert(Header* header, TKey key, TValue value, uint hash, bool overwrite)
+    // Adds a key the caller knows isn't there (Set and TryAdd looked, Grow
+    // moves distinct keys) in the first empty slot from its hash.
+    // Not inlined: Set, TryAdd and Grow would each get a copy, per type.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static unsafe void Insert(Header* header, TKey key, TValue value, uint hash)
     {
         unsafe
         {
             int mask = header->Capacity - 1;
             int index = (int)hash & mask;
             while (header->Entries[index].Used)
-            {
-                Entry* entry = &header->Entries[index];
-                if (overwrite && entry->Hash == hash && header->Comparer.Equals(entry->Key, key))
-                {
-                    entry->Value = value;
-                    return;
-                }
                 index = (index + 1) & mask;
-            }
 
             Entry* slot = &header->Entries[index];
             slot->Key = key;
@@ -494,7 +494,7 @@ public struct Dict<TKey, TValue, TComparer>
             for (int i = 0; i < oldCapacity; i++)
             {
                 if (oldEntries[i].Used)
-                    Insert(_header, oldEntries[i].Key, oldEntries[i].Value, oldEntries[i].Hash, overwrite: false);
+                    Insert(_header, oldEntries[i].Key, oldEntries[i].Value, oldEntries[i].Hash);
             }
         }
         return true;

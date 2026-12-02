@@ -477,6 +477,26 @@ public static class Program
             return value;
         });
         Check("an outer key changed in a nested call", changed == 11);
+        // Changing a key that is there allocates nothing, even in a table one
+        // key short of growing: nothing of it lands in the memory the nested
+        // call frees, which the next one writes over.
+        int full = Arena.Scratch(static (scoped ScratchScope scratch) =>
+        {
+            var outer = new Outer { Counts = scratch.Dict<int, int>(32) };
+            for (int i = 0; i < 24; i++)
+                outer.Counts.Set(i, i);
+            Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref Outer state) =>
+            {
+                state.Counts.Set(5, 500);
+            });
+            Arena.Scratch(static (scoped ScratchScope inner) => { inner.AllocSpan<long>(64).Fill(-1); });
+            int sum = 0;
+            foreach (int value in outer.Counts.Values)
+                sum += value;
+            bool five = outer.Counts.TryGet(5, out int value5) && value5 == 500;
+            return five && outer.Counts.Count == 24 ? sum : -1;
+        });
+        Check("an outer key changed in a full table", full == 276 - 5 + 500);
         bool setWorks = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
             ScratchHashSet<long> set = scratch.HashSet<long>(4);

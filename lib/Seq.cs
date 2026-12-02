@@ -1647,6 +1647,45 @@ public static partial class Seq
         where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
         => new(new DistinctSource<T, TKey, FuncSelector<T, TKey>, TSource>(query.Source, arena, new(keySelector)));
 
+    // Join and GroupJoin: on the first MoveNext the inner items are grouped
+    // by key in the arena (a lookup, as .NET builds), every inner key first;
+    // then the outer items are read one at a time. Keys compare by
+    // EqualityComparer<TKey>.Default. (.NET's null keys match nothing; an
+    // unmanaged key is never null.) Each run builds its own lookup; an arena
+    // that runs out throws an OutOfMemoryException.
+
+    /// <summary>
+    /// For each item, <paramref name="resultSelector"/> of it with each item of
+    /// <paramref name="inner"/> whose key is equal, in the order of the items,
+    /// then of the inner ones: .NET's Join (an inner join).
+    /// </summary>
+    public static Query<TResult, JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult>> Join<T, TSource, TInner, TInnerSource, TKey, TResult>(this Query<T, TSource> outer, Arena arena, Query<TInner, TInnerSource> inner, Func<T, TKey> outerKeySelector, Func<TInner, TKey> innerKeySelector, Func<T, TInner, TResult> resultSelector)
+        where TInner : unmanaged where TKey : unmanaged
+        where TSource : ISeqSource<T>, allows ref struct where TInnerSource : ISeqSource<TInner>, allows ref struct
+        => new(new JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult>(outer.Source, inner.Source, arena, outerKeySelector, innerKeySelector, resultSelector));
+
+    /// <summary>
+    /// For each item, <paramref name="resultSelector"/> of it and the items of
+    /// <paramref name="inner"/> whose key is equal (none, for an item without
+    /// a match), in their order: .NET's GroupJoin. The inner items are passed
+    /// read only, as other items with the same key get them too.
+    /// </summary>
+    public static Query<TResult, GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResult>> GroupJoin<T, TSource, TInner, TInnerSource, TKey, TResult>(this Query<T, TSource> outer, Arena arena, Query<TInner, TInnerSource> inner, Func<T, TKey> outerKeySelector, Func<TInner, TKey> innerKeySelector, Func<T, ReadOnlyArenaList<TInner>, TResult> resultSelector)
+        where TInner : unmanaged where TKey : unmanaged
+        where TSource : ISeqSource<T>, allows ref struct where TInnerSource : ISeqSource<TInner>, allows ref struct
+        => new(new GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResult>(outer.Source, inner.Source, arena, outerKeySelector, innerKeySelector, resultSelector));
+
+    // The inner items' lookup for Join and GroupJoin, built when a run starts.
+    internal static ArenaLookup<TKey, TInner> JoinLookup<TInner, TInnerSource, TKey>(TInnerSource inner, Arena arena, Func<TInner, TKey> innerKeySelector)
+        where TInner : unmanaged where TKey : unmanaged where TInnerSource : ISeqSource<TInner>, allows ref struct
+    {
+        Query<TInner, TInnerSource> items = new(inner);
+        ArenaLookup<TKey, TInner> lookup = Build<TInner, TKey, TInner, IdentitySelector<TInner>, TInnerSource>(ref items, arena, innerKeySelector, default);
+        if (!lookup.IsCreated)
+            throw new OutOfMemoryException();
+        return lookup;
+    }
+
     // OrderBy and its kin: on the first MoveNext the items are copied into
     // the arena, each level's keys computed once per item (as .NET does),
     // and their positions sorted by key, then by position, so the order is
@@ -3142,6 +3181,168 @@ readonly struct ByPosition<T, TLevels>(TLevels levels) : IComparer<int> where TL
         int order = levels.Compare(a, b);
         return order != 0 ? order : a.CompareTo(b);
     }
+}
+
+/// <summary>Join's source: each item with each inner item whose key is equal.</summary>
+public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : ISeqSource<TResult>
+    where TInner : unmanaged
+    where TKey : unmanaged
+    where TSource : ISeqSource<T>, allows ref struct
+    where TInnerSource : ISeqSource<TInner>, allows ref struct
+{
+    TSource _outer;
+    readonly TInnerSource _inner;
+    readonly Arena _arena;
+    readonly Func<T, TKey> _outerKey;
+    readonly Func<TInner, TKey> _innerKey;
+    readonly Func<T, TInner, TResult> _result;
+    ArenaLookup<TKey, TInner> _lookup; // made by the first MoveNext of each run
+    bool _started;
+    T _item;
+    ArenaList<TInner> _matches;
+    int _match;
+    TResult _current;
+
+    internal JoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, TInner, TResult> result)
+    {
+        _outer = outer;
+        _inner = inner;
+        _arena = arena;
+        _outerKey = outerKey;
+        _innerKey = innerKey;
+        _result = result;
+    }
+
+    public bool MoveNext()
+    {
+        bool first = false;
+        if (!_started)
+        {
+            _started = true;
+            // As .NET: no outer items, no lookup made (no inner key selector
+            // run, no memory taken); no inner keys, no outer key selector run.
+            if (!_outer.MoveNext())
+                return false;
+            _lookup = Seq.JoinLookup(_inner, _arena, _innerKey);
+            first = true;
+        }
+        if (_lookup.Count == 0)
+            return false;
+        while (_match >= _matches.Count)
+        {
+            // The first outer item was read above, before the lookup.
+            if (!first && !_outer.MoveNext())
+                return false;
+            first = false;
+            _item = _outer.Current;
+            TKey key = _outerKey(_item);
+            _matches = _lookup[key];
+            _match = 0;
+        }
+        _current = _result(_item, _matches.Get(_match++));
+        return true;
+    }
+
+    public TResult Current => _current;
+
+    public bool TryGetSpan(out ReadOnlySpan<TResult> span)
+    {
+        span = default;
+        return false;
+    }
+
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => false;
+}
+
+/// <summary>GroupJoin's source: each item with the inner items whose key is equal.</summary>
+public ref struct GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : ISeqSource<TResult>
+    where TInner : unmanaged
+    where TKey : unmanaged
+    where TSource : ISeqSource<T>, allows ref struct
+    where TInnerSource : ISeqSource<TInner>, allows ref struct
+{
+    TSource _outer;
+    readonly TInnerSource _inner;
+    readonly Arena _arena;
+    readonly Func<T, TKey> _outerKey;
+    readonly Func<TInner, TKey> _innerKey;
+    readonly Func<T, ReadOnlyArenaList<TInner>, TResult> _result;
+    ArenaLookup<TKey, TInner> _lookup; // made by the first MoveNext of each run
+    bool _started;
+    TResult _current;
+
+    internal GroupJoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, ReadOnlyArenaList<TInner>, TResult> result)
+    {
+        _outer = outer;
+        _inner = inner;
+        _arena = arena;
+        _outerKey = outerKey;
+        _innerKey = innerKey;
+        _result = result;
+    }
+
+    public bool MoveNext()
+    {
+        // As .NET: the outer item first, and the lookup made only if there is
+        // one (no inner key selector run, no memory taken, for none).
+        if (!_outer.MoveNext())
+            return false;
+        if (!_started)
+        {
+            _started = true;
+            _lookup = Seq.JoinLookup(_inner, _arena, _innerKey);
+        }
+        T item = _outer.Current;
+        TKey key = _outerKey(item);
+        _current = _result(item, new ReadOnlyArenaList<TInner>(_lookup[key]));
+        return true;
+    }
+
+    public TResult Current => _current;
+
+    public bool TryGetSpan(out ReadOnlySpan<TResult> span)
+    {
+        span = default;
+        return false;
+    }
+
+    // Not known without running the selectors, which .NET's Count runs too.
+    public bool TryGetCount(out int count)
+    {
+        count = 0;
+        return false;
+    }
+
+    public bool TrySkip(int count) => false;
+}
+
+/// <summary>
+/// An ArenaList seen read only: GroupJoin's matches, which other items with
+/// the same key get too. Count, Get, foreach and AsQuery, as the list's.
+/// </summary>
+public readonly struct ReadOnlyArenaList<T> where T : unmanaged
+{
+    readonly ArenaList<T> _list;
+
+    internal ReadOnlyArenaList(ArenaList<T> list) => _list = list;
+
+    /// <summary>The number of items (0 for none).</summary>
+    public int Count => _list.Count;
+
+    /// <summary>The item at <paramref name="index"/>.</summary>
+    public T Get(int index) => _list.Get(index);
+
+    /// <summary>A query over the items.</summary>
+    public Query<T, ArenaListSource<T>> AsQuery() => _list.AsQuery();
+
+    /// <summary>For foreach: the items, in order.</summary>
+    public Query<T, ArenaListSource<T>> GetEnumerator() => _list.AsQuery();
 }
 
 /// <summary>Skip's source.</summary>

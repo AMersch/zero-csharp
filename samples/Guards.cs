@@ -61,6 +61,7 @@ public static class Program
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
             Console.WriteLine("  distinct-full        a Distinct whose arena runs out of memory");
             Console.WriteLine("  order-full           an OrderBy whose arena runs out of memory");
+            Console.WriteLine("  join-full            a Join whose arena runs out of memory for its lookup");
             Console.WriteLine("  order-after-reset    an ordered query read after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
@@ -146,6 +147,9 @@ public static class Program
             // Sum reads the items, so the query sorts (a Count would take the range's count).
             case "order-full": Seq.Range(0, Opaque(100_000)).OrderByDescending(Arena.Create(256, maxCapacity: 256), static x => x).Sum(); break;
             case "order-after-reset": OrderAfterReset(); break;
+            // Sum reads the results, so the lookup is made.
+            case "join-full": Seq.Range(0, Opaque(10)).Join(Arena.Create(256, maxCapacity: 256), Seq.Range(0, Opaque(100_000)),
+                static x => x, static y => y, static (x, y) => x + y).Sum(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
             // A chunk per processor (at least 2048 items each), at most 4: the

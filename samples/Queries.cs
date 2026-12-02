@@ -70,6 +70,12 @@ public struct Steep : IComparable<Steep>
     public int CompareTo(Steep other) => Value < other.Value ? int.MinValue : Value > other.Value ? 1 : 0;
 }
 
+public struct Customer
+{
+    public int Id;
+    public int Region;
+}
+
 public struct Order
 {
     public int Id;
@@ -145,6 +151,27 @@ public static class Program
     };
     static readonly (double Value, int Position)[] s_numbered =
         { (1, 0), (double.NaN, 1), (-0.0, 2), (0.0, 3), (-1, 4), (double.NaN, 5), (0.0, 6), (-0.0, 7) };
+    static readonly Customer[] s_customers =
+    {
+        new Customer { Id = 3, Region = 1 },
+        new Customer { Id = 5, Region = 2 },
+        new Customer { Id = 9, Region = 1 },
+        new Customer { Id = 7, Region = 2 },
+        new Customer { Id = 3, Region = 3 },
+    };
+    static int s_joinLog;
+    static int s_joinCalls;
+
+    // Notes a call (1 an inner key, 2 an outer key, 3 a result) and gives value.
+    static int Logged(int call, int value)
+    {
+        s_joinLog = s_joinLog * 10 + call;
+        s_joinCalls++;
+        return value;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static Customer[] NoCustomers() => [];
     static int s_keyCalls;
     static int s_thenCalls;
 
@@ -343,8 +370,8 @@ public static class Program
         return checksum;
     }
 
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     // Gives back its big array, which the List<T> checks read too.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int[] CheckAsParallel(int[] numbers, int threshold)
     {
         // AsParallel: chunks on every processor, combined in order; each
@@ -661,7 +688,62 @@ public static class Program
         s_keyCalls = 0;
         int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
         Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+
+        // docs:sort-in-loop
+        Arena sorting = Arena.Create(1024);
+        int top = 0;
+        for (int round = 0; round < 1000; round++)
+        {
+            // Each run copies the items into the arena: reset it after.
+            top += s_sales.AsQuery()
+                .OrderByDescending(sorting, static o => o.Amount)
+                .Select(static o => o.Amount).Take(1).Sum();
+            unsafe { sorting.Reset(); } // SAFETY: nothing from it is kept
+        }
+        // docs:end
+        Check("a sort in a loop, its arena reset each run, keeps nothing", top == 300 * 1000 && sorting.Used == 0);
         Section("ordering");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckJoins(Arena arena)
+    {
+        // The answers are .NET 11's on the same items.
+        Check("Join: each match, in the outer then the inner order", Listed(s_sales.AsQuery().Join(arena, s_customers.AsQuery(),
+                static o => o.Customer, static c => c.Id, static (o, c) => o.Id * 10 + c.Region), 12, 21, 23, 32, 42, 51, 53, 62)
+            && Listed(s_customers.AsQuery().Join(arena, s_sales.AsQuery(),
+                static c => c.Id, static o => o.Customer, static (c, o) => c.Region * 10 + o.Id), 12, 15, 24, 26, 21, 23, 32, 35));
+        Check("GroupJoin: every outer item, with its matches or none", Listed(s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
+                static c => c.Id, static o => o.Customer, static (c, orders) => orders.Count * 1000 + orders.AsQuery().Sum(static o => o.Amount)),
+            2250, 2150, 0, 2420, 2250));
+        Check("GroupJoin's matches by foreach", Listed(s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
+                static c => c.Id, static o => o.Customer, static (c, orders) =>
+                {
+                    int ids = 0;
+                    foreach (Order o in orders)
+                        ids = ids * 10 + o.Id;
+                    return ids;
+                }), 25, 46, 0, 13, 25));
+        s_joinLog = 0;
+        s_sales.AsQuery().Take(2).Join(arena, s_customers.AsQuery().Take(2),
+            static o => Logged(2, o.Customer), static c => Logged(1, c.Id), static (o, c) => Logged(3, 0)).Count();
+        int joinOrder = s_joinLog;
+        s_joinLog = 0;
+        int noneJoined = s_sales.AsQuery().Join(arena, NoCustomers().AsQuery(), static o => Logged(2, o.Customer), static c => c.Id, static (o, c) => 1).Count();
+        Check("inner keys first, then each outer key and its results; no inner items, no outer keys",
+            joinOrder == 11223 && noneJoined == 0 && s_joinLog == 0);
+        var joined = s_sales.AsQuery().Join(arena, s_customers.AsQuery(), static o => o.Customer, static c => c.Id, static (o, c) => o.Amount);
+        Check("Where and Take after a Join; a Join run twice", Listed(joined.Where(static v => v > 50).Take(3), 120, 300, 75)
+            && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75) && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75));
+        s_joinCalls = 0;
+        int noOuter = s_sales.AsQuery().Take(0).Join(arena, s_customers.AsQuery(), static o => o.Customer, static c => Logged(1, c.Id), static (o, c) => 1).Count()
+            + s_sales.AsQuery().Take(0).GroupJoin(arena, s_customers.AsQuery(), static o => o.Customer, static c => Logged(1, c.Id), static (o, cs) => 1).Count();
+        Check("no outer items: no lookup made, no inner key selector run, as .NET", noOuter == 0 && s_joinCalls == 0);
+        s_joinCalls = 0;
+        int groupsCounted = s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
+            static c => Logged(2, c.Id), static o => Logged(1, o.Customer), static (c, orders) => Logged(3, 0)).Count();
+        Check("GroupJoin's Count runs every selector, as .NET's", groupsCounted == 5 && s_joinCalls == 6 + 5 + 5);
+        Section("joins");
     }
 
     // The bigger sections are methods of their own, not inlined: their
@@ -818,6 +900,7 @@ public static class Program
         CheckDistinct(numbers, arena);
 
         CheckOrdering(arena);
+        CheckJoins(arena);
 
         // docs:allocation-check
         Arena scratch = Arena.Create(1024);

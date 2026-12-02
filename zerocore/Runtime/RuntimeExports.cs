@@ -21,15 +21,32 @@ namespace System.Runtime
         }
 
         // Arrays and strings: the element count follows the method table.
+        //
+        // No longer than Array.MaxLength, where .NET throws OutOfMemoryException.
+        // A 32-bit size mustn't wrap either: 0x20000001 longs would get 8
+        // bytes, with a Length that lets every index past them. The 6502s
+        // (the C64, the Commander X16) have 64 KB in all: past 0xFFFF
+        // elements nothing fits, and below that the size can't wrap, so one
+        // compare does without a 64-bit multiply (a library call there, of
+        // some 450 bytes).
         [RuntimeExport("RhpNewArray")]
         internal static object RhpNewArray(MethodTable* type, int length)
         {
             if (length < 0)
                 Environment.FailFast("Negative array length");
+#if MOS6502
+            if (length > 0xFFFF)
+#else
+            if (length > ArrayMaxLength || sizeof(nuint) == 4 && (ulong)(uint)length * type->ComponentSize + type->BaseSize > uint.MaxValue)
+#endif
+                Environment.FailFast("Out of memory");
             object array = Allocate(type, type->BaseSize + (nuint)(uint)length * type->ComponentSize);
             Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
             return array;
         }
+
+        // Array.MaxLength.
+        internal const int ArrayMaxLength = 0x7FFFFFC7;
 
         [RuntimeExport("RhpNewArrayFast")]
         internal static object RhpNewArrayFast(MethodTable* type, int length) => RhpNewArray(type, length);

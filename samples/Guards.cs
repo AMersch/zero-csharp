@@ -101,6 +101,9 @@ public static class Program
             Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
             Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
             Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
+            Console.WriteLine("  array-too-long       an array longer than Array.MaxLength");
+            Console.WriteLine("  string-builder-too-long  a StringBuilder with a capacity longer than Array.MaxLength");
+            Console.WriteLine("  wrap32-array-size    an array whose size in bytes is past 4 GB (32-bit targets)");
             return 0;
         }
 
@@ -205,6 +208,9 @@ public static class Program
             case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
             case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
             case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
+            case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
+            case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
+            case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -727,6 +733,33 @@ public static class Program
     {
         // More than half the address space: no system has that much to give.
         unsafe { System.Runtime.InteropServices.NativeMemory.Alloc((nuint)nint.MaxValue + 1); }
+    }
+
+    // .NET throws OutOfMemoryException for these three. The array ones write
+    // to the last element: with a size that wrapped, that lands past the
+    // small block the program got.
+    static void ArrayTooLong(int length)
+    {
+        char[] chars = new char[length];
+        chars[length - 1] = 'x';
+        Console.WriteLine("got " + chars.Length.ToString() + " characters");
+    }
+
+    static void StringBuilderTooLong(int capacity)
+    {
+        var builder = new System.Text.StringBuilder(capacity);
+        builder.Append('x', 64);
+        Console.WriteLine("got a capacity of " + builder.Capacity.ToString());
+    }
+
+    // 0x20000001 longs: 0x1_0000_0008 bytes, which a 32-bit size wraps to 8.
+    // A 64-bit target can give that much, so test.sh runs this on the
+    // 32-bit ones only.
+    static void ArraySizeWraps(int length)
+    {
+        long[] numbers = new long[length];
+        numbers[length - 1] = 1;
+        Console.WriteLine("got " + numbers.Length.ToString() + " longs");
     }
 
     // .NET throws ArgumentException.

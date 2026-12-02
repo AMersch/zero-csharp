@@ -697,10 +697,12 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   [Work with dates and times](../how-to/work-with-dates-and-times.html#whats-different-from.net)),
   no `System.Random` (use [`lib/`'s `Random`](../how-to/use-the-clock-and-random-numbers.html)), no reflection (a `Type`
   only compares), no `Thread`, and no boxing of `Nullable<T>`.
-- **A struct's default `Equals` compares bytes.** A reference field compares by reference, where .NET
-  would call its `Equals`. Records and `IEquatable<T>` compare field by field. `EqualityComparer<T>`,
-  and so `Dict` and `ArenaHashSet` keys, compare such a struct by its bytes even if it overrides
-  `Equals(object)`: implement `IEquatable<T>` to have yours used.
+- **Comparing a struct of your own that overrides only `Equals(object)` allocates.** A struct's
+  default `Equals` compares field by field, as in .NET, and `EqualityComparer<T>` (so `Dict` and
+  `ArenaHashSet` keys) uses a struct's own `Equals` and `GetHashCode`, without boxing. The exception:
+  your struct overrides `Equals(object)` without implementing `IEquatable<T>`. Your method could keep
+  its argument, so each comparison hands it a real box, which nothing frees outside an object scope.
+  Implement `IEquatable<T>` to avoid it.
 - **Reflection.** Builds need `--no-reflection`.
 - **Run-time CPU detection.** Instruction sets beyond the baseline are available only when the build
   names them with `-m`.

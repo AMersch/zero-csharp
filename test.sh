@@ -121,6 +121,7 @@ SAMPLES=(
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -212,6 +213,7 @@ DOS_SAMPLES=(
     ScratchQueries
     Threads
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -352,6 +354,7 @@ ARM_SAMPLES=(
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -420,6 +423,7 @@ R4_SAMPLES=(
     Quiz
     Guards
     Records
+    Equality
     Shapes
     Refs
     Dates

@@ -1,0 +1,2 @@
+PASS NaN hash codes (3 checks)
+All checks passed.

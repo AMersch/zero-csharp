@@ -112,7 +112,7 @@ NullReferenceException
 ```
 
 On the C64's own screen (`--window`, or a real machine) they stay addresses, `at $0A80 $19AF $089B
-...`, the first two being the helpers that stopped the program. `llvm-nm -n bin/c64/<Sample>.prg.elf`
+...`, the first two or three being the helpers that stopped the program. `llvm-nm -n bin/c64/<Sample>.prg.elf`
 lists where each method starts: an address belongs to the last method that starts before it.
 
 ## Memory
@@ -233,6 +233,10 @@ them runs out of room quickly; `SmallMath` and `SmallTrig` show how many fit tog
 The `char` methods know every Unicode character, so they bring tables. For text typed on a C64, the
 ASCII ones do the same job for free: `char.IsAsciiDigit`, `IsAsciiLetter`, `IsAsciiLetterUpper` and the
 rest are plain comparisons, and so are `IsWhiteSpace` and `IsControl`.
+
+`Console.Write` of a string or a `char` converts UTF-16 to UTF-8 on the way, about 1 KB of code. A
+program that prints only ASCII and is short of room can write bytes with `Out.WriteUtf8` instead, and
+call `Out.Flush()` where the text must show at once (the language model below does).
 
 So keep to whole numbers where you can, and to `float` where you can't; share collection types, and
 keep arenas small: 1 KB blocks instead of the default 4 KB. Memory really does run out here;
@@ -582,14 +586,17 @@ with a winner, that nothing left the field, and that playing allocated nothing.
 [`samples/C64Llm`](https://github.com/OnurGumus/zero-csharp/tree/master/samples/C64Llm) runs Karpathy's
 stories260K, a language model of 260,000 parameters, on a C64 with a RAM Expansion Unit. It is all
 F#, in integers only, on `C64.Reu`, `C64.KernalRom` and `Kernels.DotI8`. You type the start of a
-story and it goes on with it, about a minute a token:
+story and it goes on with it, about a minute a token, drawing each token by its probability, so that
+each story is a new one:
 
 <video controls preload="none" poster="../img/c64-llm.jpg" style="width:100%;max-width:720px;border-radius:8px" aria-label="An F# language model telling a story on a Commodore 64, in VICE, sped up">
   <source src="../img/c64-llm.mp4" type="video/mp4" />
 </video>
 
 A 23-token story, 28 minutes of C64 time, recorded in VICE and sped up, with the program's F# along the
-way. Its README says how to build and run it.
+way. The same program answers questions with another model of the same shape, trained for it, and
+says "I don't know." to what it can't know, about 15 minutes a question. Its README says how to build
+and run both.
 
 ## C and assembly of your own
 
@@ -661,8 +668,8 @@ that `c64/runtime.c` defines with 32-bit parameters: C#'s `calloc` is `cs_calloc
   `Log` and the like come from musl, at the [cost in size](#memory) above.
 - **The clock starts when the machine is switched on** and counts sixtieths of a second. There is no
   date.
-- **Failure messages go to the screen.** A failed cast or an index out of range ends the program with
-  exit code 134, which only an emulator sees.
+- **Failure messages go to the screen.** A failed cast or an index out of range that no `Catch.Run`
+  catches ends the program with exit code 134, which only an emulator sees.
 - **C# can call only the C functions `c64/runtime.c` defines,** as `cs_<name>`, and a project's own
   ([`ZeroC64Source`](#c-and-assembly-of-your-own)).
 

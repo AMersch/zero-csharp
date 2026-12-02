@@ -31,6 +31,10 @@ public static class Program
             Console.WriteLine("  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)");
             Console.WriteLine("  builder-grew-in-place  the same for a StrBuilder (DebugChecks)");
             Console.WriteLine("  list-index           a list index out of range");
+            Console.WriteLine("  array-index          an array index out of range");
+            Console.WriteLine("  span-index           a span index out of range");
+            Console.WriteLine("  span-slice           a span slice that ends past the span");
+            Console.WriteLine("  copy-too-short       a span copied into a shorter one");
             Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)");
             Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)");
             Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)");
@@ -65,6 +69,7 @@ public static class Program
             Console.WriteLine("  bad-pattern          Regex.Create with a pattern that isn't valid");
             Console.WriteLine("  scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one");
             Console.WriteLine("  scratch-outer-list   a ScratchList added to inside a nested Arena.Scratch");
+            Console.WriteLine("  scratch-outer-refs   a ScratchRefList added to inside a nested Arena.Scratch");
             Console.WriteLine("  scratch-outer-text   a ScratchText appended to inside a nested Arena.Scratch");
             Console.WriteLine("  ptr-null             the Value of a null Ptr");
             Console.WriteLine("  ptr-after-reset      a Ptr used after its arena was reset (DebugChecks)");
@@ -109,6 +114,10 @@ public static class Program
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
             case "list-index": ListIndex(); break;
+            case "array-index": ArrayIndex(Opaque(3)); break;
+            case "span-index": SpanIndex(Opaque(3)); break;
+            case "span-slice": SpanSlice(Opaque(2)); break;
+            case "copy-too-short": CopyTooShort(Opaque(2)); break;
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
             case "buffer-full": BufferFull(); break;
@@ -161,6 +170,7 @@ public static class Program
             case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;
             case "scratch-outer-scope": ScratchOuterScope(); break;
             case "scratch-outer-list": ScratchOuterList(); break;
+            case "scratch-outer-refs": ScratchOuterRefs(); break;
             case "scratch-outer-text": ScratchOuterText(); break;
             case "ptr-null": PtrNull(); break;
             case "ptr-after-reset": PtrAfterReset(); break;
@@ -309,6 +319,14 @@ public static class Program
         }
         text.Append("x");
     }
+
+    static int ArrayIndex(int index) { int[] numbers = new int[3]; return numbers[index]; }
+
+    static int SpanIndex(int index) { Span<int> numbers = stackalloc int[3]; return numbers[index]; }
+
+    static int SpanSlice(int start) { Span<int> numbers = stackalloc int[3]; return numbers.Slice(start, 2).Length; }
+
+    static void CopyTooShort(int length) { Span<int> numbers = stackalloc int[3]; numbers.CopyTo(stackalloc int[length]); }
 
     static void ListIndex()
     {
@@ -529,6 +547,18 @@ public static class Program
             Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref OuterScratch state) =>
             {
                 state.Items.Add(1);
+            });
+        });
+    }
+
+    static void ScratchOuterRefs()
+    {
+        Arena.Scratch(static (scoped ScratchScope scratch) =>
+        {
+            var outer = new OuterScratch { Refs = scratch.RefList<string>() };
+            Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref OuterScratch state) =>
+            {
+                state.Refs.Add("kept too long");
             });
         });
     }
@@ -920,6 +950,7 @@ public ref struct OuterScratch
 {
     public ScratchScope Scope;
     public ScratchList<int> Items;
+    public ScratchRefList<string> Refs;
     public ScratchText Text;
     public ScratchPool<int> Pool;
     public ScratchDict<int, int> Dict;

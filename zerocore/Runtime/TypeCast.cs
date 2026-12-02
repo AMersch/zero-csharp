@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
 
@@ -5,7 +6,7 @@ namespace System.Runtime
 {
     // The compiler calls these for `is`, `as`, casts, and for storing into
     // arrays of reference types. IsInstanceOf* return the object or null;
-    // CheckCast* end the process where .NET would throw InvalidCastException.
+    // CheckCast* throw InvalidCastException, as .NET does.
     //
     // Supported: casts to classes and to interfaces, and to array types: an
     // array's exact type, and by covariance an array of classes (string[] as
@@ -83,9 +84,12 @@ namespace System.Runtime
         private static object Checked(object result, object obj)
         {
             if (result == null && obj != null)
-                Environment.FailFast("InvalidCastException");
+                ThrowInvalidCast();
             return obj;
         }
+
+        internal static void ThrowInvalidCast()
+            => ThrowHelpers.Fail(RuntimeFailure.InvalidCast, "InvalidCastException");
 
         private static bool IsDerivedFrom(MethodTable* type, MethodTable* target)
         {
@@ -138,7 +142,7 @@ namespace System.Runtime
                     : elementType->IsParameterized ? type == elementType
                     : IsDerivedFrom(type, elementType);
                 if (!fits)
-                    Environment.FailFast("ArrayTypeMismatchException");
+                    ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
             }
             element = obj;
         }
@@ -147,14 +151,14 @@ namespace System.Runtime
         private static ref object LdelemaRef(object[] array, nint index, MethodTable* elementType)
         {
             if (array.m_pEEType->ElementType != elementType)
-                Environment.FailFast("ArrayTypeMismatchException");
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
             return ref ElementAt(array, index);
         }
 
         private static ref object ElementAt(object[] array, nint index)
         {
             if ((nuint)index >= (nuint)(uint)array.Length)
-                Environment.FailFast("IndexOutOfRangeException");
+                ThrowHelpers.Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
             ref byte first = ref Unsafe.AddByteOffset(ref Unsafe.As<RawData>(array).Data, (nint)sizeof(nint));
             return ref Unsafe.Add(ref Unsafe.As<byte, object>(ref first), index);
         }

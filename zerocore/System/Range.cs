@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 
 namespace System
@@ -76,13 +77,13 @@ namespace System
         public static Range All => new Range(Index.Start, Index.End);
 
         // Where the range starts in a sequence of `length` elements, and how many
-        // it covers. Ends the program if it doesn't fit, as .NET would throw.
+        // it covers. Throws ArgumentOutOfRangeException if it doesn't fit, as .NET does.
         public (int Offset, int Length) GetOffsetAndLength(int length)
         {
             int start = Start.GetOffset(length);
             int end = End.GetOffset(length);
             if ((uint)end > (uint)length || (uint)start > (uint)end)
-                Environment.FailFast("Range: out of range for the length");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Range: out of range for the length");
             return (start, end - start);
         }
 
@@ -104,7 +105,7 @@ namespace System.Runtime.CompilerServices
         public static T[] GetSubArray<T>(T[] array, Range range)
         {
             if (array == null)
-                Environment.FailFast("RuntimeHelpers.GetSubArray: array is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "RuntimeHelpers.GetSubArray: array is null");
             (int offset, int length) = range.GetOffsetAndLength(array.Length);
             T[] result = new T[length];
             for (int i = 0; i < length; i++)

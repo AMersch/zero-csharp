@@ -70,6 +70,10 @@ public static class Program
     static string Kind(Exception e) =>
         e is JsonException ? "JsonException"
         : e is FormatException ? "FormatException"
+        : e is System.Collections.Generic.KeyNotFoundException ? "KeyNotFoundException"
+        : e is IndexOutOfRangeException ? "IndexOutOfRangeException"
+        : e is ObjectDisposedException ? "ObjectDisposedException"
+        : e is ArgumentOutOfRangeException ? "ArgumentOutOfRangeException"
         : e is ArgumentException ? "ArgumentException"
         : e is InvalidOperationException ? "InvalidOperationException"
         : "Exception";
@@ -92,7 +96,89 @@ public static class Program
         Reader();
         Values();
         Writer();
+        Documents();
+        Nodes();
         return s_failures;
+    }
+
+    // What a JsonDocument throws: text it can't read, and values asked for as what they aren't.
+    static string Doc(string text, Action<JsonElement> act)
+    {
+        Exception error = Catch.Run(() =>
+        {
+            using JsonDocument document = JsonDocument.Parse(text);
+            act(document.RootElement);
+        });
+        return error == null ? "ok" : Kind(error) + ": " + error.Message;
+    }
+
+    // What JsonNode throws: values asked for as what they aren't, a node put in two places, duplicate names.
+    static string Node(Action act)
+    {
+        Exception error = Catch.Run(act);
+        return error == null ? "ok" : Kind(error) + ": " + error.Message;
+    }
+
+    static void Nodes()
+    {
+        Same("parsed number as a string", "InvalidOperationException: An element of type 'Number' cannot be converted to a 'System.String'.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("5").GetValue<string>()));
+        Same("made int as a long", "InvalidOperationException: A value of type 'System.Int32' cannot be converted to a 'System.Int64'.",
+            Node(() => System.Text.Json.Nodes.JsonValue.Create(5).GetValue<long>()));
+        Same("object as a value", "InvalidOperationException: The node must be of type 'JsonValue'.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("{}").GetValue<int>()));
+        Same("array as an object", "InvalidOperationException: The node must be of type 'JsonObject'.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("[]")["a"] = 1));
+        Same("value by index", "InvalidOperationException: The node must be of type 'JsonArray, JsonObject'.",
+            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("1")[0]; }));
+        Same("two parents", "InvalidOperationException: The node already has a parent.",
+            Node(() =>
+            {
+                var shared = System.Text.Json.Nodes.JsonValue.Create(1);
+                var a = new System.Text.Json.Nodes.JsonArray(shared);
+                var b = new System.Text.Json.Nodes.JsonArray(shared);
+            }));
+        Same("a cycle", "InvalidOperationException: A node cycle was detected.",
+            Node(() => { var a = new System.Text.Json.Nodes.JsonArray(); a.Add(a); }));
+        Same("duplicate name", "ArgumentException: An item with the same key has already been added. Key: a (Parameter 'key')",
+            Node(() => new System.Text.Json.Nodes.JsonObject { ["a"] = 1 }.Add("a", 2)));
+        Same("duplicate name in the text", "ArgumentException: An item with the same key has already been added. Key: a (Parameter 'key')",
+            Node(() => { var n = System.Text.Json.Nodes.JsonNode.Parse("{\"a\":1,\"a\":2}")["a"]; }));
+        Same("past the end", "ArgumentOutOfRangeException: Index was out of range. Must be non-negative and less than the size of the collection. (Parameter 'index')",
+            Node(() => { var n = new System.Text.Json.Nodes.JsonArray(1)[3]; }));
+        Same("no parent object", "InvalidOperationException: The node must have a parent node of type 'JsonObject'.",
+            Node(() => System.Text.Json.Nodes.JsonValue.Create(1).GetPropertyName()));
+        Same("text that isn't JSON", "JsonException: '}' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 6.",
+            Node(() => System.Text.Json.Nodes.JsonNode.Parse("{\"a\": }")));
+        Section("nodes");
+    }
+
+    static void Documents()
+    {
+        Same("trailing comma", "JsonException: The JSON object contains a trailing comma at the end which is not supported in this mode. Change the reader options. LineNumber: 0 | BytePositionInLine: 7.",
+            Doc("{\"a\":1,}", _ => { }));
+        Same("nothing", "JsonException: The input does not contain any JSON tokens. Expected the input to start with a valid JSON token, when isFinalBlock is true. LineNumber: 0 | BytePositionInLine: 0.",
+            Doc("", _ => { }));
+        Same("two values", "JsonException: '2' is invalid after a single JSON value. Expected end of data. LineNumber: 0 | BytePositionInLine: 2.",
+            Doc("1 2", _ => { }));
+        Same("no such property", "KeyNotFoundException: The given key 'x' was not present in the dictionary.",
+            Doc("{\"a\":1}", e => e.GetProperty("x")));
+        Same("an object as a string", "InvalidOperationException: The requested operation requires an element of type 'String', but the target element has type 'Object'.",
+            Doc("{}", e => e.GetString()));
+        Same("a number as an array", "InvalidOperationException: The requested operation requires an element of type 'Array', but the target element has type 'Number'.",
+            Doc("5", e => e.GetArrayLength()));
+        Same("past the end", "IndexOutOfRangeException: Index was outside the bounds of the array.",
+            Doc("[1,2]", e => { JsonElement third = e[2]; }));
+        Same("not an int", "FormatException: One of the identified items was in an invalid format.",
+            Doc("1.5", e => e.GetInt32()));
+        Same("a default element", "InvalidOperationException: Operation is not valid due to the current state of the object.",
+            Doc("1", e => default(JsonElement).GetRawText()));
+        JsonElement stale = default;
+        Same("after Dispose", "ObjectDisposedException: Cannot access a disposed object.\nObject name: 'JsonDocument'.",
+            Doc("[1]", e => { stale = e; }) == "ok" ? Doc("2", _ => stale.GetArrayLength()) : "the first Parse failed");
+        Same("comments kept", "ArgumentOutOfRangeException: Comments cannot be stored in a JsonDocument, only the Skip and Disallow comment handling modes are supported. (Parameter 'value')",
+            Doc("1", _ => new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Allow }));
+        Section("documents");
     }
 
     // The example of docs/how-to/read-and-write-json.md.

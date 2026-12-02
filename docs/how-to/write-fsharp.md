@@ -233,6 +233,63 @@ let numbers = seq {
         printfn "finally" }
 ```
 
+## Read and write JSON with Thoth.Json
+
+C#'s `JsonSerializer` needs a source generator, which F# compilers don't run. F# programs use
+[Thoth.Json](https://thoth-org.github.io/Thoth.Json/) instead: decoders and encoders written as
+ordinary functions, with no reflection. `Thoth.Json.dll` comes with the SDK, made from Thoth's own
+source (`fsharp/thoth/`), and a program refers to it as to the packages Thoth.Json.Core and
+Thoth.Json.System.Text.Json, so the same code builds on .NET with those:
+
+<!-- sample: sdk/test/fixtures/fsthoth/Program.fs types -->
+```fsharp
+open Thoth.Json.Core
+open Thoth.Json.System.Text.Json
+
+type Pos = { X: int; Y: int }
+
+let point: Decoder<Pos> =
+    Decode.object (fun get ->
+        { X = get.Required.Field "x" Decode.int
+          Y = get.Required.Field "y" Decode.int })
+
+let encodePoint (p: Pos) =
+    Encode.object [ "x", Encode.int p.X; "y", Encode.int p.Y ]
+```
+
+`Decode.fromString point text` gives `Ok` with the value, or `Error` with Thoth's message, which
+says where in the document and what was wrong:
+
+<!-- sample: sdk/test/fixtures/fsthoth/Program.fs errors -->
+```fsharp
+match Decode.fromString point """{"x":"one"}""" with
+| Ok p -> printfn "%d" p.X
+| Error message -> printfn "%s" message
+```
+
+```text
+The following errors were found:
+
+Error at: `$.x`
+Expecting an int but instead got: "one"
+
+Error at: `$`
+Expecting an object with a field named `y` but instead got:
+{
+    "x": "one"
+}
+```
+
+`Encode.toString 0 (encodePoint p)` writes `{"x":1,"y":2}`; `Encode.toString 2` indents. Decoding
+runs on lib's `JsonDocument`, and encoding writes with its `Utf8JsonWriter`.
+
+What differs from the packages: there are no decoders or encoders for `Guid`, `Uri`, `bigint`,
+`DateTime`, `DateTimeOffset`, `TimeSpan` or enums (zerocore has no such types, or no way to parse
+them, and enums need reflection). And `Decoder<'T>` is an interface over lib's `JsonElement` alone,
+where Thoth's is generic over each backend's JSON type: a call to a generic method through an
+interface needs run-time support zero mode doesn't have. A program that only uses Thoth's functions
+doesn't notice.
+
 ## Write computation expressions
 
 Builders you write work as in .NET: `let!`, `and!`, `return`, `yield`, `for`, `while`, `use`,
@@ -888,6 +945,12 @@ The C64 has about 50 KB for a program and its memory, and some F# costs more the
   report with `Out.Write`, piece by piece.
 - **A function defined inside another one** that uses its values is a closure, made when the outer
   one runs. The game's frame loop is a function of its own, so that playing allocates nothing.
+- **A module-level `let mutable`** keeps a static constructor in the program: the compiler can't
+  work it out at build time, so every function that reads or writes the value first checks that it
+  has run. In the language model (`samples/C64Llm`), two such values cost 2.8 KB of memory and 7%
+  of its speed. A field in a type, `[<DefaultValue>] static val mutable`, holds the same value with
+  nothing to run: it starts at zero. Module values that never change, set from constants, cost
+  nothing.
 
 ## Use libraries
 

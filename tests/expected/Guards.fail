@@ -6,6 +6,10 @@ list-grew-in-scope|Arena "lists":|Arena.DebugChecks: collection's buffer was fre
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
 list-index|ArenaList: index out of range
+array-index|IndexOutOfRangeException
+span-index|IndexOutOfRangeException
+span-slice|Span: slice out of range
+copy-too-short|ReadOnlySpan: destination too short
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
@@ -40,6 +44,7 @@ string-builder-range|Unhandled exception: Index was out of range. Must be non-ne
 bad-pattern|Regex: missing ) at 0 in the pattern
 scratch-outer-scope|Arena.Scratch: a scope allocated inside a nested Arena.Scratch
 scratch-outer-list|Arena.Scratch: a ScratchList added to inside a nested Arena.Scratch
+scratch-outer-refs|Arena.Scratch: a ScratchRefList added to inside a nested Arena.Scratch
 scratch-outer-text|Arena.Scratch: a ScratchText appended to inside a nested Arena.Scratch
 ptr-null|Ptr: Value of a null Ptr
 ptr-after-reset|Arena "links":|Arena.DebugChecks: Ptr used after its item was freed

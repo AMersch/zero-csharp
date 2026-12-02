@@ -438,8 +438,17 @@ Inside `async { }` and `task { }` they work as in .NET: the builders run their p
 
 ## What it doesn't catch
 
-- **Bugs.** An index out of range, a failed cast, a null dereference or an overflow in `checked`
-  code still ends the program at once. They aren't thrown, so there's nothing to come back.
+- **A null dereference.** Reading a field or calling a method through a null reference is a fault
+  in the processor, not a throw, and ends the program at once. So is an integer division by zero
+  on x64 (Linux, macOS, Windows, UEFI); elsewhere it throws `DivideByZeroException`. The checks the
+  compiler makes itself do throw, as on .NET, and come back: an array or span index out of range
+  (`IndexOutOfRangeException`), a failed cast (`InvalidCastException`), an overflow in `checked`
+  code (`OverflowException`) and a store of the wrong type into an array
+  (`ArrayTypeMismatchException`). So do a slice or range that doesn't fit its span or array
+  (`ArgumentOutOfRangeException`) and a span's `CopyTo` into a shorter one (`ArgumentException`).
+  The type is .NET's, but the message is the short line zero mode prints when nothing catches it,
+  such as `IndexOutOfRangeException` or `Span: slice out of range`: a small machine has no room for
+  .NET's wording in every program that catches.
 - **A throw out of a static constructor** ends the program even inside `Catch.Run`: jumping out
   would leave the type half made. (A `Lazy<T>` whose factory throws is left as it was, and its next
   read runs the factory again.)

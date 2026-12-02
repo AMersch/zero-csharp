@@ -300,6 +300,27 @@ static char interrupt_shadow_stack[SHADOW_STACK_SIZE / 4] __attribute__((aligned
 // function and call that directly, linking it into every program.
 void (*zero_nesting_check)(void);
 
+// Set once a program has a C# interrupt handler (ticks, Interrupts.Attach;
+// each processor's runtime.c sets it). From then on zerocore runs a static
+// constructor with this core's interrupts held off (ClassConstructorRunner,
+// zerocore/Runtime/Startup.cs), so a handler never finds one half done.
+// Before, nothing interrupts C# code, and a constructor runs with
+// interrupts on: so a program without handlers never waits for one, and a
+// long one delays nothing. Not static, for the reason above.
+int32_t zero_handlers_started;
+
+// zero_irq_save/restore are the including file's.
+uint32_t zero_cctor_begin(void)
+{
+    return zero_handlers_started ? zero_irq_save() : 0xffffffffu;
+}
+
+void zero_cctor_end(uint32_t saved)
+{
+    if (saved != 0xffffffffu)
+        zero_irq_restore(saved);
+}
+
 // The RP2350's second core (lib/Multicore.cs) has shadow stacks of its own,
 // which arm/rp2350.c points this at when it starts the core (so only
 // programs that start it have them); which core is running is in SIO's

@@ -128,7 +128,7 @@ One caveat, stated plainly: this is not a clean-room implementation. It was writ
 On 2026-11-28 the two were compared mechanically. zerocore, `../lib` and the C and assembly runtimes were checked against zerolib as it stood upstream (fork commit `5c2a614`, before this project's own changes to it), and lines that .NET's MIT NativeAOT sources also contain were set aside, since both libraries draw on them:
 
 - Of about 15,000 meaningful lines, 35 match zerolib but not .NET. All of them are declarations the compiler or the .NET API dictates, such as `[RuntimeExport("RhpNewFast")]`, attribute constructors and `public struct Nullable<T> where T : struct`.
-- Comparing token sequences finds longer shared stretches in two files only. `System/Span.cs` shares .NET's span constructors with `throw` replaced by `Environment.FailFast`, which any library without catchable exceptions has to do. `System/SpanHelpers.cs` shares element-by-element copy loops.
+- Comparing token sequences finds longer shared stretches in two files only. `System/Span.cs` shares .NET's span constructors with `throw` replaced by a call to zerocore's own failure helper (`ThrowHelpers.Fail`). `System/SpanHelpers.cs` shares element-by-element copy loops.
 - Allocation, casts, startup, `string` and `object` share nothing longer than a few tokens.
 
 A text comparison shows what was copied, but it can't prove how something was written, so it supports the MIT license rather than guaranteeing it. If your company reviews the licenses of what it ships, this section and the notices file are what to give the reviewer. This isn't legal advice.

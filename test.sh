@@ -115,6 +115,8 @@ SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers
@@ -151,6 +153,8 @@ SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
@@ -199,6 +203,8 @@ DOS_SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Records
     Shapes
@@ -230,6 +236,8 @@ DOS_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"
@@ -340,6 +348,8 @@ ARM_SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers
@@ -370,6 +380,8 @@ ARM_SAMPLES=(
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
     JsonSerialization
     JsonSerializationErrors
     "${SMALL_SAMPLES[@]}"

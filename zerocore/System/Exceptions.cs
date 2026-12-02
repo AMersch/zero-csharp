@@ -62,7 +62,10 @@ namespace System
 
     public class ObjectDisposedException : InvalidOperationException
     {
-        public ObjectDisposedException(string objectName) : base("Cannot access a disposed object. Object name: '" + objectName + "'.") { }
+        // .NET's message: the object's name on a line of its own, when there is one.
+        public ObjectDisposedException(string objectName)
+            : base(string.IsNullOrEmpty(objectName) ? "Cannot access a disposed object."
+                : "Cannot access a disposed object." + Environment.NewLine + "Object name: '" + objectName + "'.") { }
         public ObjectDisposedException(string objectName, string message) : base(message) { }
     }
 
@@ -136,10 +139,12 @@ namespace System
         }
     }
 
-    // What `throw null` throws. A null dereference itself is still a crash.
+    // What `throw null` throws, and a call through a null reference the
+    // compiler checks. A null dereference it leaves to the processor is
+    // still a crash.
     public class NullReferenceException : Exception
     {
-        public NullReferenceException() : base("NullReferenceException") { }
+        public NullReferenceException() : base("Object reference not set to an instance of an object.") { }
         public NullReferenceException(string message) : base(message) { }
     }
 
@@ -155,7 +160,8 @@ namespace System
         public ArrayTypeMismatchException(string message) : base(message) { }
     }
 
-    // Convert's, for a conversion that never works (Convert.ToChar(1.5m)).
+    // A failed cast (Runtime/TypeCast.cs), and Convert's, for a conversion
+    // that never works (Convert.ToChar(1.5m)).
     public class InvalidCastException : Exception
     {
         public InvalidCastException() : base("Specified cast is not valid.") { }
@@ -165,25 +171,25 @@ namespace System
     // decimal's (Decimal.cs).
     public class ArithmeticException : Exception
     {
-        public ArithmeticException() : base("ArithmeticException") { }
+        public ArithmeticException() : base("Overflow or underflow in the arithmetic operation.") { }
         public ArithmeticException(string message) : base(message) { }
     }
 
     public class OverflowException : ArithmeticException
     {
-        public OverflowException() : base("OverflowException") { }
+        public OverflowException() : base("Arithmetic operation resulted in an overflow.") { }
         public OverflowException(string message) : base(message) { }
     }
 
     public class DivideByZeroException : ArithmeticException
     {
-        public DivideByZeroException() : base("DivideByZeroException") { }
+        public DivideByZeroException() : base("Attempted to divide by zero.") { }
         public DivideByZeroException(string message) : base(message) { }
     }
 
     public class FormatException : Exception
     {
-        public FormatException() : base("FormatException") { }
+        public FormatException() : base("One of the identified items was in an invalid format.") { }
         public FormatException(string message) : base(message) { }
     }
 }

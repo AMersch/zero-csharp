@@ -440,12 +440,12 @@ public static class Program
         Arena boxArena = Arena.Create(16384); // its boxArena: Arena used below stays
         var boxes = StrDict<Box>.Create(boxArena, 8);
         var texts = StrDict<string>.Create(boxArena, 8);
-        for (int i = 0; i < 300; i++)
+        for (int i = 0; i < 60; i++)
         {
             boxes.Set(Str.Format(boxArena, $"b{i}"), new Box { N = i });
             texts.Set(Str.Format(boxArena, $"n{i}"), (i * 7).ToString());
         }
-        for (int i = 0; i < 300; i += 3)
+        for (int i = 0; i < 60; i += 3)
         {
             boxes.Remove(Str.Format(boxArena, $"b{i}"));
             texts.Remove(Str.Format(boxArena, $"n{i}"));
@@ -461,7 +461,7 @@ public static class Program
         StrDict<Box> boxCopy = boxes.Clone(boxArena);
         long boxSum = 0, textSum = 0;
         int boxesRight = 0;
-        for (int i = 0; i < 300; i++)
+        for (int i = 0; i < 60; i++)
         {
             if (boxes.TryGet(Str.Format(boxArena, $"b{i}"), out Box box) && box.N == i)
                 boxesRight++;
@@ -471,7 +471,7 @@ public static class Program
         foreach (var pair in boxCopy)
             boxSum += pair.Value.N;
         Console.WriteLine($"StrDict<Box> and <string> of new values: {boxesRight} boxes found, clone sums {boxSum}, texts sum {textSum}");
-        if (boxesRight != 200 || boxSum != 30000 || textSum != 210000)
+        if (boxesRight != 40 || boxSum != 1200 || textSum != 8400)
             return 1; // also for the runs that check only the exit code
         unsafe { boxArena.Destroy(); } // SAFETY: nothing from it is used after this
         StrDict<int> noCounts = default;

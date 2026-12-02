@@ -109,6 +109,19 @@ namespace System
         public static implicit operator T?(T value) => new T?(value);
 
         public static explicit operator T(T? value) => value.Value;
+
+        // .NET's overrides. Without them, calling one would box the Nullable
+        // itself, which zero mode refuses; these call T's, on a T.
+        public override bool Equals(object other)
+        {
+            if (!hasValue)
+                return other == null;
+            return other != null && value.Equals(other);
+        }
+
+        public override int GetHashCode() => hasValue ? value.GetHashCode() : 0;
+
+        public override string ToString() => hasValue ? value.ToString() : "";
     }
 
     public struct RuntimeTypeHandle

@@ -1,5 +1,5 @@
 // Example: equality, hash codes, order and printing as .NET 11 has them:
-// NaN hash codes.
+// NaN hash codes and Nullable<T>'s methods.
 // Exit code = number of failed checks.
 // Build: ./build.sh Equality
 
@@ -47,6 +47,11 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string Opaque(string value) => value;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int? Opaque(int? value) => value;
+
+    static string Show<T>(T value) => value.ToString();
+
     static int Main()
     {
         double positiveNaN = BitConverter.Int64BitsToDouble(Opaque(0x7FF8) * 0x1000000000000L);
@@ -64,6 +69,15 @@ public static class Program
         var byDouble = new Dictionary<double, int> { { double.NaN, 1 } };
         Check("a NaN key finds a NaN with other bits", byDouble.ContainsKey(positiveNaN));
         Section("NaN hash codes");
+
+        int? some = Opaque((int?)5), none = Opaque((int?)null);
+        Check("Nullable.ToString", some.ToString() == "5" && none.ToString() == "");
+        Check("Nullable.GetHashCode",
+            none.GetHashCode() == 0 && some.GetHashCode() == 5.GetHashCode());
+        Check("Nullable.Equals",
+            none.Equals(null) && some.Equals(5) && !some.Equals(null) && !some.Equals(5L));
+        Check("and in generic code", Show(some) == "5" && Show(none) == "");
+        Section("Nullable methods");
 
         Console.WriteLine(s_failures == 0 ? "All checks passed." : s_failures + " checks failed.");
         return s_failures;

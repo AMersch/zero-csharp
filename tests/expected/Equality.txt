@@ -1,2 +1,3 @@
 PASS NaN hash codes (3 checks)
+PASS Nullable methods (4 checks)
 All checks passed.

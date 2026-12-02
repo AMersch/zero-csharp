@@ -15,7 +15,7 @@ root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$here/Program.cs" "$work/"
+cp "$here/Program.cs" "$root/scripts/zerocore-shims.cs" "$work/"
 mkdir "$work/zero"
 # Everything moves into ZeroTest; the usings a file got for free from being
 # inside System.* come with it. zerocore's string.FromChars is .NET's

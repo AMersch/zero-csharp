@@ -69,7 +69,8 @@ public static class Program
         CX16.StartRecording();                  // in the emulator started with -wav: record from here
 
         // What Pcm refuses.
-        Check("rates that aren't", !CX16.Pcm.Play(square, 0) && !CX16.Pcm.Play(square, -1) && !CX16.Pcm.Play(square, 48829));
+        Check("rates that aren't", !CX16.Pcm.Play(square, 0) && !CX16.Pcm.Play(square, -1) && !CX16.Pcm.Play(square, 48829)
+            && !CX16.Pcm.Play(square, 100) && !CX16.Pcm.PlayBanked(100, 100, 150));
         Check("no whole sample", !CX16.Pcm.Play(new byte[0], 8000) && !CX16.Pcm.Play(new byte[1], 8000, sixteenBit: true)
             && !CX16.Pcm.Play(new byte[3], 8000, sixteenBit: true, stereo: true));
         Check("outside the banks", !CX16.Pcm.PlayBanked(-1, 100, 8000) && !CX16.Pcm.PlayBanked(Banks.Size - 50, 100, 8000) && !CX16.Pcm.PlayBanked(0, 0, 8000));

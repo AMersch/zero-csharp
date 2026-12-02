@@ -99,7 +99,7 @@ public static partial class CX16
         /// and `below` from there to `height` rows; first and second count from y. As many columns as the shortest
         /// span has. Rows may reach past the picture's 240, up to 256, for a second picture further down (see
         /// CX16.Bitmap.Show). The source is the one Source set, as for Draw. One call for the whole picture is far
-        /// faster than one a column. What is outside the screen's width is cut off.
+        /// faster than one a column. What is outside the screen's width is cut off. A column starts in the source's first 256 rows at most (start[i] is a ushort: 0 to 255.99 pixels).
         /// </summary>
         public static void Columns(int x, int y, int height, ReadOnlySpan<byte> first, ReadOnlySpan<byte> second,
             ReadOnlySpan<ushort> across, ReadOnlySpan<ushort> start, ReadOnlySpan<ushort> step, int above, int below)

@@ -15,7 +15,7 @@
 // The samples are signed: 0 is silence, 8-bit ones go from -128 to 127 (in a byte, 128
 // to 255 are the negative half). A WAV file's 8-bit samples are unsigned: take 128 off
 // each (flip the top bit). 16-bit samples are the low byte first, stereo is left before
-// right. The rate is in Hz, up to 48828; the chip has steps of 381 Hz.
+// right. The rate is in Hz, from 191 to 48828; the chip has steps of 381 Hz.
 //
 // The sound is played by an interrupt that this hooks on first use: nothing else may hook the interrupt vector
 // above it (the program's end puts the old one back only if this is the last).
@@ -51,14 +51,14 @@ public static partial class CX16
             if (hertz <= 0 || hertz > 48828)
                 return 0;
             int step = (hertz * 128 + 24414) / 48828;
-            return step < 1 ? 1 : step;
+            return step;                    // 0 below about 190 Hz: the chip's slowest rate is 381 Hz
         }
 
         static int Format(bool sixteenBit, bool stereo) => (sixteenBit ? 1 : 0) | (stereo ? 2 : 0);
 
         /// <summary>
         /// Plays signed samples from an array, in the background, once or again and again. False, and nothing changes,
-        /// for a rate that isn't 1 to 48828 Hz or an array without one whole sample.
+        /// for a rate that isn't 191 to 48828 Hz or an array without one whole sample.
         /// </summary>
         public static bool Play(byte[] samples, int rate, bool sixteenBit = false, bool stereo = false, bool loop = false)
         {

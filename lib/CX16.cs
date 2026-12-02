@@ -175,7 +175,7 @@ public static partial class CX16
         }
     }
 
-    /// <summary>Writes text at a column and row, without moving Out's cursor. Returns the column after it, counted from the row it began in: past the end of the row if the text went on in the next. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
+    /// <summary>Writes text at a column and row, without moving Out's cursor. The screen takes Latin-1 codes once Clear (or SetCharset(CharsetIso)) has switched it to ISO text; before that it shows PETSCII's. Returns the column after it, counted from the row it began in: past the end of the row if the text went on in the next. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
     public static int Print(int column, int row, string text, int color = White)
     {
         if (text == null)
@@ -417,7 +417,7 @@ public static partial class CX16
     /// <summary>The next key pressed, as its character ('a', 'A', '1', ' ', '\n' for RETURN), or 0 if no key waits. Keys without an ASCII character come as the KERNAL's own codes (cursor down is 17, F1 is 133).</summary>
     public static int ReadKey() => cx16_key();
 
-    /// <summary>A joystick: Up, Down, Left, Right, Fire and Fire2, added up; 0 when it is at rest. Number 0 is the keyboard (cursor keys, Alt and Ctrl), 1-4 are the controller ports. A controller that isn't there reads as 128.</summary>
+    /// <summary>A joystick: Up, Down, Left, Right, Fire and Fire2, added up; 0 when it is at rest. Number 0 is the keyboard (cursor keys, Alt and Ctrl), 1-4 are the controller ports. A controller that isn't there, or a number above 4, reads as 128.</summary>
     public static int Joystick(int number = 0) => (uint)number > 4 ? 128 : cx16_joystick(number);
 
     // ---- sound -----------------------------------------------------------------------

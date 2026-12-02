@@ -2,7 +2,8 @@
 // reads the real-time clock (once, then it counts jiffies), CX16.SetDateTime sets
 // it, Clock.Monotonic starts at a random moment, and CX16.Entropy gives 24
 // random bits. This sets the machine's clock, to dates in the 2020s and 2030s,
-// and puts the time back at the end (to the second: the X16's clock has no more).
+// and puts the time back at the end (to the second: the X16's clock has no more, and the seconds the
+// run took are lost: a real machine's clock is left that much behind).
 // The emulator is started with -rtc, which gives it the computer's time.
 // Exit code = number of failed checks.
 // Build: ./build.sh --cx16 ClockSeed

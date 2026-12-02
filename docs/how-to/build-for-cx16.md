@@ -490,7 +490,7 @@ if (!CX16.Pcm.IsPlaying) CX16.Pcm.Stop();
 ```
 
 - **The samples are signed**, 16-bit ones low byte first, stereo left before right. A WAV file's 8-bit samples are
-  unsigned: flip the top bit of each. Rates are 1 to 48828 Hz, in the chip's steps of 381 Hz (8000 plays at 8011).
+  unsigned: flip the top bit of each. Rates are 191 to 48828 Hz, in the chip's steps of 381 Hz (8000 plays at 8011).
 - **Nothing to call while it plays:** the chip interrupts when its 4 KB buffer is down to 1 KB, and a handler in the
   runtime fills it up. The handler is hooked into the KERNAL's interrupt vector ($0314) at the first `Play`, and
   taken out when the program ends.

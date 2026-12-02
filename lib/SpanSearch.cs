@@ -415,11 +415,25 @@ namespace System
         // As .NET's: a Span<char> keeps its own type when trimmed of whitespace,
         // and Trim of a value or a set of values works on any span (a Span<T>
         // gives a Span<T>). Unlike the char overloads, an empty set trims nothing.
-        // The Span<T> forms slice the span by the read-only form's answer.
+        // The Span<T> forms give the read-only form's answer back as writable.
 
-        public static Span<char> Trim(this Span<char> span) => span.TrimStart().TrimEnd();
-        public static Span<char> TrimStart(this Span<char> span) => span.Slice(span.Length - ((ReadOnlySpan<char>)span).TrimStart().Length);
-        public static Span<char> TrimEnd(this Span<char> span) => span.Slice(0, ((ReadOnlySpan<char>)span).TrimEnd().Length);
+        public static Span<char> Trim(this Span<char> span) => Within(span, ((ReadOnlySpan<char>)span).Trim());
+
+        // The part of span that slice (a read-only part of the same memory) is,
+        // writable. Not span.Slice: its range check, never failing here, costs
+        // a few hundred bytes on a microcontroller.
+        static Span<T> Within<T>(Span<T> span, ReadOnlySpan<T> slice)
+        {
+            unsafe
+            {
+                // SAFETY: slice lies inside span (a trim of it), so this is
+                // span's own memory, with span's writability.
+                return MemoryMarshal.CreateSpan(ref Unsafe.AsRef(in MemoryMarshal.GetReference(slice)), slice.Length);
+            }
+        }
+
+        public static Span<char> TrimStart(this Span<char> span) => Within(span, ((ReadOnlySpan<char>)span).TrimStart());
+        public static Span<char> TrimEnd(this Span<char> span) => Within(span, ((ReadOnlySpan<char>)span).TrimEnd());
 
         /// <summary>The span without <paramref name="trimElement"/> at either end.</summary>
         public static ReadOnlySpan<T> Trim<T>(this ReadOnlySpan<T> span, T trimElement) where T : IEquatable<T>?
@@ -461,12 +475,12 @@ namespace System
             return span.Slice(0, end);
         }
 
-        public static Span<T> Trim<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => span.TrimStart(trimElement).TrimEnd(trimElement);
-        public static Span<T> TrimStart<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => span.Slice(span.Length - ((ReadOnlySpan<T>)span).TrimStart(trimElement).Length);
-        public static Span<T> TrimEnd<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => span.Slice(0, ((ReadOnlySpan<T>)span).TrimEnd(trimElement).Length);
-        public static Span<T> Trim<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => span.TrimStart(trimElements).TrimEnd(trimElements);
-        public static Span<T> TrimStart<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => span.Slice(span.Length - ((ReadOnlySpan<T>)span).TrimStart(trimElements).Length);
-        public static Span<T> TrimEnd<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => span.Slice(0, ((ReadOnlySpan<T>)span).TrimEnd(trimElements).Length);
+        public static Span<T> Trim<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => Within(span, ((ReadOnlySpan<T>)span).Trim(trimElement));
+        public static Span<T> TrimStart<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => Within(span, ((ReadOnlySpan<T>)span).TrimStart(trimElement));
+        public static Span<T> TrimEnd<T>(this Span<T> span, T trimElement) where T : IEquatable<T>? => Within(span, ((ReadOnlySpan<T>)span).TrimEnd(trimElement));
+        public static Span<T> Trim<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => Within(span, ((ReadOnlySpan<T>)span).Trim(trimElements));
+        public static Span<T> TrimStart<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => Within(span, ((ReadOnlySpan<T>)span).TrimStart(trimElements));
+        public static Span<T> TrimEnd<T>(this Span<T> span, ReadOnlySpan<T> trimElements) where T : IEquatable<T>? => Within(span, ((ReadOnlySpan<T>)span).TrimEnd(trimElements));
 
         // ---- lines and runes --------------------------------------------------------
 

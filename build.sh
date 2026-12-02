@@ -102,6 +102,7 @@ SMALL_SAMPLES=(
     SmallScratch
     SmallCatches
     SmallScratchBuffer
+    SmallFormatScope
     SmallDot
     SmallStack
     SmallConsoleError
@@ -193,7 +194,7 @@ ALL_SAMPLES=(
 # program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallFormatScope Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.

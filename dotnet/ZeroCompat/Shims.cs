@@ -182,6 +182,9 @@ namespace System.Runtime
 
         public static unsafe bool StaticsReferInto(void* start, void* end) => false;
 
+        // As zerocore's: memory from the heap, for an allocator's overflow.
+        public static unsafe void* AllocateFromHeap(nuint size) => System.Runtime.InteropServices.NativeMemory.AllocZeroed(size);
+
         // As zerocore's: puts the setting aside until Dispose, so a value
         // kept in a static isn't made in an object scope. The GC owns every
         // object here, so only the setting is kept and put back.

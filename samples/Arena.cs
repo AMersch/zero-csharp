@@ -461,6 +461,24 @@ public static class Program
         second2.Dispose();
         Console.WriteLine($"Dispose after using, newer scope on the same arena: left it open with its objects: {secondOpen && inSecond.Length == 4}");
         unsafe { frame.Reset(); other.Destroy(); } // SAFETY: nothing from them is kept.
+
+        // F#'s printf scope inside an object scope: what doesn't fit in its
+        // small buffer goes to the object scope's arena, as it would without.
+        Arena.ObjectScope printing;
+        unsafe { printing = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        bool overflowInArena;
+        using (printing)
+        {
+            nuint usedBefore = frame.Used;
+            Arena.FormatScope format;
+            unsafe { format = Arena.OpenFormatScope(); } // SAFETY: nothing made inside is kept.
+            using (format)
+            {
+                string text = new string('z', 3000);
+                overflowInArena = text.Length == 3000 && frame.Used >= usedBefore + 6000;
+            }
+        }
+        Console.WriteLine($"Text too big for printf's buffer went to the object scope's arena: {overflowInArena}");
         unsafe { frame.Destroy(); } // SAFETY: as above.
 
         // zerocore's own caches (the default comparers, the encodings) made for

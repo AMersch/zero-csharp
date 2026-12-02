@@ -1231,8 +1231,9 @@ public partial struct Arena
     // Each thread's format buffer (OpenFormatScope): objects are bumped in
     // [Start, End); Outer is where they went before the scope, for a
     // ToString of the program's and for what doesn't fit. Made on a thread's
-    // first printf, from malloc, and kept: a thread that ends leaves its
-    // buffer behind, as it would its own heap objects.
+    // (or fiber's) first printf, from malloc, and kept: a thread that ends
+    // leaves its buffer behind, as it would its own heap objects; a fiber's
+    // goes when it ends.
     internal struct FormatBuffer
     {
         internal byte* Start;
@@ -1243,6 +1244,27 @@ public partial struct Arena
     }
 
     [ThreadStatic] static FormatBuffer* t_formatBuffer;
+
+    // Fibers (Fibers.cs) each have a buffer of their own, made on their
+    // first printf: a fiber can wait inside a format scope (in a value's
+    // ToString), and another's scope on the same buffer would end in the
+    // middle of its objects. The scheduler swaps the thread's buffer on every
+    // switch through Swap, which the first format scope sets: programs
+    // without printf don't link Swap, and programs without fibers never call
+    // it (the pointer, in a class of its own, is laid out wherever printf
+    // or fibers are).
+    internal static class FormatBuffers
+    {
+        internal static delegate*<void*, void*> s_swap;
+
+        // Puts buffer (null: none yet) in place, and returns what was there.
+        internal static void* Swap(void* buffer)
+        {
+            void* previous = t_formatBuffer;
+            t_formatBuffer = (FormatBuffer*)buffer;
+            return previous;
+        }
+    }
 
     // 4 KB holds what a line of printf makes; 1 KB on a microcontroller or a
     // Commodore 64 (page sizes of 1 KB and 256 bytes, as ScratchBlockSize).
@@ -1266,6 +1288,10 @@ public partial struct Arena
                 System.Runtime.InteropServices.NativeMemory.Clear(at, size);
                 return at;
             }
+            // Outside any object scope, objects went to calloc (a null
+            // function in the setting).
+            if (buffer->Outer.Allocate == null)
+                return System.Runtime.ObjectAllocator.AllocateFromHeap(size);
             return buffer->Outer.Allocate(buffer->Outer.Context, size);
         }
     }
@@ -1304,6 +1330,7 @@ public partial struct Arena
                 buffer->End = buffer->Start + size;
                 buffer->Depth = 0;
                 t_formatBuffer = buffer;
+                FormatBuffers.s_swap = &FormatBuffers.Swap;
             }
             // The outermost scope starts from an empty buffer. (After a throw
             // that jumped out of a scope, Depth stays above 0: objects then

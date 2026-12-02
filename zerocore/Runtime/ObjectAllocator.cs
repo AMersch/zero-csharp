@@ -47,6 +47,18 @@ namespace System.Runtime
         internal static bool HasAllocate(void* setting)
             => setting != null && ((Setting*)setting)->Allocate != null;
 
+        /// <summary>
+        /// <paramref name="size"/> zeroed bytes from calloc, as an object made
+        /// with no allocator set gets (GC.GetTotalAllocatedBytes counts them),
+        /// whatever allocator is set: for an allocator that sends what it can't
+        /// hold where objects would have gone without it. Null if out of memory.
+        /// </summary>
+        public static void* AllocateFromHeap(nuint size)
+        {
+            System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
+            return Platform.calloc(1, size);
+        }
+
         // Gives back an object that came from calloc (made with no allocator
         // set). Nothing may use it afterwards: the collections free the arrays
         // they outgrow with it (System/Collections/Generic/CollectionMemory.cs).

@@ -30,6 +30,7 @@ namespace System.Collections.Generic
 
         internal T[] _items;     // null until the first item, or capacity 0
         private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private T[] _sorting;    // the array a Sort is in, kept until it ends
         internal int _size;
         internal int _version;
 
@@ -77,20 +78,36 @@ namespace System.Collections.Generic
                     throw new ArgumentOutOfRangeException("value", "capacity was less than the current size.");
                 if (value == Capacity)
                     return;
-                T[] old = _items;
-                if (value > 0)
-                {
-                    T[] items = CollectionMemory.NewArray<T>(value, _home);
-                    if (_size > 0)
-                        new ReadOnlySpan<T>(old, 0, _size).CopyTo(items);
-                    _items = items;
-                }
-                else
-                {
-                    _items = null;
-                }
-                CollectionMemory.Free(old, _home);
+                FreeOld(MoveTo(value));
             }
+        }
+
+        // Moves the items to a new array of length value (none for 0): the
+        // old array, for FreeOld once nothing reads it any more.
+        private T[] MoveTo(int value)
+        {
+            T[] old = _items;
+            if (value > 0)
+            {
+                T[] items = CollectionMemory.NewArray<T>(value, _home);
+                if (_size > 0)
+                    new ReadOnlySpan<T>(old, 0, _size).CopyTo(items);
+                _items = items;
+            }
+            else
+            {
+                _items = null;
+            }
+            return old;
+        }
+
+        // Gives back an array the list has moved out of, unless a Sort is
+        // still in it (a comparer that adds to the list moves it, and the
+        // sort goes on in the old array, as in .NET; Sort frees it at the end).
+        internal void FreeOld(T[] old)
+        {
+            if (old != _sorting)
+                CollectionMemory.Free(old, _home);
         }
 
         /// <summary>How many items there are.</summary>
@@ -167,7 +184,11 @@ namespace System.Collections.Generic
         }
 
         // Room for at least capacity items: twice the array, or 4, or capacity.
-        private void Grow(int capacity)
+        private void Grow(int capacity) => FreeOld(GrowKeepingOld(capacity));
+
+        // Grow, but the old array is the caller's to give to FreeOld: for
+        // items copied in from a span that may be over it.
+        internal T[] GrowKeepingOld(int capacity)
         {
             int length = Capacity;
             int newCapacity = length == 0 ? DefaultCapacity : 2 * length;
@@ -175,7 +196,7 @@ namespace System.Collections.Generic
                 newCapacity = MaxLength;
             if (newCapacity < capacity)
                 newCapacity = capacity;
-            Capacity = newCapacity;
+            return MoveTo(newCapacity);
         }
 
         /// <summary>Makes room for at least capacity items: the capacity.</summary>
@@ -592,8 +613,22 @@ namespace System.Collections.Generic
         {
             CheckRange(index, count);
             if (count > 1)
-                ArraySortHelper.Sort(new Span<T>(_items, index, count), comparer);
+            {
+                T[] items = _items;
+                T[] outer = _sorting; // a Sort of this list in a comparer of this one
+                _sorting = items;
+                ArraySortHelper.Sort(new Span<T>(items, index, count), comparer);
+                EndSort(items, outer);
+            }
             _version++;
+        }
+
+        // After sorting items: frees them if the comparer moved the list out.
+        private void EndSort(T[] items, T[] outer)
+        {
+            _sorting = outer;
+            if (_items != items)
+                FreeOld(items);
         }
 
         /// <summary>Sorts the items by comparison.</summary>
@@ -602,7 +637,13 @@ namespace System.Collections.Generic
             if (comparison == null)
                 throw new ArgumentNullException("comparison");
             if (_size > 1)
-                ArraySortHelper.Sort(new Span<T>(_items, 0, _size), comparison);
+            {
+                T[] items = _items;
+                T[] outer = _sorting;
+                _sorting = items;
+                ArraySortHelper.Sort(new Span<T>(items, 0, _size), comparison);
+                EndSort(items, outer);
+            }
             _version++;
         }
 
@@ -705,9 +746,13 @@ namespace System.Collections.Generic
                 throw new ArgumentNullException("list");
             if (source.Length > 0)
             {
+                // source may be over the list's own items: their array stays
+                // until they are copied (CollectionsMarshal.AsSpan).
+                T[] old = null;
                 if (list.Capacity - list._size < source.Length)
-                    list.EnsureCapacity(checked(list._size + source.Length));
+                    old = list.GrowKeepingOld(checked(list._size + source.Length));
                 source.CopyTo(new Span<T>(list._items, list._size, source.Length));
+                list.FreeOld(old);
                 list._size += source.Length;
                 list._version++;
             }
@@ -730,11 +775,13 @@ namespace System.Collections.Generic
                 throw new ArgumentOutOfRangeException("index", "Index must be within the bounds of the List.");
             if (source.Length > 0)
             {
+                T[] old = null; // as in AddRange
                 if (list.Capacity - list._size < source.Length)
-                    list.EnsureCapacity(checked(list._size + source.Length));
+                    old = list.GrowKeepingOld(checked(list._size + source.Length));
                 if (index < list._size)
                     new ReadOnlySpan<T>(list._items, index, list._size - index).CopyTo(new Span<T>(list._items, index + source.Length, list._size - index));
                 source.CopyTo(new Span<T>(list._items, index, source.Length));
+                list.FreeOld(old);
                 list._size += source.Length;
                 list._version++;
             }

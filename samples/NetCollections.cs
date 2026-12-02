@@ -12,6 +12,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace NetCollectionsSample;
 
@@ -99,6 +100,26 @@ public static class Program
         foreach (Person p in people)
             order.Append(p.Name);
         Same("Sort of equal keys", "apdgjmbehqknoifclr", order.ToString());
+
+        // A span over a list's own items, added to it: the list grows, and
+        // its old array (which the span is over) must last until the copy.
+        var doubled = new List<int> { 1, 2, 3, 4 };
+        doubled.AddRange(CollectionsMarshal.AsSpan(doubled));
+        var inserted = new List<int> { 1, 2, 3, 4 };
+        inserted.InsertRange(1, CollectionsMarshal.AsSpan(inserted));
+        Same("AddRange, InsertRange of its own span", "1 2 3 4 1 2 3 4 / 1 1 2 3 4 2 3 4", Join(doubled) + " / " + Join(inserted));
+
+        // A comparison that adds to the full list it sorts: the list moves to
+        // a bigger array, and the sort goes on in the old one, which must not
+        // be freed under it (Windows' page heap catches that).
+        var growing = new List<int> { 4, 3, 2, 1 };
+        growing.Sort((a, b) =>
+        {
+            if (growing.Count == growing.Capacity)
+                growing.Add(0);
+            return a.CompareTo(b);
+        });
+        Same("Sort whose comparison adds", "4 3 2 1 0", Join(growing));
 
         int total = 0;
         foreach (int n in numbers)

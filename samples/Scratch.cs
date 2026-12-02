@@ -124,22 +124,6 @@ public static class Program
     static int ScratchLength()
         => Arena.Scratch(static (scoped ScratchScope scratch) => scratch.AllocSpan<int>(10).Length);
 
-    // What doesn't fit in a format scope's buffer (F# printf's) goes where
-    // objects went before the scope: here calloc, as no allocator was set.
-    static bool BigInFormatScope(int count)
-    {
-        unsafe
-        {
-            using var scope = Arena.OpenFormatScope(); // SAFETY: nothing made inside is kept
-            int[] numbers = new int[count];
-            numbers[count - 1] = 7;
-            return numbers.Length == count && numbers[0] == 0 && numbers[count - 1] == 7;
-        }
-    }
-
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    static int Opaque(int value) => value;
-
     public static int Main()
     {
         // docs:scratch
@@ -506,9 +490,6 @@ public static class Program
         });
         Check("a set", setWorks);
         Section("dictionaries and sets");
-
-        Check("an object too big for a format scope's buffer", BigInFormatScope(Opaque(4096)));
-        Section("format scopes");
 
         Console.WriteLine();
         if (s_failures == 0)

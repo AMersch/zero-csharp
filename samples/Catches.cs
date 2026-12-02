@@ -183,6 +183,14 @@ public static class Program
         Check(e is InvalidCastException, "a cast to the wrong type throws InvalidCastException");
         Check(Numbers[0] == 1 && Numbers[1] == 2 && Words[0] == "a", "and none of them changed what they would have");
 
+        // A closed StringWriter refuses writes, as .NET's, and keeps its text.
+        var closed = new StringWriter();
+        closed.Write("kept");
+        closed.Dispose();
+        e = Catch.Run(() => closed.Write('x'));
+        Check(e is ObjectDisposedException, "a closed StringWriter throws ObjectDisposedException");
+        Check(closed.ToString() == "kept" && closed.GetStringBuilder().Length == 4, "and keeps its text");
+
         // A function: its result, or default when it throws.
         e = Catch.Run(() => 6 * 7, out int answer);
         Check(e == null && answer == 42, "a function's result comes back");

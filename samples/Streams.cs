@@ -278,18 +278,29 @@ public static class Program
         Check("StreamWriter: UTF-16 through a small buffer", SmallBufferWritesAll());
         Section("StreamWriter");
 
-        // StringWriter formats with its provider, and refuses writes once closed.
+        // StringWriter formats with its provider, or with what a subclass's
+        // FormatProvider gives. (Writes once closed throw: Catches checks that.)
         var comma = new System.Globalization.NumberFormatInfo { NumberDecimalSeparator = "," };
         var text = new StringWriter(comma);
         text.Write(1.5);
         text.Write("|{0}|", 2.5);
         text.Write((object)3.5);
         Check("StringWriter: its format provider", text.ToString() == "1,5|2,5|3,5");
-        text.Dispose();
-        Check("StringWriter: no writes once closed", Catch.Run(() => text.Write('x')) is ObjectDisposedException);
-        Check("StringWriter: its text once closed", text.ToString() == "1,5|2,5|3,5" && text.GetStringBuilder().Length == 11);
+        var own = new CommaWriter();
+        own.Write(1.5);
+        own.WriteLine("|{0}", 2.5);
+        Check("StringWriter: a subclass's FormatProvider", own.ToString() == "1,5|2,5" + own.NewLine);
         Section("StringWriter");
 
         return s_failures;
     }
+}
+
+// A writer whose FormatProvider is its own, not the constructor's.
+class CommaWriter : StringWriter
+{
+    static readonly System.Globalization.NumberFormatInfo s_comma =
+        new System.Globalization.NumberFormatInfo { NumberDecimalSeparator = "," };
+
+    public override IFormatProvider FormatProvider => s_comma;
 }

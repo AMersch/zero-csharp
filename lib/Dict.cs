@@ -223,7 +223,6 @@ public struct Dict<TKey, TValue, TComparer>
                 i = entry->Next;
             }
         }
-    Done:
         if (mine)
             Unclaim();
         return removed;

@@ -935,6 +935,9 @@ namespace System.Threading.Tasks
 
         [ThreadStatic] static DelayTimer? t_first, t_last;
         [ThreadStatic] static bool t_fiber;
+        // The fiber is in its own sleep, until the first is due: not in one
+        // a Due callback went into, which mustn't be cut short.
+        [ThreadStatic] static bool t_idle;
         [ThreadStatic] static unsafe Fiber.Record* t_record;
 
         internal static int Milliseconds(TimeSpan delay)
@@ -1062,7 +1065,7 @@ namespace System.Threading.Tasks
             unsafe
             {
                 // SAFETY: the timer fiber's record, alive while t_fiber.
-                if (t_record != null && t_record != Fiber.CurrentRecord)
+                if (t_idle && t_record != null && t_record != Fiber.CurrentRecord)
                     Fiber.WakeEarly(t_record);
             }
         }
@@ -1081,7 +1084,11 @@ namespace System.Threading.Tasks
                     due.Due();
                 }
                 if (t_first != null)
+                {
+                    t_idle = true;
                     Fiber.Sleep((t_first._due - now + 999_999) / 1_000_000);
+                    t_idle = false;
+                }
             }
             unsafe { t_record = null; } // SAFETY: a plain store
             t_fiber = false;

@@ -403,6 +403,39 @@ public static class Program
             End("Stopped in a scope");
         }
 
+        // A handler that sleeps sleeps the whole time, even when another
+        // fiber changes its timer's interval, or stops it, meanwhile.
+        {
+            var slept = new long[2];
+            var full = new bool[2];
+            for (int i = 0; i < 2; i++)
+            {
+                int which = i;
+                var timer = new Timer(10);
+                timer.Elapsed += (sender, e) =>
+                {
+                    long start = Clock.Monotonic;
+                    full[which] = Fiber.Sleep(200, new CancellationTokenSource().Token);
+                    timer.Stop();
+                    Volatile.Write(ref slept[which], Milliseconds(start));
+                };
+                timer.Start();
+                if (which == 0)
+                    Fiber.Spawn(timer, static t => { Fiber.Sleep(50); t.Interval = 1000; });
+                else
+                    Fiber.Spawn(timer, static t => { Fiber.Sleep(50); t.Stop(); });
+                Fiber.Run();
+                // Done by now; with .NET's own timers (dotnet/test.sh
+                // --bcl-types) the handler runs on a pool thread, which
+                // Fiber.Run doesn't wait for.
+                for (int waited = 0; Volatile.Read(ref slept[which]) == 0 && waited < 200; waited++)
+                    Fiber.Sleep(10);
+            }
+            Check($"not cut short by Interval: {slept[0]} ms", slept[0] >= 200 && full[0]);
+            Check($"not cut short by Stop: {slept[1]} ms", slept[1] >= 200 && full[1]);
+            End("Sleep in a handler");
+        }
+
         return s_failures;
     }
 

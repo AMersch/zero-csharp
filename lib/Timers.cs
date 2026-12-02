@@ -72,6 +72,9 @@ internal abstract class TimerFiber
         // Bumped by every Schedule: the fiber then starts counting again.
         public int Generation;
         public bool Running;
+        // In its own sleep until the next tick, not in a handler's: only
+        // that one is ended early when the timer changes.
+        public bool Idle;
         public Fiber.Record* Record;    // the fiber, once it has started
 #if ZERO_DOTNET
         // Real .NET: native memory, where the GC neither sees a reference nor
@@ -183,14 +186,15 @@ internal abstract class TimerFiber
     }
 
     // Ends the fiber's sleep, so it sees what changed now rather than at the
-    // tick it was waiting for.
+    // tick it was waiting for. Not a sleep in a handler (Fiber.Sleep there
+    // sleeps the whole time): after the handler, the fiber looks anyway.
     static void WakeFiber(Control* control)
     {
         unsafe
         {
             // SAFETY: a live block; its fiber's record, alive while it runs.
             Fiber.Record* fiber = control->Record;
-            if (fiber != null && fiber != Fiber.CurrentRecord)
+            if (control->Idle && fiber != null && fiber != Fiber.CurrentRecord)
                 Fiber.WakeEarly(fiber);
         }
     }
@@ -216,7 +220,9 @@ internal abstract class TimerFiber
                 if (now < due)
                 {
                     // Milliseconds, rounded up: Sleep wakes at the earliest then.
+                    control->Idle = true;
                     Fiber.Sleep((due - now + 999_999) / 1_000_000);
+                    control->Idle = false;
                     continue;
                 }
 

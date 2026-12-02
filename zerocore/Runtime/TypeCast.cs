@@ -65,7 +65,7 @@ namespace System.Runtime
             if (from == to || !IsReference(from) || !IsReference(to))
                 return false;
             if (to->IsInterface)
-                return ImplementsOrFails(from, to);
+                return Implements(from, to) || NoVariance(to);
             if (to->IsParameterized)
                 return ArrayFits(from, to);
             // An array of interfaces is an object[] (an interface's method
@@ -131,6 +131,17 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static bool IsReference(MethodTable* type)
             => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
+
+        // Where a store or an array cast meets a variant interface the type
+        // doesn't implement outright, the answer could be yes by variance:
+        // stop, as a cast does, rather than say no. (No MayVary here: a
+        // program that stores into arrays must not carry it.)
+        private static bool NoVariance(MethodTable* target)
+        {
+            if (target->HasGenericVariance)
+                Environment.FailFast("Casts that need generic variance aren't supported");
+            return false;
+        }
 
         // Generic variance isn't supported: rather than a wrong answer (an
         // IEnumerable<string>[] is an IEnumerable<object>[] in .NET), the
@@ -207,7 +218,8 @@ namespace System.Runtime
         }
 
         private static bool Fits(MethodTable* type, MethodTable* elementType)
-            => elementType->IsInterface ? ImplementsOrFails(type, elementType)
+            => type == elementType ? true
+                : elementType->IsInterface ? Implements(type, elementType) || NoVariance(elementType)
                 : elementType->IsParameterized ? ArrayFits(type, elementType)
                 : IsDerivedFrom(type, elementType);
 

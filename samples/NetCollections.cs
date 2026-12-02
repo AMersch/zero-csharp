@@ -68,6 +68,39 @@ public static class Program
 
     readonly record struct Person(string Name, int Age);
 
+    // A comparer that, the first time it compares two items, runs Action:
+    // something that changes the collection it compares for.
+    sealed class ActingComparer : IEqualityComparer<int>
+    {
+        public Action Action;
+
+        public bool Equals(int x, int y)
+        {
+            Action action = Action;
+            Action = null;
+            action?.Invoke();
+            return x == y;
+        }
+
+        public int GetHashCode(int x) => x % 2; // every odd item in one chain
+    }
+
+    // A value whose first Equals makes its dictionary grow.
+    sealed class GrowingValue
+    {
+        public Dictionary<int, GrowingValue> Owner;
+
+        public override bool Equals(object other)
+        {
+            Dictionary<int, GrowingValue> owner = Owner;
+            Owner = null;
+            owner?.EnsureCapacity(50);
+            return ReferenceEquals(this, other);
+        }
+
+        public override int GetHashCode() => 0;
+    }
+
     static void Lists()
     {
         var names = new List<string> { "Grace", "Ada", "Barbara" };
@@ -167,6 +200,27 @@ public static class Program
             counts[c] = counts.TryGetValue(c, out int n) ? n + 1 : 1;
         Same("counting", "[m, 1] [i, 4] [s, 4] [p, 2]", Join(counts));
         Same("EnsureCapacity, TrimExcess", "17 7", counts.EnsureCapacity(12) + " " + Trimmed(counts));
+        // A comparer that changes the dictionary it compares for: the method
+        // that called it reads on in the arrays it had, as .NET's does.
+        var growing = new ActingComparer();
+        var lookedUp = new Dictionary<int, int>(growing) { [1] = 10, [2] = 20, [3] = 30 };
+        growing.Action = () => lookedUp.EnsureCapacity(50);
+        Same("TryGetValue whose comparer grows it", "True 30", lookedUp.TryGetValue(3, out int thirty) + " " + thirty);
+        var added = new Dictionary<int, int>(growing) { [1] = 1, [2] = 2, [4] = 4 };
+        growing.Action = () => { for (int i = 1000; i < 1010; i++) added[i] = i; };
+        added.Add(3, 3); // into the new entries, but linked into the old buckets
+        Same("Add whose comparer grows it", "14 False / 1 2 4 1000 1001 1002 1003 1004 1005 1006 1007 1008 1009 3", added.Count + " " + added.ContainsKey(3) + " / " + Join(added.Keys));
+        var removed = new Dictionary<int, int>(growing) { [1] = 1, [2] = 2, [3] = 3 };
+        growing.Action = () => { for (int i = 1000; i < 1010; i++) removed[i] = i; };
+        bool wasRemoved = removed.Remove(3); // from the old arrays only
+        Same("Remove whose comparer grows it", "True 12 True / 1 2 3 1000 1001 1002 1003 1004 1005 1006 1007 1008 1009", wasRemoved + " " + removed.Count + " " + removed.ContainsKey(3) + " / " + Join(removed.Keys));
+        var values = new Dictionary<int, GrowingValue>();
+        var a = new GrowingValue();
+        var b = new GrowingValue();
+        values[1] = a;
+        values[2] = b;
+        a.Owner = values;
+        Same("ContainsValue whose Equals grows it", "True 59", values.ContainsValue(b) + " " + values.Capacity);
         Section("Dictionary<TKey, TValue>");
     }
 
@@ -225,6 +279,29 @@ public static class Program
         int removed = union.RemoveWhere(n => n == 2 || n == 4);
         union.Add(4); // into the place 4 left
         Same("RemoveWhere", "2 1 3 5 7 9 4", removed + " " + Join(union));
+        // A predicate or comparer that moves the set to new arrays: the
+        // method that called it reads on in the ones it had, as .NET's does.
+        var moved = new HashSet<int> { 1, 2, 3 };
+        int movedRemoved = moved.RemoveWhere(x => { moved.EnsureCapacity(100); return x == 2; });
+        var trimmed = new HashSet<int>(50) { 1, 2, 3 };
+        int trimmedRemoved = trimmed.RemoveWhere(x => { trimmed.TrimExcess(); return x == 3; });
+        Same("RemoveWhere whose predicate grows or trims it", "1 / 1 3 / 1 / 1 2", movedRemoved + " / " + Join(moved) + " / " + trimmedRemoved + " / " + Join(trimmed));
+        var growing = new ActingComparer();
+        var grown = new HashSet<int>(growing) { 1, 2, 4 };
+        growing.Action = () => { for (int i = 1000; i < 1010; i++) grown.Add(i); };
+        bool grownAdded = grown.Add(3); // into the new entries, linked into the old buckets
+        Same("Add whose comparer grows it", "True 14 False / 1 2 4 1000 1001 1002 1003 1004 1005 1006 1007 1008 1009 3", grownAdded + " " + grown.Count + " " + grown.Contains(3) + " / " + Join(grown));
+        var shrunk = new HashSet<int>(50, growing) { 1, 2, 3 };
+        growing.Action = () => shrunk.TrimExcess();
+        Same("Contains whose comparer trims it", "True True 2 3", shrunk.Contains(3) + " " + shrunk.Remove(1) + " " + Join(shrunk));
+        var source = new HashSet<int>(growing);
+        for (int i = 0; i < 20; i++)
+            source.Add(i);
+        for (int i = 4; i < 20; i++)
+            source.Remove(i);
+        growing.Action = () => source.EnsureCapacity(200);
+        var copy = new HashSet<int>(source, growing); // copied item by item: the comparer runs
+        Same("a copy whose comparer grows the source", "0 1 2 3 / 4 True", Join(copy) + " / " + source.Count + " " + source.Contains(3));
         Section("HashSet<T>");
     }
 

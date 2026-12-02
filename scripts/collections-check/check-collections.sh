@@ -41,8 +41,6 @@ namespace ZeroCollections
     {
         internal static T[] NewArray<T>(int length, CollectionHome home) => new T[length];
         internal static void Free(object array, CollectionHome home) { }
-        internal static void ThrowConcurrentUpdate() =>
-            throw new System.InvalidOperationException("Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.");
     }
 }
 EOT

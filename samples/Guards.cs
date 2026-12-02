@@ -62,8 +62,6 @@ public static class Program
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
             Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
-            Console.WriteLine("  set-comparer-grew    a HashSet grown by its own comparer during Add");
-            Console.WriteLine("  dict-comparer-grew   a Dictionary grown by its own comparer during Add");
             Console.WriteLine("  null-string-query    a query over a null string");
             Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
             Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
@@ -159,13 +157,12 @@ public static class Program
                     seen.Add(item * 10);
                 break;
             case "set-grew-in-predicate":
-                // Full at 3: the Add moves the items to a new array, and frees
-                // the old one RemoveWhere was reading. .NET throws this too.
+                // Full at 3: the Add moves the items to a new array, and
+                // RemoveWhere reads on in the old one, as .NET's does, until
+                // its index runs past the end: .NET throws this too.
                 HashSet<int> full = new() { 1, Opaque(2), 3 };
                 full.RemoveWhere(x => { if (x == 3) full.Add(103); return false; });
                 break;
-            case "set-comparer-grew": ComparerGrew(dictionary: false); break;
-            case "dict-comparer-grew": ComparerGrew(dictionary: true); break;
             case "list-parallel-grown":
                 List<int> grown = new() { 1, Opaque(2), 3 };
                 // One Add: the list stays in its array of 4, so nothing is freed
@@ -937,49 +934,6 @@ public static class Program
                 state.Pool.Add(1);
             });
         });
-    }
-
-    // A comparer that, the first time it compares two items, adds ten more
-    // to the collection it compares for: the collection grows and frees the
-    // arrays the Add that called it was walking.
-    sealed class GrowingComparer : IEqualityComparer<int>
-    {
-        public HashSet<int> Set;
-        public Dictionary<int, int> Dict;
-
-        public bool Equals(int x, int y)
-        {
-            HashSet<int> set = Set;
-            Dictionary<int, int> dict = Dict;
-            Set = null;
-            Dict = null;
-            for (int i = 1000; i < 1010; i++)
-            {
-                set?.Add(i);
-                if (dict != null)
-                    dict[i] = i;
-            }
-            return x == y;
-        }
-
-        public int GetHashCode(int x) => x % 2; // every odd item in one chain
-    }
-
-    static void ComparerGrew(bool dictionary)
-    {
-        var comparer = new GrowingComparer();
-        if (dictionary)
-        {
-            var dict = new Dictionary<int, int>(comparer) { [1] = 1, [Opaque(2)] = 2, [4] = 4 };
-            comparer.Dict = dict;
-            dict.Add(3, 3);
-        }
-        else
-        {
-            var set = new HashSet<int>(comparer) { 1, Opaque(2), 4 };
-            comparer.Set = set;
-            set.Add(3);
-        }
     }
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

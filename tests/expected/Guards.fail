@@ -36,9 +36,7 @@ sum-short|Unhandled exception: Arithmetic operation resulted in an overflow.
 parallel-min-of-none|Unhandled exception: Sequence contains no elements.
 list-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
-set-grew-in-predicate|Unhandled exception: Index was outside the bounds of the array.
-set-comparer-grew|Unhandled exception: Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.
-dict-comparer-grew|Unhandled exception: Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.
+set-grew-in-predicate|IndexOutOfRangeException
 null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source')
 list-parallel-grown|Unhandled exception: Collection was modified; enumeration operation may not execute.
 dict-parallel-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.

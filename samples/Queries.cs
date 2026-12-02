@@ -702,6 +702,10 @@ public static class Program
 
         Check("Distinct", Listed(s_repeats.AsQuery().Distinct(arena), 5, 3, 8, 9, 7)
             && Listed(s_repeats.AsQuery().Where(static x => x > 4).Distinct(arena).Take(2), 5, 8));
+        var distinct = s_repeats.AsQuery().Distinct(arena);
+        var distinctBy = s_orders.AsQuery().DistinctBy(arena, static o => o.Customer);
+        Check("a Distinct query run twice gives the same items twice", distinct.Sum() == 32 && distinct.Sum() == 32
+            && distinctBy.Sum(static o => o.Amount) == 235 && distinctBy.Sum(static o => o.Amount) == 235);
         ArenaList<double> oneOfEach = s_zeros.AsQuery().Distinct(arena).ToList(arena);
         Check("Distinct: 0 and -0 are one, NaNs are one", oneOfEach.Count == 3 && 1 / oneOfEach.Get(0) > 0
             && double.IsNaN(oneOfEach.Get(1)) && oneOfEach.Get(2) == 1);

@@ -1634,7 +1634,7 @@ public static partial class Seq
     /// </summary>
     public static Query<T, DistinctSource<T, T, IdentitySelector<T>, TSource>> Distinct<T, TSource>(this Query<T, TSource> query, Arena arena)
         where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
-        => new(new DistinctSource<T, T, IdentitySelector<T>, TSource>(query.Source, ArenaHashSet<T>.Create(arena), default));
+        => new(new DistinctSource<T, T, IdentitySelector<T>, TSource>(query.Source, arena, default));
 
     /// <summary>
     /// The items, one for each key <paramref name="keySelector"/> gives: the
@@ -1643,7 +1643,7 @@ public static partial class Seq
     /// </summary>
     public static Query<T, DistinctSource<T, TKey, FuncSelector<T, TKey>, TSource>> DistinctBy<T, TKey, TSource>(this Query<T, TSource> query, Arena arena, Func<T, TKey> keySelector)
         where TKey : unmanaged where TSource : ISeqSource<T>, allows ref struct
-        => new(new DistinctSource<T, TKey, FuncSelector<T, TKey>, TSource>(query.Source, ArenaHashSet<TKey>.Create(arena), new(keySelector)));
+        => new(new DistinctSource<T, TKey, FuncSelector<T, TKey>, TSource>(query.Source, arena, new(keySelector)));
 
     /// <summary>The items in a new set in <paramref name="arena"/> (a not-created set if it is out of memory).</summary>
     public static ArenaHashSet<T> ToHashSet<T, TSource>(this Query<T, TSource> query, Arena arena)
@@ -2859,18 +2859,25 @@ public ref struct DistinctSource<T, TKey, TSelector, TSource> : ISeqSource<T>
     where TSource : ISeqSource<T>, allows ref struct
 {
     TSource _source;
-    ArenaHashSet<TKey> _seen;
+    readonly Arena _arena;
+    ArenaHashSet<TKey> _seen; // made by the first MoveNext of each run
     TSelector _key;
 
-    internal DistinctSource(TSource source, ArenaHashSet<TKey> seen, TSelector key)
+    internal DistinctSource(TSource source, Arena arena, TSelector key)
     {
         _source = source;
-        _seen = seen;
+        _arena = arena;
         _key = key;
     }
 
     public bool MoveNext()
     {
+        // A set of its own for each run, made when it starts: the query is
+        // copied for each (foreach, Sum, ...), and copies of one set would
+        // share it, so a second run would find every item seen. As on .NET,
+        // each run makes a new set (in the arena, freed with it).
+        if (!_seen.IsCreated)
+            _seen = ArenaHashSet<TKey>.Create(_arena);
         while (_source.MoveNext())
         {
             TKey key = _key.Invoke(_source.Current);

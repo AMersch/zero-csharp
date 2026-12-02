@@ -183,19 +183,6 @@ public static class Program
         object words = Opaque(new string[] { "a", "b" });
         Check("array covariance", words is object[] all && all.Length == 2
             && words is IComparable[] && !(words is IShape[]) && !(numbers is object[]));
-        object rows = Opaque(new string[1][]);
-        Check("array covariance, one level down", rows is object[][] && !(Opaque(new int[1][]) is object[][]));
-        object[][] jagged = (object[][])Opaque(new object[2][]);
-        jagged[0] = (string[])words;     // a string[] is an object[]: the store checks that
-        jagged[1] = (object[])Opaque(new IShape[1]);
-        IComparable[][] comparables = (IComparable[][])Opaque(new IComparable[1][]);
-        comparables[0] = (string[])words;
-        // Generic variance isn't supported, but these need none: a string is
-        // an IComparable<string>, which no variance makes an IComparable<int>.
-        Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
-            && !(Opaque(circle) is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
-        Check("covariant stores into arrays of arrays", jagged[0].Length == 2 && jagged[1].Length == 1
-            && comparables[0].Length == 2);
         End("interfaces and casts");
 
         Counter one = (Counter)Opaque(new ByOne());

@@ -10,7 +10,8 @@
 // delegates, and static constructors.
 //
 // Not supported, and reported at run time rather than answered wrongly:
-// variance (IProducer<string> as IProducer<object>, string[] as object[]).
+// generic variance (IProducer<string> as IProducer<object>). Arrays are
+// covariant, as in .NET (string[] as object[], string[][] as object[][]).
 
 using System;
 
@@ -231,6 +232,23 @@ public static class Program
         target[0] = (IShape)circle; // storing checks the element type
         target[1] = new Square { W = 1, H = 1 };
         Check("storing into an interface array", target[0].Area() + target[1].Area() == 13);
+        object words = Opaque(new string[] { "a", "b" });
+        Check("array covariance", words is object[] all && all.Length == 2
+            && words is IComparable[] && !(words is IShape[]));
+        object rows = Opaque(new string[1][]);
+        Check("array covariance, one level down", rows is object[][]
+            && !(Opaque(new int[1][]) is object[][]));
+        object[][] jagged = (object[][])Opaque(new object[2][]);
+        jagged[0] = (string[])words; // a string[] is an object[]: the store checks that
+        jagged[1] = (object[])Opaque(new IShape[1]);
+        IComparable[][] comparables = (IComparable[][])Opaque(new IComparable[1][]);
+        comparables[0] = (string[])words;
+        // Generic variance isn't supported, but these need none: a string is
+        // an IComparable<string>, which no variance makes an IComparable<int>.
+        Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
+            && !(circle is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
+        Check("covariant stores into arrays of arrays", jagged[0].Length == 2
+            && jagged[1].Length == 1 && comparables[0].Length == 2);
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });

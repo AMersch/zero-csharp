@@ -3403,9 +3403,12 @@ static signed char fx_known = -1;
 static char has_fx_chip(void)
 {
     if (fx_known < 0) {
+        unsigned char control = VERA.control;
+        __asm__ volatile("php\n\tsei" ::: "memory", "cc");     // no interrupt while another register set is selected
         VERA.control = 63 << 1;
         fx_known = VERA.display.dcver0 == 'V';
-        VERA.control = 0;
+        VERA.control = control;
+        __asm__ volatile("plp" ::: "memory", "cc");
     }
     return fx_known;
 }
@@ -4417,12 +4420,18 @@ i32 cs_cx16_rows(void)
 
 // Writes UTF-16 text into the text layer from a column and row on, in one
 // color (background in the high nibble, text in the low), going on in the next
-// row at the end of one. The caller has checked that it fits.
-void cs_cx16_print(i32 column, i32 row, const unsigned short *text, i32 count, i32 color)
+// row at the end of one. Returns 0, and writes nothing, if the text doesn't fit on the
+// screen (one question to the KERNAL for the screen's size, not several).
+i32 cs_cx16_print(i32 column, i32 row, const unsigned short *text, i32 count, i32 color)
 {
+    screen_mode_info_t info;
+    cx16_k_screen_mode_get(&info);
+    unsigned columns = info.columns, rows = info.rows;
+    if (column < 0 || (unsigned)column >= columns || row < 0 || (unsigned)row >= rows || count < 0
+        || (u32)count > (u32)(columns * rows - ((unsigned)row * columns + (unsigned)column)))
+        return 0;
     unsigned width = 32u << ((VERA.layer1.config >> 4) & 3);
     u32 map = (u32)VERA.layer1.mapbase << 9;
-    unsigned columns = (unsigned)cs_cx16_columns();
     vera_at(map + ((u32)row * width + (unsigned)column) * 2, 1);
     for (unsigned i = 0; i < (unsigned)count; i++) {
         if ((unsigned)column == columns) {      // past the end of a row: the next row's first cell
@@ -4435,6 +4444,7 @@ void cs_cx16_print(i32 column, i32 row, const unsigned short *text, i32 count, i
         VERA.data0 = c < 256 ? (unsigned char)c : '?';
         VERA.data0 = (unsigned char)color;
     }
+    return 1;
 }
 
 // Returns when the video chip has started a new frame (the clock, which its

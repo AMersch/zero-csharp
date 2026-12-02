@@ -66,7 +66,7 @@ public static partial class CX16
     [DllImport("libc")] static safe extern int cx16_mode_number();
     [DllImport("libc")] static safe extern int cx16_columns();
     [DllImport("libc")] static safe extern int cx16_rows();
-    [DllImport("libc")] static unsafe extern void cx16_print(int column, int row, char* text, int count, int color);
+    [DllImport("libc")] static unsafe extern int cx16_print(int column, int row, char* text, int count, int color);
     [DllImport("libc")] static safe extern void cx16_wait_frame();
     [DllImport("libc")] static safe extern int cx16_key();
     [DllImport("libc")] static safe extern uint cx16_ticks();
@@ -178,26 +178,23 @@ public static partial class CX16
     /// <summary>Writes text at a column and row, without moving Out's cursor. Returns the column after it, counted from the row it began in: past the end of the row if the text went on in the next. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
     public static int Print(int column, int row, string text, int color = White)
     {
-        if (text == null || !InScreen(column, row, text.Length))
+        if (text == null)
             return column;
         unsafe
         {
-            // SAFETY: the pointer and length are the string's own, and
-            // InScreen checked that the cells are on the screen.
+            // SAFETY: the pointer and length are the string's own; the runtime
+            // writes nothing if the cells aren't on the screen.
             fixed (char* p = text)
-                cx16_print(column, row, p, text.Length, color);
+                return cx16_print(column, row, p, text.Length, color) != 0 ? column + text.Length : column;
         }
-        return column + text.Length;
     }
 
     /// <summary>Writes one character at a column and row.</summary>
     public static void Print(int column, int row, char character, int color = White)
     {
-        if (!InScreen(column, row, 1))
-            return;
         unsafe
         {
-            // SAFETY: one character, a local's; InScreen checked the cell.
+            // SAFETY: one character, a local's; the runtime checks the cell.
             cx16_print(column, row, &character, 1, color);
         }
     }
@@ -217,23 +214,13 @@ public static partial class CX16
             digits[--at] = '-';
 
         int count = digits.Length - at;
-        if (!InScreen(column, row, count))
-            return column;
         unsafe
         {
-            // SAFETY: at..at+count is inside digits, and InScreen checked
-            // that the cells are on the screen.
+            // SAFETY: at..at+count is inside digits; the runtime writes nothing
+            // if the cells aren't on the screen.
             fixed (char* p = digits)
-                cx16_print(column, row, p + at, count, color);
+                return cx16_print(column, row, p + at, count, color) != 0 ? column + count : column;
         }
-        return column + count;
-    }
-
-    static bool InScreen(int column, int row, int count)
-    {
-        int columns = cx16_columns();
-        return column >= 0 && column < columns && row >= 0 && row < cx16_rows()
-            && row * columns + column + count <= columns * cx16_rows();
     }
 
     // ---- multiplying with the video chip --------------------------------------------------------

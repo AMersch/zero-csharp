@@ -19,7 +19,9 @@
 // `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
 // and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
 // pending as the object scope that made it ends (Arena.DebugChecks): each
-// must end the program with a message. test.sh checks them.
+// must end the program with a message. `Tasks forwarded` awaits faults
+// that Task.Run and WaitAsync passed on: nothing may be reported. test.sh
+// checks them.
 // Build: ./build.sh Tasks
 
 using System;
@@ -541,6 +543,28 @@ public static class Program
             StartThread(args[0] == "crossthread-fault" ? 4 : 5);
             BusyFor(5000); // the other thread stops the program meanwhile
             return 0;
+        }
+        if (args.Length > 0 && args[0] == "forwarded")
+        {
+            // Faults that Task.Run of an async lambda and WaitAsync pass on
+            // from a task the program can't reach: awaiting the outer task
+            // observes them, so nothing is reported when Main returns.
+            Exception e1 = await Catch.RunAsync(() => Task.Run(async () =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("from Task.Run");
+            }));
+            Exception e2 = await Catch.RunAsync(() => Task.Run<int>(async () =>
+            {
+                await Task.Yield();
+                throw new InvalidOperationException("from Task.Run<int>");
+            }));
+            var forwardedSource = new TaskCompletionSource();
+            Task forwardedWait = forwardedSource.Task.WaitAsync(new CancellationTokenSource().Token);
+            forwardedSource.SetException(new InvalidOperationException("from WaitAsync"));
+            Exception e3 = await Catch.RunAsync(() => forwardedWait);
+            return e1 is InvalidOperationException && e2 is InvalidOperationException
+                && e3 is InvalidOperationException ? 0 : 1;
         }
         if (args.Length > 0 && args[0] == "throw")
         {

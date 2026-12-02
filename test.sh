@@ -899,6 +899,18 @@ run_all() {
                 echo "ok   Tasks $arg (reported)"
             fi
         done
+
+        # Faults passed on by Task.Run of an async lambda and by WaitAsync,
+        # awaited through the outer task: nothing is left to report.
+        status=0
+        out=$("${run[@]}" Tasks forwarded < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" == *"Unobserved task exception"* ]]; then
+            echo "FAIL Tasks forwarded: reported a fault that was awaited (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Tasks forwarded (nothing reported)"
+        fi
     fi
 
     # Main returning with a timer still running, never given Fiber.Run, must

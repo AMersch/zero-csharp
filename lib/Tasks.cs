@@ -339,11 +339,17 @@ namespace System.Threading.Tasks
             }
         }
 
-        // Ends the task as done ended: canceled, faulted, or completed.
+        // Ends the task as done ended: canceled, faulted, or completed. A
+        // fault passes to this task, which is the one awaited: done's counts
+        // as observed (as .NET's TrySetFromTask marks it handled), or it would
+        // be reported when Main returns although the program handled it.
         internal bool CompleteAs(Task done)
         {
             if (done._exception != null)
+            {
+                done.Observe();
                 return Fail(done._exception);
+            }
             return Complete(done._canceled);
         }
 

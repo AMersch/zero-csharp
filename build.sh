@@ -79,6 +79,7 @@ SMALL_SAMPLES=(
     SmallIntegers
     SmallDoubles
     SmallObjects
+    SmallEquality
     SmallArena
     SmallNative
     SmallLists

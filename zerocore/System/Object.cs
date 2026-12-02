@@ -35,30 +35,157 @@ namespace System
         public static bool Equals(object a, object b) => a == b || (a != null && b != null && a.Equals(b));
     }
 
-    // A struct is equal to another of the same type with the same bytes. That
-    // is exact for numbers, bools and nested structs of them; a reference
-    // field compares by reference, where .NET would call its Equals (two
-    // equal strings at different addresses differ here). Records and
-    // IEquatable<T> implementations compare field by field instead.
+    // A struct is equal to another of the same type whose fields are equal, as
+    // in .NET. Where the bytes decide that (numbers, bools, nested structs of
+    // them, no gaps between fields) the bytes are compared. Otherwise the
+    // compiler overrides __GetFieldHelper in the struct (.NET's NativeAOT
+    // contract) to list its fields, and each is compared by its own rule: a
+    // reference by its Equals (two equal strings at different addresses are
+    // equal), a float or double by its Equals (0.0 equals -0.0, NaN equals
+    // NaN), a nested struct by its Equals. Nothing is allocated: a nested
+    // struct is boxed on the stack. A Nullable field compares by its bytes.
     public abstract unsafe class ValueType
     {
+        // What __GetFieldHelper returns for a struct compared by its bytes,
+        // and the index that asks it for the number of fields.
+        private const int UseFastHelper = -1;
+        private const int GetNumFields = -1;
+
+        // The compiler overrides this in every struct whose bytes don't decide
+        // its equality (the name and signature are its contract). Given
+        // GetNumFields it returns the number of fields; given a field's index,
+        // that field's offset, and its type in type: object's for every
+        // reference, an enum's underlying type for an enum.
+        internal virtual int __GetFieldHelper(int index, out MethodTable* type)
+        {
+            type = null;
+            return UseFastHelper;
+        }
+
         public override bool Equals(object obj)
         {
             if (obj == null || obj.m_pEEType != m_pEEType)
                 return false;
-            uint size = m_pEEType->ValueTypeSize;
             ref byte mine = ref Unsafe.As<RawData>(this).Data;
             ref byte theirs = ref Unsafe.As<RawData>(obj).Data;
-            for (uint i = 0; i < size; i++)
+            int fields = __GetFieldHelper(GetNumFields, out _);
+            if (fields == UseFastHelper)
+                return BytesEqual(ref mine, ref theirs, m_pEEType->ValueTypeSize);
+            for (int i = 0; i < fields; i++)
             {
-                if (Unsafe.Add(ref mine, (nint)i) != Unsafe.Add(ref theirs, (nint)i))
+                int offset = __GetFieldHelper(i, out MethodTable* type);
+                if (!FieldEquals(type, ref Unsafe.Add(ref mine, offset), ref Unsafe.Add(ref theirs, offset)))
                     return false;
             }
             return true;
         }
 
         public override int GetHashCode()
-            => Number.HashBytes((byte*)Unsafe.AsPointer(ref Unsafe.As<RawData>(this).Data), (int)m_pEEType->ValueTypeSize);
+        {
+            ref byte data = ref Unsafe.As<RawData>(this).Data;
+            int fields = __GetFieldHelper(GetNumFields, out _);
+            if (fields == UseFastHelper)
+                return Number.HashBytes((byte*)Unsafe.AsPointer(ref data), (int)m_pEEType->ValueTypeSize);
+            uint hash = 2166136261;
+            for (int i = 0; i < fields; i++)
+            {
+                int offset = __GetFieldHelper(i, out MethodTable* type);
+                hash = (hash ^ (uint)FieldHash(type, ref Unsafe.Add(ref data, offset))) * 16777619;
+            }
+            return (int)hash;
+        }
+
+        // .NET's EETypeElementType of a field's type.
+        private const uint SingleKind = 14, DoubleKind = 15, StructKind = 16, ClassKind = 20;
+
+        private static bool FieldEquals(MethodTable* type, ref byte a, ref byte b)
+        {
+            uint kind = type->ElementTypeKind;
+            // float.Equals and double.Equals, on the bits: equal bits, two
+            // zeros of either sign, or two NaNs. (Without floating-point
+            // math, which a 6502 would need a library for.)
+            if (kind == SingleKind)
+            {
+                uint x = Unsafe.As<byte, uint>(ref a), y = Unsafe.As<byte, uint>(ref b);
+                return x == y || ((x | y) << 1) == 0
+                    || ((x & 0x7FFFFFFF) > 0x7F800000 && (y & 0x7FFFFFFF) > 0x7F800000);
+            }
+            if (kind == DoubleKind)
+            {
+                ulong x = Unsafe.As<byte, ulong>(ref a), y = Unsafe.As<byte, ulong>(ref b);
+                return x == y || ((x | y) << 1) == 0
+                    || ((x & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000 && (y & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000);
+            }
+            if (kind == StructKind)
+                return BoxedEquals(type, ref a, ref b);
+            if (kind >= ClassKind)
+            {
+                object x = Unsafe.As<byte, object>(ref a);
+                object y = Unsafe.As<byte, object>(ref b);
+                return x == null ? y == null : x.Equals(y);
+            }
+            return BytesEqual(ref a, ref b, type->ValueTypeSize);
+        }
+
+        private static int FieldHash(MethodTable* type, ref byte data)
+        {
+            uint kind = type->ElementTypeKind;
+            if (kind == SingleKind)
+                return Unsafe.As<byte, float>(ref data).GetHashCode();
+            if (kind == DoubleKind)
+                return Unsafe.As<byte, double>(ref data).GetHashCode();
+            if (kind == StructKind)
+                return BoxedHash(type, ref data);
+            if (kind >= ClassKind)
+            {
+                object x = Unsafe.As<byte, object>(ref data);
+                return x == null ? 0 : x.GetHashCode();
+            }
+            return Number.HashBytes((byte*)Unsafe.AsPointer(ref data), (int)type->ValueTypeSize);
+        }
+
+        internal static bool BytesEqual(ref byte a, ref byte b, uint size)
+        {
+            for (uint i = 0; i < size; i++)
+            {
+                if (Unsafe.Add(ref a, (nint)i) != Unsafe.Add(ref b, (nint)i))
+                    return false;
+            }
+            return true;
+        }
+
+        // Equals and GetHashCode of a struct of the given type, called on
+        // copies boxed on the stack: a method table pointer, then the bytes,
+        // as a boxed struct is laid out. Nothing here keeps the objects past
+        // the call, so nothing needs allocating. The struct's own Equals runs
+        // if it has one, ValueType's otherwise.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static bool BoxedEquals(MethodTable* type, ref byte a, ref byte b)
+        {
+            // Each box rounded up to whole pointers, so the second is aligned.
+            int stride = (2 * sizeof(nint) - 1 + (int)type->ValueTypeSize) & -sizeof(nint);
+            byte* boxes = stackalloc byte[2 * stride];
+            object x = BoxOnStack(boxes, type, ref a);
+            object y = BoxOnStack(boxes + stride, type, ref b);
+            return x.Equals(y);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int BoxedHash(MethodTable* type, ref byte data)
+        {
+            byte* box = stackalloc byte[sizeof(nint) + (int)type->ValueTypeSize];
+            return BoxOnStack(box, type, ref data).GetHashCode();
+        }
+
+        private static object BoxOnStack(byte* box, MethodTable* type, ref byte data)
+        {
+            *(MethodTable**)box = type;
+            byte* target = box + sizeof(nint);
+            for (uint i = 0; i < type->ValueTypeSize; i++)
+                target[i] = Unsafe.Add(ref data, (nint)i);
+            nint address = (nint)box;
+            return Unsafe.As<nint, object>(ref address);
+        }
     }
 
     // With no names to look up, an enum prints its number.

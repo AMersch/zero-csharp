@@ -1,5 +1,6 @@
 // Example: equality, hash codes, order and printing as .NET 11 has them:
-// NaN hash codes, Nullable<T>'s methods and tuples.
+// NaN hash codes, Nullable<T>'s methods, tuples and structs compared field
+// by field.
 // Exit code = number of failed checks.
 // Build: ./build.sh Equality
 
@@ -8,6 +9,18 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
 namespace EqualitySample;
+
+// Structs compared field by field: their bytes don't decide equality.
+public struct WithDouble { public double V; }
+public struct WithName { public string Name; public int N; }
+public struct WithInner { public WithName Inner; public float X; }
+public struct Gapped { public byte B; public int I; }
+public struct ByLastDigit
+{
+    public int A;
+    public override bool Equals(object obj) => obj is ByLastDigit other && other.A % 10 == A % 10;
+    public override int GetHashCode() => A % 10;
+}
 
 public static class Program
 {
@@ -101,6 +114,46 @@ public static class Program
         pairs.Sort();
         Check("and sort", pairs[0] == (1, "z") && pairs[1] == (2, "a") && pairs[2] == (2, "b"));
         Section("tuples");
+
+        var doubles = EqualityComparer<WithDouble>.Default;
+        var zero = new WithDouble { V = 0.0 };
+        var negativeZero = new WithDouble { V = -Opaque(0.0) };
+        Check("a double field: 0.0 equals -0.0",
+            doubles.Equals(zero, negativeZero) && zero.Equals(negativeZero)
+            && doubles.GetHashCode(zero) == doubles.GetHashCode(negativeZero)
+            && new HashSet<WithDouble> { zero, negativeZero }.Count == 1);
+        Check("and NaN equals NaN",
+            new WithDouble { V = double.NaN }.Equals(new WithDouble { V = positiveNaN })
+            && doubles.Equals(new WithDouble { V = double.NaN }, new WithDouble { V = positiveNaN }));
+        var named = EqualityComparer<WithName>.Default;
+        Check("a string field compares by Equals",
+            named.Equals(new WithName { Name = a, N = 1 }, new WithName { Name = b, N = 1 })
+            && !named.Equals(new WithName { Name = a, N = 1 }, new WithName { Name = b, N = 2 })
+            && named.GetHashCode(new WithName { Name = a }) == named.GetHashCode(new WithName { Name = b })
+            && new WithName { Name = a }.Equals(new WithName { Name = b }));
+        Check("and in a nested struct",
+            EqualityComparer<WithInner>.Default.Equals(
+                new WithInner { Inner = new WithName { Name = a } },
+                new WithInner { Inner = new WithName { Name = b }, X = -Opaque(0f) }));
+        Check("a gap between fields doesn't count",
+            EqualityComparer<Gapped>.Default.Equals(new Gapped { B = 1, I = 2 }, new Gapped { B = 1, I = Opaque(2) }));
+        long before = GC.GetTotalAllocatedBytes();
+        bool compared = doubles.Equals(zero, negativeZero)
+            && named.Equals(new WithName { Name = a }, new WithName { Name = b })
+            && named.GetHashCode(new WithName { Name = a }) != 0;
+        bool allocated = GC.GetTotalAllocatedBytes() != before;
+#if ZERO_DOTNET
+        allocated = false; // .NET boxes both sides here
+#endif
+        Check("field by field without allocating", compared && !allocated);
+        Check("KeyValuePair compares its key and value by their Equals",
+            EqualityComparer<KeyValuePair<string, int>>.Default.Equals(new(a, 1), new(b, 1))
+            && !EqualityComparer<KeyValuePair<string, int>>.Default.Equals(new(a, 1), new(b, 2))
+            && new KeyValuePair<string, int>(a, 1).Equals(new KeyValuePair<string, int>(b, 1)));
+        Check("a struct's own Equals and GetHashCode are used",
+            EqualityComparer<ByLastDigit>.Default.Equals(new ByLastDigit { A = 1 }, new ByLastDigit { A = Opaque(11) })
+            && EqualityComparer<ByLastDigit>.Default.GetHashCode(new ByLastDigit { A = Opaque(11) }) == 1);
+        Section("struct equality");
 
         Console.WriteLine(s_failures == 0 ? "All checks passed." : s_failures + " checks failed.");
         return s_failures;

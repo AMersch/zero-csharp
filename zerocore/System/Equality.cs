@@ -147,26 +147,21 @@ namespace System.Collections.Generic
 
     // For a T that implements neither IEquatable<T> nor anything else the
     // compiler picks a comparer for. A class is compared by its Equals(object).
-    // A struct is compared and hashed by its bytes, as zerocore's
-    // ValueType.Equals and GetHashCode do, but here without boxing it (which
-    // would allocate memory that is never freed). So a struct that overrides
-    // Equals(object) without implementing IEquatable<T> is still compared by
-    // its bytes: implement IEquatable<T> to have yours used.
+    // A struct whose bytes decide its equality (RuntimeHelpers.IsBitwiseEquatable)
+    // is compared and hashed by its bytes; any other by its Equals(object) and
+    // GetHashCode, its own or ValueType's field by field, called on copies
+    // boxed on the stack, so that nothing is allocated (.NET boxes here).
     public sealed unsafe class ObjectEqualityComparer<T> : EqualityComparer<T>
     {
         public override bool Equals(T x, T y)
         {
             if (default(T) != null) // a struct: the compiler keeps one branch
             {
-                uint size = MethodTable.Of<T>()->ValueTypeSize;
                 ref byte a = ref Unsafe.As<T, byte>(ref x);
                 ref byte b = ref Unsafe.As<T, byte>(ref y);
-                for (uint i = 0; i < size; i++)
-                {
-                    if (Unsafe.Add(ref a, (nint)i) != Unsafe.Add(ref b, (nint)i))
-                        return false;
-                }
-                return true;
+                if (RuntimeHelpers.IsBitwiseEquatable<T>())
+                    return ValueType.BytesEqual(ref a, ref b, MethodTable.Of<T>()->ValueTypeSize);
+                return ValueType.BoxedEquals(MethodTable.Of<T>(), ref a, ref b);
             }
             if (x != null)
                 return y != null && x.Equals(y);
@@ -176,7 +171,11 @@ namespace System.Collections.Generic
         public override int GetHashCode(T obj)
         {
             if (default(T) != null)
-                return Number.HashBytes((byte*)Unsafe.AsPointer(ref obj), (int)MethodTable.Of<T>()->ValueTypeSize);
+            {
+                if (RuntimeHelpers.IsBitwiseEquatable<T>())
+                    return Number.HashBytes((byte*)Unsafe.AsPointer(ref obj), (int)MethodTable.Of<T>()->ValueTypeSize);
+                return ValueType.BoxedHash(MethodTable.Of<T>(), ref Unsafe.As<T, byte>(ref obj));
+            }
             return obj == null ? 0 : obj.GetHashCode();
         }
     }

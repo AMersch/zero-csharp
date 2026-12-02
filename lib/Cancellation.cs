@@ -129,7 +129,8 @@ namespace System.Threading
         /// Cancels after <paramref name="millisecondsDelay"/>, counting from now
         /// in place of any earlier CancelAfter: 0 cancels now, -1 (Timeout.Infinite)
         /// only stops the earlier timer. The timer runs on Task.Delay's fiber,
-        /// so Fiber.Run waits for it: Dispose the source to stop it.
+        /// so Fiber.Run waits for it: Dispose the source to stop it. The
+        /// callbacks then run on a fiber of their own.
         /// </summary>
         public void CancelAfter(int millisecondsDelay)
         {
@@ -189,10 +190,17 @@ namespace System.Threading
         }
 
         // CancelAfter's timer, one per source, scheduled again by each call.
+        // Cancel runs the callbacks on a fiber of its own, with the default
+        // stack, as a timer's handlers do: not on Task.Delay's fiber, whose
+        // stack is the smallest, and which a callback that blocks would stop
+        // with every other delay on the thread waiting.
         sealed class CancelTimer(CancellationTokenSource source) : DelayTimer
         {
-            internal override void Due() => source.Cancel();
+            internal override void Due() => Fiber.Spawn(source, s_cancelOnFiber);
         }
+
+        // As above: made by the static constructor (scripts/static-stores).
+        static readonly Action<CancellationTokenSource> s_cancelOnFiber = static s => s.Cancel();
 
         // As above: made by the static constructor (scripts/static-stores).
         static readonly Action<object?> s_cancelLinked = static s => ((CancellationTokenSource)s!).Cancel();

@@ -181,6 +181,14 @@ public static class Program
 
     static int s_voidCount;
 
+    // Waits, then takes what a cancel callback sends.
+    static async Task<int> TakeAfter(Channel<int> channel)
+    {
+        await Task.Delay(30);
+        channel.Receive(out int value);
+        return value;
+    }
+
     static async void Fire(int delay)
     {
         await Task.Delay(delay);
@@ -844,6 +852,14 @@ public static class Program
         Check("WaitAsync with time to spare", await Twice("q", 3, 1).WaitAsync(new CancellationTokenSource().Token) == 6);
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
+
+        // CancelAfter's callbacks run on a fiber of their own: one that
+        // blocks (until TakeAfter, which waits on a delay first, receives)
+        // doesn't hold up the other delays.
+        var handOff = new Channel<int>();
+        var timeout = new CancellationTokenSource(10);
+        timeout.Token.Register(() => handOff.Send(1));
+        Check("a cancel callback that blocks", await TakeAfter(handOff) == 1);
         End("Cancellation");
 
         // Fibers' own waits take a token too.

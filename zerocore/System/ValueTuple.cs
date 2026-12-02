@@ -1,0 +1,494 @@
+using System.Collections.Generic;
+
+namespace System
+{
+    // (a, b) in C#, struct (a, b) in F#. As .NET's: equal when each item is,
+    // by EqualityComparer<T>.Default (two equal strings at different addresses
+    // too), ordered item by item by Comparer<T>.Default, and printed as
+    // "(1, 2)". The compiler doesn't make the field-by-field comparison it
+    // makes for other structs (ValueType) for these, as in .NET, so a tuple
+    // compares only through the methods here. Each is compiled only for the
+    // tuple types a program calls it on.
+    internal static class ValueTupleText
+    {
+        internal static string Of<T>(T item) => item == null ? "" : item.ToString();
+    }
+
+    // A tuple of one: the compiler's for an eighth item (TRest below), and
+    // F#'s for struct tuples.
+    public struct ValueTuple<T1>
+        : IEquatable<ValueTuple<T1>>, IComparable<ValueTuple<T1>>
+    {
+        public T1 Item1;
+
+        public ValueTuple(T1 item1)
+        {
+            Item1 = item1;
+        }
+
+        public bool Equals(ValueTuple<T1> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1> other)
+        {
+            return Comparer<T1>.Default.Compare(Item1, other.Item1);
+        }
+
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ")";
+    }
+
+    public struct ValueTuple<T1, T2>
+        : IEquatable<ValueTuple<T1, T2>>, IComparable<ValueTuple<T1, T2>>
+    {
+        public T1 Item1;
+        public T2 Item2;
+
+        public ValueTuple(T1 item1, T2 item2)
+        {
+            Item1 = item1;
+            Item2 = item2;
+        }
+
+        public bool Equals(ValueTuple<T1, T2> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
+                && EqualityComparer<T2>.Default.Equals(Item2, other.Item2);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1, T2> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            hash.Add(EqualityComparer<T2>.Default.GetHashCode(Item2));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1, T2> other)
+        {
+            int c1 = Comparer<T1>.Default.Compare(Item1, other.Item1);
+            if (c1 != 0)
+                return c1;
+            return Comparer<T2>.Default.Compare(Item2, other.Item2);
+        }
+
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ", "
+                + ValueTupleText.Of(Item2) + ")";
+    }
+
+    public struct ValueTuple<T1, T2, T3>
+        : IEquatable<ValueTuple<T1, T2, T3>>, IComparable<ValueTuple<T1, T2, T3>>
+    {
+        public T1 Item1;
+        public T2 Item2;
+        public T3 Item3;
+
+        public ValueTuple(T1 item1, T2 item2, T3 item3)
+        {
+            Item1 = item1;
+            Item2 = item2;
+            Item3 = item3;
+        }
+
+        public bool Equals(ValueTuple<T1, T2, T3> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
+                && EqualityComparer<T2>.Default.Equals(Item2, other.Item2)
+                && EqualityComparer<T3>.Default.Equals(Item3, other.Item3);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            hash.Add(EqualityComparer<T2>.Default.GetHashCode(Item2));
+            hash.Add(EqualityComparer<T3>.Default.GetHashCode(Item3));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1, T2, T3> other)
+        {
+            int c1 = Comparer<T1>.Default.Compare(Item1, other.Item1);
+            if (c1 != 0)
+                return c1;
+            int c2 = Comparer<T2>.Default.Compare(Item2, other.Item2);
+            if (c2 != 0)
+                return c2;
+            return Comparer<T3>.Default.Compare(Item3, other.Item3);
+        }
+
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ", "
+                + ValueTupleText.Of(Item2) + ", "
+                + ValueTupleText.Of(Item3) + ")";
+    }
+
+    public struct ValueTuple<T1, T2, T3, T4>
+        : IEquatable<ValueTuple<T1, T2, T3, T4>>, IComparable<ValueTuple<T1, T2, T3, T4>>
+    {
+        public T1 Item1;
+        public T2 Item2;
+        public T3 Item3;
+        public T4 Item4;
+
+        public ValueTuple(T1 item1, T2 item2, T3 item3, T4 item4)
+        {
+            Item1 = item1;
+            Item2 = item2;
+            Item3 = item3;
+            Item4 = item4;
+        }
+
+        public bool Equals(ValueTuple<T1, T2, T3, T4> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
+                && EqualityComparer<T2>.Default.Equals(Item2, other.Item2)
+                && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            hash.Add(EqualityComparer<T2>.Default.GetHashCode(Item2));
+            hash.Add(EqualityComparer<T3>.Default.GetHashCode(Item3));
+            hash.Add(EqualityComparer<T4>.Default.GetHashCode(Item4));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1, T2, T3, T4> other)
+        {
+            int c1 = Comparer<T1>.Default.Compare(Item1, other.Item1);
+            if (c1 != 0)
+                return c1;
+            int c2 = Comparer<T2>.Default.Compare(Item2, other.Item2);
+            if (c2 != 0)
+                return c2;
+            int c3 = Comparer<T3>.Default.Compare(Item3, other.Item3);
+            if (c3 != 0)
+                return c3;
+            return Comparer<T4>.Default.Compare(Item4, other.Item4);
+        }
+
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ", "
+                + ValueTupleText.Of(Item2) + ", "
+                + ValueTupleText.Of(Item3) + ", "
+                + ValueTupleText.Of(Item4) + ")";
+    }
+
+    public struct ValueTuple<T1, T2, T3, T4, T5>
+        : IEquatable<ValueTuple<T1, T2, T3, T4, T5>>, IComparable<ValueTuple<T1, T2, T3, T4, T5>>
+    {
+        public T1 Item1;
+        public T2 Item2;
+        public T3 Item3;
+        public T4 Item4;
+        public T5 Item5;
+
+        public ValueTuple(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5)
+        {
+            Item1 = item1;
+            Item2 = item2;
+            Item3 = item3;
+            Item4 = item4;
+            Item5 = item5;
+        }
+
+        public bool Equals(ValueTuple<T1, T2, T3, T4, T5> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
+                && EqualityComparer<T2>.Default.Equals(Item2, other.Item2)
+                && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4)
+                && EqualityComparer<T5>.Default.Equals(Item5, other.Item5);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            hash.Add(EqualityComparer<T2>.Default.GetHashCode(Item2));
+            hash.Add(EqualityComparer<T3>.Default.GetHashCode(Item3));
+            hash.Add(EqualityComparer<T4>.Default.GetHashCode(Item4));
+            hash.Add(EqualityComparer<T5>.Default.GetHashCode(Item5));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1, T2, T3, T4, T5> other)
+        {
+            int c1 = Comparer<T1>.Default.Compare(Item1, other.Item1);
+            if (c1 != 0)
+                return c1;
+            int c2 = Comparer<T2>.Default.Compare(Item2, other.Item2);
+            if (c2 != 0)
+                return c2;
+            int c3 = Comparer<T3>.Default.Compare(Item3, other.Item3);
+            if (c3 != 0)
+                return c3;
+            int c4 = Comparer<T4>.Default.Compare(Item4, other.Item4);
+            if (c4 != 0)
+                return c4;
+            return Comparer<T5>.Default.Compare(Item5, other.Item5);
+        }
+
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ", "
+                + ValueTupleText.Of(Item2) + ", "
+                + ValueTupleText.Of(Item3) + ", "
+                + ValueTupleText.Of(Item4) + ", "
+                + ValueTupleText.Of(Item5) + ")";
+    }
+
+    public struct ValueTuple<T1, T2, T3, T4, T5, T6>
+        : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6>>, IComparable<ValueTuple<T1, T2, T3, T4, T5, T6>>
+    {
+        public T1 Item1;
+        public T2 Item2;
+        public T3 Item3;
+        public T4 Item4;
+        public T5 Item5;
+        public T6 Item6;
+
+        public ValueTuple(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5, T6 item6)
+        {
+            Item1 = item1;
+            Item2 = item2;
+            Item3 = item3;
+            Item4 = item4;
+            Item5 = item5;
+            Item6 = item6;
+        }
+
+        public bool Equals(ValueTuple<T1, T2, T3, T4, T5, T6> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
+                && EqualityComparer<T2>.Default.Equals(Item2, other.Item2)
+                && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4)
+                && EqualityComparer<T5>.Default.Equals(Item5, other.Item5)
+                && EqualityComparer<T6>.Default.Equals(Item6, other.Item6);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            hash.Add(EqualityComparer<T2>.Default.GetHashCode(Item2));
+            hash.Add(EqualityComparer<T3>.Default.GetHashCode(Item3));
+            hash.Add(EqualityComparer<T4>.Default.GetHashCode(Item4));
+            hash.Add(EqualityComparer<T5>.Default.GetHashCode(Item5));
+            hash.Add(EqualityComparer<T6>.Default.GetHashCode(Item6));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1, T2, T3, T4, T5, T6> other)
+        {
+            int c1 = Comparer<T1>.Default.Compare(Item1, other.Item1);
+            if (c1 != 0)
+                return c1;
+            int c2 = Comparer<T2>.Default.Compare(Item2, other.Item2);
+            if (c2 != 0)
+                return c2;
+            int c3 = Comparer<T3>.Default.Compare(Item3, other.Item3);
+            if (c3 != 0)
+                return c3;
+            int c4 = Comparer<T4>.Default.Compare(Item4, other.Item4);
+            if (c4 != 0)
+                return c4;
+            int c5 = Comparer<T5>.Default.Compare(Item5, other.Item5);
+            if (c5 != 0)
+                return c5;
+            return Comparer<T6>.Default.Compare(Item6, other.Item6);
+        }
+
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ", "
+                + ValueTupleText.Of(Item2) + ", "
+                + ValueTupleText.Of(Item3) + ", "
+                + ValueTupleText.Of(Item4) + ", "
+                + ValueTupleText.Of(Item5) + ", "
+                + ValueTupleText.Of(Item6) + ")";
+    }
+
+    public struct ValueTuple<T1, T2, T3, T4, T5, T6, T7>
+        : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>, IComparable<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>
+    {
+        public T1 Item1;
+        public T2 Item2;
+        public T3 Item3;
+        public T4 Item4;
+        public T5 Item5;
+        public T6 Item6;
+        public T7 Item7;
+
+        public ValueTuple(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5, T6 item6, T7 item7)
+        {
+            Item1 = item1;
+            Item2 = item2;
+            Item3 = item3;
+            Item4 = item4;
+            Item5 = item5;
+            Item6 = item6;
+            Item7 = item7;
+        }
+
+        public bool Equals(ValueTuple<T1, T2, T3, T4, T5, T6, T7> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
+                && EqualityComparer<T2>.Default.Equals(Item2, other.Item2)
+                && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4)
+                && EqualityComparer<T5>.Default.Equals(Item5, other.Item5)
+                && EqualityComparer<T6>.Default.Equals(Item6, other.Item6)
+                && EqualityComparer<T7>.Default.Equals(Item7, other.Item7);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6, T7> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            hash.Add(EqualityComparer<T2>.Default.GetHashCode(Item2));
+            hash.Add(EqualityComparer<T3>.Default.GetHashCode(Item3));
+            hash.Add(EqualityComparer<T4>.Default.GetHashCode(Item4));
+            hash.Add(EqualityComparer<T5>.Default.GetHashCode(Item5));
+            hash.Add(EqualityComparer<T6>.Default.GetHashCode(Item6));
+            hash.Add(EqualityComparer<T7>.Default.GetHashCode(Item7));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1, T2, T3, T4, T5, T6, T7> other)
+        {
+            int c1 = Comparer<T1>.Default.Compare(Item1, other.Item1);
+            if (c1 != 0)
+                return c1;
+            int c2 = Comparer<T2>.Default.Compare(Item2, other.Item2);
+            if (c2 != 0)
+                return c2;
+            int c3 = Comparer<T3>.Default.Compare(Item3, other.Item3);
+            if (c3 != 0)
+                return c3;
+            int c4 = Comparer<T4>.Default.Compare(Item4, other.Item4);
+            if (c4 != 0)
+                return c4;
+            int c5 = Comparer<T5>.Default.Compare(Item5, other.Item5);
+            if (c5 != 0)
+                return c5;
+            int c6 = Comparer<T6>.Default.Compare(Item6, other.Item6);
+            if (c6 != 0)
+                return c6;
+            return Comparer<T7>.Default.Compare(Item7, other.Item7);
+        }
+
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ", "
+                + ValueTupleText.Of(Item2) + ", "
+                + ValueTupleText.Of(Item3) + ", "
+                + ValueTupleText.Of(Item4) + ", "
+                + ValueTupleText.Of(Item5) + ", "
+                + ValueTupleText.Of(Item6) + ", "
+                + ValueTupleText.Of(Item7) + ")";
+    }
+
+    // Eight items and more: the compiler puts the eighth on in Rest, a tuple.
+    public struct ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>
+        : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>,
+          IComparable<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>
+        where TRest : struct
+    {
+        public T1 Item1;
+        public T2 Item2;
+        public T3 Item3;
+        public T4 Item4;
+        public T5 Item5;
+        public T6 Item6;
+        public T7 Item7;
+        public TRest Rest;
+
+        public ValueTuple(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5, T6 item6, T7 item7, TRest rest)
+        {
+            Item1 = item1;
+            Item2 = item2;
+            Item3 = item3;
+            Item4 = item4;
+            Item5 = item5;
+            Item6 = item6;
+            Item7 = item7;
+            Rest = rest;
+        }
+
+        public bool Equals(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> other)
+            => EqualityComparer<T1>.Default.Equals(Item1, other.Item1)
+                && EqualityComparer<T2>.Default.Equals(Item2, other.Item2)
+                && EqualityComparer<T3>.Default.Equals(Item3, other.Item3)
+                && EqualityComparer<T4>.Default.Equals(Item4, other.Item4)
+                && EqualityComparer<T5>.Default.Equals(Item5, other.Item5)
+                && EqualityComparer<T6>.Default.Equals(Item6, other.Item6)
+                && EqualityComparer<T7>.Default.Equals(Item7, other.Item7)
+                && EqualityComparer<TRest>.Default.Equals(Rest, other.Rest);
+
+        public override bool Equals(object obj) => obj is ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> other && Equals(other);
+
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(EqualityComparer<T1>.Default.GetHashCode(Item1));
+            hash.Add(EqualityComparer<T2>.Default.GetHashCode(Item2));
+            hash.Add(EqualityComparer<T3>.Default.GetHashCode(Item3));
+            hash.Add(EqualityComparer<T4>.Default.GetHashCode(Item4));
+            hash.Add(EqualityComparer<T5>.Default.GetHashCode(Item5));
+            hash.Add(EqualityComparer<T6>.Default.GetHashCode(Item6));
+            hash.Add(EqualityComparer<T7>.Default.GetHashCode(Item7));
+            hash.Add(EqualityComparer<TRest>.Default.GetHashCode(Rest));
+            return hash.ToHashCode();
+        }
+
+        public int CompareTo(ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> other)
+        {
+            int c1 = Comparer<T1>.Default.Compare(Item1, other.Item1);
+            if (c1 != 0)
+                return c1;
+            int c2 = Comparer<T2>.Default.Compare(Item2, other.Item2);
+            if (c2 != 0)
+                return c2;
+            int c3 = Comparer<T3>.Default.Compare(Item3, other.Item3);
+            if (c3 != 0)
+                return c3;
+            int c4 = Comparer<T4>.Default.Compare(Item4, other.Item4);
+            if (c4 != 0)
+                return c4;
+            int c5 = Comparer<T5>.Default.Compare(Item5, other.Item5);
+            if (c5 != 0)
+                return c5;
+            int c6 = Comparer<T6>.Default.Compare(Item6, other.Item6);
+            if (c6 != 0)
+                return c6;
+            int c7 = Comparer<T7>.Default.Compare(Item7, other.Item7);
+            if (c7 != 0)
+                return c7;
+            return Comparer<TRest>.Default.Compare(Rest, other.Rest);
+        }
+
+        // Rest prints as "(8, 9)": its items go on after Item7's.
+        public override string ToString()
+            => "(" + ValueTupleText.Of(Item1) + ", "
+                + ValueTupleText.Of(Item2) + ", "
+                + ValueTupleText.Of(Item3) + ", "
+                + ValueTupleText.Of(Item4) + ", "
+                + ValueTupleText.Of(Item5) + ", "
+                + ValueTupleText.Of(Item6) + ", "
+                + ValueTupleText.Of(Item7) + ", "
+                + ValueTupleText.Of(Rest).Substring(1);
+    }
+}

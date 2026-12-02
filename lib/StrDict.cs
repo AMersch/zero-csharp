@@ -14,6 +14,10 @@
 //
 // Values are stored as they are. A reference value (a string, say) points
 // wherever it was allocated and must outlive the map's use of it, as in RefList.
+// On .NET, whose GC moves objects and frees what it sees nothing refer to,
+// values that are or hold references live in an array of the map's instead,
+// which a GC handle of the map's arena keeps (Arena.KeepObject), so the map
+// keeps them as a Dictionary would.
 //
 // Like Dict, StrDict is a handle to a header in the arena, so copies share
 // contents, and default(StrDict) is "not created" (lookups miss, Set fails).
@@ -22,6 +26,9 @@
 
 using System;
 using System.Runtime.CompilerServices;
+#if ZERO_DOTNET
+using System.Runtime.InteropServices;
+#endif
 
 public struct StrDict<TValue>
 {
@@ -41,6 +48,9 @@ public struct StrDict<TValue>
         public byte* Entries; // Capacity entries; reached through At()
         public int Capacity;  // always a power of two
         public int Count;
+#if ZERO_DOTNET
+        public nint Values;   // with references in TValue: a handle to a TValue[Capacity]; Entry.Value stays default
+#endif
     }
 
     Header* _header;
@@ -63,6 +73,10 @@ public struct StrDict<TValue>
             header->Arena = arena;
             header->Entries = entries;
             header->Capacity = rounded;
+#if ZERO_DOTNET
+            if (!NewValues(header, rounded))
+                return default;
+#endif
         }
         return new StrDict<TValue> { _header = header };
     }
@@ -97,7 +111,7 @@ public struct StrDict<TValue>
             // returns an index below Capacity.
             if (index >= 0)
             {
-                At(_header, index).Value = value;
+                SetValue(_header, index, value);
                 return true;
             }
 
@@ -121,7 +135,7 @@ public struct StrDict<TValue>
             int index = Find(key, Hash(key));
             if (index >= 0)
             {
-                unsafe { value = At(_header, index).Value; } // SAFETY: a live header; index < Capacity.
+                unsafe { value = GetValue(_header, index); } // SAFETY: a live header; index < Capacity.
                 return true;
             }
         }
@@ -160,10 +174,12 @@ public struct StrDict<TValue>
                 if (homeAfterHole)
                     continue;
                 At(_header, hole) = At(_header, next);
+                MoveValue(_header, hole, next);
                 hole = next;
             }
 
             At(_header, hole) = default;
+            MoveValue(_header, hole, -1);
             _header->Count--;
         }
         return true;
@@ -198,6 +214,10 @@ public struct StrDict<TValue>
             header->Entries = entries;
             header->Capacity = capacity;
             header->Count = _header->Count;
+#if ZERO_DOTNET
+            if (!NewValues(header, capacity))
+                return default;
+#endif
 
             for (int i = 0; i < capacity; i++)
             {
@@ -210,6 +230,7 @@ public struct StrDict<TValue>
                 ref Entry copy = ref At(header, i);
                 copy = source;
                 copy.Key = key;
+                SetValue(header, i, GetValue(_header, i));
             }
             return new StrDict<TValue> { _header = header };
         }
@@ -259,7 +280,7 @@ public struct StrDict<TValue>
             // SAFETY: slot is below a SlotCount read earlier, and the
             // entries only grow.
             ref Entry entry = ref At(_header, slot);
-            pair = new Pair { Key = entry.Key, Value = entry.Value };
+            pair = new Pair { Key = entry.Key, Value = GetValue(_header, slot) };
             return entry.Used;
         }
     }
@@ -300,7 +321,7 @@ public struct StrDict<TValue>
                 {
                     // SAFETY: MoveNext returned true, so _index names a used entry.
                     ref Entry entry = ref At(_dict._header, _index);
-                    return new Pair { Key = entry.Key, Value = entry.Value };
+                    return new Pair { Key = entry.Key, Value = GetValue(_dict._header, _index) };
                 }
             }
         }
@@ -338,7 +359,7 @@ public struct StrDict<TValue>
 
             ref Entry slot = ref At(header, index);
             slot.Key = key;
-            slot.Value = value;
+            SetValue(header, index, value);
             slot.Hash = hash;
             slot.Used = true;
             header->Count++;
@@ -359,6 +380,10 @@ public struct StrDict<TValue>
                 return false;
 
             Header old = *_header;
+#if ZERO_DOTNET
+            if (!NewValues(_header, newCapacity))
+                return false;
+#endif
             _header->Entries = newEntries;
             _header->Capacity = newCapacity;
             _header->Count = 0;
@@ -368,8 +393,11 @@ public struct StrDict<TValue>
             {
                 ref Entry entry = ref At(&old, i);
                 if (entry.Used)
-                    Insert(_header, entry.Key, entry.Value, entry.Hash);
+                    Insert(_header, entry.Key, GetValue(&old, i), entry.Hash);
             }
+#if ZERO_DOTNET
+            Arena.LetGo(old.Values); // the old array: the GC may take it now
+#endif
         }
         return true;
     }
@@ -383,6 +411,61 @@ public struct StrDict<TValue>
             return null; // overflowed: possible with 32-bit pointers
         return (byte*)arena.Alloc(bytes);
     }
+
+    // Value i of a table: in its entry, or on .NET, for a TValue with
+    // references, in the map's array (see the top of the file).
+    static unsafe TValue GetValue(Header* header, int index)
+    {
+#if ZERO_DOTNET
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>())
+            unsafe { return ValueArray(header)[index]; } // SAFETY: the caller's live header
+#endif
+        unsafe { return At(header, index).Value; } // SAFETY: the caller keeps index below header->Capacity
+    }
+
+    static unsafe void SetValue(Header* header, int index, TValue value)
+    {
+#if ZERO_DOTNET
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>())
+        {
+            unsafe { ValueArray(header)[index] = value; } // SAFETY: the caller's live header
+            return;
+        }
+#endif
+        unsafe { At(header, index).Value = value; } // SAFETY: as in GetValue
+    }
+
+    // Moves value from to slot to (Remove's entries moved back), or clears
+    // it (from -1): the entry itself the caller moves.
+    static unsafe void MoveValue(Header* header, int to, int from)
+    {
+#if ZERO_DOTNET
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<TValue>())
+            unsafe { ValueArray(header)[to] = from < 0 ? default! : ValueArray(header)[from]; } // SAFETY: the caller's live header
+#endif
+    }
+
+#if ZERO_DOTNET
+    static unsafe TValue[] ValueArray(Header* header)
+    {
+        unsafe { return (TValue[])GCHandle.FromIntPtr(header->Values).Target!; } // SAFETY: a handle from NewValues, freed with the arena
+    }
+
+    // The value array for a table of capacity slots, with references in
+    // TValue; false if the arena is out of memory.
+    static unsafe bool NewValues(Header* header, int capacity)
+    {
+        if (!RuntimeHelpers.IsReferenceOrContainsReferences<TValue>())
+            return true;
+        unsafe
+        {
+            // SAFETY: the caller's live header.
+            nint handle = header->Arena.KeepObject(new TValue[capacity]);
+            header->Values = handle;
+            return handle != 0;
+        }
+    }
+#endif
 
     // Entry i of a table. Entry holds references, so it can't be reached through
     // an Entry*; without a GC, a ref into arena memory is just as good.

@@ -113,11 +113,45 @@ i64 read(int fd, void *buffer, u64 count)
 
 typedef struct { void *(*start)(void *); void *argument; } ThreadStart;
 
+// The keys with a destructor (zerocore's thread statics, lib's Scratch
+// arena, getenv's buffer below): a TLS slot has none, so run_thread calls
+// them when the thread's start function returns, as pthreads does. Only
+// threads made by pthread_create, and not the main thread at exit: as on
+// Linux. A destructor is published after its slot, so a thread that ends
+// meanwhile sees either both or neither.
+enum { MaxKeyDestructors = 16, DestructorPasses = 4 }; // PTHREAD_DESTRUCTOR_ITERATIONS
+static struct { u32 index; void (*destructor)(void *); } key_destructors[MaxKeyDestructors];
+static int key_destructor_count;
+
+static void run_key_destructors(void)
+{
+    int count = __atomic_load_n(&key_destructor_count, __ATOMIC_ACQUIRE);
+    // A destructor may set a key again: look again, a few times, as pthreads does.
+    for (int pass = 0; pass < DestructorPasses; pass++) {
+        int called = 0;
+        for (int i = 0; i < count; i++) {
+            void (*destructor)(void *) = __atomic_load_n(&key_destructors[i].destructor, __ATOMIC_ACQUIRE);
+            if (!destructor)
+                continue;
+            u32 index = key_destructors[i].index;
+            void *value = TlsGetValue(index);
+            if (value) {
+                TlsSetValue(index, 0);
+                destructor(value);
+                called = 1;
+            }
+        }
+        if (!called)
+            break;
+    }
+}
+
 static u32 run_thread(void *parameter)
 {
     ThreadStart start = *(ThreadStart *)parameter;
     HeapFree(GetProcessHeap(), 0, parameter);
     start.start(start.argument);
+    run_key_destructors();
     return 0;
 }
 
@@ -155,11 +189,25 @@ int pthread_join(Handle thread, void **result)
 
 int pthread_key_create(u64 *key, void (*destructor)(void *))
 {
-    (void)destructor;
+    int slot = 0;
+    if (destructor) {
+        slot = __atomic_fetch_add(&key_destructor_count, 1, __ATOMIC_ACQ_REL);
+        if (slot >= MaxKeyDestructors) {
+            __atomic_fetch_sub(&key_destructor_count, 1, __ATOMIC_ACQ_REL);
+            return 11; // EAGAIN
+        }
+    }
     u32 index = TlsAlloc();
-    if (index == 0xFFFFFFFF)
+    if (index == 0xFFFFFFFF) {
+        if (destructor) // the slot stays, with no destructor: skipped
+            key_destructors[slot].index = 0xFFFFFFFF;
         return 11;
+    }
     *key = index;
+    if (destructor) {
+        key_destructors[slot].index = index;
+        __atomic_store_n(&key_destructors[slot].destructor, destructor, __ATOMIC_RELEASE);
+    }
     return 0;
 }
 

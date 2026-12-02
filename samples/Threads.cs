@@ -6,6 +6,7 @@
 // thread and give the same answers, which is what the checks look at.
 
 using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace ThreadsSample;
@@ -80,6 +81,67 @@ public static class Program
     {
         public int[] Hits; // one int, counted with Interlocked
     }
+
+    sealed class KeyUse
+    {
+        public int Set; // workers that set the key, counted with Interlocked
+    }
+
+#if !ZERO_DOTNET
+    // C's thread keys, where zerocore keeps a thread's [ThreadStatic] fields
+    // and lib/ its scratch arena: a key's destructor frees them when the
+    // thread ends. (Windows' runtime once dropped the destructors, and each
+    // ended thread leaked its memory.)
+    [DllImport("libc")]
+    static unsafe extern int pthread_key_create(nuint* key, delegate* unmanaged<void*, void> destructor);
+
+    [DllImport("libc")]
+    static unsafe extern int pthread_setspecific(nuint key, void* value);
+
+    [DllImport("libc")]
+    static unsafe extern void* pthread_getspecific(nuint key);
+
+    static nuint s_key;
+    static int s_keyDestroyed;
+
+    [UnmanagedCallersOnly]
+    static void KeyDestroyed(void* value) => Interlocked.Increment(ref s_keyDestroyed);
+
+    // Each worker that runs an iteration sets the key once; the destructor
+    // must have run for each by the time Parallel.For has joined them. (No
+    // workers where there are no threads: then neither count moves.)
+    static bool KeyDestructorsRun()
+    {
+        nuint key = 0;
+        unsafe
+        {
+            // SAFETY: key is a local; KeyDestroyed has a destructor's signature.
+            if (pthread_key_create(&key, &KeyDestroyed) != 0)
+                return false;
+            // This thread has it set already: only the workers count.
+            pthread_setspecific(key, (void*)1);
+        }
+        s_key = key;
+        var use = new KeyUse();
+        Parallel.For(0, 2000, use, static (u, i) =>
+        {
+            SlowSquare(i);
+            unsafe
+            {
+                // SAFETY: a key from pthread_key_create; the value is a marker, never followed.
+                if (pthread_getspecific(s_key) == null)
+                {
+                    pthread_setspecific(s_key, (void*)1);
+                    Interlocked.Increment(ref u.Set);
+                }
+            }
+        });
+        return Volatile.Read(ref s_keyDestroyed) == use.Set;
+    }
+#else
+    // .NET frees a thread's [ThreadStatic] fields itself when it ends.
+    static bool KeyDestructorsRun() => true;
+#endif
 
     struct Parts
     {
@@ -184,6 +246,7 @@ public static class Program
             Configured.Value == 0 && Configured.ConstructorRuns == 1);
         Configured.Value = 3;
         Check("then its own copy", Configured.Value == 3 && Configured.ConstructorRuns == 1);
+        Check("a thread's key destructors run when it ends", KeyDestructorsRun());
         Section("[ThreadStatic]");
 
         var shared = new Shared();

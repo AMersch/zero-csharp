@@ -837,12 +837,13 @@ namespace System.Threading.Tasks
         /// <summary>Faults the task with <paramref name="exception"/> (an OperationCanceledException cancels it). Stops the program if it had already completed.</summary>
         public void SetException(Exception exception)
         {
+            OwnThread.Check(_thread);
             if (!_task.Fail(exception ?? throw new ArgumentNullException(nameof(exception))))
                 Environment.FailFast("TaskCompletionSource.SetException: the task has already completed");
         }
 
         /// <summary>Faults the task. False if it had already completed.</summary>
-        public bool TrySetException(Exception exception) => _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
+        public bool TrySetException(Exception exception) => OwnThread.Check(_thread) && _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
     }
 
     /// <summary>A task with a result, completed by hand: SetResult.</summary>
@@ -886,12 +887,13 @@ namespace System.Threading.Tasks
         /// <summary>Faults the task with <paramref name="exception"/> (an OperationCanceledException cancels it). Stops the program if it had already completed.</summary>
         public void SetException(Exception exception)
         {
+            OwnThread.Check(_thread);
             if (!_task.Fail(exception ?? throw new ArgumentNullException(nameof(exception))))
                 Environment.FailFast("TaskCompletionSource.SetException: the task has already completed");
         }
 
         /// <summary>Faults the task. False if it had already completed.</summary>
-        public bool TrySetException(Exception exception) => _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
+        public bool TrySetException(Exception exception) => OwnThread.Check(_thread) && _task.Fail(exception ?? throw new ArgumentNullException(nameof(exception)));
     }
 
 

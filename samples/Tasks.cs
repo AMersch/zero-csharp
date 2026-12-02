@@ -15,10 +15,11 @@
 // code stays 0; `Tasks unobserved-exit` does the same but ends with
 // Environment.Exit(3), which must report it too. `Tasks full` releases a
 // semaphore past its maximum, `Tasks crossthread` completes a plain
-// TaskCompletionSource on another thread (where there are threads), and
-// `Tasks delay-in-scope` leaves a Task.Delay pending as the object scope
-// that made it ends (Arena.DebugChecks): each must end the program with a
-// message. test.sh checks them.
+// TaskCompletionSource on another thread (where there are threads), as
+// `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
+// and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
+// pending as the object scope that made it ends (Arena.DebugChecks): each
+// must end the program with a message. test.sh checks them.
 // Build: ./build.sh Tasks
 
 using System;
@@ -239,6 +240,7 @@ public static class Program
     static ThreadCompletionSource<int>? s_raced;
     static int s_wins, s_tried;
     static TaskCompletionSource<int>? s_plain;
+    static TaskCompletionSource? s_plainNoResult;
 
     static void BusyFor(int ms)
     {
@@ -277,6 +279,8 @@ public static class Program
             case 0: CompleteElsewhere(); break;
             case 1: CompleteMany(); break;
             case 3: s_plain!.SetResult(1); break;
+            case 4: s_plain!.SetException(new IOException("set elsewhere")); break;
+            case 5: s_plainNoResult!.TrySetException(new IOException("set elsewhere")); break;
             default: Race(); break;
         }
         return null;
@@ -297,6 +301,8 @@ public static class Program
             case 0: CompleteElsewhere(); break;
             case 1: CompleteMany(); break;
             case 3: s_plain!.SetResult(1); break;
+            case 4: s_plain!.SetException(new IOException("set elsewhere")); break;
+            case 5: s_plainNoResult!.TrySetException(new IOException("set elsewhere")); break;
             default: Race(); break;
         }
     }
@@ -523,6 +529,16 @@ public static class Program
             // A plain TaskCompletionSource completed on another thread.
             s_plain = new TaskCompletionSource<int>();
             StartThread(3);
+            BusyFor(5000); // the other thread stops the program meanwhile
+            return 0;
+        }
+        if (args.Length > 0 && (args[0] == "crossthread-fault" || args[0] == "crossthread-tryfault"))
+        {
+            // The same with SetException, and with the plain source's
+            // TrySetException.
+            s_plain = new TaskCompletionSource<int>();
+            s_plainNoResult = new TaskCompletionSource();
+            StartThread(args[0] == "crossthread-fault" ? 4 : 5);
             BusyFor(5000); // the other thread stops the program meanwhile
             return 0;
         }

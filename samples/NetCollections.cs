@@ -159,6 +159,7 @@ public static class Program
         Same("order after removals", "Barbara Edsger Alan Linus Niklaus", Join(ages.Keys));
         Same("Values", "92 72 41 54 89", Join(ages.Values));
         Same("Count, Capacity", "5 7", ages.Count + " " + ages.Capacity);
+        Same("Keys, Values Reset", "41 True Barbara", ResetValues(ages) + " " + ResetKeys(ages));
         Same("KeyValuePair", "[Alan, 41]", new KeyValuePair<string, int>("Alan", 41).ToString());
 
         var counts = new Dictionary<char, int>();
@@ -167,6 +168,29 @@ public static class Program
         Same("counting", "[m, 1] [i, 4] [s, 4] [p, 2]", Join(counts));
         Same("EnsureCapacity, TrimExcess", "17 7", counts.EnsureCapacity(12) + " " + Trimmed(counts));
         Section("Dictionary<TKey, TValue>");
+    }
+
+    // Non-generic, as for an IEnumerable: the third value again after Reset.
+    static object ResetValues(Dictionary<string, int> d)
+    {
+        IEnumerator e = ((IEnumerable)d.Values).GetEnumerator();
+        e.MoveNext();
+        e.MoveNext();
+        e.MoveNext();
+        e.Reset();
+        e.MoveNext();
+        e.MoveNext();
+        e.MoveNext();
+        return e.Current;
+    }
+
+    // Run to the end, Reset: the first key again.
+    static string ResetKeys(Dictionary<string, int> d)
+    {
+        IEnumerator e = ((IEnumerable)d.Keys).GetEnumerator();
+        while (e.MoveNext()) { }
+        e.Reset();
+        return e.MoveNext() + " " + e.Current;
     }
 
     static int Trimmed<TKey, TValue>(Dictionary<TKey, TValue> d)

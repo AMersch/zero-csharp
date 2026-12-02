@@ -510,13 +510,23 @@ namespace System.Collections.Generic
             {
                 get
                 {
-                    if (_index == 0 || _index == _dictionary._count + 1)
-                        throw new InvalidOperationException("Enumeration has either not started or has already finished.");
+                    CheckOnItem();
                     return _current;
                 }
             }
 
-            void IEnumerator.Reset()
+            // For IEnumerator.Current, here and in the keys' and values'
+            // enumerators: throws unless MoveNext has put it on an item.
+            internal void CheckOnItem()
+            {
+                if (_index == 0 || _index == _dictionary._count + 1)
+                    throw new InvalidOperationException("Enumeration has either not started or has already finished.");
+            }
+
+            void IEnumerator.Reset() => Reset();
+
+            // IEnumerator.Reset, callable on a field without boxing a copy.
+            internal void Reset()
             {
                 if (_version != _dictionary._version)
                     throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
@@ -581,8 +591,21 @@ namespace System.Collections.Generic
                 }
 
                 public TKey Current => _current;
-                object IEnumerator.Current => ((IEnumerator)_inner).Current is KeyValuePair<TKey, TValue> pair ? pair.Key : null;
-                void IEnumerator.Reset() => ((IEnumerator)_inner).Reset();
+
+                object IEnumerator.Current
+                {
+                    get
+                    {
+                        _inner.CheckOnItem();
+                        return _current;
+                    }
+                }
+
+                void IEnumerator.Reset()
+                {
+                    _inner.Reset();
+                    _current = default;
+                }
                 public void Dispose() { }
             }
         }
@@ -641,8 +664,21 @@ namespace System.Collections.Generic
                 }
 
                 public TValue Current => _current;
-                object IEnumerator.Current => ((IEnumerator)_inner).Current is KeyValuePair<TKey, TValue> pair ? pair.Value : null;
-                void IEnumerator.Reset() => ((IEnumerator)_inner).Reset();
+
+                object IEnumerator.Current
+                {
+                    get
+                    {
+                        _inner.CheckOnItem();
+                        return _current;
+                    }
+                }
+
+                void IEnumerator.Reset()
+                {
+                    _inner.Reset();
+                    _current = default;
+                }
                 public void Dispose() { }
             }
         }

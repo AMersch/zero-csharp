@@ -4,10 +4,12 @@
 // buffer) in place of the thread's; a throw jumps past their putting the
 // thread's back, so Catch.Run does it. Each case throws, catches, writes
 // over the stack where the call's frame was, and then uses Arena.Scratch,
-// which must find the thread's own arena, not the dead frame's. Small, but
-// Catch.Run and Scratch together don't fit in a Commodore 64; not
-// WebAssembly, where nothing can jump back up the stack. Exit code =
-// number of failed checks.
+// which must find the thread's own arena, not the dead frame's. Last, a
+// throw out of F#'s printf scope (Arena.OpenFormatScope) in a fiber that
+// then ends: the exception made in the fiber's format buffer must outlive
+// it. Small, but Catch.Run and Scratch together don't fit in a Commodore
+// 64; not WebAssembly, where nothing can jump back up the stack. Exit code
+// = number of failed checks.
 // Build: ./build.sh ScratchCatches
 
 using System;
@@ -24,6 +26,17 @@ public static class Program
     static int s_count = 24;
     static bool s_inStack;
     static bool s_fiber;
+    static Exception s_thrown;
+
+    static bool AllM(string text)
+    {
+        if (text.Length != 16)
+            return false;
+        foreach (char c in text)
+            if (c != 'm')
+                return false;
+        return true;
+    }
     static int s_big = 1000;
     static readonly Exception s_boom = new InvalidOperationException("boom");
 
@@ -175,6 +188,24 @@ public static class Program
         });
         Fiber.Run();
         Check("a fiber's Catch.Run makes no scratch arena", s_fiber);
+
+        // A throw out of a format scope, caught in a fiber that then ends:
+        // the exception, made in the fiber's buffer, is handed to main. The
+        // buffer stays: freed, it would be poisoned under DebugChecks.
+        Arena.DebugChecks = true;
+        Fiber.Spawn(0, static _ =>
+        {
+            s_thrown = Catch.Run(static () =>
+            {
+                Arena.FormatScope scope;
+                unsafe { scope = Arena.OpenFormatScope(); } // SAFETY: what is kept is the exception, as printf's would be
+                using (scope)
+                    throw new InvalidOperationException(new string('m', 16));
+            });
+        });
+        Fiber.Run();
+        Arena.DebugChecks = false;
+        Check("an exception from an ended fiber's scope", s_thrown != null && AllM(s_thrown.Message));
 
         Out.Line("");
         if (s_failures == 0)

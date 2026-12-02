@@ -4,5 +4,6 @@ PASS a buffer, outside Scratch
 PASS inside Scratch
 PASS inside ScratchOnStack
 PASS a fiber's Catch.Run makes no scratch arena
+PASS an exception from an ended fiber's scope
 
 All checks passed.

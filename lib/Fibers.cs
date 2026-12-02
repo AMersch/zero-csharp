@@ -491,7 +491,7 @@ public static partial class Fiber
                 {
                     Arena.FreeScratch(f->Scratch);
                     if (swapFormat != null)
-                        System.Runtime.InteropServices.NativeMemory.Free(f->Format);
+                        Arena.FormatBuffers.Free(f->Format);
                     mprotect(f->Guard, f->GuardSize, ProtectReadWrite);
                     free(f->Memory);
                 }

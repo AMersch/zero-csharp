@@ -1356,6 +1356,27 @@ public partial struct Arena
     {
         internal static delegate*<void*, void*> s_swap;
 
+        // A fiber's buffer once the fiber has ended: freed, unless a throw
+        // jumped out of a scope in it (Depth above 0). Objects made there
+        // may still be in use (an exception Catch.Run handed back, passed on
+        // to another fiber), so it stays, as a thread's does.
+        internal static void Free(void* buffer)
+        {
+            unsafe
+            {
+                // SAFETY: the ended fiber's buffer, or null; nothing else uses it.
+                if (buffer != null && ((FormatBuffer*)buffer)->Depth == 0)
+                {
+                    // Under DebugChecks, as an arena's freed memory: an
+                    // object left in it reads as garbage.
+                    FormatBuffer* b = (FormatBuffer*)buffer;
+                    if (DebugChecks)
+                        System.Runtime.InteropServices.NativeMemory.Fill(b->Start, (nuint)(b->End - b->Start), PoisonByte);
+                    System.Runtime.InteropServices.NativeMemory.Free(buffer);
+                }
+            }
+        }
+
         // Puts buffer (null: none yet) in place, and returns what was there.
         internal static void* Swap(void* buffer)
         {

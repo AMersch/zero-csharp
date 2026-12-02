@@ -338,7 +338,8 @@ public static class Catch
             ScratchForCatch scratchRules = ScratchForCatch.s_instance;
             Arena.Mark scratchMark = default;
             int scratchDepth = 0;
-            void* scratch = scratchRules != null ? scratchRules.Before(out scratchMark, out scratchDepth) : null;
+            void* scratchBuffer = null;
+            void* scratch = scratchRules != null ? scratchRules.Before(out scratchBuffer, out scratchMark, out scratchDepth) : null;
 
             CatchFrames.Run(&mark, &Trampoline, &call);
 
@@ -352,10 +353,11 @@ public static class Catch
             if (allocateNow != allocate || contextNow != context)
                 ObjectAllocator.Set(allocate, context);
             CloseAll(&mark);
-            // Again: the callback may have been the first to call Scratch.
+            // Again: the callback may have been the first to call Scratch
+            // (or ScratchOnStack, or Scratch with a buffer).
             scratchRules = ScratchForCatch.s_instance;
             if (scratchRules != null)
-                scratchRules.After(scratch, scratchMark, scratchDepth);
+                scratchRules.After(scratch, scratchBuffer, scratchMark, scratchDepth);
             return error;
         }
     }

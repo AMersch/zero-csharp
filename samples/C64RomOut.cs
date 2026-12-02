@@ -82,6 +82,15 @@ public static class Program
         long slept = Environment.TickCount64 - before;
         Check("the clock goes on past the 24-hour reset", C64.Ticks < 200 && slept >= 3000 && slept < 3500);
 
+        // A step back that leaves the highest byte as it was: read last at
+        // $4F1900, then at $4F1800 a day later (here: set by hand).
+        C64.Poke(0xA2, 0);
+        C64.Poke(0xA1, 0x19);
+        C64.Poke(0xA0, 0x4F);
+        long late = Environment.TickCount64;
+        C64.Poke(0xA1, 0x18);
+        Check("the clock never goes back", Environment.TickCount64 >= late);
+
         // The program ends with the ROM out: the end switches it back in.
         if (s_failures == 0)
             Console.WriteLine($"All {s_checks} checks passed.");

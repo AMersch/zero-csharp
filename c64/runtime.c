@@ -614,7 +614,7 @@ i32 cs_getentropy(void *buffer, u32 length) { (void)buffer; (void)length; return
 // The KERNAL's reset to 0 at 24 hours counts as the day it was: the clock
 // goes on (as long as it's read once a day, as on DOS).
 static u32 clock_extra;                 // sixtieths counted while the jiffies stood still, and days
-static unsigned char clock_last;        // the jiffies' highest byte at the last look
+static u32 clock_last;                  // the jiffies at the last look
 static void (*clock_check)(void);       // keep_time, once c64_keep_time has run
 
 static u32 clock_ticks(void)
@@ -622,12 +622,12 @@ static u32 clock_ticks(void)
     if (clock_check)
         clock_check();
     u32 now = jiffies();
-    // The highest byte is enough: the reset takes it from $4F to 0. (TI$ set
-    // back by hand counts as a day too: the clock never goes back.)
-    unsigned char high = (unsigned char)(now >> 16);
-    if (high < clock_last)
+    // Any step back is the reset (TI$ set back by hand counts as a day
+    // too: the clock never goes back), even one that leaves the highest
+    // byte as it was ($4F1900, then $4F1800 the next day).
+    if (now < clock_last)
         clock_extra += 0x4F1A01;
-    clock_last = high;
+    clock_last = now;
     return now + clock_extra;
 }
 

@@ -3038,9 +3038,10 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
     TSource _source;
     readonly Arena _arena;
     TLevels _levels;
-    T* _items;
-    int* _order; // the positions of the items, in sorted order
-    int _count;
+    // Read through Get, whose checks (Arena.DebugChecks) stop a query whose
+    // arena was reset or restored after its first MoveNext.
+    ArenaList<T> _items;
+    ArenaList<int> _order; // the positions of the items, in sorted order
     int _index;
     bool _sorted;
 
@@ -3049,9 +3050,8 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
         _source = source;
         _arena = arena;
         _levels = levels;
-        _items = null;
-        _order = null;
-        _count = 0;
+        _items = default;
+        _order = default;
         _index = -1;
         _sorted = false;
     }
@@ -3064,47 +3064,44 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
     {
         if (!_sorted)
             Sort();
-        return ++_index < _count;
+        return ++_index < _order.Count;
     }
 
-    public T Current
-    {
-        get
-        {
-            unsafe { return _items[_order[_index]]; } // SAFETY: MoveNext returned true, so _index < _count
-        }
-    }
+    public T Current => _items.Get(_order.Get(_index));
 
+    // The lists are kept only once all is done: a key selector that throws
+    // leaves the query with no items, not half-made ones.
     void Sort()
     {
         _sorted = true;
-        ArenaList<T> items = _source.TryGetCount(out int known) && known > 0
-            ? ArenaList<T>.Create(_arena, known)
+        // Nothing to sort: no memory taken, as .NET's.
+        if (!_source.MoveNext())
+            return;
+        ArenaList<T> items = _source.TryGetCount(out int left) && left > 0
+            ? ArenaList<T>.Create(_arena, left + 1)
             : ArenaList<T>.Create(_arena);
-        if (!items.IsCreated)
+        if (!items.IsCreated || !items.Add(_source.Current))
             OutOfMemory();
         while (_source.MoveNext())
         {
             if (!items.Add(_source.Current))
                 OutOfMemory();
         }
-        _count = items.Count;
+        int count = items.Count;
         ReadOnlySpan<T> span;
         unsafe { span = items.AsSpan(); } // SAFETY: the list isn't changed while the span is used
         if (!_levels.Prepare(span, _arena))
             OutOfMemory();
-        _order = _arena.AllocArray<int>(Math.Max(_count, 1), Arena.DefaultAlign, zero: false);
-        if (_order == null)
+        ArenaList<int> order = ArenaList<int>.Create(_arena, count);
+        if (!order.IsCreated)
             OutOfMemory();
-        unsafe
-        {
-            // SAFETY: _order holds _count positions; the list's items stay
-            // where they are, in the arena, as long as the query reads them.
-            for (int i = 0; i < _count; i++)
-                _order[i] = i;
-            _items = (T*)Unsafe.AsPointer(ref MemoryMarshal.GetReference(span));
-            Sorting.HeapSort(new Span<int>(_order, _count), new ByPosition<T, TLevels>(_levels));
-        }
+        for (int i = 0; i < count; i++)
+            order.Add(i); // made big enough above
+        Span<int> positions;
+        unsafe { positions = order.AsSpan(); } // SAFETY: as span
+        Sorting.HeapSort(positions, new ByPosition<T, TLevels>(_levels));
+        _items = items;
+        _order = order;
     }
 
     static void OutOfMemory() => throw new OutOfMemoryException();
@@ -3120,7 +3117,7 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
     {
         if (_sorted)
         {
-            count = Seq.Left(_count, _index);
+            count = Seq.Left(_order.Count, _index);
             return true;
         }
         return _source.TryGetCount(out count);
@@ -3130,7 +3127,8 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
     {
         if (!_sorted)
             Sort();
-        _index = count >= _count - _index ? _count : _index + count;
+        int end = _order.Count;
+        _index = count >= end - _index ? end : _index + count;
         return true;
     }
 }

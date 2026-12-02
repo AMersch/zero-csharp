@@ -647,7 +647,11 @@ public static class Program
             && Listed(s_numbered.AsQuery().OrderByDescending(arena, static p => p.Value).Select(static p => p.Position), 0, 2, 3, 6, 7, 4, 1, 5));
         Check("Take, Skip, Where after ordering", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Take(2).Select(static o => o.Id), 2, 4)
             && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Skip(4).Select(static o => o.Id), 5, 3)
-            && s_repeats.AsQuery().Order(arena).Where(static x => x > 4).Sum() == 42 && NoNumbers().AsQuery().Order(arena).Count() == 0);
+            && s_repeats.AsQuery().Order(arena).Where(static x => x > 4).Sum() == 42);
+        // Read, not counted (Count takes the source's count without sorting):
+        // no items, and no memory taken, so even a full arena gives none.
+        Check("an empty ordered query, in a full arena too", !NoNumbers().AsQuery().Order(arena).TryFirst(out _)
+            && !NoNumbers().AsQuery().OrderBy(Arena.Create(64, maxCapacity: 64), static x => x).TryFirst(out _));
         var ordered = s_repeats.AsQuery().OrderDescending(arena);
         Check("an ordered query run twice gives the same items twice", Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3) && Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3));
         s_keyCalls = 0;

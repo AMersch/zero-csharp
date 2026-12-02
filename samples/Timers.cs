@@ -372,6 +372,37 @@ public static class Program
             End("Fake TimeProvider");
         }
 
+        // Timers made in an object scope and stopped before it ends: their
+        // fibers wake later, and must not touch the freed timers. The memory
+        // is handed out again at once, filled with 0xFF, so a fiber that read
+        // a timer there would find it running and call through garbage.
+        {
+            TimerCallback nothing = static _ => { };
+            Arena frame = Arena.Create(4096, "timers");
+            Arena.ObjectScope objects;
+            unsafe { objects = frame.OpenObjectScope(); } // SAFETY: nothing made inside is used after the block
+            using (objects)
+            {
+                var threading = new System.Threading.Timer(nothing, null, 1000, 1000);
+                threading.Dispose();
+                var timers = new Timer(1000);
+                timers.Start();
+                timers.Stop();
+            }
+            byte[] filler;
+            unsafe { objects = frame.AllocateObjectsHere(); } // SAFETY: filler is used only until Destroy
+            using (objects)
+                filler = new byte[1024];
+            filler.AsSpan().Fill(0xFF);
+            Fiber.Run();
+            bool untouched = true;
+            foreach (byte b in filler)
+                untouched &= b == 0xFF;
+            Check("freed timers untouched by their fibers", untouched);
+            unsafe { frame.Destroy(); } // SAFETY: filler isn't used after
+            End("Stopped in a scope");
+        }
+
         return s_failures;
     }
 

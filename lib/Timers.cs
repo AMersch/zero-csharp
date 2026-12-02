@@ -51,64 +51,111 @@
 
 using System;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 
 // What both timers are built on: a fiber that calls Tick at a due time and
-// then every period. Each timer has one, made with it.
+// then every period. A running timer has one.
+//
+// The fiber doesn't keep the timer object, which may be in an object scope
+// (lib/Arena.cs) that ends as soon as the timer is stopped or disposed,
+// while the fiber, asleep, wakes only later. What it reads is in a block of
+// its own (Control), from NativeMemory, which it frees when it ends. Stop
+// and Dispose cut the timer loose from that block: the fiber then finds the
+// timer stopped and ends without touching it again.
 internal abstract class TimerFiber
 {
-    long _dueMs;
-    long _periodMs;             // 0: fire once
-    bool _running;
-    bool _hasFiber;             // spawned and not yet ended
-    // Bumped by every Schedule: the fiber then starts counting again.
-    int _generation;
-    Fiber.Record* _fiber;       // the fiber, once it has started
+    struct Control
+    {
+        public long DueMs;
+        public long PeriodMs;           // 0: fire once
+        // Bumped by every Schedule: the fiber then starts counting again.
+        public int Generation;
+        public bool Running;
+        public Fiber.Record* Record;    // the fiber, once it has started
+#if ZERO_DOTNET
+        // Real .NET: native memory, where the GC neither sees a reference nor
+        // updates it when the object moves: a GC handle.
+        nint _engine;
+        public TimerFiber? Engine { get => (TimerFiber?)Fiber.Held(_engine); set => Fiber.Hold(ref _engine, value!); }
+#else
+        // The timer, until Cancel cuts it loose (null).
+        public TimerFiber? Engine;
+#endif
+    }
+
+    Control* _control;          // its fiber's, while it has one
     internal int StackSize;
 
     // Timers running, on every thread, for the check when Main returns.
     static int s_running;
 
-    internal bool Running => _running;
+    internal bool Running
+    {
+        get
+        {
+            unsafe { return _control != null && _control->Running; } // SAFETY: the fiber frees it only after cutting it loose from here
+        }
+    }
 
     protected abstract void Tick();
 
     // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
-    static readonly Action<TimerFiber> s_run = static timer => timer.Run();
+    static readonly Action<nint> s_run = static control => { unsafe { Run((Control*)control); } }; // SAFETY: Schedule's block, the fiber's own
 
     // Fires dueMs from now, then every periodMs (0: once), counting from now
     // even if the timer was already running.
     internal void Schedule(long dueMs, long periodMs)
     {
-        _dueMs = dueMs;
-        _periodMs = periodMs;
-        SetRunning(true);
-        _generation++;
-        if (!_hasFiber)
+        unsafe
         {
-            _hasFiber = true;
-            Fiber.Spawn(this, s_run, StackSize);
-        }
-        else
-        {
-            WakeFiber();
+            // SAFETY: the block is the fiber's until it ends, and it ends only
+            // after cutting it loose from here (or Cancel did that first).
+            Control* control = _control;
+            bool spawn = control == null;
+            if (spawn)
+            {
+                control = (Control*)NativeMemory.AllocZeroed((nuint)sizeof(Control));
+                control->Engine = this;
+                _control = control;
+            }
+            control->DueMs = dueMs;
+            control->PeriodMs = periodMs;
+            SetRunning(control, true);
+            control->Generation++;
+            if (spawn)
+                Fiber.Spawn((nint)control, s_run, StackSize);
+            else
+                WakeFiber(control);
         }
     }
 
-    // Stops the timer. Its fiber ends, so Fiber.Run can return.
+    // Stops the timer. Its fiber ends, so Fiber.Run can return; from here on
+    // it doesn't touch this object.
     internal void Cancel()
     {
-        if (!_running)
-            return;
-        SetRunning(false);
-        WakeFiber();
+        unsafe
+        {
+            // SAFETY: as in Schedule.
+            Control* control = _control;
+            if (control == null)
+                return;
+            _control = null;
+            control->Engine = null;
+            SetRunning(control, false);
+            WakeFiber(control);
+        }
     }
 
-    void SetRunning(bool running)
+    static void SetRunning(Control* control, bool running)
     {
-        if (running == _running)
-            return;
-        _running = running;
+        unsafe
+        {
+            // SAFETY: a live block, the caller's.
+            if (running == control->Running)
+                return;
+            control->Running = running;
+        }
         if (!running)
         {
             s_running--;
@@ -137,49 +184,68 @@ internal abstract class TimerFiber
 
     // Ends the fiber's sleep, so it sees what changed now rather than at the
     // tick it was waiting for.
-    void WakeFiber()
+    static void WakeFiber(Control* control)
     {
-        Fiber.Record* fiber = _fiber;
-        if (fiber != null && fiber != Fiber.CurrentRecord)
-            Fiber.WakeEarly(fiber);
+        unsafe
+        {
+            // SAFETY: a live block; its fiber's record, alive while it runs.
+            Fiber.Record* fiber = control->Record;
+            if (fiber != null && fiber != Fiber.CurrentRecord)
+                Fiber.WakeEarly(fiber);
+        }
     }
 
-    // The timer's fiber: one at a time, alive while the timer runs.
-    void Run()
+    // The timer's fiber: alive while the timer runs. It reads only its
+    // block, and the timer only while that's running (so not cut loose).
+    static void Run(Control* control)
     {
-        _fiber = Fiber.CurrentRecord;
-        int generation = _generation - 1; // so the first pass starts the count
-        long due = 0;
-        while (_running)
+        unsafe
         {
-            long now = Clock.Monotonic;
-            if (generation != _generation)
+            // SAFETY: the block is this fiber's: freed here, at the end.
+            control->Record = Fiber.CurrentRecord;
+            int generation = control->Generation - 1; // so the first pass starts the count
+            long due = 0;
+            while (control->Running)
             {
-                generation = _generation;
-                due = now + _dueMs * 1_000_000;
+                long now = Clock.Monotonic;
+                if (generation != control->Generation)
+                {
+                    generation = control->Generation;
+                    due = now + control->DueMs * 1_000_000;
+                }
+                if (now < due)
+                {
+                    // Milliseconds, rounded up: Sleep wakes at the earliest then.
+                    Fiber.Sleep((due - now + 999_999) / 1_000_000);
+                    continue;
+                }
+
+                // A timer that fires once is stopped before its handlers run,
+                // so one of them can start it again, as in .NET. It stays
+                // tied to this block: only Cancel cuts it loose.
+                TimerFiber engine = control->Engine!;
+                if (control->PeriodMs == 0)
+                    SetRunning(control, false);
+                engine.Tick();
+                if (generation != control->Generation)
+                    continue; // rescheduled by a handler: the loop starts the count
+
+                due += control->PeriodMs * 1_000_000;
+                now = Clock.Monotonic;
+                if (due < now)
+                    due = now; // late: fire once now, and keep the rhythm from here
             }
-            if (now < due)
+            // Stopped by Cancel, which cut the timer loose, or a timer that
+            // fired once and wasn't started again, still tied to the block:
+            // then this fiber had it running until just now.
+            TimerFiber? owner = control->Engine;
+            if (owner != null)
             {
-                // Milliseconds, rounded up: Sleep wakes at the earliest then.
-                Fiber.Sleep((due - now + 999_999) / 1_000_000);
-                continue;
+                owner._control = null;
+                control->Engine = null;
             }
-
-            // A timer that fires once is stopped before its handlers run, so
-            // one of them can start it again, as in .NET.
-            if (_periodMs == 0)
-                SetRunning(false);
-            Tick();
-            if (generation != _generation)
-                continue; // rescheduled by a handler: the loop starts the count
-
-            due += _periodMs * 1_000_000;
-            now = Clock.Monotonic;
-            if (due < now)
-                due = now; // late: fire once now, and keep the rhythm from here
+            NativeMemory.Free(control);
         }
-        _fiber = null;
-        _hasFiber = false;
     }
 }
 

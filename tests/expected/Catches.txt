@@ -19,6 +19,7 @@ ok   Convert.FromHexString(null) throws ArgumentNullException
 ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)
 ok   and Comparer.Create(null)
+ok   Comparer<object> on two objects without IComparable throws ArgumentException
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException

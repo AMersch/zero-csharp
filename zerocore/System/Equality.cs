@@ -246,9 +246,12 @@ namespace System.Collections.Generic
         }
     }
 
-    // T's IComparable<T>, if it has one; the compiler only picks this class for
-    // a T that doesn't, or in shared code it can't see T in.
-    public sealed class ObjectComparer<T> : Comparer<T>
+    // For a T the compiler finds no IComparable<T> on, or in shared code it
+    // can't see T in. As .NET's: T's IComparable<T> if the object has it
+    // (exactly: `is IComparable<T>` would need generic variance for T = object,
+    // which zero mode refuses), else the non-generic IComparable of either
+    // side, which Comparer<object>.Default needs for boxed numbers and strings.
+    public sealed unsafe class ObjectComparer<T> : Comparer<T>
     {
         public override int Compare(T x, T y)
         {
@@ -256,10 +259,13 @@ namespace System.Collections.Generic
                 return y == null ? 0 : -1;
             if (y == null)
                 return 1;
-            if (x is IComparable<T> comparable)
-                return comparable.CompareTo(y);
-            Environment.FailFast("Comparer<T>.Default: T doesn't implement IComparable<T>");
-            return 0;
+            if (default(T) != null) // a struct: compared through boxes on the stack
+                return ValueType.BoxedCompare(MethodTable.Of<T>(),
+                    ref Unsafe.As<T, byte>(ref x), ref Unsafe.As<T, byte>(ref y));
+            object a = x, b = y;
+            if (TypeCast.Implements(a.m_pEEType, MethodTable.Of<IComparable<T>>()))
+                return Unsafe.As<IComparable<T>>(a).CompareTo(y);
+            return ValueType.CompareObjects(a, b);
         }
     }
 

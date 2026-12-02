@@ -1,6 +1,6 @@
 // Example: equality, hash codes, order and printing as .NET 11 has them:
-// NaN hash codes, Nullable<T>'s methods, tuples and structs compared field
-// by field.
+// NaN hash codes, Nullable<T>'s methods, tuples, structs compared field by
+// field, and Comparer<object>.Default.
 // Exit code = number of failed checks.
 // Build: ./build.sh Equality
 
@@ -20,6 +20,13 @@ public struct ByLastDigit
     public int A;
     public override bool Equals(object obj) => obj is ByLastDigit other && other.A % 10 == A % 10;
     public override int GetHashCode() => A % 10;
+}
+
+// Ordered only through the non-generic IComparable.
+public class Rank : IComparable
+{
+    public int V;
+    public int CompareTo(object obj) => V.CompareTo(((Rank)obj).V);
 }
 
 public static class Program
@@ -154,6 +161,18 @@ public static class Program
             EqualityComparer<ByLastDigit>.Default.Equals(new ByLastDigit { A = 1 }, new ByLastDigit { A = Opaque(11) })
             && EqualityComparer<ByLastDigit>.Default.GetHashCode(new ByLastDigit { A = Opaque(11) }) == 1);
         Section("struct equality");
+
+        var objects = Comparer<object>.Default;
+        Check("Comparer<object> uses IComparable",
+            objects.Compare(1, Opaque(2)) < 0 && objects.Compare("b", Opaque("a")) > 0
+            && objects.Compare(null, 1) < 0 && objects.Compare(1, null) > 0);
+        var boxed = new List<object> { 3, 1, Opaque(2) };
+        boxed.Sort();
+        Check("a List<object> of numbers sorts", (int)boxed[0] == 1 && (int)boxed[1] == 2 && (int)boxed[2] == 3);
+        var ranks = new List<Rank> { new Rank { V = 2 }, new Rank { V = Opaque(1) } };
+        ranks.Sort();
+        Check("a class with only IComparable sorts", ranks[0].V == 1);
+        Section("Comparer<object>");
 
         Console.WriteLine(s_failures == 0 ? "All checks passed." : s_failures + " checks failed.");
         return s_failures;

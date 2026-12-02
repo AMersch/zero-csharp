@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
@@ -175,6 +176,27 @@ namespace System
         {
             byte* box = stackalloc byte[sizeof(nint) + (int)type->ValueTypeSize];
             return BoxOnStack(box, type, ref data).GetHashCode();
+        }
+
+        // Comparer<T>.Default for a struct without IComparable<T>: its
+        // non-generic IComparable, as .NET's.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int BoxedCompare(MethodTable* type, ref byte a, ref byte b)
+        {
+            int stride = (2 * sizeof(nint) - 1 + (int)type->ValueTypeSize) & -sizeof(nint);
+            byte* boxes = stackalloc byte[2 * stride];
+            return CompareObjects(BoxOnStack(boxes, type, ref a), BoxOnStack(boxes + stride, type, ref b));
+        }
+
+        // .NET's Comparer.Default, for two objects that aren't null.
+        internal static int CompareObjects(object a, object b)
+        {
+            if (a is IComparable first)
+                return first.CompareTo(b);
+            if (b is IComparable second)
+                return -second.CompareTo(a);
+            ThrowHelpers.Fail(RuntimeFailure.Argument, "At least one object must implement IComparable.");
+            return 0;
         }
 
         private static object BoxOnStack(byte* box, MethodTable* type, ref byte data)

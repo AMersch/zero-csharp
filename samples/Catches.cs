@@ -175,6 +175,9 @@ public static class Program
         Check(e is ArgumentNullException, "and Environment.GetEnvironmentVariable(null)");
         e = Catch.Run(static () => { Numbers[0] = Comparer<int>.Create(null).Compare(1, 2); });
         Check(e is ArgumentNullException, "and Comparer.Create(null)");
+        e = Catch.Run(static () => { Numbers[0] = Comparer<object>.Default.Compare(Boxed(new object()), new object()); });
+        Check(e is ArgumentException && e.Message == "At least one object must implement IComparable.",
+            "Comparer<object> on two objects without IComparable throws ArgumentException");
         e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
         Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });

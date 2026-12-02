@@ -106,6 +106,7 @@ public static class Program
             Console.WriteLine("  wrap32-array-size    an array whose size in bytes is past 4 GB (32-bit targets)");
             Console.WriteLine("  big-concat-too-long  a string.Concat whose length is past 2^32 characters");
             Console.WriteLine("  big-format-too-long  a number formatted to more than int.MaxValue characters");
+            Console.WriteLine("  big-date-too-long    a date formatted to more than int.MaxValue characters");
             Console.WriteLine("  byte-count-too-large Encoding.Unicode.GetByteCount of more bytes than an int holds");
             return 0;
         }
@@ -216,6 +217,7 @@ public static class Program
             case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
             case "big-concat-too-long": ConcatTooLong(Opaque(1 << 17)); break;
             case "big-format-too-long": FormatTooLong(Opaque(4_000_000)); break;
+            case "big-date-too-long": DateTooLong(Opaque(1 << 19)); break;
             case "byte-count-too-large": ByteCountTooLarge(Opaque(0x40000000)); break;
             default:
                 Console.WriteLine("Unknown case");
@@ -791,6 +793,23 @@ public static class Program
             NumberGroupSeparator = new string(',', separator),
         };
         Console.WriteLine("got " + double.MaxValue.ToString("N999999999", info).Length.ToString() + " characters");
+    }
+
+    // A month name of 2^19 characters, 4097 times ("MMMM MMMM ...": run
+    // together, MMMMMMMM is one month name): past 2^31 characters in all.
+    // .NET throws ArgumentException ("Destination is too short.").
+    // Takes about 1 MB, so not on DOS or microcontrollers.
+    static void DateTooLong(int length)
+    {
+        string name = new string('m', length);
+        var info = new System.Globalization.DateTimeFormatInfo
+        {
+            MonthNames = [name, name, name, name, name, name, name, name, name, name, name, name, ""],
+        };
+        var format = new System.Text.StringBuilder();
+        for (int i = 0; i < 4097; i++)
+            format.Append("MMMM ");
+        Console.WriteLine("got " + new DateTime(2026, 12, 2).ToString(format.ToString(), info).Length.ToString() + " characters");
     }
 
     // 0x40000000 UTF-16 characters are 2^31 bytes, one more than an int

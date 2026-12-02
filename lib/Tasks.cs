@@ -301,14 +301,21 @@ namespace System.Threading.Tasks
                     Fiber.Wake(f, true);
                 }
             }
+            // One at a time, taken off the list as it's called: the ones not
+            // called yet stay on it, so an observer that one of them
+            // removes (WaitAsync canceled by a callback, which may then free
+            // its memory) is never called. After the last, the task isn't
+            // read again: a callback may end the scope it's in.
             Observer? o = _observers;
-            _observers = null;
             while (o != null)
             {
-                Observer? next = o.Next; // Completed may reuse o.Next
-                o.Next = null;
+                Observer? next = o.Next;
+                _observers = next;
+                o.Next = null; // Completed may reuse it
                 o.Completed(this);
-                o = next;
+                if (next == null)
+                    break;
+                o = _observers;
             }
             return true;
         }

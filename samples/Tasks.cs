@@ -470,6 +470,55 @@ public static class Program
         return lost && untouched;
     }
 
+    // An arena that a completion callback empties and fills again with 0xFF,
+    // while the task it observes is being completed: the memory of what was
+    // made in it is then garbage.
+    static Arena s_reused;
+    static byte[]? s_reusedFiller;
+    static CancellationTokenSource? s_reusedTokens;
+
+    static void EmptyTheArena()
+    {
+        s_reusedTokens?.Cancel();
+        unsafe { s_reused.Reset(); } // SAFETY: what was made in it isn't used after, by the program
+        Arena.ObjectScope objects;
+        unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: the filler lives until Destroy
+        using (objects)
+            s_reusedFiller = new byte[2048];
+        s_reusedFiller.AsSpan().Fill(0xFF);
+    }
+
+    static bool ReusedArenaUntouched()
+    {
+        bool untouched = true;
+        foreach (byte b in s_reusedFiller!)
+            untouched &= b == 0xFF;
+        s_reusedFiller = null;
+        s_reusedTokens = null;
+        unsafe { s_reused.Destroy(); } // SAFETY: nothing in it is used after
+        return untouched;
+    }
+
+    // A WaitAsync made in an arena on a task from outside, whose other
+    // observer, called first, cancels the WaitAsync and empties the arena:
+    // completing the task must not call the WaitAsync's freed observer.
+    static bool CallbackEndsAnotherObserversScope()
+    {
+        var pending = new TaskCompletionSource();
+        s_reused = Arena.Create(4096, "observers2");
+        Arena.ObjectScope objects;
+        unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: freed by EmptyTheArena, then unused
+        using (objects)
+        {
+            s_reusedTokens = new CancellationTokenSource();
+            _ = pending.Task.WaitAsync(s_reusedTokens.Token);
+        }
+        // Registered last, so called first.
+        pending.Task.GetAwaiter().OnCompleted(static () => EmptyTheArena());
+        pending.SetResult();
+        return ReusedArenaUntouched();
+    }
+
     // CancelAfter's cancel runs a turn later, on its own fiber. TryReset in
     // that turn stops it, as before the timer fired; and a source whose scope
     // ended in that turn isn't touched. Both delays are due by the time
@@ -895,6 +944,7 @@ public static class Program
         Check("WaitAsync with time to spare", await Twice("q", 3, 1).WaitAsync(new CancellationTokenSource().Token) == 6);
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
+        Check("an observer removed by an earlier one isn't called", CallbackEndsAnotherObserversScope());
         Check("TryReset stops a CancelAfter that fired", ResetBeforeTheCancelRuns());
         Check("a CancelAfter that fired leaves a disposed source", SourceFreedBeforeTheCancelRuns());
 

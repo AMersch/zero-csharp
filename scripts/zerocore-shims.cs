@@ -13,3 +13,12 @@ namespace System.Runtime
         }
     }
 }
+
+// zerocore's mark for structs whose Equals(object) keeps nothing
+// (System/Object.cs); nothing reads it under .NET.
+namespace System
+{
+    internal interface IKeepsNoArgument
+    {
+    }
+}

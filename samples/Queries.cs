@@ -343,6 +343,33 @@ public static class Program
         return checksum;
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckOrdering(Arena arena)
+    {
+        // The answers are .NET 11's on the same items.
+        Check("OrderBy, OrderByDescending: stable", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).Select(static o => o.Id), 2, 5, 4, 6, 1, 3)
+            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Customer).Select(static o => o.Id), 1, 3, 4, 6, 2, 5));
+        Check("ThenBy, ThenByDescending", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).ThenByDescending(static o => o.Amount).Select(static o => o.Id), 5, 2, 4, 6, 3, 1)
+            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Amount > 100).ThenBy(static o => o.Amount).ThenByDescending(static o => o.Id).Select(static o => o.Id), 1, 5, 3, 2, 6, 4));
+        Check("Order, OrderDescending", Listed(s_repeats.AsQuery().Order(arena), 3, 3, 5, 5, 7, 8, 8, 9)
+            && Listed(s_repeats.AsQuery().OrderDescending(arena), 9, 8, 8, 7, 5, 5, 3, 3));
+        Check("doubles: NaN first, 0 and -0 equal and stable", Listed(s_numbered.AsQuery().OrderBy(arena, static p => p.Value).Select(static p => p.Position), 1, 5, 4, 2, 3, 6, 7, 0)
+            && Listed(s_numbered.AsQuery().OrderByDescending(arena, static p => p.Value).Select(static p => p.Position), 0, 2, 3, 6, 7, 4, 1, 5));
+        Check("Take, Skip, Where after ordering", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Take(2).Select(static o => o.Id), 2, 4)
+            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Skip(4).Select(static o => o.Id), 5, 3)
+            && s_repeats.AsQuery().Order(arena).Where(static x => x > 4).Sum() == 42 && NoNumbers().AsQuery().Order(arena).Count() == 0);
+        var ordered = s_repeats.AsQuery().OrderDescending(arena);
+        Check("an ordered query run twice gives the same items twice", Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3) && Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3));
+        s_keyCalls = 0;
+        s_thenCalls = 0;
+        s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).ThenBy(static o => { s_thenCalls++; return o.Amount; }).ToList(arena);
+        int sortCalls = s_keyCalls * 10 + s_thenCalls;
+        s_keyCalls = 0;
+        int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
+        Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+        Section("ordering");
+    }
+
     public static int Main()
     {
         int[] numbers = { 5, 3, 8, 1, 9, 2, 7, 4 };
@@ -751,28 +778,10 @@ public static class Program
         Check("GroupBy compares keys as .NET", s_zeros.AsQuery().GroupBy(arena, static x => x).Count == 3);
         Section("distinct and lookups");
 
-        // The answers are .NET 11's on the same items.
-        Check("OrderBy, OrderByDescending: stable", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).Select(static o => o.Id), 2, 5, 4, 6, 1, 3)
-            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Customer).Select(static o => o.Id), 1, 3, 4, 6, 2, 5));
-        Check("ThenBy, ThenByDescending", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).ThenByDescending(static o => o.Amount).Select(static o => o.Id), 5, 2, 4, 6, 3, 1)
-            && Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Amount > 100).ThenBy(static o => o.Amount).ThenByDescending(static o => o.Id).Select(static o => o.Id), 1, 5, 3, 2, 6, 4));
-        Check("Order, OrderDescending", Listed(s_repeats.AsQuery().Order(arena), 3, 3, 5, 5, 7, 8, 8, 9)
-            && Listed(s_repeats.AsQuery().OrderDescending(arena), 9, 8, 8, 7, 5, 5, 3, 3));
-        Check("doubles: NaN first, 0 and -0 equal and stable", Listed(s_numbered.AsQuery().OrderBy(arena, static p => p.Value).Select(static p => p.Position), 1, 5, 4, 2, 3, 6, 7, 0)
-            && Listed(s_numbered.AsQuery().OrderByDescending(arena, static p => p.Value).Select(static p => p.Position), 0, 2, 3, 6, 7, 4, 1, 5));
-        Check("Take, Skip, Where after ordering", Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Take(2).Select(static o => o.Id), 2, 4)
-            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Skip(4).Select(static o => o.Id), 5, 3)
-            && s_repeats.AsQuery().Order(arena).Where(static x => x > 4).Sum() == 42 && NoNumbers().AsQuery().Order(arena).Count() == 0);
-        var ordered = s_repeats.AsQuery().OrderDescending(arena);
-        Check("an ordered query run twice gives the same items twice", Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3) && Listed(ordered, 9, 8, 8, 7, 5, 5, 3, 3));
-        s_keyCalls = 0;
-        s_thenCalls = 0;
-        s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).ThenBy(static o => { s_thenCalls++; return o.Amount; }).ToList(arena);
-        int sortCalls = s_keyCalls * 10 + s_thenCalls;
-        s_keyCalls = 0;
-        int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
-        Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
-        Section("ordering");
+        // In a method of its own, not inlined: its queries are structs on the
+        // stack, and in Main they would all take room in its frame, from the
+        // start (too much for RISC-V's 16 KB stack).
+        CheckOrdering(arena);
 
         // docs:allocation-check
         Arena scratch = Arena.Create(1024);

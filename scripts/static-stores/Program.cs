@@ -26,8 +26,11 @@
 // came from a static constructor, or from memory that lives for good. Those
 // cases go in allowed.txt, one line each, with the reason after " # ".
 //
-// Usage: dotnet run -- <allowed.txt> <assembly.dll> ...
-// Exit code 1 if something is reported or allowed.txt lists a store that
+// Fields.cs does the same for instance fields filled after their object was
+// made (allowed-fields.txt).
+//
+// Usage: dotnet run -- <allowed.txt> <allowed-fields.txt> <assembly.dll> ...
+// Exit code 1 if something is reported or an allowed list has a store that
 // no longer exists.
 
 using System.Collections.Immutable;
@@ -35,28 +38,18 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 
-if (args.Length < 2)
+if (args.Length < 3)
 {
-    Console.Error.WriteLine("usage: <allowed.txt> <assembly.dll> ...");
+    Console.Error.WriteLine("usage: <allowed.txt> <allowed-fields.txt> <assembly.dll> ...");
     return 2;
 }
 
-var allowed = new Dictionary<string, string>();
-foreach (string raw in File.ReadAllLines(args[0]))
-{
-    string line = raw.Trim();
-    if (line.Length == 0 || line.StartsWith('#'))
-        continue;
-    int hash = line.IndexOf(" # ", StringComparison.Ordinal);
-    if (hash < 0)
-    {
-        Console.Error.WriteLine($"{args[0]}: no reason (\" # why\") on: {line}");
-        return 2;
-    }
-    allowed[line[..hash].Trim()] = line[(hash + 3)..].Trim();
-}
+var allowed = ReadAllowed(args[0]);
+var allowedFields = ReadAllowed(args[1]);
+if (allowed is null || allowedFields is null)
+    return 2;
 
-var modules = args.Skip(1).Select(path => new Module(path)).ToList();
+var modules = args.Skip(2).Select(path => new Module(path)).ToList();
 var types = new Dictionary<string, (Module, TypeDefinitionHandle)>();
 foreach (Module m in modules)
     foreach (TypeDefinitionHandle h in m.Reader.TypeDefinitions)
@@ -64,8 +57,13 @@ foreach (Module m in modules)
 
 var found = new SortedSet<string>(StringComparer.Ordinal);
 var seen = new HashSet<string>(StringComparer.Ordinal);
+var foundFields = new SortedDictionary<string, string>(StringComparer.Ordinal);
+var seenFields = new HashSet<string>(StringComparer.Ordinal);
 foreach (Module m in modules)
+{
     m.Check(types, found, seen);
+    m.CheckFields(types, foundFields, seenFields);
+}
 
 int failures = 0;
 foreach (string store in found)
@@ -83,17 +81,62 @@ foreach (string store in allowed.Keys)
         failures++;
     }
 }
+int fieldFailures = 0;
+foreach (var (store, what) in foundFields)
+{
+    if (allowedFields.ContainsKey(store))
+        continue;
+    Console.WriteLine($"field filled after construction, not from its owner's home: {store} ({what})");
+    fieldFailures++;
+}
+foreach (string store in allowedFields.Keys)
+{
+    if (!seenFields.Contains(store))
+    {
+        Console.WriteLine($"allowed-fields.txt lists a store that no longer exists: {store}");
+        fieldFailures++;
+    }
+}
 if (failures > 0)
 {
     Console.WriteLine();
-    Console.WriteLine($"{failures} problem(s). Make the value in a static constructor, store it under");
+    Console.WriteLine($"{failures} static problem(s). Make the value in a static constructor, store it under");
     Console.WriteLine("`using (ObjectAllocator.Lasting())`, or add the line to allowed.txt with the reason.");
-    return 1;
 }
+if (fieldFailures > 0)
+{
+    Console.WriteLine();
+    Console.WriteLine($"{fieldFailures} field problem(s). Make the value in the constructor, under the owner's home");
+    Console.WriteLine("allocator (CollectionMemory.NewArray), or under `using (ObjectAllocator.Lasting())` for an");
+    Console.WriteLine("owner that lives for good; or add the line to allowed-fields.txt with the reason (Fields.cs).");
+}
+if (failures + fieldFailures > 0)
+    return 1;
 Console.WriteLine($"ok: no static filled on first use outside Lasting(), but the {found.Count} allowed.txt explains");
+Console.WriteLine($"ok: no field filled after construction outside its owner's home, but the {foundFields.Count} allowed-fields.txt explains");
 return 0;
 
-sealed class Module
+// Lines `store # why`; null after printing what's wrong if one has no reason.
+static Dictionary<string, string> ReadAllowed(string path)
+{
+    var allowed = new Dictionary<string, string>();
+    foreach (string raw in File.ReadAllLines(path))
+    {
+        string line = raw.Trim();
+        if (line.Length == 0 || line.StartsWith('#'))
+            continue;
+        int hash = line.IndexOf(" # ", StringComparison.Ordinal);
+        if (hash < 0)
+        {
+            Console.Error.WriteLine($"{path}: no reason (\" # why\") on: {line}");
+            return null;
+        }
+        allowed[line[..hash].Trim()] = line[(hash + 3)..].Trim();
+    }
+    return allowed;
+}
+
+sealed partial class Module
 {
     public readonly MetadataReader Reader;
     readonly PEReader _pe;
@@ -414,7 +457,9 @@ sealed class Module
         return false;
     }
 
-    readonly record struct Instruction(int Op, int Token);
+    // Op, its operand (a token, a branch's distance, a local's or an
+    // argument's number) and where it is: Offset, and Next, the offset after it.
+    readonly record struct Instruction(int Op, int Token, int Offset, int Next, int[] Targets);
 
     static List<Instruction> Decode(byte[] code)
     {
@@ -422,14 +467,28 @@ sealed class Module
         int p = 0;
         while (p < code.Length)
         {
+            int start = p;
             int op = code[p++];
             if (op == 0xFE)
                 op = 0xFE00 | code[p++];
             int size = OperandSize(op);
-            int token = size == 4 ? BitConverter.ToInt32(code.AsSpan()[p..]) : 0;
+            int token = size switch
+            {
+                4 => BitConverter.ToInt32(code.AsSpan()[p..]),
+                2 => BitConverter.ToUInt16(code.AsSpan()[p..]),
+                1 => op is >= 0x2B and <= 0x37 or 0xDE ? (sbyte)code[p] : code[p],
+                _ => 0,
+            };
+            int[] targets = null;
             if (op == 0x45) // switch: a count, then that many targets
-                size = 4 + 4 * BitConverter.ToInt32(code.AsSpan()[p..]);
-            list.Add(new Instruction(op, token));
+            {
+                int count = BitConverter.ToInt32(code.AsSpan()[p..]);
+                size = 4 + 4 * count;
+                targets = new int[count];
+                for (int t = 0; t < count; t++)
+                    targets[t] = p + size + BitConverter.ToInt32(code.AsSpan()[(p + 4 + 4 * t)..]);
+            }
+            list.Add(new Instruction(op, token, start, p + size, targets));
             p += size;
         }
         return list;

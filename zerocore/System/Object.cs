@@ -253,6 +253,8 @@ namespace System
         // .NET's Comparer.Default, for two objects that aren't null.
         internal static int CompareObjects(object a, object b)
         {
+            if (a == b)
+                return 0;
             if (a is IComparable first)
                 return first.CompareTo(b);
             if (b is IComparable second)

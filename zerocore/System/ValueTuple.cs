@@ -1,13 +1,15 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
+using Internal.Runtime.CompilerHelpers;
 
 namespace System
 {
     // (a, b) in C#, struct (a, b) in F#. As .NET's: equal when each item is,
     // by EqualityComparer<T>.Default (two equal strings at different addresses
-    // too), ordered item by item by Comparer<T>.Default, and printed as
-    // "(1, 2)". The compiler doesn't make the field-by-field comparison it
+    // too), ordered item by item by Comparer<T>.Default (also boxed, through
+    // IComparable, as Comparer<object> does), and printed as "(1, 2)". Not
+    // .NET's IStructuralEquatable, IStructuralComparable or ITuple. The compiler doesn't make the field-by-field comparison it
     // makes for other structs (ValueType) for these, as in .NET, so a tuple
     // compares only through the methods here. Each is compiled only for the
     // tuple types a program calls it on.
@@ -21,12 +23,19 @@ namespace System
                 return Boxes.Text(MethodTable.Of<T>(), ref Unsafe.As<T, byte>(ref item));
             return item == null ? "" : item.ToString();
         }
+
+        internal static void Mismatch()
+            => ThrowHelpers.Fail(RuntimeFailure.Argument, "Argument must be of the tuple's type.");
     }
+
+    // What every ValueTuple is, so an eight-item one can tell whether its
+    // Rest is a tuple (as .NET's ITupleInternal).
+    internal interface IValueTupleInternal { }
 
     // A tuple of one: the compiler's for an eighth item (TRest below), and
     // F#'s for struct tuples.
     public struct ValueTuple<T1>
-        : IEquatable<ValueTuple<T1>>, IComparable<ValueTuple<T1>>
+        : IEquatable<ValueTuple<T1>>, IComparable<ValueTuple<T1>>, IComparable, IValueTupleInternal
     {
         public T1 Item1;
 
@@ -52,12 +61,25 @@ namespace System
             return Comparer<T1>.Default.Compare(Item1, other.Item1);
         }
 
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
         public override string ToString()
             => "(" + ValueTupleText.Of(Item1) + ")";
     }
 
     public struct ValueTuple<T1, T2>
-        : IEquatable<ValueTuple<T1, T2>>, IComparable<ValueTuple<T1, T2>>
+        : IEquatable<ValueTuple<T1, T2>>, IComparable<ValueTuple<T1, T2>>, IComparable, IValueTupleInternal
     {
         public T1 Item1;
         public T2 Item2;
@@ -90,13 +112,26 @@ namespace System
             return Comparer<T2>.Default.Compare(Item2, other.Item2);
         }
 
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1, T2> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
         public override string ToString()
             => "(" + ValueTupleText.Of(Item1) + ", "
                 + ValueTupleText.Of(Item2) + ")";
     }
 
     public struct ValueTuple<T1, T2, T3>
-        : IEquatable<ValueTuple<T1, T2, T3>>, IComparable<ValueTuple<T1, T2, T3>>
+        : IEquatable<ValueTuple<T1, T2, T3>>, IComparable<ValueTuple<T1, T2, T3>>, IComparable, IValueTupleInternal
     {
         public T1 Item1;
         public T2 Item2;
@@ -136,6 +171,19 @@ namespace System
             return Comparer<T3>.Default.Compare(Item3, other.Item3);
         }
 
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1, T2, T3> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
         public override string ToString()
             => "(" + ValueTupleText.Of(Item1) + ", "
                 + ValueTupleText.Of(Item2) + ", "
@@ -143,7 +191,7 @@ namespace System
     }
 
     public struct ValueTuple<T1, T2, T3, T4>
-        : IEquatable<ValueTuple<T1, T2, T3, T4>>, IComparable<ValueTuple<T1, T2, T3, T4>>
+        : IEquatable<ValueTuple<T1, T2, T3, T4>>, IComparable<ValueTuple<T1, T2, T3, T4>>, IComparable, IValueTupleInternal
     {
         public T1 Item1;
         public T2 Item2;
@@ -190,6 +238,19 @@ namespace System
             return Comparer<T4>.Default.Compare(Item4, other.Item4);
         }
 
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1, T2, T3, T4> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
         public override string ToString()
             => "(" + ValueTupleText.Of(Item1) + ", "
                 + ValueTupleText.Of(Item2) + ", "
@@ -198,7 +259,7 @@ namespace System
     }
 
     public struct ValueTuple<T1, T2, T3, T4, T5>
-        : IEquatable<ValueTuple<T1, T2, T3, T4, T5>>, IComparable<ValueTuple<T1, T2, T3, T4, T5>>
+        : IEquatable<ValueTuple<T1, T2, T3, T4, T5>>, IComparable<ValueTuple<T1, T2, T3, T4, T5>>, IComparable, IValueTupleInternal
     {
         public T1 Item1;
         public T2 Item2;
@@ -252,6 +313,19 @@ namespace System
             return Comparer<T5>.Default.Compare(Item5, other.Item5);
         }
 
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1, T2, T3, T4, T5> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
         public override string ToString()
             => "(" + ValueTupleText.Of(Item1) + ", "
                 + ValueTupleText.Of(Item2) + ", "
@@ -261,7 +335,7 @@ namespace System
     }
 
     public struct ValueTuple<T1, T2, T3, T4, T5, T6>
-        : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6>>, IComparable<ValueTuple<T1, T2, T3, T4, T5, T6>>
+        : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6>>, IComparable<ValueTuple<T1, T2, T3, T4, T5, T6>>, IComparable, IValueTupleInternal
     {
         public T1 Item1;
         public T2 Item2;
@@ -322,6 +396,19 @@ namespace System
             return Comparer<T6>.Default.Compare(Item6, other.Item6);
         }
 
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1, T2, T3, T4, T5, T6> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
         public override string ToString()
             => "(" + ValueTupleText.Of(Item1) + ", "
                 + ValueTupleText.Of(Item2) + ", "
@@ -332,7 +419,7 @@ namespace System
     }
 
     public struct ValueTuple<T1, T2, T3, T4, T5, T6, T7>
-        : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>, IComparable<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>
+        : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>, IComparable<ValueTuple<T1, T2, T3, T4, T5, T6, T7>>, IComparable, IValueTupleInternal
     {
         public T1 Item1;
         public T2 Item2;
@@ -400,6 +487,19 @@ namespace System
             return Comparer<T7>.Default.Compare(Item7, other.Item7);
         }
 
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1, T2, T3, T4, T5, T6, T7> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
         public override string ToString()
             => "(" + ValueTupleText.Of(Item1) + ", "
                 + ValueTupleText.Of(Item2) + ", "
@@ -413,7 +513,7 @@ namespace System
     // Eight items and more: the compiler puts the eighth on in Rest, a tuple.
     public struct ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>
         : IEquatable<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>,
-          IComparable<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>
+          IComparable<ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest>>, IComparable, IValueTupleInternal
         where TRest : struct
     {
         public T1 Item1;
@@ -427,6 +527,8 @@ namespace System
 
         public ValueTuple(T1 item1, T2 item2, T3 item3, T4 item4, T5 item5, T6 item6, T7 item7, TRest rest)
         {
+            if (!(default(TRest) is IValueTupleInternal))
+                ThrowHelpers.Fail(RuntimeFailure.Argument, "The last element of an eight element ValueTuple must be a ValueTuple.");
             Item1 = item1;
             Item2 = item2;
             Item3 = item3;
@@ -489,15 +591,32 @@ namespace System
             return Comparer<TRest>.Default.Compare(Rest, other.Rest);
         }
 
-        // Rest prints as "(8, 9)": its items go on after Item7's.
+        // Null goes first, as .NET's; another type is an error.
+        public int CompareTo(object other)
+        {
+            if (other == null)
+                return 1;
+            if (other is not ValueTuple<T1, T2, T3, T4, T5, T6, T7, TRest> tuple)
+            {
+                ValueTupleText.Mismatch();
+                return 0;
+            }
+            return CompareTo(tuple);
+        }
+
+        // A tuple in Rest prints as "(8, 9)": its items go on after Item7's.
+        // Anything else there (set without the constructor) prints whole.
         public override string ToString()
-            => "(" + ValueTupleText.Of(Item1) + ", "
+        {
+            string rest = ValueTupleText.Of(Rest);
+            return "(" + ValueTupleText.Of(Item1) + ", "
                 + ValueTupleText.Of(Item2) + ", "
                 + ValueTupleText.Of(Item3) + ", "
                 + ValueTupleText.Of(Item4) + ", "
                 + ValueTupleText.Of(Item5) + ", "
                 + ValueTupleText.Of(Item6) + ", "
                 + ValueTupleText.Of(Item7) + ", "
-                + ValueTupleText.Of(Rest).Substring(1);
+                + (default(TRest) is IValueTupleInternal ? rest.Substring(1) : rest + ")");
+        }
     }
 }

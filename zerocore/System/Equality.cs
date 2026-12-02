@@ -261,14 +261,16 @@ namespace System.Collections.Generic
     {
         public override int Compare(T x, T y)
         {
-            if (x == null)
-                return y == null ? 0 : -1;
-            if (y == null)
-                return 1;
             if (default(T) != null) // a struct: compared through boxes on the stack
                 return Boxes.Compare(MethodTable.Of<T>(),
                     ref Unsafe.As<T, byte>(ref x), ref Unsafe.As<T, byte>(ref y));
             object a = x, b = y;
+            if (a == b)
+                return 0;
+            if (a == null)
+                return -1;
+            if (b == null)
+                return 1;
             if (TypeCast.Implements(a.m_pEEType, MethodTable.Of<IComparable<T>>()))
                 return Unsafe.As<IComparable<T>>(a).CompareTo(y);
             return ValueType.CompareObjects(a, b);

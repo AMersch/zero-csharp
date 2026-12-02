@@ -40,6 +40,8 @@ public struct Wide
     public override int GetHashCode() => Name.Length;
 }
 
+public class Unordered { }
+
 // Ordered only through the non-generic IComparable.
 public class Rank : IComparable
 {
@@ -147,6 +149,13 @@ public static class Program
         var pairs = new List<(int, string)> { (2, "b"), (1, "z"), (2, "a") };
         pairs.Sort();
         Check("and sort", pairs[0] == (1, "z") && pairs[1] == (2, "a") && pairs[2] == (2, "b"));
+        var odd = new ValueTuple<int, int, int, int, int, int, int, int>();
+        odd.Item1 = Opaque(1);
+        odd.Rest = 9;
+        Check("an eighth item that isn't a tuple prints whole", odd.ToString() == "(1, 0, 0, 0, 0, 0, 0, 9)");
+        Check("boxed tuples order, through IComparable",
+            Comparer<object>.Default.Compare((1, 2), (1, Opaque(3))) < 0
+            && ((IComparable)(object)(1, Opaque(2))).CompareTo(null) > 0);
         Section("tuples");
 
         var doubles = EqualityComparer<WithDouble>.Default;
@@ -212,6 +221,8 @@ public static class Program
         var ranks = new List<Rank> { new Rank { V = 2 }, new Rank { V = Opaque(1) } };
         ranks.Sort();
         Check("a class with only IComparable sorts", ranks[0].V == 1);
+        var unordered = new Unordered();
+        Check("an object without IComparable equals itself", objects.Compare(unordered, unordered) == 0);
         Section("Comparer<object>");
 
         Console.WriteLine(s_failures == 0 ? "All checks passed." : s_failures + " checks failed.");

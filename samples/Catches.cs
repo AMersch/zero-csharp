@@ -178,6 +178,10 @@ public static class Program
         e = Catch.Run(static () => { Numbers[0] = Comparer<object>.Default.Compare(Boxed(new object()), new object()); });
         Check(e is ArgumentException && e.Message == "At least one object must implement IComparable.",
             "Comparer<object> on two objects without IComparable throws ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = new ValueTuple<int, int, int, int, int, int, int, int>(1, 2, 3, 4, 5, 6, 7, Opaque(8)).Item1; });
+        Check(e is ArgumentException, "an eight-item ValueTuple whose Rest isn't a tuple throws ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = ((IComparable)(object)(1, Opaque(2))).CompareTo(Boxed("x")); });
+        Check(e is ArgumentException, "and so does comparing a tuple with something else");
         e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
         Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });

@@ -150,8 +150,9 @@ namespace System.Collections.Generic
     // A struct whose bytes decide its equality (RuntimeHelpers.IsBitwiseEquatable)
     // is compared by its bytes, and hashed by them unless it has its own
     // GetHashCode; any other by ValueType's rules, field by field where it
-    // is, or by its own Equals and GetHashCode on a copy boxed on the stack.
-    // Nothing is allocated (.NET boxes here).
+    // is, or by its own Equals and GetHashCode (see Boxes). Only a struct's
+    // own Equals(object) costs an allocation, the box of its argument, as on
+    // .NET, where every call here boxes.
     public sealed unsafe class ObjectEqualityComparer<T> : EqualityComparer<T>
     {
         public override bool Equals(T x, T y)

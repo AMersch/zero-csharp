@@ -42,6 +42,32 @@ public struct Wide
 
 public class Unordered { }
 
+// Keeps what its Equals is handed: that must be a real object, not a copy on
+// a stack frame that's gone when Equals returns.
+public struct Keeper
+{
+    public int A;
+    public static object Kept;
+
+    public override bool Equals(object obj)
+    {
+        Kept = obj;
+        return obj is Keeper other && other.A == A;
+    }
+
+    public override int GetHashCode() => A;
+}
+
+// A long and a double, read by its own methods from its boxed copies (8-byte
+// aligned on 32-bit targets too).
+public struct Measured
+{
+    public double V;
+    public long L;
+    public override bool Equals(object obj) => obj is Measured other && other.V == V && other.L == L;
+    public override int GetHashCode() => (int)L ^ (int)V;
+}
+
 // Ordered only through the non-generic IComparable.
 public class Rank : IComparable
 {
@@ -91,6 +117,15 @@ public static class Program
     static int? Opaque(int? value) => value;
 
     static string Show<T>(T value) => value.ToString();
+
+    // Fills the stack below the caller with junk, as later calls would.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Clobber(int depth)
+    {
+        Span<byte> junk = stackalloc byte[256];
+        junk.Fill(0xA5);
+        return depth == 0 ? junk[3] : Clobber(depth - 1) + junk[depth];
+    }
 
     static int Main()
     {
@@ -193,6 +228,14 @@ public static class Program
             wide.Equals(new Wide { Name = a, A15 = 1 }, new Wide { Name = b, A15 = Opaque(1) })
             && !wide.Equals(new Wide { Name = a, A15 = 1 }, new Wide { Name = b, A15 = Opaque(2) })
             && wide.GetHashCode(new Wide { Name = a }) == 3);
+        var kept = new Dictionary<Keeper, int> { { new Keeper { A = 1 }, 1 } };
+        bool found = kept.ContainsKey(new Keeper { A = Opaque(1) });
+        Clobber(Opaque(8));
+        Check("what a struct's Equals keeps outlives the call",
+            found && Keeper.Kept is Keeper keeper && keeper.A == 1);
+        var measured = new Dictionary<Measured, int> { { new Measured { V = 1.5, L = 1L << 40 }, 7 } };
+        Check("a struct with a long and a double, by its own methods",
+            measured.TryGetValue(new Measured { V = Opaque(1.5), L = 1L << 40 }, out int seven) && seven == 7);
         before = GC.GetTotalAllocatedBytes();
         bool compared = doubles.Equals(zero, negativeZero)
             && named.Equals(new WithName { Name = a }, new WithName { Name = b })

@@ -48,9 +48,10 @@ namespace System
     // Nullable field likewise, field by field, or by its own Equals if it
     // has one. The same for GetHashCode.
     //
-    // Nothing is allocated. A struct's own Equals, GetHashCode, ToString or
-    // CompareTo(object) is called on a copy boxed on the stack (see Boxes),
-    // as .NET calls it on a copy boxed on the heap.
+    // The walk allocates nothing. A struct's own Equals, GetHashCode,
+    // ToString or CompareTo(object) is called on a copy boxed on the stack;
+    // the object handed to its Equals(object) or CompareTo(object) is a real
+    // box, as in .NET (see Boxes).
     public abstract unsafe class ValueType
     {
         // What __GetFieldHelper returns for a struct compared by its bytes,
@@ -264,19 +265,26 @@ namespace System
         }
     }
 
-    // A struct's own virtual methods, called on copies of it boxed on the
-    // stack: a method table pointer, then the bytes, as a boxed struct is laid
-    // out. Nothing keeps the objects past the call. A struct too big for a
-    // small stack (a C64's, a fiber's) is copied to memory from malloc
-    // instead, and freed after the call.
+    // A struct's own virtual methods (Equals, GetHashCode, ToString,
+    // CompareTo(object)), called on a copy of it boxed on the stack: a method
+    // table pointer, then the bytes, as a boxed struct is laid out, with the
+    // bytes 8-byte aligned (as a boxed long's are on a 32-bit target). Only as
+    // `this`, which a struct's method sees as a reference to the bytes and
+    // can't keep. An argument the method could keep (Equals(object),
+    // CompareTo(object)) is a real box, from the current allocator, as .NET
+    // boxes it. A struct too big for a small stack (a C64's, a fiber's) is
+    // copied to memory from malloc instead, freed after the call.
     internal static unsafe class Boxes
     {
         private const int OnStack = 64;
 
-        private static int Stride(MethodTable* type) => (2 * sizeof(nint) - 1 + (int)type->ValueTypeSize) & -sizeof(nint);
+        // Room for the method table pointer, the bytes, and moving them to
+        // an 8-byte boundary.
+        private static int Size(MethodTable* type) => sizeof(nint) + (int)type->ValueTypeSize + 7;
 
-        private static object Box(byte* box, MethodTable* type, ref byte data)
+        private static object Box(byte* memory, MethodTable* type, ref byte data)
         {
+            byte* box = memory + ((8 - (int)(((nint)memory + sizeof(nint)) & 7)) & 7);
             *(MethodTable**)box = type;
             byte* target = box + sizeof(nint);
             for (uint i = 0; i < type->ValueTypeSize; i++)
@@ -285,27 +293,30 @@ namespace System
             return Unsafe.As<nint, object>(ref address);
         }
 
+        // A box that can outlive the call (RhBox, with a long's alignment on a
+        // 32-bit target).
+        private static object Kept(MethodTable* type, ref byte data)
+        {
+            object box = sizeof(nint) == 4 ? RuntimeExports.RhpNewFastMisalign(type) : RuntimeExports.RhpNewFast(type);
+            ref byte target = ref Unsafe.As<RawData>(box).Data;
+            for (uint i = 0; i < type->ValueTypeSize; i++)
+                Unsafe.Add(ref target, (nint)i) = Unsafe.Add(ref data, (nint)i);
+            return box;
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool Equal(MethodTable* type, ref byte a, ref byte b)
-        {
-            int stride = Stride(type);
-            byte* small = stackalloc byte[OnStack];
-            byte* boxes = 2 * stride <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * stride));
-            bool equal = Box(boxes, type, ref a).Equals(Box(boxes + stride, type, ref b));
-            if (boxes != small)
-                NativeMemory.Free(boxes);
-            return equal;
-        }
+            => Equal(type, ref a, Kept(type, ref b));
 
         // The struct's Equals(object), with any object.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool Equal(MethodTable* type, ref byte data, object other)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* box = Stride(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Stride(type));
-            bool equal = Box(box, type, ref data).Equals(other);
-            if (box != small)
-                NativeMemory.Free(box);
+            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            bool equal = Box(memory, type, ref data).Equals(other);
+            if (memory != small)
+                NativeMemory.Free(memory);
             return equal;
         }
 
@@ -313,10 +324,10 @@ namespace System
         internal static int Hash(MethodTable* type, ref byte data)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* box = Stride(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Stride(type));
-            int hash = Box(box, type, ref data).GetHashCode();
-            if (box != small)
-                NativeMemory.Free(box);
+            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            int hash = Box(memory, type, ref data).GetHashCode();
+            if (memory != small)
+                NativeMemory.Free(memory);
             return hash;
         }
 
@@ -324,24 +335,31 @@ namespace System
         internal static string Text(MethodTable* type, ref byte data)
         {
             byte* small = stackalloc byte[OnStack];
-            byte* box = Stride(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Stride(type));
-            string text = Box(box, type, ref data).ToString();
-            if (box != small)
-                NativeMemory.Free(box);
+            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            string text = Box(memory, type, ref data).ToString();
+            if (memory != small)
+                NativeMemory.Free(memory);
             return text;
         }
 
         // Comparer<T>.Default for a struct without IComparable<T>: its
-        // non-generic IComparable, as .NET's.
+        // non-generic IComparable, as .NET's (both sides are the same type,
+        // so if a has none, neither has b).
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static int Compare(MethodTable* type, ref byte a, ref byte b)
         {
-            int stride = Stride(type);
+            object other = Kept(type, ref b);
             byte* small = stackalloc byte[OnStack];
-            byte* boxes = 2 * stride <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * stride));
-            int order = ValueType.CompareObjects(Box(boxes, type, ref a), Box(boxes + stride, type, ref b));
-            if (boxes != small)
-                NativeMemory.Free(boxes);
+            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            object self = Box(memory, type, ref a);
+            int order = 0;
+            bool comparable = self is IComparable;
+            if (comparable)
+                order = ((IComparable)self).CompareTo(other);
+            if (memory != small)
+                NativeMemory.Free(memory);
+            if (!comparable)
+                ThrowHelpers.Fail(RuntimeFailure.Argument, "At least one object must implement IComparable.");
             return order;
         }
     }

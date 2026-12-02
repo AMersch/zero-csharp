@@ -28,7 +28,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-public static class CX16
+public static partial class CX16
 {
     // The 16 colors of the video chip's palette at startup: the C64's.
     public const int Black = 0, White = 1, Red = 2, Cyan = 3, Purple = 4, Green = 5, Blue = 6, Yellow = 7;
@@ -145,9 +145,9 @@ public static class CX16
     public static bool SetCharset(int charset) => cx16_set_charset(charset) != 0;
 
     /// <summary>
-    /// Shows one of two text pages: 0, the screen that Out and Print write to, or 1, a second one of
-    /// TextColumns', which lies where the bitmap would (video memory 0 to 16 KB). Draw into the hidden page and
-    /// show it, and no half-drawn picture is seen. Show page 0 again before the program ends: setting a mode
+    /// Shows one of two text pages: 0, the screen that Out writes to, or 1, a second one of
+    /// TextColumns', which lies where the bitmap would (video memory 0 to 16 KB). Draw into the hidden page with
+    /// TextColumns and show it, and no half-drawn picture is seen. Print writes to the page that is shown. Show page 0 again before the program ends: setting a mode
     /// doesn't. Returns false outside the text modes or for another page.
     /// </summary>
     public static bool ShowText(int page) => cx16_show_text(page) != 0;
@@ -306,7 +306,7 @@ public static class CX16
         int w = SizeCode(width), h = SizeCode(height);
         if ((uint)sprite > 127 || w < 0 || h < 0 || (bitsPerPixel != 4 && bitsPerPixel != 8)
             || (uint)paletteOffset > 15 || address < 0 || (address & 31) != 0
-            || shape.Length != width * height * bitsPerPixel / 8 || address + shape.Length > 0x1F9C0)
+            || shape.Length != width * height * bitsPerPixel / 8 || address > 0x1F9C0 - shape.Length)
             return false;
         unsafe
         {

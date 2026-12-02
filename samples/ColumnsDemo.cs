@@ -1,6 +1,6 @@
-// Example and test: pictures made of columns, as a raycaster draws them, in flat colors (Bitmap.Columns),
-// textured (Affine.Columns) and in text (CX16.TextColumns); a second picture to draw while the first is shown
-// (Bitmap.Show, CX16.ShowText); and the character sets (CX16.SetCharset). Each is checked by what it leaves in
+// Example and test: pictures made of columns, as a raycaster draws them, in flat colors (CX16.Bitmap.Columns),
+// textured (CX16.Affine.Columns) and in text (CX16.TextColumns); a second picture to draw while the first is shown
+// (CX16.Bitmap.Show, CX16.ShowText); the character sets (CX16.SetCharset), and text across the end of a row (CX16.Print). Each is checked by what it leaves in
 // the video memory and the video chip's registers. Exit code = number of failed checks.
 // Build: ./build.sh --cx16 ColumnsDemo    Run: ./run.sh --cx16 --window ColumnsDemo
 
@@ -51,22 +51,22 @@ public static class Program
 
     static void FlatColumns()
     {
-        Bitmap.Clear(9);
-        Bitmap.Columns(10, 16, s_first, s_second, s_middle, 5, 6);
+        CX16.Bitmap.Clear(9);
+        CX16.Bitmap.Columns(10, 16, s_first, s_second, s_middle, 5, 6);
         Check("a column", ColumnIs(10, 3, 8, 16, 5, 1, 6));
         Check("a wall past the height", ColumnIs(11, 0, 16, 16, 5, 2, 6));
         Check("a wall that ends above its start", ColumnIs(12, 16, 16, 16, 5, 3, 6));
         Check("a wall of no height", ColumnIs(13, 7, 7, 16, 5, 4, 6));
         Check("no more columns than there are", Pixel(9, 0) == 9 && Pixel(14, 0) == 9);
 
-        Bitmap.Clear(9);
-        Bitmap.Columns(-1, 16, s_first, s_second, s_middle, 5, 6);
+        CX16.Bitmap.Clear(9);
+        CX16.Bitmap.Columns(-1, 16, s_first, s_second, s_middle, 5, 6);
         Check("cut at the left", ColumnIs(0, 0, 16, 16, 5, 2, 6) && Pixel(319, 0) == 9);
-        Bitmap.Clear(9);
-        Bitmap.Columns(319, 16, s_first, s_second, s_middle, 5, 6);
+        CX16.Bitmap.Clear(9);
+        CX16.Bitmap.Columns(319, 16, s_first, s_second, s_middle, 5, 6);
         Check("cut at the right", ColumnIs(319, 3, 8, 16, 5, 1, 6) && Pixel(0, 1) == 9 && Pixel(0, 2) == 9);
-        Bitmap.Clear(9);
-        Bitmap.Columns(20, 16, s_first, new byte[] { 8 }, s_middle, 5, 6);
+        CX16.Bitmap.Clear(9);
+        CX16.Bitmap.Columns(20, 16, s_first, new byte[] { 8 }, s_middle, 5, 6);
         Check("as many as the shortest span", ColumnIs(20, 3, 8, 16, 5, 1, 6) && Pixel(21, 0) == 9);
     }
 
@@ -78,10 +78,10 @@ public static class Program
         for (int row = 0; row < 8; row++)
             for (int column = 0; column < 8; column++)
                 tile[row * 8 + column] = (byte)(100 + row * 8 + column);
-        Affine.SetTile(0, tile);
+        CX16.Affine.SetTile(0, tile);
         for (int row = 0; row < 2; row++)
             for (int column = 0; column < 2; column++)
-                Affine.SetMap(column, row, 0);
+                CX16.Affine.SetMap(column, row, 0);
     }
 
     static int Texel(int across, int down) => 100 + (down & 7) * 8 + (across & 7);
@@ -108,12 +108,12 @@ public static class Program
 
     static void TexturedColumns(string with)
     {
-        Bitmap.Clear(9);
-        Affine.Columns(30, 4, 16, s_from, s_to, s_across, s_start, s_step, 5, 6);
+        CX16.Bitmap.Clear(9);
+        CX16.Affine.Columns(30, 4, 16, s_from, s_to, s_across, s_start, s_step, 5, 6);
         Check(with, TexturedIs(30, 4, 0) && TexturedIs(31, 4, 1) && TexturedIs(32, 4, 2)
             && Pixel(29, 4) == 9 && Pixel(33, 4) == 9 && Pixel(30, 3) == 9);
-        Bitmap.Clear(9);
-        Affine.Columns(-1, 0, 16, s_from, s_to, s_across, s_start, s_step, 5, 6);
+        CX16.Bitmap.Clear(9);
+        CX16.Affine.Columns(-1, 0, 16, s_from, s_to, s_across, s_start, s_step, 5, 6);
         Check(with, TexturedIs(0, 0, 1) && TexturedIs(1, 0, 2) && Pixel(2, 0) == 9);
     }
 
@@ -122,11 +122,11 @@ public static class Program
 
     static void SecondPicture()
     {
-        Check("the picture from row 32", Bitmap.Show(32) && ShownFrom() == 32 * 320);
-        Check("and from row 224", Bitmap.Show(224) && ShownFrom() == 224 * 320);
-        Check("not from rows that aren't", !Bitmap.Show(31) && !Bitmap.Show(256) && !Bitmap.Show(-32)
+        Check("the picture from row 32", CX16.Bitmap.Show(32) && ShownFrom() == 32 * 320);
+        Check("and from row 224", CX16.Bitmap.Show(224) && ShownFrom() == 224 * 320);
+        Check("not from rows that aren't", !CX16.Bitmap.Show(31) && !CX16.Bitmap.Show(256) && !CX16.Bitmap.Show(-32)
             && ShownFrom() == 224 * 320);
-        Check("and back", Bitmap.Show(0) && ShownFrom() == 0);
+        Check("and back", CX16.Bitmap.Show(0) && ShownFrom() == 0);
     }
 
     static bool Cell(int page, int column, int row, int code, int color)
@@ -160,6 +160,58 @@ public static class Program
             && Cells(address, 5, 7, 10, 0x66, 0x01) && Cells(address, 6, 0, 10, 0xA0, 0x25));
         Check(name, Cells(address, 4, 0, 11, 0x2A, 0x16) && Cells(address, 7, 0, 11, 0x2A, 0x16)
             && Cell(address, 5, 10, 0x2A, 0x16) && Cell(address, 6, 10, 0x2A, 0x16));
+    }
+
+    // Marks cells of the first text page, to see whether anything writes there.
+    static void Fill(int column, int row, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            CX16.VPoke(Page0 + row * 256 + (column + i) * 2, 0x2A);
+            CX16.VPoke(Page0 + row * 256 + (column + i) * 2 + 1, 0x16);
+        }
+    }
+
+    // Text that reaches the end of a row goes on in the first cell of the next, and not in the cells past
+    // the 80 of a row; text that wouldn't fit on the screen isn't written at all.
+    static void PrintAcrossRows()
+    {
+        for (int row = 0; row < 4; row++)
+            Fill(80, row, 3);
+        Fill(79, 59, 1);
+        Fill(0, 1, 3);
+        int next = CX16.Print(79, 0, "ab", CX16.Yellow);
+        Check("text past the end of a row", Cell(Page0, 79, 0, 'a', CX16.Yellow) && Cell(Page0, 0, 1, 'b', CX16.Yellow)
+            && next == 81);
+        Check("and nothing in the cells past it", Cell(Page0, 80, 0, 0x2A, 0x16) && Cell(Page0, 81, 0, 0x2A, 0x16)
+            && Cell(Page0, 80, 1, 0x2A, 0x16));
+
+        Fill(0, 2, 5);
+        CX16.Print(78, 1, 12345, CX16.Yellow);
+        Check("a number past the end of a row", Cell(Page0, 78, 1, '1', CX16.Yellow) && Cell(Page0, 79, 1, '2', CX16.Yellow)
+            && Cell(Page0, 0, 2, '3', CX16.Yellow) && Cell(Page0, 1, 2, '4', CX16.Yellow)
+            && Cell(Page0, 2, 2, '5', CX16.Yellow) && Cell(Page0, 3, 2, 0x2A, 0x16) && Cell(Page0, 80, 1, 0x2A, 0x16));
+
+        CX16.Print(79, 59, "xy", CX16.Yellow);
+        CX16.Print(80, 3, 'z', CX16.Yellow);
+        CX16.Print(0, 60, "z", CX16.Yellow);
+        Check("text that doesn't fit", Cell(Page0, 79, 59, 0x2A, 0x16) && Cell(Page0, 80, 3, 0x2A, 0x16));
+        CX16.Print(79, 59, "x", CX16.Yellow);
+        Check("the last cell", Cell(Page0, 79, 59, 'x', CX16.Yellow));
+    }
+
+    // What the library refuses before the video chip could be told something that wraps around.
+    static void Refusals()
+    {
+        Fill(3, 3, 1);
+        Check("no screen mode", !CX16.SetMode(256) && !CX16.SetMode(-1) && !CX16.SetMode(1 << 20)
+            && Cell(Page0, 3, 3, 0x2A, 0x16) && CX16.Columns == 80);
+
+        byte[] shape = new byte[128];
+        Check("a sprite shape's address that wraps around", !CX16.Sprite(0, 0x7FFFFFE0, shape, 16, 16)
+            && !CX16.Sprite(0, 0x1F960, shape, 16, 16));
+        Check("a map's address that wraps around", !CX16.Affine.Source(128, 0x15000, 0x7FFFF800)
+            && !CX16.Affine.Source(128, 0x15000, -2048) && CX16.Affine.Source(2));
     }
 
     static void TextColumnsAndPages()
@@ -223,11 +275,11 @@ public static class Program
 
     public static int Main()
     {
-        Bitmap.Enable();
+        CX16.Bitmap.Enable();
         bool chip = CX16.HasVeraFx;
         FlatColumns();
 
-        Affine.Source(2);
+        CX16.Affine.Source(2);
         MakeSource();
         TexturedColumns("textured columns");
         CX16.UseVeraFx = false;
@@ -238,7 +290,9 @@ public static class Program
         Check("no text pages with the bitmap on", !CX16.ShowText(1) && !CX16.ShowText(0));
 
         CX16.SetMode(CX16.Text80x60);
-        Check("no second picture in a text mode", !Bitmap.Show(32));
+        Check("no second picture in a text mode", !CX16.Bitmap.Show(32));
+        PrintAcrossRows();
+        Refusals();
         TextColumnsAndPages();
         Charsets();
         PeekPokeAndTicks();

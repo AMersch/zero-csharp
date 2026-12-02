@@ -1,4 +1,4 @@
-// Example and test: sampled sound on the Commander X16 (lib/Pcm.cs): a square wave from 8-bit samples, a sine
+// Example and test: sampled sound on the Commander X16 (lib/CX16.Pcm.cs): a square wave from 8-bit samples, a sine
 // from 16-bit samples, one speaker of a stereo sound, a long sound from the banked RAM, a loop, and two volumes.
 // About 8 seconds. ./test.sh --cx16 runs it through with no sound (the emulator plays none without a screen,
 // and its buffer never empties) and checks what Pcm answers and what it tells the chip; ./test.sh --cx16-audio
@@ -69,66 +69,66 @@ public static class Program
         CX16.StartRecording();                  // in the emulator started with -wav: record from here
 
         // What Pcm refuses.
-        Check("rates that aren't", !Pcm.Play(square, 0) && !Pcm.Play(square, -1) && !Pcm.Play(square, 48829));
-        Check("no whole sample", !Pcm.Play(new byte[0], 8000) && !Pcm.Play(new byte[1], 8000, sixteenBit: true)
-            && !Pcm.Play(new byte[3], 8000, sixteenBit: true, stereo: true));
-        Check("outside the banks", !Pcm.PlayBanked(-1, 100, 8000) && !Pcm.PlayBanked(Banks.Size - 50, 100, 8000) && !Pcm.PlayBanked(0, 0, 8000));
-        Check("nothing is playing", !Pcm.IsPlaying && Pcm.Remaining == 0);
+        Check("rates that aren't", !CX16.Pcm.Play(square, 0) && !CX16.Pcm.Play(square, -1) && !CX16.Pcm.Play(square, 48829));
+        Check("no whole sample", !CX16.Pcm.Play(new byte[0], 8000) && !CX16.Pcm.Play(new byte[1], 8000, sixteenBit: true)
+            && !CX16.Pcm.Play(new byte[3], 8000, sixteenBit: true, stereo: true));
+        Check("outside the banks", !CX16.Pcm.PlayBanked(-1, 100, 8000) && !CX16.Pcm.PlayBanked(Banks.Size - 50, 100, 8000) && !CX16.Pcm.PlayBanked(0, 0, 8000));
+        Check("nothing is playing", !CX16.Pcm.IsPlaying && CX16.Pcm.Remaining == 0);
 
         // 1. 8 bits.
         CX16.Print(2, 4, "1. square, 8 bits, 400 Hz", CX16.White);
-        Check("play", Pcm.Play(square, 8000));
-        int sent = square.Length - Pcm.Remaining;
+        Check("play", CX16.Pcm.Play(square, 8000));
+        int sent = square.Length - CX16.Pcm.Remaining;
         Check("the buffer is filled first", sent >= 3584 && sent <= 3839);
-        Check("playing, with the interrupt", Pcm.IsPlaying && Interrupting && Format == 0x0F);
+        Check("playing, with the interrupt", CX16.Pcm.IsPlaying && Interrupting && Format == 0x0F);
         Wait(60);                               // 6000 samples: 0.75 s
         Wait(30);
 
         // 2. 16 bits, a loop of one period.
         CX16.Print(2, 5, "2. sine, 16 bits, 763 Hz", CX16.White);
-        Check("play 16 bits in a loop", Pcm.Play(sine, 24414, sixteenBit: true, loop: true));
-        Check("16 bits", Pcm.IsPlaying && Interrupting && Format == 0x2F);
+        Check("play 16 bits in a loop", CX16.Pcm.Play(sine, 24414, sixteenBit: true, loop: true));
+        Check("16 bits", CX16.Pcm.IsPlaying && Interrupting && Format == 0x2F);
         Wait(60);
-        Pcm.Stop();
-        Check("stop", !Pcm.IsPlaying && !Interrupting && Pcm.Remaining == 0);
+        CX16.Pcm.Stop();
+        Check("stop", !CX16.Pcm.IsPlaying && !Interrupting && CX16.Pcm.Remaining == 0);
         Wait(30);
 
         // 3. Stereo.
         CX16.Print(2, 6, "3. left speaker only", CX16.White);
-        Check("play stereo", Pcm.Play(left, 8000, stereo: true, loop: true) && Format == 0x1F);
+        Check("play stereo", CX16.Pcm.Play(left, 8000, stereo: true, loop: true) && Format == 0x1F);
         Wait(60);
-        Pcm.Stop();
+        CX16.Pcm.Stop();
         Wait(30);
 
         // 4. From the banks.
         CX16.Print(2, 7, "4. from the banked RAM, 381 Hz", CX16.White);
-        Check("play from the banks", Pcm.PlayBanked(100, Long, 24414));
-        sent = Long - Pcm.Remaining;
+        Check("play from the banks", CX16.Pcm.PlayBanked(100, Long, 24414));
+        sent = Long - CX16.Pcm.Remaining;
         Check("from the banks", sent >= 3584 && sent <= 3839 && Format == 0x0F);
         Wait(130);                              // 1.64 s, and a pause
 
         // 5. and 6. Two volumes.
         CX16.Print(2, 8, "5. and 6. loud, then quiet", CX16.White);
-        Pcm.Play(square, 8000, loop: true);
+        CX16.Pcm.Play(square, 8000, loop: true);
         Wait(60);
-        Pcm.Stop();
+        CX16.Pcm.Stop();
         Wait(30);
-        Pcm.Volume = 7;
-        Pcm.Play(square, 8000, loop: true);
+        CX16.Pcm.Volume = 7;
+        CX16.Pcm.Play(square, 8000, loop: true);
         Check("volume", Format == 0x07);
         Wait(60);
-        Pcm.Stop();
-        Pcm.Volume = 15;
+        CX16.Pcm.Stop();
+        CX16.Pcm.Volume = 15;
         Wait(30);
 
         // A sound short enough to go into the buffer whole needs no interrupt.
-        Check("a short sound", Pcm.Play(new byte[1000], 8000) && Pcm.Remaining == 0 && !Interrupting);
-        Pcm.Stop();
+        Check("a short sound", CX16.Pcm.Play(new byte[1000], 8000) && CX16.Pcm.Remaining == 0 && !Interrupting);
+        CX16.Pcm.Stop();
 
         // Left playing: the end of the program ends it.
-        Pcm.Play(square, 8000, loop: true);
-        Check("a loop goes on", Pcm.IsPlaying && Interrupting);
-        Pcm.Stop();
+        CX16.Pcm.Play(square, 8000, loop: true);
+        Check("a loop goes on", CX16.Pcm.IsPlaying && Interrupting);
+        CX16.Pcm.Stop();
 
         CX16.Clear(CX16.Blue);
         if (s_failures == 0)

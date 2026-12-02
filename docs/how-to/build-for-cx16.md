@@ -48,7 +48,7 @@ x16emu -prg bin/Debug/zero03/cx16/Hello.prg -run -fsroot bin/Debug/zero03/cx16
 `dotnet run` doesn't start an emulator. The first build downloads NativeAOT-LLVM and llvm-mos into the user's
 cache. On a Mac, NativeAOT-LLVM runs in a container: the `docker` command must be there (Docker Desktop, Colima,
 or a `docker` link to Podman), and the project and the package cache must be in folders it can mount. The
-X16's classes (`CX16`, `Bitmap`, `Tiles`, `Affine`, `Fm`, `Pcm`, `Banks`, `Disk`) are in the package's
+X16's classes (`CX16`, which holds `Bitmap`, `Tiles`, `Affine`, `Fm` and `Pcm`, and `Banks` and `Disk`) are in the package's
 library; calling them in a program built for another target fails at the link. Linux arm64 can't build for the
 X16 (llvm-mos has no build for it).
 
@@ -224,22 +224,22 @@ follow it. The modes (the KERNAL's, as BASIC's `SCREEN` has them):
 
 ## Bitmap and palette
 
-`Bitmap.Enable()` switches to the mode with a bitmap (`Graphics320x240`): 320 by 240 pixels of 256 colors,
-a byte a pixel, with the 40x30 text screen in front (text color 0 is see-through there). `lib/Bitmap.cs`:
+`CX16.Bitmap.Enable()` switches to the mode with a bitmap (`Graphics320x240`): 320 by 240 pixels of 256 colors,
+a byte a pixel, with the 40x30 text screen in front (text color 0 is see-through there). `lib/CX16.Bitmap.cs`:
 
 ```csharp no-sample
-Bitmap.Enable();
-Bitmap.Clear(0);
+CX16.Bitmap.Enable();
+CX16.Bitmap.Clear(0);
 // palette color 40 is orange: red, green, blue, 0-15
 CX16.SetColor(40, 15, 8, 0);
-Bitmap.Line(10, 10, 300, 200, 40);            // the colors of the palette
-Bitmap.Fill(100, 50, 40, 30, 8);              // x, y, width, height
-Bitmap.Rectangle(0, 0, Bitmap.Width, Bitmap.Height, 15);
-Bitmap.Circle(160, 120, 50, 5);
+CX16.Bitmap.Line(10, 10, 300, 200, 40);            // the colors of the palette
+CX16.Bitmap.Fill(100, 50, 40, 30, 8);              // x, y, width, height
+CX16.Bitmap.Rectangle(0, 0, CX16.Bitmap.Width, CX16.Bitmap.Height, 15);
+CX16.Bitmap.Circle(160, 120, 50, 5);
 // a filled triangle, corners in any order
-Bitmap.FillTriangle(20, 100, 120, 90, 70, 180, 12);
+CX16.Bitmap.FillTriangle(20, 100, 120, 90, 70, 180, 12);
 // or with a background color: Text(8, 8, "x", 1, 0)
-Bitmap.Text(8, 8, "drawn", 1);
+CX16.Bitmap.Text(8, 8, "drawn", 1);
 ```
 
 `Plot`, `Get`, `Fill`, `Rectangle`, `Line`, `Triangle`, `FillTriangle`, `Circle` and `Text` cut off what is outside the picture, and do
@@ -252,14 +252,14 @@ where the middle color starts, the row where it ends, and that color.
 
 ```csharp no-sample
 // column 0 + i: ceiling to top[i], wall[i] to bottom[i], floor to row 120
-Bitmap.Columns(0, 120, top, bottom, wall, ceilingColor, floorColor);
+CX16.Bitmap.Columns(0, 120, top, bottom, wall, ceilingColor, floorColor);
 ```
 
 Each pixel is written once, so nothing flickers, and a call for each column would cost more than the
-drawing itself. As many columns are drawn as the shortest of the three spans has. `Affine.Columns` (see
+drawing itself. As many columns are drawn as the shortest of the three spans has. `CX16.Affine.Columns` (see
 below) does the same with a texture in the middle.
 
-`Bitmap.Show(row)` starts the screen's picture at another row of the video memory, a multiple of 32. With
+`CX16.Bitmap.Show(row)` starts the screen's picture at another row of the video memory, a multiple of 32. With
 the picture scaled so that 120 rows fill the screen, the next one can be drawn from row 128 on while the
 last is shown. The rows from 240 on are past the 320 by 240 picture; from row 243 they reach into the
 sprites' shapes.
@@ -271,7 +271,7 @@ anything from $00000 to $1F9BF is free):
 |---------|------|
 | $00000 to $12BFF | the bitmap (and, in other layer setups, tile maps and tiles) |
 | $13000 to $14FFF | the 64 shapes of `CX16.Sprite(sprite, slot, ...)`, 128 bytes each |
-| $15000 to $1AFFF | free for sprite shapes at an address of your own (`Sprite(sprite, address, ...)`); `Affine` puts its tiles at $15000 and its map at $19000 unless told otherwise |
+| $15000 to $1AFFF | free for sprite shapes at an address of your own (`Sprite(sprite, address, ...)`); `CX16.Affine` puts its tiles at $15000 and its map at $19000 unless told otherwise |
 | $1B000 to $1EBFF | the text screen |
 | $1F000 to $1F7FF | the character set |
 | $1F800 to $1F803 | where the multiplier leaves its result |
@@ -291,7 +291,7 @@ them:
 | `FillTriangle`, 100 by 100 | 93,000 | 140,000 |
 | `FillTriangle`, 200 wide, 100 high | 140,000 | 180,000 |
 | `FillTriangle`, 10 by 10 | 25,000 | 24,000 |
-| `Affine.Draw`, 64 by 64 | 93,000 | 6,300,000 |
+| `CX16.Affine.Draw`, 64 by 64 | 93,000 | 6,300,000 |
 | `CX16.Multiply` (C#'s `a * b`: 2,200) | 400 | 1,300 |
 | `CX16.Dot` of 100 pairs (a C# loop: 167,000) | 15,000 | 170,000 |
 | `Text`, a character | 12,000 | 12,000 |
@@ -303,24 +303,24 @@ picture's fill or a few dozen lines. `samples/BitmapDemo.cs` draws a picture and
 video memory. `samples/BitmapShapes.cs` checks fills of every width and position, lines in all eight directions
 and 15 triangles against an exact rule (a pixel is inside when its center is; the left edge and the top row belong
 to a triangle), with the helpers and again without them. `samples/VeraFxDemo.cs` does the same for the multiplier
-and `Affine`.
+and `CX16.Affine`.
 
 ### VERA FX
 
 From VERA 0.3.1 on, the video chip has helpers (FX) for drawing. `CX16.HasVeraFx` says whether this one has them (the
-emulator does; the chip says so in its version registers, DCSEL 63, whose first byte is "V"). `Bitmap` and `Tiles` use
+emulator does; the chip says so in its version registers, DCSEL 63, whose first byte is "V"). `CX16.Bitmap` and `CX16.Tiles` use
 them where they pay, and do the same without them, slower; `CX16.UseVeraFx = false` switches them off, to compare the
 two ways.
 
-- **Cache fills:** `Bitmap.Clear`, `Fill` (from 16 pixels wide, or 32 tall) and `Tiles.Fill`. A write to the data port
+- **Cache fills:** `CX16.Bitmap.Clear`, `Fill` (from 16 pixels wide, or 32 tall) and `CX16.Tiles.Fill`. A write to the data port
   with the cache on writes four bytes, with a mask for the ends of a row (a bit for each nibble, both of a byte's bits
   set to leave it alone), so a row of any width and position is whole groups of four.
-- **Lines:** `Bitmap.Line`, for a line that is wholly on the picture. The line helper steps one address along the longer
+- **Lines:** `CX16.Bitmap.Line`, for a line that is wholly on the picture. The line helper steps one address along the longer
   axis and another along the shorter one when its slope accumulator carries. The slope has 9 fractional bits, so a pixel
   in the middle of a long line can be one off Bresenham's, and the two ends are always exact.
 - FX is switched on only while a call needs it, with the interrupts off (the KERNAL's own writes to the video memory,
   those of the mouse pointer, must not become cache writes): so a long `Clear` delays the mouse by its 127,000 cycles.
-- **Triangles** (`Bitmap.FillTriangle`): the polygon helper follows the two edges and says where each row starts and
+- **Triangles** (`CX16.Bitmap.FillTriangle`): the polygon helper follows the two edges and says where each row starts and
   how long it is; the row is written four pixels at a time through the cache. It is about 1.5 times as fast as the
   software, and no faster for very small triangles.
   - The helper holds a slope to 1/256 of a pixel a row, so each edge starts again from the exact one every 16 rows.
@@ -339,16 +339,16 @@ in software.
 
 ### Rotating and scaling
 
-`Affine` (`lib/Affine.cs`) draws a rectangle of the bitmap from a picture made of tiles, rotated, scaled, sheared or
+`CX16.Affine` (`lib/CX16.Affine.cs`) draws a rectangle of the bitmap from a picture made of tiles, rotated, scaled, sheared or
 mirrored:
 
 ```csharp no-sample
-Affine.Source(8);                   // a map of 8 by 8 tiles
-Affine.SetTile(1, pixels);          // 64 bytes: 8x8, a color each
-Affine.SetMap(0, 0, 1);             // column, row, tile
-Bitmap.Enable();
+CX16.Affine.Source(8);                   // a map of 8 by 8 tiles
+CX16.Affine.SetTile(1, pixels);          // 64 bytes: 8x8, a color each
+CX16.Affine.SetMap(0, 0, 1);             // column, row, tile
+CX16.Bitmap.Enable();
 int cos = CX16.Cos(angle) >> 7, sin = CX16.Sin(angle) >> 7;  // 256 is 1
-Affine.Draw(128, 88, 64, 64,        // where, and how big
+CX16.Affine.Draw(128, 88, 64, 64,        // where, and how big
     // the source position of the top left corner,
     32 * 256 - 32 * cos + 32 * sin,
     32 * 256 - 32 * sin - 32 * cos,
@@ -359,16 +359,17 @@ Affine.Draw(128, 88, 64, 64,        // where, and how big
 - The map is 2, 8, 32 or 128 tiles each way, with up to 256 tiles of 8 bits a pixel. Outside it the picture repeats,
   or shows tile 0 (`clip: true`). `transparent: true` leaves the bitmap as it was where the source has color 0.
 - Positions and steps are in 256ths of a source pixel.
-- `Affine.Columns` draws a raycaster's picture with textured walls: for each column the rows where the wall
+- `CX16.Affine.Columns` draws a raycaster's picture with textured walls: for each column the rows where the wall
   starts and ends, which column of the source it shows, where in it to start and how far each row goes on.
   80 columns of 120 rows take about 190,000 cycles with FX:
 
 ```csharp no-sample
 // ceiling to first[i], the source's column across[i] to second[i], then floor
-Affine.Columns(0, 0, 120, first, second, across, start, step, ceiling, floor);
+CX16.Affine.Columns(0, 0, 120, first, second, across, start, step,
+    ceiling, floor);
 ```
 
-- A map of 128 is 16 KB and doesn't fit at the usual place: `Affine.Source(128, tileAddress: 0x19000,
+- A map of 128 is 16 KB and doesn't fit at the usual place: `CX16.Affine.Source(128, tileAddress: 0x19000,
   mapAddress: 0x15000)`, which leaves room for 128 tiles.
 - A large picture is slow even with the helper (a full screen is about 9 frames). The interrupts get in between
   rows, so the clock and the mouse go on.
@@ -390,30 +391,32 @@ CX16.ShowText(0);
 CX16.SetCharset(CX16.CharsetIso);
 ```
 
-- **Pages:** page 0 is the screen `Print` and `Out` write to; page 1 lies at the start of the video memory,
-  where the bitmap would be, so it is for the text modes. Draw into the hidden one, then `ShowText` it.
+- **Pages:** page 0 is the screen `Out` writes to; page 1 lies at the start of the video memory, where the
+  bitmap would be, so it is for the text modes. `TextColumns` draws into either; draw into the hidden one,
+  then `ShowText` it. `Print` writes to the page that is shown.
 - **Codes** are screen codes, not characters: what is in the video memory.
 - **Character sets:** `SetCharset` loads ISO (the one at startup), PETSCII with graphics characters or
   PETSCII with small letters. Go back to `CharsetIso` before printing.
 - A full screen of runs (80 columns of up to 11 runs) takes about 170,000 cycles.
 
-`samples/ColumnsDemo.cs` checks the columns of all three kinds (`Bitmap.Columns`, `Affine.Columns`,
-`CX16.TextColumns`), the second picture (`Bitmap.Show`, `CX16.ShowText`) and the character sets.
+`samples/ColumnsDemo.cs` checks the columns of all three kinds (`CX16.Bitmap.Columns`, `CX16.Affine.Columns`,
+`CX16.TextColumns`), the second picture (`CX16.Bitmap.Show`, `CX16.ShowText`) and the character sets.
 
 ## Tiles
 
-`Tiles` (`lib/Tiles.cs`) is layer 0 of the video chip as a map of tiles that scrolls smoothly: the background
+`CX16.Tiles` (`lib/CX16.Tiles.cs`) is layer 0 of the video chip as a map of tiles that scrolls smoothly: the background
 of most games. It is behind the text and the sprites, and it is the layer the bitmap uses, so each takes it from
 the other; a screen mode change switches it off (`Enable` again after one).
 
 ```csharp no-sample
-Tiles.Enable(64, 64, 8, 4);  // 64 by 64 tiles of 8x8 pixels, 4 bits a pixel
+// 64 by 64 tiles of 8x8 pixels, 4 bits a pixel
+CX16.Tiles.Enable(64, 64, 8, 4);
 // tile 1's picture: 32 bytes, two pixels a byte, the left one in the high bits
-Tiles.SetTile(1, brick);
-Tiles.Fill(1);
+CX16.Tiles.SetTile(1, brick);
+CX16.Tiles.Fill(1);
 // column, row, tile
-Tiles.Set(5, 3, 2, paletteOffset: 1, flipHorizontally: true);
-Tiles.Scroll(frame, 0);              // the picture moves left
+CX16.Tiles.Set(5, 3, 2, paletteOffset: 1, flipHorizontally: true);
+CX16.Tiles.Scroll(frame, 0);              // the picture moves left
 ```
 
 - **Map:** 32, 64, 128 or 256 tiles each way (two bytes a tile, from `MapAddress`), tiles of 8x8 or 16x16
@@ -443,42 +446,43 @@ The X16 makes sound in three ways, all reached from C#.
 
 - **The video chip's sound generator (PSG)**, `CX16.Tone(voice, hertz, volume, waveform)`: 16 voices of pulse, sawtooth,
   triangle or noise waves, `CX16.Silence(voice)`. The frequency is rounded to the chip's steps of 0.37 Hz.
-- **The FM chip (YM2151)**, `Fm` (`lib/Fm.cs`): 8 channels of 4 operators that modulate each other.
+- **The FM chip (YM2151)**, `CX16.Fm` (`lib/CX16.Fm.cs`): 8 channels of 4 operators that modulate each other.
 
 ```csharp no-sample
-Fm.Reset();  // silences everything, sets every channel to a sine
-Fm.SetPatch(0, Fm.Organ);         // an instrument on channel 0
+CX16.Fm.Reset();  // silences everything, sets every channel to a sine
+CX16.Fm.SetPatch(0, CX16.Fm.Organ);         // an instrument on channel 0
 // a note: MIDI 69 is the A of 440 Hz (13 to 108 are in the chip's range)
-Fm.NoteOn(0, 69);
-Fm.SetVolume(0, 100);             // 0 to 127, 127 the instrument's own level
-Fm.SetPan(0, left: true, right: false);
-Fm.NoteOff(0);  // it dies away as the instrument's release says
+CX16.Fm.NoteOn(0, 69);
+CX16.Fm.SetVolume(0, 100);      // 0 to 127, 127 the instrument's own level
+CX16.Fm.SetPan(0, left: true, right: false);
+CX16.Fm.NoteOff(0);  // it dies away as the instrument's release says
 ```
 
-- **Instruments:** `Fm.Sine` (one pure tone, to hear a pitch with) and `Fm.Organ` (four operators an octave apart) are
+- **Instruments:** `CX16.Fm.Sine` (one pure tone, to hear a pitch with) and `CX16.Fm.Organ` (four operators an octave apart) are
   built in. Others are 26 bytes in the order of the chip's registers (`SetPatch` documents the layout): the
   algorithm, feedback and speakers; vibrato; and for each of the four operators the ratio (MUL, DT1), level
   (TL, 0 loudest to 127 silent) and envelope (KS, AR, D1R, D2R, D1L, RR). What the sound of such numbers is, the
   YM2151's manual says. The ROM's 162 presets (`ym_loadpatch`) are not reachable yet; and the ROM's audio routines
   keep a copy of the chip's registers of their own, so don't drive the chip with both.
-- **`Fm.NoteOn(channel, note, fine)`:** `fine` is 0 to 63 sixty-fourths of a semitone above the note. The chip is
+- **`CX16.Fm.NoteOn(channel, note, fine)`:** `fine` is 0 to 63 sixty-fourths of a semitone above the note. The chip is
   tuned for the X16's 3.58 MHz clock.
-- **`Fm.Write(register, value)`** is the chip's own interface for what has no call (the LFO, noise, the timers). It
+- **`CX16.Fm.Write(register, value)`** is the chip's own interface for what has no call (the LFO, noise, the timers). It
   waits until the chip is ready: a write that comes while it is busy (150 cycles) is dropped. Its registers can't be
-  read back, so `Fm` keeps what it needs (the algorithm of each channel, the levels, the volume) and `Write` should
+  read back, so `CX16.Fm` keeps what it needs (the algorithm of each channel, the levels, the volume) and `Write` should
   stay off the registers $20-$27 and $60-$7F.
 
 ### Sampled sound
 
-`Pcm` (`lib/Pcm.cs`) plays samples on the video chip's PCM channel, in the background:
+`CX16.Pcm` (`lib/CX16.Pcm.cs`) plays samples on the video chip's PCM channel, in the background:
 
 ```csharp no-sample
 // a byte[] of signed 8-bit samples; returns at once
-Pcm.Play(samples, 8000);
-Pcm.Play(music, 22050, sixteenBit: true, stereo: true, loop: true);
-Pcm.PlayBanked(address, count, 16000);  // from the banked RAM, as Banks counts
-Pcm.Volume = 10;                            // 0 to 15
-if (!Pcm.IsPlaying) Pcm.Stop();
+CX16.Pcm.Play(samples, 8000);
+CX16.Pcm.Play(music, 22050, sixteenBit: true, stereo: true, loop: true);
+// from the banked RAM, as Banks counts
+CX16.Pcm.PlayBanked(address, count, 16000);
+CX16.Pcm.Volume = 10;                  // 0 to 15
+if (!CX16.Pcm.IsPlaying) CX16.Pcm.Stop();
 ```
 
 - **The samples are signed**, 16-bit ones low byte first, stereo left before right. A WAV file's 8-bit samples are
@@ -497,7 +501,7 @@ if (!Pcm.IsPlaying) Pcm.Stop();
 ### Testing sound
 
 The emulator makes no sound without a window, and cannot record without one either, so
-`./test.sh --cx16` only runs `samples/SoundDemo.cs` and `PcmDemo.cs` through and checks what `Fm` and `Pcm` refuse and
+`./test.sh --cx16` only runs `samples/SoundDemo.cs` and `PcmDemo.cs` through and checks what `CX16.Fm` and `CX16.Pcm` refuse and
 what they tell the chips (its PCM buffer never empties there). `./test.sh --cx16-audio`
 (`cx16/test-audio.sh`) opens the emulator for each of the two with `-wav`, which records what it plays, lets the
 program start the recording itself (`CX16.StartRecording()`, the emulator's debug register $9FB6) and measures the

@@ -3318,6 +3318,8 @@ static signed char current_mode = -1;   // the mode as last set here; -1 until a
 
 i32 cs_cx16_mode(i32 mode)
 {
+    if ((u32)mode > 255)
+        return 0;
     VERA.control &= ~2;                             // DCSEL 0: the register with the sprite bit
     unsigned char sprites = VERA.display.video & 0x40;
     if (cx16_k_screen_mode_set((unsigned char)mode) != 0)
@@ -4113,7 +4115,7 @@ static char texture_clip;
 i32 cs_cx16_texture(u32 tiles, u32 map, i32 size, i32 clip)
 {
     unsigned code = size == 2 ? 0 : size == 8 ? 1 : size == 32 ? 2 : size == 128 ? 3 : 4;
-    if (code == 4 || (tiles & 2047) || (map & 2047) || tiles > 0x1F800ul || map + (u32)size * size > 0x1F800ul)
+    if (code == 4 || (tiles & 2047) || (map & 2047) || tiles > 0x1F800ul || map > 0x1F800ul - (u32)size * size)
         return 0;
     texture_tiles = tiles;
     texture_map = map;
@@ -4386,14 +4388,21 @@ i32 cs_cx16_rows(void)
 }
 
 // Writes UTF-16 text into the text layer from a column and row on, in one
-// color (background in the high nibble, text in the low). The caller has
-// checked that it fits.
+// color (background in the high nibble, text in the low), going on in the next
+// row at the end of one. The caller has checked that it fits.
 void cs_cx16_print(i32 column, i32 row, const unsigned short *text, i32 count, i32 color)
 {
     unsigned width = 32u << ((VERA.layer1.config >> 4) & 3);
     u32 map = (u32)VERA.layer1.mapbase << 9;
+    unsigned columns = (unsigned)cs_cx16_columns();
     vera_at(map + ((u32)row * width + (unsigned)column) * 2, 1);
     for (unsigned i = 0; i < (unsigned)count; i++) {
+        if ((unsigned)column == columns) {      // past the end of a row: the next row's first cell
+            column = 0;
+            row++;
+            vera_at(map + (u32)row * width * 2, 1);
+        }
+        column++;
         unsigned short c = text[i];
         VERA.data0 = c < 256 ? (unsigned char)c : '?';
         VERA.data0 = (unsigned char)color;

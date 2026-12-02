@@ -1,5 +1,5 @@
 // Example and test: the rest of the video chip's helpers (VERA FX): the multiplier (CX16.Multiply and Dot) and
-// the affine helper, which draws a picture made of tiles rotated and scaled into the bitmap (lib/Affine.cs).
+// the affine helper, which draws a picture made of tiles rotated and scaled into the bitmap (lib/CX16.Affine.cs).
 // Everything is done with the helpers and again without them (CX16.UseVeraFx = false), which has to give the
 // very same pixels. At the end a picture turns until a key is pressed. Exit code = number of failed checks.
 // Build: ./build.sh --cx16 VeraFxDemo    Run: ./run.sh --cx16 --window VeraFxDemo
@@ -58,11 +58,11 @@ public static class Program
             for (int row = 0; row < 8; row++)
                 for (int column = 0; column < 8; column++)
                     tile[row * 8 + column] = (byte)(k == 0 ? (row < 4 && column < 4 ? 0 : 9) : 16 * k + row * 2 + column % 2);
-            Affine.SetTile(k, tile);
+            CX16.Affine.SetTile(k, tile);
         }
         for (int row = 0; row < 8; row++)
             for (int column = 0; column < 8; column++)
-                Affine.SetMap(column, row, (column + 2 * row) % 4);
+                CX16.Affine.SetMap(column, row, (column + 2 * row) % 4);
     }
 
     // The color the source has at a whole position, worked out from how MakeSource made it.
@@ -77,8 +77,8 @@ public static class Program
     // Draws, reads a 40 by 24 part back and returns a number that depends on every pixel of it.
     static int Drawn(int u, int v, int du, int dv, int uRow, int vRow, bool transparent)
     {
-        Bitmap.Fill(0, 0, 48, 32, 200);
-        Affine.Draw(4, 4, 40, 24, u, v, du, dv, uRow, vRow, transparent);
+        CX16.Bitmap.Fill(0, 0, 48, 32, 200);
+        CX16.Affine.Draw(4, 4, 40, 24, u, v, du, dv, uRow, vRow, transparent);
         int sum = 0;
         for (int y = 3; y < 29; y++)
             for (int x = 3; x < 45; x++)
@@ -106,24 +106,24 @@ public static class Program
     // addresses of its own.
     static bool MapSizeWorks(int size, bool chip)
     {
-        bool ok = size == 128 ? Affine.Source(128, 0x19000, 0x15000) : Affine.Source(size);
+        bool ok = size == 128 ? CX16.Affine.Source(128, 0x19000, 0x15000) : CX16.Affine.Source(size);
         byte[] tile = s_tile;
         for (int k = 0; k < 3; k++)
         {
             for (int i = 0; i < 64; i++)
                 tile[i] = (byte)(100 + 10 * k);
-            ok &= Affine.SetTile(k, tile);
+            ok &= CX16.Affine.SetTile(k, tile);
         }
-        ok &= Affine.SetMap(0, 0, 1) && Affine.SetMap(size - 1, size - 1, 2) && Affine.SetMap(size - 1, 0, 0);
+        ok &= CX16.Affine.SetMap(0, 0, 1) && CX16.Affine.SetMap(size - 1, size - 1, 2) && CX16.Affine.SetMap(size - 1, 0, 0);
         int corner = (size - 1) * 8 * 256;
         for (int pass = 0; pass < 2; pass++)
         {
             CX16.UseVeraFx = pass == 0 && chip;
-            Affine.Draw(0, 0, 8, 1, corner, corner, 256, 0, 0, 256);
+            CX16.Affine.Draw(0, 0, 8, 1, corner, corner, 256, 0, 0, 256);
             ok &= Pixel(0, 0) == 120 && Pixel(7, 0) == 120;
-            Affine.Draw(0, 1, 8, 1, size * 8 * 256, size * 8 * 256, 256, 0, 0, 256);
+            CX16.Affine.Draw(0, 1, 8, 1, size * 8 * 256, size * 8 * 256, 256, 0, 0, 256);
             ok &= Pixel(0, 1) == 110;
-            Affine.Draw(0, 2, 8, 1, corner, 0, 256, 0, 0, 256);
+            CX16.Affine.Draw(0, 2, 8, 1, corner, 0, 256, 0, 0, 256);
             ok &= Pixel(0, 2) == 100;
         }
         CX16.UseVeraFx = chip;
@@ -134,8 +134,8 @@ public static class Program
 
     public static int Main()
     {
-        Bitmap.Enable();
-        Bitmap.Clear(0);
+        CX16.Bitmap.Enable();
+        CX16.Bitmap.Clear(0);
         bool chip = CX16.HasVeraFx;
 
         // The multiplier.
@@ -154,10 +154,10 @@ public static class Program
         CX16.UseVeraFx = chip;
 
         // Rotating and scaling.
-        Check("a source that isn't one", !Affine.Source(9) && !Affine.Source(8, 0x15001) && !Affine.Source(8, 0x15000, 0x19100));
-        Check("a source", Affine.Source(8));
+        Check("a source that isn't one", !CX16.Affine.Source(9) && !CX16.Affine.Source(8, 0x15001) && !CX16.Affine.Source(8, 0x15000, 0x19100));
+        Check("a source", CX16.Affine.Source(8));
         MakeSource();
-        Check("no tile or place", !Affine.SetTile(256, new byte[64]) && !Affine.SetTile(0, new byte[63]) && !Affine.SetMap(8, 0, 1));
+        Check("no tile or place", !CX16.Affine.SetTile(256, new byte[64]) && !CX16.Affine.SetTile(0, new byte[63]) && !CX16.Affine.SetMap(8, 0, 1));
         Check("copied", AsTheRuleSays(0, 0, 256, 0, 0, 256, false));
         Check("twice the size, from the middle", AsTheRuleSays(20 * 256, 12 * 256, 128, 0, 0, 128, false));
         Check("half the size, wrapping round", AsTheRuleSays(50 * 256, 40 * 256, 512, 0, 0, 512, false));
@@ -168,43 +168,43 @@ public static class Program
 
         // The helper and the software: the same pixels.
         s_with[0] = Drawn(3000, 700, 221, 128, -128, 221, false);
-        Affine.Source(8, Affine.Tiles, Affine.Map, clip: true);
+        CX16.Affine.Source(8, CX16.Affine.Tiles, CX16.Affine.Map, clip: true);
         s_with[1] = Drawn(40 * 256, 40 * 256, 300, 100, -100, 300, false);       // leaves the map: tile 0 there
         // Past the map: the map again, or with clip tile 0 (here column 78 is tile 1 if it repeats).
         Drawn(78 * 256, 0, 256, 0, 0, 256, false);
         Check("clipped: tile 0 outside the map", Pixel(4, 4) == 9 && SourceColor(78, 0) != 9);
-        Affine.Source(8);
+        CX16.Affine.Source(8);
         Drawn(78 * 256, 0, 256, 0, 0, 256, false);
         Check("not clipped: the map again", Pixel(4, 4) == SourceColor(78, 0));
         CX16.UseVeraFx = false;
         Check("without the helper, the same", Drawn(3000, 700, 221, 128, -128, 221, false) == s_with[0]
             && AsTheRuleSays(900, 300, 200, 90, -90, 200, true));
-        Affine.Source(8, Affine.Tiles, Affine.Map, clip: true);
+        CX16.Affine.Source(8, CX16.Affine.Tiles, CX16.Affine.Map, clip: true);
         Check("without the helper, the same where clipped", Drawn(40 * 256, 40 * 256, 300, 100, -100, 300, false) == s_with[1]);
-        Affine.Source(8);
+        CX16.Affine.Source(8);
         CX16.UseVeraFx = chip;
 
         Check("maps of 2 and 32 tiles", MapSizeWorks(2, chip) && MapSizeWorks(32, chip));
-        Check("a map of 128 doesn't fit at the usual place", !Affine.Source(128));
+        Check("a map of 128 doesn't fit at the usual place", !CX16.Affine.Source(128));
         Check("a map of 128 tiles", MapSizeWorks(128, chip));
-        Affine.Source(8);
+        CX16.Affine.Source(8);
         MakeSource();
 
         // Cut at the edges of the picture: what is left of it is where it would be.
-        Bitmap.Clear(0);
-        Affine.Draw(-5, -3, 20, 10, 0, 0, 256, 0, 0, 256);
+        CX16.Bitmap.Clear(0);
+        CX16.Affine.Draw(-5, -3, 20, 10, 0, 0, 256, 0, 0, 256);
         Check("cut at the top and left", Pixel(0, 0) == SourceColor(5, 3) && Pixel(14, 6) == SourceColor(19, 9) && Pixel(15, 0) == 0);
-        Affine.Draw(310, 235, 20, 10, 0, 0, 256, 0, 0, 256);
+        CX16.Affine.Draw(310, 235, 20, 10, 0, 0, 256, 0, 0, 256);
         Check("cut at the bottom and right", Pixel(319, 239) == SourceColor(9, 4) && Pixel(0, 236) == 0);
 
         // A picture that turns, for a window.
-        Bitmap.Clear(0);
-        Bitmap.Text(8, 8, "affine: turning", 1);
+        CX16.Bitmap.Clear(0);
+        CX16.Bitmap.Text(8, 8, "affine: turning", 1);
         int frames = 0;
         while (frames < 4 || CX16.ReadKey() == 0)
         {
             int cos = CX16.Cos(frames * 3) >> 7, sin = CX16.Sin(frames * 3) >> 7;
-            Affine.Draw(128, 88, 64, 64, 32 * 256 - 32 * cos + 32 * sin, 32 * 256 - 32 * sin - 32 * cos, cos, sin, -sin, cos);
+            CX16.Affine.Draw(128, 88, 64, 64, 32 * 256 - 32 * cos + 32 * sin, 32 * 256 - 32 * sin - 32 * cos, cos, sin, -sin, cos);
             CX16.WaitFrame();
             frames++;
         }

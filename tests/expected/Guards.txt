@@ -82,3 +82,4 @@ Usage: Guards <case>, where the case is one of:
   wrap32-array-size    an array whose size in bytes is past 4 GB (32-bit targets)
   big-concat-too-long  a string.Concat whose length is past 2^32 characters
   big-format-too-long  a number formatted to more than int.MaxValue characters
+  byte-count-too-large Encoding.Unicode.GetByteCount of more bytes than an int holds

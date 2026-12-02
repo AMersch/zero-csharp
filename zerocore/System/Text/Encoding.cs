@@ -145,6 +145,7 @@ namespace System.Text
 
         // What each encoding implements. capacity -1 counts without writing;
         // otherwise each returns the number written, or -1 if it didn't fit.
+        // Counting returns -1 too when the count doesn't fit in an int.
         internal abstract int Encode(char* chars, int charCount, byte* bytes, int capacity);
 
         internal abstract int Decode(byte* bytes, int byteCount, char* chars, int capacity);
@@ -155,13 +156,24 @@ namespace System.Text
         {
             if (chars == null && count != 0 || count < 0)
                 Environment.FailFast("Encoding.GetByteCount: invalid pointer or count");
-            return Encode(chars, count, null, -1);
+            return Counted(Encode(chars, count, null, -1));
         }
 
         public int GetByteCount(ReadOnlySpan<char> chars)
         {
             fixed (char* c = chars)
-                return Encode(c, chars.Length, null, -1);
+                return Counted(Encode(c, chars.Length, null, -1));
+        }
+
+        // More bytes than an int holds (from 0x40000000 UTF-16 characters, or
+        // 0x2AAAAAAB that UTF-8 makes 3 bytes each): .NET throws
+        // ArgumentException for UTF-8 and ArgumentOutOfRangeException for
+        // UTF-16 (for UTF-32 its count wraps).
+        private static int Counted(int count)
+        {
+            if (count < 0)
+                Environment.FailFast("Encoding.GetByteCount: the number of bytes doesn't fit in an int");
+            return count;
         }
 
         public int GetByteCount(string s) => GetByteCount(Slice(s, 0, s == null ? 0 : s.Length));

@@ -270,35 +270,56 @@ sealed partial class Module
     }
 
     // A field token: its owner's name, its own name, whether it is static
-    // and whether it can hold a reference. Only this module's own fields.
-    (string Owner, string Name, bool Static, bool References, bool ReadOnly)? Field(int token, Dictionary<string, (Module, TypeDefinitionHandle)> types)
+    // and whether it can hold a reference. This module's own fields, or,
+    // with other, also those of the other assemblies read (an instance field
+    // of a base class in CoreLib that lib/ stores into).
+    public (string Owner, string Name, bool Static, bool References, bool ReadOnly)? Field(int token, Dictionary<string, (Module, TypeDefinitionHandle)> types, bool other = false)
     {
         EntityHandle handle = MetadataTokens.EntityHandle(token);
-        // A field of a generic type of this assembly (a lambda cache in a
-        // generic method's <>c class, say) is a member reference to it.
         if (handle.Kind == HandleKind.MemberReference)
         {
+            // A field of a generic type (a lambda cache in a generic
+            // method's <>c class, say), or of another assembly's type.
             MemberReference r = Reader.GetMemberReference((MemberReferenceHandle)handle);
-            if (r.Parent.Kind != HandleKind.TypeSpecification || r.GetKind() != MemberReferenceKind.Field)
+            if (r.GetKind() != MemberReferenceKind.Field)
                 return null;
-            BlobReader blob = Reader.GetBlobReader(Reader.GetTypeSpecification((TypeSpecificationHandle)r.Parent).Signature);
-            if (blob.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance)
-                return null;
-            blob.ReadSignatureTypeCode();
-            EntityHandle generic = blob.ReadTypeHandle();
-            if (generic.Kind != HandleKind.TypeDefinition)
-                return null; // another assembly's: checked there
+            EntityHandle owner = r.Parent;
+            if (owner.Kind == HandleKind.TypeSpecification)
+            {
+                BlobReader blob = Reader.GetBlobReader(Reader.GetTypeSpecification((TypeSpecificationHandle)owner).Signature);
+                if (blob.ReadSignatureTypeCode() != SignatureTypeCode.GenericTypeInstance)
+                    return null;
+                blob.ReadSignatureTypeCode();
+                owner = blob.ReadTypeHandle();
+            }
             string wanted = Reader.GetString(r.Name);
-            handle = default;
-            foreach (FieldDefinitionHandle fh in Reader.GetTypeDefinition((TypeDefinitionHandle)generic).GetFields())
-                if (Reader.GetString(Reader.GetFieldDefinition(fh).Name) == wanted)
-                    handle = fh;
-            if (handle.IsNil)
+            if (owner.Kind == HandleKind.TypeReference)
+            {
+                // Another assembly's: checked there, unless asked for.
+                if (!other || !types.TryGetValue(TypeRefName((TypeReferenceHandle)owner), out var def) || def.Item1 == this)
+                    return null;
+                return def.Item1.FieldNamed(def.Item2, wanted, types);
+            }
+            if (owner.Kind != HandleKind.TypeDefinition)
                 return null;
+            return FieldNamed((TypeDefinitionHandle)owner, wanted, types);
         }
         if (handle.Kind != HandleKind.FieldDefinition)
             return null; // another assembly's: checked there
-        FieldDefinition f = Reader.GetFieldDefinition((FieldDefinitionHandle)handle);
+        return FieldInfo((FieldDefinitionHandle)handle, types);
+    }
+
+    (string Owner, string Name, bool Static, bool References, bool ReadOnly)? FieldNamed(TypeDefinitionHandle type, string name, Dictionary<string, (Module, TypeDefinitionHandle)> types)
+    {
+        foreach (FieldDefinitionHandle fh in Reader.GetTypeDefinition(type).GetFields())
+            if (Reader.GetString(Reader.GetFieldDefinition(fh).Name) == name)
+                return FieldInfo(fh, types);
+        return null;
+    }
+
+    (string Owner, string Name, bool Static, bool References, bool ReadOnly) FieldInfo(FieldDefinitionHandle handle, Dictionary<string, (Module, TypeDefinitionHandle)> types)
+    {
+        FieldDefinition f = Reader.GetFieldDefinition(handle);
         return (FullName(f.GetDeclaringType()), Reader.GetString(f.Name),
             (f.Attributes & System.Reflection.FieldAttributes.Static) != 0,
             HoldsReferences(f.Signature, types),

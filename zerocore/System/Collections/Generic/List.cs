@@ -23,7 +23,7 @@
 namespace System.Collections.Generic
 {
     /// <summary>A list of items of any type, in one array that grows as needed.</summary>
-    public class List<T> : IList<T>, IReadOnlyList<T>
+    public unsafe class List<T> : IList<T>, IReadOnlyList<T>, ICallUnderMark
     {
         private const int DefaultCapacity = 4;
         private const int MaxLength = 0x7FFFFFC7;
@@ -613,22 +613,47 @@ namespace System.Collections.Generic
         {
             CheckRange(index, count);
             if (count > 1)
-            {
-                T[] items = _items;
-                T[] outer = _sorting; // a Sort of this list in a comparer of this one
-                _sorting = items;
-                ArraySortHelper.Sort(new Span<T>(items, index, count), comparer);
-                EndSort(items, outer);
-            }
+                SortItems(new SortCall { Index = index, Count = count, Comparer = comparer });
             _version++;
         }
 
-        // After sorting items: frees them if the comparer moved the list out.
-        private void EndSort(T[] items, T[] outer)
+        // What a Sort sorts with: Comparer, or Comparison if it isn't null.
+        private struct SortCall
         {
+            public int Index;
+            public int Count;
+            public IComparer<T> Comparer;
+            public Comparison<T> Comparison;
+        }
+
+        // Sorts in the list's array, which stays the sort's (_sorting) even if
+        // the comparer moves the list to another, as .NET's garbage collector
+        // would keep it; it is freed when the sort ends, or when the comparer
+        // throws: a throw skips the rest of this method, finally blocks and
+        // all (Runtime/Catch.cs), so where one can be caught (lib's Catch.Run
+        // was called) the sort runs under a mark of its own to put _sorting
+        // back before throwing on.
+        private void SortItems(SortCall call)
+        {
+            T[] items = _items;
+            T[] outer = _sorting; // a Sort of this list in a comparer of this one
+            _sorting = items;
+            Exception thrown = CollectionMemory.CallUnderMark(this, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
             _sorting = outer;
             if (_items != items)
                 FreeOld(items);
+            if (thrown != null)
+                throw thrown;
+        }
+
+        void ICallUnderMark.Call(void* state)
+        {
+            ref SortCall call = ref System.Runtime.CompilerServices.Unsafe.AsRef<SortCall>(state);
+            var span = new Span<T>(_items, call.Index, call.Count);
+            if (call.Comparison != null)
+                ArraySortHelper.Sort(span, call.Comparison);
+            else
+                ArraySortHelper.Sort(span, call.Comparer);
         }
 
         /// <summary>Sorts the items by comparison.</summary>
@@ -637,13 +662,7 @@ namespace System.Collections.Generic
             if (comparison == null)
                 throw new ArgumentNullException("comparison");
             if (_size > 1)
-            {
-                T[] items = _items;
-                T[] outer = _sorting;
-                _sorting = items;
-                ArraySortHelper.Sort(new Span<T>(items, 0, _size), comparison);
-                EndSort(items, outer);
-            }
+                SortItems(new SortCall { Count = _size, Comparison = comparison });
             _version++;
         }
 

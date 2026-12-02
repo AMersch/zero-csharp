@@ -73,8 +73,51 @@ namespace System.Collections.Generic
         }
     }
 
-    internal static class CollectionMemory
+    // For CollectionMemory.CallUnderMark: a call it can make, whatever the
+    // collection's type parameters are.
+    internal unsafe interface ICallUnderMark
     {
+        void Call(void* state);
+    }
+
+    internal static unsafe class CollectionMemory
+    {
+        // Runs target.Call(state), and gives back what it threw, or null, for
+        // a collection that must put its state back before the throw goes on.
+        // A throw jumps straight to lib's Catch.Run, skipping finally blocks
+        // (Runtime/Catch.cs), so this runs it under a mark of its own, as
+        // Lazy does. In a program that never called Catch.Run a throw ends
+        // it, and the call is a plain one.
+        internal static Exception CallUnderMark(ICallUnderMark target, void* state)
+        {
+            if (System.Runtime.CatchFrames.s_throw == null)
+            {
+                target.Call(state);
+                return null;
+            }
+            MarkedCall call;
+            call.Target = target;
+            call.State = state;
+            System.Runtime.CatchFrame mark;
+            mark.Saved = null;
+            mark.Handles = null;
+            mark.Inner = true;
+            System.Runtime.CatchFrames.RunInner(&mark, &RunMarked, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            return mark.Exception;
+        }
+
+        private struct MarkedCall
+        {
+            public ICallUnderMark Target;
+            public void* State;
+        }
+
+        private static void RunMarked(void* argument)
+        {
+            ref MarkedCall call = ref System.Runtime.CompilerServices.Unsafe.AsRef<MarkedCall>(argument);
+            call.Target.Call(call.State);
+        }
+
         // A new array of length items, from home.
         internal static T[] NewArray<T>(int length, CollectionHome home)
         {

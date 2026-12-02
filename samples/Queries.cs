@@ -395,6 +395,39 @@ public static class Program
         Section("ordering");
     }
 
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static void CheckJoins(Arena arena)
+    {
+        // The answers are .NET 11's on the same items.
+        Check("Join: each match, in the outer then the inner order", Listed(s_sales.AsQuery().Join(arena, s_customers.AsQuery(),
+                static o => o.Customer, static c => c.Id, static (o, c) => o.Id * 10 + c.Region), 12, 21, 23, 32, 42, 51, 53, 62)
+            && Listed(s_customers.AsQuery().Join(arena, s_sales.AsQuery(),
+                static c => c.Id, static o => o.Customer, static (c, o) => c.Region * 10 + o.Id), 12, 15, 24, 26, 21, 23, 32, 35));
+        Check("GroupJoin: every outer item, with its matches or none", Listed(s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
+                static c => c.Id, static o => o.Customer, static (c, orders) => orders.Count * 1000 + orders.AsQuery().Sum(static o => o.Amount)),
+            2250, 2150, 0, 2420, 2250));
+        Check("GroupJoin's matches by foreach", Listed(s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
+                static c => c.Id, static o => o.Customer, static (c, orders) =>
+                {
+                    int ids = 0;
+                    foreach (Order o in orders)
+                        ids = ids * 10 + o.Id;
+                    return ids;
+                }), 25, 46, 0, 13, 25));
+        s_joinLog = 0;
+        s_sales.AsQuery().Take(2).Join(arena, s_customers.AsQuery().Take(2),
+            static o => Logged(2, o.Customer), static c => Logged(1, c.Id), static (o, c) => Logged(3, 0)).Count();
+        int joinOrder = s_joinLog;
+        s_joinLog = 0;
+        int noneJoined = s_sales.AsQuery().Join(arena, NoCustomers().AsQuery(), static o => Logged(2, o.Customer), static c => c.Id, static (o, c) => 1).Count();
+        Check("inner keys first, then each outer key and its results; no inner items, no outer keys",
+            joinOrder == 11223 && noneJoined == 0 && s_joinLog == 0);
+        var joined = s_sales.AsQuery().Join(arena, s_customers.AsQuery(), static o => o.Customer, static c => c.Id, static (o, c) => o.Amount);
+        Check("Where and Take after a Join; a Join run twice", Listed(joined.Where(static v => v > 50).Take(3), 120, 300, 75)
+            && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75) && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75));
+        Section("joins");
+    }
+
     public static int Main()
     {
         int[] numbers = { 5, 3, 8, 1, 9, 2, 7, 4 };
@@ -803,39 +836,11 @@ public static class Program
         Check("GroupBy compares keys as .NET", s_zeros.AsQuery().GroupBy(arena, static x => x).Count == 3);
         Section("distinct and lookups");
 
-        // In a method of its own, not inlined: its queries are structs on the
-        // stack, and in Main they would all take room in its frame, from the
-        // start (too much for RISC-V's 16 KB stack).
+        // Each in a method of its own, not inlined: their queries are structs
+        // on the stack, and in Main they would all take room in its frame,
+        // from the start (too much for RISC-V's 16 KB stack).
         CheckOrdering(arena);
-
-        // The answers are .NET 11's on the same items.
-        Check("Join: each match, in the outer then the inner order", Listed(s_sales.AsQuery().Join(arena, s_customers.AsQuery(),
-                static o => o.Customer, static c => c.Id, static (o, c) => o.Id * 10 + c.Region), 12, 21, 23, 32, 42, 51, 53, 62)
-            && Listed(s_customers.AsQuery().Join(arena, s_sales.AsQuery(),
-                static c => c.Id, static o => o.Customer, static (c, o) => c.Region * 10 + o.Id), 12, 15, 24, 26, 21, 23, 32, 35));
-        Check("GroupJoin: every outer item, with its matches or none", Listed(s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
-                static c => c.Id, static o => o.Customer, static (c, orders) => orders.Count * 1000 + orders.AsQuery().Sum(static o => o.Amount)),
-            2250, 2150, 0, 2420, 2250));
-        Check("GroupJoin's matches by foreach", Listed(s_customers.AsQuery().GroupJoin(arena, s_sales.AsQuery(),
-                static c => c.Id, static o => o.Customer, static (c, orders) =>
-                {
-                    int ids = 0;
-                    foreach (Order o in orders)
-                        ids = ids * 10 + o.Id;
-                    return ids;
-                }), 25, 46, 0, 13, 25));
-        s_joinLog = 0;
-        s_sales.AsQuery().Take(2).Join(arena, s_customers.AsQuery().Take(2),
-            static o => Logged(2, o.Customer), static c => Logged(1, c.Id), static (o, c) => Logged(3, 0)).Count();
-        int joinOrder = s_joinLog;
-        s_joinLog = 0;
-        int noneJoined = s_sales.AsQuery().Join(arena, NoCustomers().AsQuery(), static o => Logged(2, o.Customer), static c => c.Id, static (o, c) => 1).Count();
-        Check("inner keys first, then each outer key and its results; no inner items, no outer keys",
-            joinOrder == 11223 && noneJoined == 0 && s_joinLog == 0);
-        var joined = s_sales.AsQuery().Join(arena, s_customers.AsQuery(), static o => o.Customer, static c => c.Id, static (o, c) => o.Amount);
-        Check("Where and Take after a Join; a Join run twice", Listed(joined.Where(static v => v > 50).Take(3), 120, 300, 75)
-            && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75) && Listed(joined, 120, 40, 40, 300, 75, 210, 210, 75));
-        Section("joins");
+        CheckJoins(arena);
 
         // docs:allocation-check
         Arena scratch = Arena.Create(1024);

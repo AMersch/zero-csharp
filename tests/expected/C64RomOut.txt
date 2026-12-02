@@ -1,2 +1,2 @@
 Printed with the KERNAL ROM out.
-Type a word: All 9 checks passed.
+Type a word: All 10 checks passed.

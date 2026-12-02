@@ -70,6 +70,18 @@ public static class Program
         C64.KernalRom = false;
         Check("in and out again, the RAM kept", ram[0] == 42 && ram[ram.Length - 1] == Pattern(ram.Length - 1));
 
+        // The KERNAL sets its jiffy count (BASIC's TI) back to 0 at 24 hours,
+        // so it can come at any time after TI$ is set: put it 1.5 seconds
+        // before. The clock and a sleep go on across it.
+        C64.Poke(0xA2, 0);
+        C64.Poke(0xA1, 0x19);
+        C64.Poke(0xA0, 0x4F);
+        C64.Poke(0xA2, 0xA7); // $4F19A7: 90 sixtieths before $4F1A01
+        long before = Environment.TickCount64;
+        Fiber.Sleep(3000);
+        long slept = Environment.TickCount64 - before;
+        Check("the clock goes on past the 24-hour reset", C64.Ticks < 200 && slept >= 3000 && slept < 3500);
+
         // The program ends with the ROM out: the end switches it back in.
         if (s_failures == 0)
             Console.WriteLine($"All {s_checks} checks passed.");

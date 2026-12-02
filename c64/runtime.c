@@ -580,9 +580,10 @@ i32 cs_read(i32 file, char *buffer, u32 count)
 
 // ---- the clock --------------------------------------------------------------------
 
-// The KERNAL counts sixtieths of a second since the machine was switched on,
-// in three bytes at $A0 (the highest first), from its timer interrupt. That
-// is C64.Ticks. It stands still whenever interrupts are off: while a program
+// The KERNAL counts sixtieths of a second since the machine was switched on
+// or BASIC's TI$ was set, in three bytes at $A0 (the highest first), from its
+// timer interrupt, and starts again at 0 after 24 hours ($4F1A01). That is
+// C64.Ticks. It stands still whenever interrupts are off: while a program
 // has switched the KERNAL's interrupt off (C64.KernalInterrupt), has the ROMs
 // switched out, or during disk access.
 static u32 jiffies(void)
@@ -610,14 +611,24 @@ i32 cs_getentropy(void *buffer, u32 length) { (void)buffer; (void)length; return
 // second and needs no interrupt, says how much time went by, and the clock
 // moves a tenth at a time. Only such a program has that code: it is
 // reached through a pointer, which only c64_keep_time sets.
-static u32 clock_extra;                 // sixtieths counted while the jiffies stood still
+// The KERNAL's reset to 0 at 24 hours counts as the day it was: the clock
+// goes on (as long as it's read once a day, as on DOS).
+static u32 clock_extra;                 // sixtieths counted while the jiffies stood still, and days
+static unsigned char clock_last;        // the jiffies' highest byte at the last look
 static void (*clock_check)(void);       // keep_time, once c64_keep_time has run
 
 static u32 clock_ticks(void)
 {
     if (clock_check)
         clock_check();
-    return jiffies() + clock_extra;
+    u32 now = jiffies();
+    // The highest byte is enough: the reset takes it from $4F to 0. (TI$ set
+    // back by hand counts as a day too: the clock never goes back.)
+    unsigned char high = (unsigned char)(now >> 16);
+    if (high < clock_last)
+        clock_extra += 0x4F1A01;
+    clock_last = high;
+    return now + clock_extra;
 }
 
 i32 cs_clock_gettime(i32 clock, i64 *timespec)

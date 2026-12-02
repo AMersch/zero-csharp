@@ -143,7 +143,23 @@ namespace System
                 throw new ArrayTypeMismatchException("Source array type cannot be assigned to destination array type.");
             if ((uint)(index + Length) > (uint)typed.Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
-            new ReadOnlySpan<T>(Items).CopyTo(new Span<T>(typed, index, Length));
+            CopyItems(typed, index);
+        }
+
+        // Into an array of exactly this type, in one go. Into a string[] seen
+        // as object[] (covariance), one element at a time, each cast to the
+        // destination's element type, as .NET's Array.Copy does: an element
+        // that isn't one throws InvalidCastException.
+        private unsafe void CopyItems(T[] destination, int index)
+        {
+            if (!RuntimeHelpers.IsReferenceOrContainsReferences<T>() || destination.m_pEEType == m_pEEType)
+            {
+                new ReadOnlySpan<T>(Items).CopyTo(new Span<T>(destination, index, Length));
+                return;
+            }
+            T[] items = Items;
+            for (int i = 0; i < items.Length; i++)
+                destination.SetItem(index + i, items[i]);
         }
 
         int ICollection<T>.Count => Length;
@@ -178,7 +194,7 @@ namespace System
                 throw new ArgumentOutOfRangeException("destinationIndex", "Non-negative number required.");
             if (array.Length - arrayIndex < Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
-            new ReadOnlySpan<T>(Items).CopyTo(new Span<T>(array, arrayIndex, Length));
+            CopyItems(array, arrayIndex);
         }
 
         void ICollection<T>.Add(T item) => throw new NotSupportedException("Collection was of a fixed size.");

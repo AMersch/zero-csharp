@@ -1,3 +1,4 @@
+using Internal.Runtime;
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -16,6 +17,7 @@ namespace System
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             _reference = ref MemoryMarshal.GetArrayDataReference(array);
             _length = array.Length;
         }
@@ -29,6 +31,7 @@ namespace System
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
             _reference = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start);
@@ -290,6 +293,23 @@ namespace System
             public bool MoveNext() => ++_index < _span.Length;
 
             public ref readonly T Current => ref _span[_index];
+        }
+    }
+
+    // A Span or Memory over an array stores into it with no check per element,
+    // so .NET's check comes first: over a string[] seen as object[], a
+    // Span<object> could store any object in the string[] (an array store
+    // checks each element, TypeCast.StelemRef; a store through a ref doesn't).
+    // T[] for a struct T is always exactly that type, and the test folds away
+    // when the program is built. ReadOnlySpan can't store: no check, as .NET.
+    internal static class ArrayTypeCheck
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe void ForWriting<T>(T[] array)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null
+                && array.m_pEEType != MethodTable.Of<T[]>())
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
         }
     }
 }

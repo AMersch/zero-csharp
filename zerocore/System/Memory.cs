@@ -18,6 +18,8 @@ namespace System
         /// <summary>All of <paramref name="array"/> (null: empty).</summary>
         public Memory(T[]? array)
         {
+            if (array != null)
+                ArrayTypeCheck.ForWriting(array);
             _array = array;
             _index = 0;
             _length = array == null ? 0 : array.Length;
@@ -33,6 +35,7 @@ namespace System
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
                 throw new ArgumentOutOfRangeException(nameof(start));
             _array = array;
@@ -111,9 +114,23 @@ namespace System
             _length = array == null ? 0 : array.Length;
         }
 
+        // Not through Memory's constructor: that one checks the array's type
+        // for writing, and a ReadOnlyMemory over a covariant array is fine.
         public ReadOnlyMemory(T[]? array, int start, int length)
         {
-            this = new Memory<T>(array, start, length);
+            if (array == null)
+            {
+                if (start != 0 || length != 0)
+                    throw new ArgumentOutOfRangeException(nameof(start));
+                this = default;
+                return;
+            }
+            if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
+                throw new ArgumentOutOfRangeException(nameof(start));
+            _array = array;
+            _text = null;
+            _index = start;
+            _length = length;
         }
 
         internal ReadOnlyMemory(T[]? array, int start, int length, string? text)

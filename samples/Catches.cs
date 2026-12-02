@@ -47,6 +47,9 @@ public static class Program
     static object Boxed(object value) => value;
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] Objects() => Words;
+    static readonly object[] Things = [null];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object[] RealObjects() => Things;
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int[] NoNumbers() => null;
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -177,6 +180,28 @@ public static class Program
         Check(e is ArgumentNullException, "and Comparer.Create(null)");
         e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
         Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
+
+        // A Span or Memory over an array can store into it with no check
+        // per element, so making one over a string[] seen as object[] throws
+        // at once, as .NET does. A ReadOnlySpan can't store: it's fine.
+        e = Catch.Run(static () => { Span<object> s = Objects(); s[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "a Span<object> over a string[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { new Span<object>(Objects(), 0, 1)[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "and so does one over part of it");
+        e = Catch.Run(static () => { new Memory<object>(Objects()).Span[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "and a Memory<object> over it");
+        e = Catch.Run(static () => { new Memory<object>(Objects(), 0, 1).Span[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "and a Memory<object> over part of it");
+        e = Catch.Run(static () => { ReadOnlySpan<object> r = Objects(); Words[0] = (string)r[0]; });
+        Check(e == null, "a ReadOnlySpan<object> over it is fine");
+        e = Catch.Run(static () => { Span<object> s = RealObjects(); s[0] = Boxed(Numbers); });
+        Check(e == null && Things[0] == (object)Numbers, "and so is a Span<object> over an object[]");
+        System.Collections.ICollection copied = new object[] { "b" };
+        copied.CopyTo(Objects(), 0);
+        Check(Words[0] == "b", "copying an object[] of strings into a string[] works, as in .NET");
+        Words[0] = "a";
+        e = Catch.Run(static () => { ((ICollection<object>)RealObjects()).CopyTo(Objects(), 0); });
+        Check(e is InvalidCastException, "and copying an int[] into it throws InvalidCastException");
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));

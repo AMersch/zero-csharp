@@ -20,6 +20,14 @@ ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)
 ok   and Comparer.Create(null)
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
+ok   a Span<object> over a string[] throws ArrayTypeMismatchException
+ok   and so does one over part of it
+ok   and a Memory<object> over it
+ok   and a Memory<object> over part of it
+ok   a ReadOnlySpan<object> over it is fine
+ok   and so is a Span<object> over an object[]
+ok   copying an object[] of strings into a string[] works, as in .NET
+ok   and copying an int[] into it throws InvalidCastException
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have

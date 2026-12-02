@@ -313,14 +313,16 @@ static void guard_shadow_stack(void) { protect_guard((uint32_t)(shadow_stack + S
 // sp: the machine stack's pointer when the fault came. The machine stack
 // grows down from the top of RAM and can reach the guard too, after running
 // through everything below it: then it's the one that ran out.
+// Short: every program carries it (docs/how-to/build-for-microcontrollers.md
+// says what to do).
+static const char shadow_overflow_message[] = "Stack overflow: the shadow stack (C# locals holding references) ran out\n";
+
 static void shadow_stack_overflow(uint32_t sp)
 {
     uint32_t guard = (uint32_t)(shadow_stack + SHADOW_STACK_SIZE);
     if (sp - guard < SHADOW_GUARD + 256)
         fatal("Stack overflow: the machine stack ran out\n");
-    // Short: every program carries it (docs/how-to/build-for-microcontrollers.md
-    // says what to do).
-    fatal("Stack overflow: the shadow stack (C# locals holding references) ran out\n");
+    fatal(shadow_overflow_message);
 }
 
 // An interrupt handler written in C# needs one of its own: it can interrupt

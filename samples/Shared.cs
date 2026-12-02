@@ -10,6 +10,9 @@
 //   Shared control   also reads the pair without the lock, which must see
 //                    it half changed when QEMU takes one instruction at a
 //                    time (ARM_QEMU_OPTIONS="-accel tcg,one-insn-per-tb=on")
+//   Shared overflow  runs off the shadow stack inside the critical section,
+//                    with interrupts held off: it must still stop the
+//                    program, saying so (arm/runtime.c)
 
 using System;
 using System.Runtime.InteropServices;
@@ -27,6 +30,25 @@ public static class Program
 {
     static readonly RingBuffer<int> s_ring = new(16);
     static readonly CriticalSection s_lock = new();
+
+    // As in Guards' shadow-overflow: sixteen references passed on and used
+    // after each call, so they live on the shadow stack.
+    struct SixteenRefs
+    {
+        public string A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P;
+    }
+
+    static string s_word = "deep";
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Deeper(int depth, SixteenRefs refs)
+    {
+        SixteenRefs next = refs;
+        next.A = refs.P;
+        next.P = refs.A;
+        int below = Deeper(depth + 1, next);
+        return below + refs.A.Length + refs.H.Length + refs.P.Length;
+    }
     static int s_next, s_ticks, s_torn, s_tornUnlocked, s_handled;
     static int s_left, s_right;    // always equal, outside the lock
     static int s_failures;
@@ -86,6 +108,13 @@ public static class Program
     {
         if (args.Length > 0 && args[0] == "reenter")
             return Reenter();
+        if (args.Length > 0 && args[0] == "overflow")
+        {
+            SixteenRefs refs = default;
+            refs.A = refs.H = refs.P = s_word;
+            using (s_lock.EnterScope())
+                return Deeper(0, refs);
+        }
 
         // Spans in and out, on one side.
         var buffer = new RingBuffer<byte>(8);

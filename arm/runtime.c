@@ -164,6 +164,19 @@ void zero_memmanage_check(void)
     }
 }
 
+// With interrupts held off (PRIMASK: inside a CriticalSection), a MemManage
+// fault can't come: it becomes a HardFault (HFSR's FORCED), which goes to
+// picolibc's handler, which prints the registers and calls _exit. In QEMU,
+// arm/semihost.c's _exit asks this, and then says what happened.
+int zero_escalated_guard_fault(void)
+{
+    uint32_t forced = *(volatile uint32_t *)0xE000ED2C & (1u << 30); // HFSR
+    uint32_t status = *(volatile uint32_t *)0xE000ED28;              // CFSR
+    return forced && (status & 0x80u) && in_shadow_guard(*(volatile uint32_t *)0xE000ED34);
+}
+
+void zero_say_shadow_overflow(void) { write(2, shadow_overflow_message, sizeof shadow_overflow_message - 1); }
+
 void arm_hardfault_isr(void);
 
 __attribute__((naked)) void arm_memmanage_isr(void)

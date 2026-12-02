@@ -844,6 +844,17 @@ run_all() {
     fi
 
     if [[ " ${samples[*]} " == *" Shared "* ]]; then
+        # The same with interrupts held off, where the fault comes as a
+        # HardFault (arm/runtime.c: zero_escalated_guard_fault).
+        status=0
+        out=$("${run[@]}" Shared overflow < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Stack overflow: the shadow stack"* ]]; then
+            echo "FAIL Shared overflow: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared overflow (stopped, as it must be)"
+        fi
         status=0
         out=$("${run[@]}" Shared reenter < /dev/null 2>&1) || status=$?
         if [ "$status" = 0 ] || [[ "$out" != *"already inside the critical section"* ]]; then

@@ -163,9 +163,10 @@ static class ArmTarget
 
         // For QEMU: crt0-semihost gets the command line from the host, and
         // libsemihost does files there; semihost.c reads piped input from a
-        // file (--wrap=read).
+        // file (--wrap=read), and names a shadow stack overflow after a
+        // HardFault (--wrap=_exit).
         LinkProgram("for QEMU", "-lcrt0-semihost", ["-lsemihost"], Layout(board.Layout),
-            [Path.Combine(runtime, "runtime.c"), Path.Combine(runtime, "semihost.c")], ["-Wl,--wrap=read"], qemuElf);
+            [Path.Combine(runtime, "runtime.c"), Path.Combine(runtime, "semihost.c")], ["-Wl,--wrap=read", "-Wl,--wrap=_exit"], qemuElf);
 
         // For the real Pico 2: crt0-hosted (the plain crt0 never returns
         // from main), the chip's own startup, and the boot ROM's block.

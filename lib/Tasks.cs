@@ -467,11 +467,18 @@ namespace System.Threading.Tasks
         /// <summary>A task with <paramref name="result"/>, already completed.</summary>
         public static Task<TResult> FromResult<TResult>(TResult result) => new Task<TResult>(result);
 
-        /// <summary>A task that completes after <paramref name="millisecondsDelay"/>. 0 or less: completed now.</summary>
+        /// <summary>
+        /// A task that completes after <paramref name="millisecondsDelay"/>: 0
+        /// completed now, -1 (Timeout.Infinite) never, as in .NET.
+        /// </summary>
         public static Task Delay(int millisecondsDelay)
         {
-            if (millisecondsDelay <= 0)
+            if (millisecondsDelay < -1)
+                throw new ArgumentOutOfRangeException(nameof(millisecondsDelay));
+            if (millisecondsDelay == 0)
                 return CompletedTask;
+            if (millisecondsDelay == -1)
+                return new Task();
             return DelayTimer.Add(millisecondsDelay);
         }
 

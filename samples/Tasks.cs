@@ -711,6 +711,14 @@ public static class Program
         Check("Run doesn't wait for a canceled delay", runDidntWait);
         var tokens = new CancellationTokenSource();
         Check("Delay(-1) waits for the token", Task.Delay(-1, new CancellationToken(true)).IsCanceled);
+        // Without a token, -1 (Timeout.Infinite) never completes, as in .NET:
+        // a WhenAny with it is the other task's.
+        Task forever = Task.Delay(-1), foreverSpan = Task.Delay(Timeout.InfiniteTimeSpan);
+        Task soon = Task.Delay(10);
+        Check("Delay(-1) never completes", await Task.WhenAny(forever, foreverSpan, soon) == soon
+            && !forever.IsCompleted && !foreverSpan.IsCompleted);
+        Check("Delay(-5) throws", Catch.Run(() => Task.Delay(-5)) is ArgumentOutOfRangeException
+            && Catch.Run(() => Task.Delay(TimeSpan.FromMilliseconds(-5))) is ArgumentOutOfRangeException);
 
         // Callbacks: the last registered first; a removed one doesn't run.
         tokens = new CancellationTokenSource();

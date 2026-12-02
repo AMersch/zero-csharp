@@ -148,6 +148,16 @@ public static class Program
         int dot = CX16.Dot(s_a, s_b);
         Check("a dot product of 20", dot == PlainDot());
         Check("lengths that differ", CX16.Dot(s_a, new short[19]) == 0);
+        // Several runs of the helper, which keeps the interrupts off for 100 products at most.
+        short[] bigA = new short[250], bigB = new short[250];
+        int expected = 0;
+        for (int i = 0; i < 250; i++)
+        {
+            bigA[i] = (short)(i * 37 - 4000);
+            bigB[i] = (short)(3000 - i * 21);
+            expected += bigA[i] * bigB[i];
+        }
+        Check("a dot product of 250", CX16.Dot(bigA, bigB) == expected);
         CX16.UseVeraFx = false;
         Check("products, without", ProductsAreRight());
         Check("a dot product, without", CX16.Dot(s_a, s_b) == dot);

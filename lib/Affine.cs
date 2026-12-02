@@ -47,7 +47,7 @@ public static partial class CX16
         /// Says what to draw from: a map of size by size tiles (2, 8, 32 or 128) and the tiles' pictures, at addresses
         /// of the video memory that are multiples of 2048. clip: outside the map show tile 0 instead of the map
         /// again. Returns false, and changes nothing, for a size or an address that isn't allowed, or a map that
-        /// would reach into the text screen ($1B000 up). SetTile and SetMap write where this says.
+        /// would reach into the text screen ($1B000 up). The tiles' pictures and the map are for the program to keep apart. SetTile and SetMap write where this says.
         /// </summary>
         public static bool Source(int size = 8, int tileAddress = Tiles, int mapAddress = Map, bool clip = false)
         {

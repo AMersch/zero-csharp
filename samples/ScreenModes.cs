@@ -3,8 +3,8 @@
 // for text going to the last cell of the screen, and for what a mode change keeps:
 // the sprites stay on and ISO text stays ISO. The text layer is read back through
 // the video chip's own layer registers, since the modes put its map in different
-// shapes. Mode $80 (320x240 pixels with 256 colors) is only switched to: the
-// bitmap isn't drawn in yet. Exit code = number of failed checks.
+// shapes. Mode $80 (320x240 pixels with 256 colors) is only switched to here: BitmapDemo and
+// BitmapShapes draw in it. Exit code = number of failed checks.
 // Build: ./build.sh --cx16 ScreenModes
 
 using System;

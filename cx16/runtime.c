@@ -4120,13 +4120,21 @@ i32 cs_cx16_dot(const short *a, const short *b, i32 count)
             sum += (u32)((long)a[i] * b[i]);
         return (i32)sum;
     }
-    fx_multiply_begin();
-    for (unsigned i = 0; i < n; i++) {
-        fx_operands(a[i], b[i]);
-        (void)VERA.display.fxcachem;        // FX_ACCUM (DCSEL 6): adds the product
+    u32 sum = 0;
+    while (n != 0) {
+        unsigned chunk = n < 100 ? n : 100;    // interrupts are off while the chip works: a frame is 133,000 cycles
+        fx_multiply_begin();
+        for (unsigned i = 0; i < chunk; i++) {
+            fx_operands(a[i], b[i]);
+            (void)VERA.display.fxcachem;        // FX_ACCUM (DCSEL 6): adds the product
+        }
+        fx_operands(0, 0);
+        sum += (u32)fx_multiply_end();
+        a += chunk;
+        b += chunk;
+        n -= chunk;
     }
-    fx_operands(0, 0);
-    return fx_multiply_end();
+    return (i32)sum;
 }
 
 // ---- textures drawn rotated and scaled (VERA FX's affine helper) -----------------------------

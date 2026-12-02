@@ -233,9 +233,14 @@ public static class Program
         Check("a map's address that wraps around", !CX16.Affine.Source(128, 0x15000, 0x7FFFF800)
             && !CX16.Affine.Source(128, 0x15000, -2048) && CX16.Affine.Source(2));
 
-        CX16.SetMode(CX16.Text40x30);
-        Check("text pages in the 40-column modes too", CX16.ShowText(1) && CX16.Peek(Layer1MapBase) == 0 && CX16.ShowText(0));
+        bool everyMode = true;                  // the KERNAL's maps are 128 characters wide in all of them
+        for (int mode = CX16.Text80x60; mode <= CX16.Text20x15; mode++)
+        {
+            CX16.SetMode(mode);
+            everyMode &= CX16.ShowText(1) && CX16.Peek(Layer1MapBase) == 0 && CX16.ShowText(0);
+        }
         CX16.SetMode(CX16.Text80x60);
+        Check("text pages in every text mode", everyMode);
     }
 
     static void TextColumnsAndPages()

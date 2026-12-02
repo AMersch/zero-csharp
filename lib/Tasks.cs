@@ -1362,20 +1362,19 @@ namespace System.Threading.Tasks
         // The first to complete wins, and the others stop telling this task
         // (as .NET removes its continuations from them): this task and its
         // Forwards may be in an object scope that ends before they complete.
+        // They're left before the result is set, which runs this task's own
+        // callbacks: one may end that scope, or throw.
         public void Completed(Task task)
         {
-            unsafe
-            {
-                // SAFETY: only tasks of this type are given this observer.
-                if (!TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)))
-                    return;
-            }
+            if (IsCompleted)
+                return;
             TTask[]? watched = _watched;
             _watched = null;
             if (watched != null)
                 foreach (TTask t in watched)
                     if (t != task)
                         t.RemoveObserver(this);
+            unsafe { TrySetResult(System.Runtime.CompilerServices.Unsafe.As<TTask>(task)); } // SAFETY: only tasks of this type are given this observer
         }
     }
 }

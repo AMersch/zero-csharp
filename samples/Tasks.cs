@@ -526,6 +526,22 @@ public static class Program
         return ReusedArenaUntouched();
     }
 
+    // A WhenAny made in an arena, whose own completion callback empties the
+    // arena: WhenAny must be done with its memory before telling anyone.
+    static bool WhenAnyCallbackEndsItsScope()
+    {
+        var pending = new TaskCompletionSource();
+        var gate = new TaskCompletionSource();
+        s_reused = Arena.Create(4096, "whenany2");
+        Arena.ObjectScope objects;
+        unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: freed by EmptyTheArena, then unused
+        using (objects)
+            Task.WhenAny(pending.Task, gate.Task).GetAwaiter().OnCompleted(static () => EmptyTheArena());
+        gate.SetResult();
+        pending.SetResult(); // must find no observer of the freed WhenAny
+        return ReusedArenaUntouched();
+    }
+
     // CancelAfter's cancel runs a turn later, on its own fiber. TryReset in
     // that turn stops it, as before the timer fired; and a source whose scope
     // ended in that turn isn't touched. Both delays are due by the time
@@ -952,6 +968,7 @@ public static class Program
         Check("ForceYielding a done task", await Task.FromResult(3).ConfigureAwait(ConfigureAwaitOptions.ForceYielding) == 3);
         Check("WhenAny and WaitAsync leave the tasks they gave up on", ObserversLeaveWithTheirScope());
         Check("an observer removed by an earlier one isn't called", CallbackEndsAnotherObserversScope());
+        Check("WhenAny is done with its memory before its callbacks", WhenAnyCallbackEndsItsScope());
         Check("TryReset stops a CancelAfter that fired", ResetBeforeTheCancelRuns());
         Check("a CancelAfter that fired leaves a disposed source", SourceFreedBeforeTheCancelRuns());
 

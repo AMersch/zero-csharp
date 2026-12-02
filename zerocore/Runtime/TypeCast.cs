@@ -28,7 +28,7 @@ namespace System.Runtime
             // compiler answers `is` and `as` for a sealed delegate type
             // itself, so only a cast gets here.)
             if (target->HasGenericVariance)
-                StopForVariance();
+                ThrowHelpers.Fail(RuntimeFailure.InvalidCast, "Casts that need generic variance aren't supported");
             return null;
         }
 

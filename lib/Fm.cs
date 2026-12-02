@@ -143,8 +143,10 @@ public static partial class CX16
         /// <summary>The loudness of a channel, 0 (silent) to 127 (the instrument's own level). It is taken off the operators that sound, so the instrument's balance stays.</summary>
         public static void SetVolume(int channel, int volume)
         {
-            if ((uint)channel >= Channels || !s_ready)
+            if ((uint)channel >= Channels)
                 return;
+            if (!s_ready)
+                Reset();                        // the chip is set up first: it would undo this afterwards
             s_volume[channel] = (byte)(volume < 0 ? 0 : volume > 127 ? 127 : volume);
             WriteLevels(channel);
         }
@@ -152,8 +154,10 @@ public static partial class CX16
         /// <summary>Which speakers a channel is heard in.</summary>
         public static void SetPan(int channel, bool left, bool right)
         {
-            if ((uint)channel >= Channels || !s_ready)
+            if ((uint)channel >= Channels)
                 return;
+            if (!s_ready)
+                Reset();
             s_control[channel] = (byte)((s_control[channel] & 0x3F) | (right ? 0x80 : 0) | (left ? 0x40 : 0));
             cx16_ym_write(0x20 + channel, s_control[channel]);
         }

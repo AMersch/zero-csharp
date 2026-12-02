@@ -312,7 +312,7 @@ and `CX16.Affine`.
 ### VERA FX
 
 From VERA 0.3.1 on, the video chip has helpers (FX) for drawing. `CX16.HasVeraFx` says whether this one has them (the
-emulator does; the chip says so in its version registers, DCSEL 63, whose first byte is "V"). `CX16.Bitmap` and `CX16.Tiles` use
+emulator does; the chip says so in its version registers, DCSEL 63, whose first byte is "V"). `CX16.Bitmap`, `CX16.Tiles`, `CX16.Affine`, `Multiply` and `Dot` use
 them where they pay, and do the same without them, slower; `CX16.UseVeraFx = false` switches them off, to compare the
 two ways.
 

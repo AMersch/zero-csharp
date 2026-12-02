@@ -163,6 +163,18 @@ public static class Program
             frames++;
         }
         Check("it scrolled", CX16.Tiles.ScrollX == (frames - 1) % 4096);
+        Check("no tiles over the map", !CX16.Tiles.Enable(64, 64, 8, 4, 0, 0x800) && CX16.Tiles.IsEnabled);
+
+        // The tile pictures can't be over the map, and the tiles and the bitmap don't share layer 0.
+        byte[] picture = new byte[32];
+        Check("tiles before the map", CX16.Tiles.Enable(64, 64, 8, 4, 0x4000, 0x2000) && CX16.Tiles.SetTile(1, picture)
+            && !CX16.Tiles.SetTile(300, picture) && !CX16.Tiles.Enable(64, 64, 8, 4, 0, -2048));
+        CX16.Bitmap.Enable();
+        CX16.Tiles.Hide();
+        Check("Hide leaves the bitmap alone", CX16.Bitmap.IsEnabled);
+        CX16.Tiles.Enable(64, 64, 8, 4);
+        CX16.Bitmap.Fill(0, 0, 16, 16, 7);
+        Check("the bitmap doesn't draw over the tiles", !CX16.Bitmap.IsEnabled && CX16.VPeek(0) == 0);
 
         // A mode change ends the layer: no writing into the old map after it.
         CX16.SetMode(CX16.Text80x60);

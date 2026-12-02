@@ -3467,11 +3467,13 @@ static void fx_fill_groups(u32 address, unsigned groups, unsigned char value)
     fx_end();
 }
 
+#define L0_CONFIG (*(volatile unsigned char *)0x9F2D)
+
 static char in_bitmap(void)
 {
     if (current_mode == -1)             // not asked yet (mode $80 is -128 here: known)
         cs_cx16_mode_number();
-    return (unsigned char)current_mode == 0x80;
+    return (unsigned char)current_mode == 0x80 && (L0_CONFIG & 4) != 0;     // and layer 0 is still the bitmap (Tiles takes it)
 }
 
 // Points the data port at pixel (x, y): y * 320 + x is up to 76,799, a bit more than 16 bits,

@@ -62,7 +62,7 @@ public static partial class CX16
         public static bool Show(int row) => cx16_bitmap_show(row) != 0;
 
         /// <summary>Whether the bitmap is on, that is, whether the screen is in its mode.</summary>
-        public static bool IsEnabled => CX16.Mode == CX16.Graphics320x240;
+        public static bool IsEnabled => CX16.Mode == CX16.Graphics320x240 && (CX16.Peek(0x9F2D) & 4) != 0;
 
         /// <summary>Sets every pixel to a color (0-255).</summary>
         public static void Clear(int color = 0) => cx16_bitmap_clear(color);

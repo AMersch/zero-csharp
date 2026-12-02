@@ -229,7 +229,7 @@ public static class Program
 
         byte[] shape = new byte[128];
         Check("a sprite shape's address that wraps around", !CX16.Sprite(0, 0x7FFFFFE0, shape, 16, 16)
-            && !CX16.Sprite(0, 0x1F960, shape, 16, 16));
+            && !CX16.Sprite(0, 0x1F960, shape, 16, 16) && !CX16.Sprite(0, 64, shape));
         Check("a map's address that wraps around", !CX16.Affine.Source(128, 0x15000, 0x7FFFF800)
             && !CX16.Affine.Source(128, 0x15000, -2048) && CX16.Affine.Source(2));
 

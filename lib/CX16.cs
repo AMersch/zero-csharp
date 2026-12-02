@@ -175,7 +175,7 @@ public static partial class CX16
         }
     }
 
-    /// <summary>Writes text at a column and row, without moving Out's cursor. Returns the column after it. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
+    /// <summary>Writes text at a column and row, without moving Out's cursor. Returns the column after it, counted from the row it began in: past the end of the row if the text went on in the next. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
     public static int Print(int column, int row, string text, int color = White)
     {
         if (text == null || !InScreen(column, row, text.Length))
@@ -202,7 +202,7 @@ public static partial class CX16
         }
     }
 
-    /// <summary>Writes a number at a column and row. Returns the column after it.</summary>
+    /// <summary>Writes a number at a column and row. Returns the column after it, counted from the row it began in (see Print).</summary>
     public static int Print(int column, int row, int value, int color = White)
     {
         Span<char> digits = stackalloc char[11];
@@ -268,7 +268,7 @@ public static partial class CX16
     /// <summary>Whether the video chip has VERA FX (from VERA 0.3.1 on, and in the emulator): helpers that draw faster. Bitmap uses them when they are there, and does the same without them, slower.</summary>
     public static bool HasVeraFx => cx16_has_fx() != 0;
 
-    /// <summary>Whether Bitmap and Tiles use the video chip's helpers: true if it has them, unless a program says false, to compare the two ways or to test the one that works without them. Setting it true on a chip without them has no effect.</summary>
+    /// <summary>Whether the video chip's helpers are used, by Bitmap (Clear, Fill, lines and triangles), Tiles, Affine, Multiply and Dot: true if it has them, unless a program says false, to compare the two ways or to test the one that works without them. Setting it true on a chip without them has no effect.</summary>
     public static bool UseVeraFx
     {
         get => cx16_use_fx(-1) != 0;
@@ -290,12 +290,8 @@ public static partial class CX16
     // ---- sprites -------------------------------------------------------------------
 
     /// <summary>Gives sprite 0-127 a shape and shows it in front of the text. The shape is 128 bytes: 16 rows of 16 pixels, 4 bits a pixel, two pixels to a byte, the left one in the high bits. A pixel's value picks one of 16 colors from the palette, from the 16 that start at 16 times the palette offset (0-15); 0 is see-through. There is room for 64 shapes (slot 0-63); sprites can share one. For other sizes and 256 colors, see the next one.</summary>
-    public static void Sprite(int sprite, int slot, ReadOnlySpan<byte> shape, int paletteOffset = 0)
-    {
-        if ((uint)slot > 63)
-            return;
-        Sprite(sprite, SpriteShapes + slot * 128, shape, 16, 16, 4, paletteOffset);
-    }
+    public static bool Sprite(int sprite, int slot, ReadOnlySpan<byte> shape, int paletteOffset = 0)
+        => (uint)slot <= 63 && Sprite(sprite, SpriteShapes + slot * 128, shape, 16, 16, 4, paletteOffset);
 
     /// <summary>
     /// Gives sprite 0-127 a shape of any size and shows it in front of the text.

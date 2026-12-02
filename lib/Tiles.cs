@@ -57,19 +57,23 @@ public static partial class CX16
         /// pixels; bitsPerPixel is 2, 4 or 8. The map goes to mapAddress (a multiple of 512, default
         /// 0) and the tile pictures to tileAddress (a multiple of 2048, default the next such
         /// address after the map). Returns false, and changes nothing, if the numbers don't fit,
-        /// or the map or the first tile would reach into the video chip's registers.
+        /// or the map or the first tile would reach into the video chip's registers, or the tiles would begin
+        /// inside the map.
         /// </summary>
         public static bool Enable(int columns = 64, int rows = 64, int tileSize = 8, int bitsPerPixel = 4,
             int mapAddress = 0, int tileAddress = -1)
         {
             int w = SizeCode(columns), h = SizeCode(rows);
             int depth = bitsPerPixel == 2 ? 1 : bitsPerPixel == 4 ? 2 : bitsPerPixel == 8 ? 3 : -1;
-            if (w < 0 || h < 0 || depth < 0 || (tileSize != 8 && tileSize != 16) || mapAddress < 0 || (mapAddress & 511) != 0)
+            if (w < 0 || h < 0 || depth < 0 || (tileSize != 8 && tileSize != 16) || mapAddress < 0 || (mapAddress & 511) != 0
+                || tileAddress < -1)
                 return false;
             int mapBytes = columns * rows * 2;
             if (tileAddress < 0)
                 tileAddress = (mapAddress + mapBytes + 2047) & ~2047;
-            if ((tileAddress & 2047) != 0 || mapAddress > EndOfVideoMemory - mapBytes || tileAddress >= EndOfVideoMemory)
+            int bytesPerTile = tileSize * tileSize * bitsPerPixel / 8;
+            if ((tileAddress & 2047) != 0 || mapAddress > EndOfVideoMemory - mapBytes || tileAddress > EndOfVideoMemory - bytesPerTile
+                || (tileAddress >= mapAddress && tileAddress < mapAddress + mapBytes))
                 return false;
 
             cx16_poke(Config, h << 6 | w << 4 | depth);
@@ -95,7 +99,11 @@ public static partial class CX16
         public static bool IsEnabled => s_columns != 0 && (cx16_peek(Video) & 0x10) != 0 && (cx16_peek(Config) & 4) == 0;
 
         /// <summary>Switches the layer off, keeping its map and tiles (Show brings them back).</summary>
-        public static void Hide() => cx16_poke(Video, cx16_peek(Video) & ~0x10);
+        public static void Hide()
+        {
+            if (s_columns != 0)                 // layer 0 may be the bitmap's
+                cx16_poke(Video, cx16_peek(Video) & ~0x10);
+        }
 
         /// <summary>Switches the layer on again after Hide.</summary>
         public static void Show()
@@ -126,15 +134,16 @@ public static partial class CX16
         /// Sets the picture of tile 0-1023: tile size squared pixels, row after row, the leftmost pixel in
         /// the highest bits of its byte, BytesPerTile bytes in all. Returns false, and changes nothing, if
         /// the layer isn't set up, the index is out of range, the length is wrong, or the picture would
-        /// reach into the video chip's registers.
+        /// reach into the video chip's registers or over the map.
         /// </summary>
         public static bool SetTile(int index, ReadOnlySpan<byte> pixels)
         {
             if (s_columns == 0 || (uint)index > 1023 || pixels.Length != BytesPerTile)
                 return false;
             int address = s_tileAddress + index * BytesPerTile;
-            if (address > EndOfVideoMemory - pixels.Length)
-                return false;
+            if (address > EndOfVideoMemory - pixels.Length
+                || (address < s_mapAddress + s_columns * s_rows * 2 && address + pixels.Length > s_mapAddress))
+                return false;                   // out of the video memory, or over the map
             unsafe
             {
                 // SAFETY: the pointer and length are the span's own, and the video memory it goes

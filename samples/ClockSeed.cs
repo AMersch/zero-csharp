@@ -51,7 +51,7 @@ public static class Program
         long ms = Clock.UnixMilliseconds;
         Check("as Unix time", ms >= 1927857906000L && ms < 1927857908000L);
 
-        CX16.SetDateTime(2024, 2, 29, 23, 59, 59);
+        CX16.SetDateTime(2024, 2, 29, 23, 59, 50);      // not on a minute's end: a second may pass before it is read
         CalendarTime leap = Clock.UtcNow;
         Check("a leap day", leap.Year == 2024 && leap.Month == 2 && leap.Day == 29 && leap.Hour == 23);
         Check("a Thursday", leap.DayOfWeek == 4);

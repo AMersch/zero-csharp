@@ -1103,6 +1103,8 @@ test_cx16() {
 test_c64() {
     tests/c64-math/run.sh
     tests/c64-libm/run.sh
+    # What zero-bitcode must refuse for the C64 (tests/c64-must-not-build).
+    ./build.sh --c64-must-not-build || failures=$((failures + $?))
     # With 64 bytes less heap than the programs get (ZERO_C64_HEAP_MARGIN,
     # build.sh): a change that takes the last bytes of a program's heap
     # (8 bytes did, twice: #200, #215) fails here, on its own pull request,

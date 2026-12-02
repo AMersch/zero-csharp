@@ -149,8 +149,8 @@ namespace System.Collections.Generic
     // compiler picks a comparer for. A class is compared by its Equals(object).
     // A struct whose bytes decide its equality (RuntimeHelpers.IsBitwiseEquatable)
     // is compared by its bytes, and hashed by them unless it has its own
-    // GetHashCode; any other by ValueType's rules, field by field where it
-    // is, or by its own Equals and GetHashCode (see Boxes). Only a struct's
+    // GetHashCode; any other by its own Equals and GetHashCode, or
+    // ValueType's (field by field), called through copies (see Boxes). Only a struct's
     // own Equals(object) costs an allocation, the box of its argument, as on
     // .NET, where every call here boxes.
     public sealed unsafe class ObjectEqualityComparer<T> : EqualityComparer<T>
@@ -163,7 +163,7 @@ namespace System.Collections.Generic
                 ref byte b = ref Unsafe.As<T, byte>(ref y);
                 if (RuntimeHelpers.IsBitwiseEquatable<T>())
                     return ValueType.BytesEqual(ref a, ref b, MethodTable.Of<T>()->ValueTypeSize);
-                return ValueType.StructEquals(MethodTable.Of<T>(), ref a, ref b);
+                return Boxes.Equal(MethodTable.Of<T>(), ref a, ref b);
             }
             if (x != null)
                 return y != null && x.Equals(y);
@@ -177,11 +177,12 @@ namespace System.Collections.Generic
                 ref byte data = ref Unsafe.As<T, byte>(ref obj);
                 if (RuntimeHelpers.IsBitwiseEquatable<T>())
                 {
-                    if (ValueType.HasOwnHash(MethodTable.Of<T>()))
-                        return Boxes.Hash(MethodTable.Of<T>(), ref data);
+                    nint own = ValueType.OwnHashCode(MethodTable.Of<T>());
+                    if (own != 0)
+                        return Boxes.Hash(MethodTable.Of<T>(), ref data, own);
                     return Number.HashBytes((byte*)Unsafe.AsPointer(ref data), (int)MethodTable.Of<T>()->ValueTypeSize);
                 }
-                return ValueType.StructHash(MethodTable.Of<T>(), ref data);
+                return Boxes.Hash(MethodTable.Of<T>(), ref data);
             }
             return obj == null ? 0 : obj.GetHashCode();
         }

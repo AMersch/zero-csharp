@@ -121,53 +121,58 @@ namespace System
             return (int)hash;
         }
 
-        // Equals and GetHashCode of a struct: its own, if it has them, or
+        // Equals and GetHashCode of a struct field: its own, if it has them, or
         // ValueType's, field by field where the struct is.
         internal static bool StructEquals(MethodTable* type, ref byte a, ref byte b)
         {
-            if (type->ElementTypeKind != NullableKind && Overrides(type, Slots.Equals))
+            if (type->ElementTypeKind != NullableKind && OverridesEquals(type))
                 return Boxes.Equal(type, ref a, ref b);
             return FieldsEqual(type, ref a, ref b);
         }
 
         internal static int StructHash(MethodTable* type, ref byte data)
         {
-            if (type->ElementTypeKind != NullableKind && Overrides(type, Slots.Hash))
+            if (type->ElementTypeKind != NullableKind && OverridesHash(type))
                 return Boxes.Hash(type, ref data);
             return FieldsHash(type, ref data);
         }
 
-        // Whether a struct's GetHashCode is its own: for EqualityComparer<T>,
-        // which hashes the bytes of a struct the compiler says compare by
-        // them (that looks at Equals only).
-        internal static bool HasOwnHash(MethodTable* type) => Overrides(type, Slots.Hash);
+        // Whether a struct has its own Equals or GetHashCode: its method
+        // table's entry for it differs from that of a struct without. The
+        // entry is the first one where a struct that has its own differs. A
+        // struct has no virtual methods of its own, so the entries line up.
+        // (Worked out on each call: a static would need a static constructor,
+        // which costs every program that compares a struct.)
+        internal static bool OverridesEquals(MethodTable* type) => Overrides(type, MethodTable.Of<OwnEquals>());
 
-        // Where in a method table Equals and GetHashCode are: the first entry
-        // in which a struct that overrides one differs from one that doesn't.
-        // A struct has no virtual methods of its own, so the entries line up.
-        private static class Slots
+        internal static bool OverridesHash(MethodTable* type) => Overrides(type, MethodTable.Of<OwnHash>());
+
+        private static bool Overrides(MethodTable* type, MethodTable* reference) => Own(type, reference) != 0;
+
+        // The struct's own method in the entry, or 0.
+        private static nint Own(MethodTable* type, MethodTable* reference)
         {
-            internal static readonly int Equals = Differing(MethodTable.Of<OwnEquals>());
-            internal static readonly int Hash = Differing(MethodTable.Of<OwnHash>());
-
-            private static int Differing(MethodTable* type)
+            MethodTable* plain = MethodTable.Of<NoOverrides>();
+            for (int i = 0; i < plain->NumVtableSlots && i < reference->NumVtableSlots; i++)
             {
-                MethodTable* plain = MethodTable.Of<NoOverrides>();
-                for (int i = 0; i < plain->NumVtableSlots && i < type->NumVtableSlots; i++)
-                {
-                    if (type->VTable[i] != plain->VTable[i])
-                        return i;
-                }
-                return -1;
+                if (reference->VTable[i] != plain->VTable[i])
+                    return type->VTable[i] != plain->VTable[i] ? type->VTable[i] : 0;
             }
+            return 0;
         }
 
-        private static bool Overrides(MethodTable* type, int slot)
-            => slot >= 0 && type->VTable[slot] != MethodTable.Of<NoOverrides>()->VTable[slot];
+        // A struct's own GetHashCode (a method that takes its box as `this`),
+        // or 0. For EqualityComparer<T>, which hashes the bytes of a struct
+        // the compiler says compare by them (it looks at Equals only) unless
+        // the struct has its own. Called through this pointer rather than the
+        // method table, so a program that hashes such structs doesn't get
+        // ValueType's field walk, and with it the compiler's __GetFieldHelper
+        // in every struct it has.
+        internal static nint OwnHashCode(MethodTable* type) => Own(type, MethodTable.Of<OwnHash>());
 
         private struct NoOverrides { public int Value; }
 
-#pragma warning disable CS0659 // Equals without GetHashCode: on purpose, see Slots
+#pragma warning disable CS0659 // Equals without GetHashCode: on purpose, see Overrides
         private struct OwnEquals
         {
             public int Value;
@@ -276,7 +281,7 @@ namespace System
     // copied to memory from malloc instead, freed after the call.
     internal static unsafe class Boxes
     {
-        private const int OnStack = 64;
+        private const int OnStack = 48;
 
         // Room for the method table pointer, the bytes, and moving them to
         // an 8-byte boundary.
@@ -304,9 +309,24 @@ namespace System
             return box;
         }
 
+        // Equals of two structs, called on a: its own, with a real box of b;
+        // ValueType's (which keeps nothing), with b boxed on the stack too.
+        // Called through the method table, not FieldsEqual directly, so a
+        // program whose structs all have their own Equals doesn't get the
+        // field walk and the compiler's __GetFieldHelper for every struct.
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static bool Equal(MethodTable* type, ref byte a, ref byte b)
-            => Equal(type, ref a, Kept(type, ref b));
+        {
+            if (ValueType.OverridesEquals(type))
+                return Equal(type, ref a, Kept(type, ref b));
+            int size = Size(type);
+            byte* small = stackalloc byte[2 * OnStack];
+            byte* memory = size <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)(2 * size));
+            bool equal = Box(memory, type, ref a).Equals(Box(memory + size, type, ref b));
+            if (memory != small)
+                NativeMemory.Free(memory);
+            return equal;
+        }
 
         // The struct's Equals(object), with any object.
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -326,6 +346,17 @@ namespace System
             byte* small = stackalloc byte[OnStack];
             byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
             int hash = Box(memory, type, ref data).GetHashCode();
+            if (memory != small)
+                NativeMemory.Free(memory);
+            return hash;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Hash(MethodTable* type, ref byte data, nint method)
+        {
+            byte* small = stackalloc byte[OnStack];
+            byte* memory = Size(type) <= OnStack ? small : (byte*)NativeMemory.Alloc((nuint)Size(type));
+            int hash = ((delegate*<object, int>)method)(Box(memory, type, ref data));
             if (memory != small)
                 NativeMemory.Free(memory);
             return hash;

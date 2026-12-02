@@ -20,6 +20,14 @@ public struct Counter
     public int Result;
 }
 
+// An object scope opened inside a Catch.Run, and kept where the code after
+// it can see it.
+public ref struct Abandoned
+{
+    public Arena Frame;
+    public Arena.ObjectScope Scope;
+}
+
 public static class Program
 {
     static int s_failed;
@@ -463,6 +471,23 @@ public static class Program
         int failedAttempts = Retry(attempts, 1000);
         long left = GC.GetTotalAllocatedBytes() - bytesBefore;
         Check(failedAttempts == 1000 && left == 0, "1000 failed attempts in an arena leave nothing behind");
+
+        // A throw out of an object scope: Catch.Run puts back the allocator
+        // from before and closes the scope, giving its record back for the
+        // next one (a loop of failing requests doesn't lose one each time).
+        // A Dispose of a copy kept outside then does nothing: what the scope
+        // made stays until the arena is reset, as above.
+        var gone = new Abandoned { Frame = Arena.Create(1024) };
+        Exception abandoned = Catch.Run(ref gone, static (ref Abandoned g) =>
+        {
+            unsafe { g.Scope = g.Frame.OpenObjectScope(); } // SAFETY: nothing from it is kept
+            Opaque(new int[4].Length);
+            throw new InvalidOperationException("abandoned");
+        });
+        nuint usedAfter = gone.Frame.Used;
+        gone.Scope.Dispose();
+        Check(abandoned != null && gone.Frame.Used == usedAfter, "a throw out of an object scope closes it");
+        unsafe { gone.Frame.Destroy(); } // SAFETY: nothing from it is used after this
         unsafe { attempts.Destroy(); } // SAFETY: nothing from it is used after this
 
         // Fibers: each has its own Catch.Run, even across a yield.

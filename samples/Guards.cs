@@ -42,6 +42,7 @@ public static class Program
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
+            Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
@@ -125,6 +126,7 @@ public static class Program
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
+            case "copyout-after-close": CopyOutAfterClose(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
@@ -413,6 +415,19 @@ public static class Program
             unsafe { frame.Destroy(); }
             Opaque(new int[4].Length);
         }
+    }
+
+    // `using (objects)` closes a copy: the variable's own copy still says
+    // open, but its scope isn't, and CopyOut would allocate with what was in
+    // effect before it.
+    static void CopyOutAfterClose()
+    {
+        Arena frame = Arena.Create(1024, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            Opaque(new int[4].Length);
+        Opaque(objects.CopyOut("kept").Length);
     }
 
     static void Throw()

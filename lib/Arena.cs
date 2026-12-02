@@ -1101,9 +1101,15 @@ public partial struct Arena
     // back its Generation changes, so a copy of a scope closed already finds
     // it changed, even after a newer scope took the record. Open scopes need
     // not close in the order they opened: fibers each have their own.
+    //
+    // A scope opened inside a Catch.Run is on that Catch.Run's list, as an
+    // open file is (Catch.cs): a throw that jumps past its Dispose gives the
+    // record back there, so a loop of failing requests doesn't lose one per
+    // throw.
     internal struct ScopeRecord
     {
-        internal ScopeRecord* Next; // on the free list
+        internal ScopeRecord* Next;  // on the free list
+        internal Catch.Ticket Ticket; // its place on a Catch.Run's list, if any
         internal uint Generation;
     }
 
@@ -1111,55 +1117,94 @@ public partial struct Arena
     // the list (on the C64 statics sit in front of the heap).
     internal static class ScopeRecords
     {
-        // The records not in use, every thread's, under a spin lock held for
-        // a few pointer writes (a [ThreadStatic] list would cost each thread
-        // a block of thread-local memory, counted as heap).
-        static ScopeRecord* s_free;
-        static int s_lock;
+        // The records not in use, every thread's: a list changed only by
+        // atomic swaps, so a thread (or an interrupt handler) never waits
+        // for another. Taking empties it and puts back the rest, so no record
+        // can be taken twice.
+        static nint s_free;
 
-        // Straight from the C library, as Catch.Run's records: bookkeeping,
-        // not objects, so GC.GetTotalAllocatedBytes doesn't count it.
         [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
 
         internal static ScopeRecord* Take()
         {
             unsafe
             {
-                // SAFETY: records are never freed; the list changes under the lock.
-                while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0)
-                {
-                }
-                ScopeRecord* record = s_free;
+                // SAFETY: records are never freed; a list taken with Exchange
+                // is this thread's alone until it's put back.
+                ScopeRecord* record = (ScopeRecord*)System.Threading.Interlocked.Exchange(ref s_free, 0);
                 if (record != null)
-                    s_free = record->Next;
-                System.Threading.Volatile.Write(ref s_lock, 0);
-                if (record == null)
                 {
+                    ScopeRecord* rest = record->Next;
+                    if (rest != null)
+                    {
+                        ScopeRecord* last = rest;
+                        while (last->Next != null)
+                            last = last->Next;
+                        Push(rest, last);
+                    }
+                }
+                else
+                {
+                    // Bookkeeping, as Catch.Run's records are: straight from
+                    // the C library, not counted as objects.
                     record = (ScopeRecord*)calloc(1, (nuint)sizeof(ScopeRecord));
                     if (record == null)
                         Environment.FailFast("Arena.AllocateObjectsHere: out of memory");
                 }
+                record->Next = null;
+                record->Ticket = Catch.Opened((nint)record, &Abandoned);
                 return record;
             }
+        }
+
+        static void Push(ScopeRecord* first, ScopeRecord* last)
+        {
+            unsafe
+            {
+                // SAFETY: [first, last] is a chain no one else holds.
+                nint head;
+                do
+                {
+                    head = System.Threading.Volatile.Read(ref s_free);
+                    last->Next = (ScopeRecord*)head;
+                }
+                while (System.Threading.Interlocked.CompareExchange(ref s_free, (nint)first, head) != head);
+            }
+        }
+
+        // Whether the scope whose record and generation these are is open.
+        internal static bool IsOpen(ScopeRecord* record, uint generation)
+        {
+            unsafe { return record != null && record->Generation == generation; } // SAFETY: never freed
         }
 
         // Closes the scope whose record and generation these are, if it is
         // still open: true then, false if it was closed already.
         internal static bool Close(ScopeRecord* record, uint generation)
         {
+            if (!IsOpen(record, generation))
+                return false;
             unsafe
             {
-                // SAFETY: as in Take. Only the scope's own thread closes it.
-                if (record == null || record->Generation != generation)
-                    return false;
+                // SAFETY: as in Take. Off its Catch.Run's list first, so no
+                // throw gives it back too.
+                Catch.Closing(record->Ticket);
                 record->Generation = generation + 1;
-                while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0)
-                {
-                }
-                record->Next = s_free;
-                s_free = record;
-                System.Threading.Volatile.Write(ref s_lock, 0);
+                Push(record, record);
                 return true;
+            }
+        }
+
+        // A Catch.Run's, for a scope a throw jumped out of: Catch.Run has
+        // put back the allocator from before it.
+        static void Abandoned(nint value)
+        {
+            unsafe
+            {
+                // SAFETY: value is a record Take listed, still open.
+                ScopeRecord* record = (ScopeRecord*)value;
+                record->Generation++;
+                Push(record, record);
             }
         }
     }
@@ -1234,7 +1279,7 @@ public partial struct Arena
         /// </summary>
         public readonly string CopyOut(string text)
         {
-            if (!Open)
+            if (!Open || !ScopeRecords.IsOpen(Record, Generation))
                 Environment.FailFast("Arena.ObjectScope.CopyOut: the scope is closed");
             if (text == null)
                 return null;

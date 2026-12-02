@@ -105,6 +105,7 @@ public static class Program
             Console.WriteLine("  string-builder-too-long  a StringBuilder with a capacity longer than Array.MaxLength");
             Console.WriteLine("  wrap32-array-size    an array whose size in bytes is past 4 GB (32-bit targets)");
             Console.WriteLine("  big-concat-too-long  a string.Concat whose length is past 2^32 characters");
+            Console.WriteLine("  big-format-too-long  a number formatted to more than int.MaxValue characters");
             return 0;
         }
 
@@ -213,6 +214,7 @@ public static class Program
             case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
             case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
             case "big-concat-too-long": ConcatTooLong(Opaque(1 << 17)); break;
+            case "big-format-too-long": FormatTooLong(Opaque(4_000_000)); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -773,6 +775,20 @@ public static class Program
         for (int i = 0; i < parts.Length; i++)
             parts[i] = part;
         Console.WriteLine("got " + string.Concat(parts).Length.ToString() + " characters");
+    }
+
+    // A group separator after every digit of double.MaxValue's 309, 4
+    // million characters each, and 999,999,999 zeros after the point: more
+    // characters than an int counts. .NET throws ArgumentOutOfRangeException.
+    // Takes 8 MB, so not on DOS or microcontrollers.
+    static void FormatTooLong(int separator)
+    {
+        var info = new System.Globalization.NumberFormatInfo
+        {
+            NumberGroupSizes = [1],
+            NumberGroupSeparator = new string(',', separator),
+        };
+        Console.WriteLine("got " + double.MaxValue.ToString("N999999999", info).Length.ToString() + " characters");
     }
 
     // .NET throws ArgumentException.

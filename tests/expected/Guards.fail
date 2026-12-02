@@ -83,3 +83,4 @@ array-too-long|Out of memory
 string-builder-too-long|Out of memory
 wrap32-array-size|Out of memory
 big-concat-too-long|Out of memory
+big-format-too-long|Unhandled exception: Specified argument was out of the range of valid values.

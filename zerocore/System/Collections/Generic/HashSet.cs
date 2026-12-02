@@ -139,19 +139,30 @@ namespace System.Collections.Generic
         {
             if (_buckets == null)
                 return -1;
-            Entry[] entries = _entries;
             uint hashCode = item == null ? 0 : (uint)_comparer.GetHashCode(item);
+            Entry[] entries = _entries;
             int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
             uint collisions = 0;
             while ((uint)i < (uint)entries.Length)
             {
-                if (entries[i].HashCode == hashCode && _comparer.Equals(entries[i].Value, item))
+                if (entries[i].HashCode == hashCode && ItemEquals(entries, entries[i].Value, item))
                     return i;
                 i = entries[i].Next;
                 if (++collisions > (uint)entries.Length)
-                    throw new InvalidOperationException("Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.");
+                    CollectionMemory.ThrowConcurrentUpdate();
             }
             return -1;
+        }
+
+        // _comparer.Equals, for a method reading entries. A comparer that
+        // changes the set may make it move to new arrays and free entries
+        // (CollectionMemory.cs): the method must not go on with them.
+        private bool ItemEquals(Entry[] entries, T x, T y)
+        {
+            bool equal = _comparer.Equals(x, y);
+            if (entries != _entries)
+                CollectionMemory.ThrowConcurrentUpdate();
+            return equal;
         }
 
         /// <summary>Whether item is there.</summary>
@@ -180,12 +191,12 @@ namespace System.Collections.Generic
         {
             if (_buckets == null)
                 Initialize(0);
-            Entry[] entries = _entries;
             uint hashCode = value == null ? 0 : (uint)_comparer.GetHashCode(value);
+            Entry[] entries = _entries;
             int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
             while ((uint)i < (uint)entries.Length)
             {
-                if (entries[i].HashCode == hashCode && _comparer.Equals(entries[i].Value, value))
+                if (entries[i].HashCode == hashCode && ItemEquals(entries, entries[i].Value, value))
                 {
                     location = i;
                     return false;
@@ -249,15 +260,15 @@ namespace System.Collections.Generic
         {
             if (_buckets != null)
             {
-                Entry[] entries = _entries;
                 uint hashCode = item == null ? 0 : (uint)_comparer.GetHashCode(item);
+                Entry[] entries = _entries;
                 ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
                 int last = -1;
                 int i = bucket - 1;
                 while (i >= 0)
                 {
                     ref Entry entry = ref entries[i];
-                    if (entry.HashCode == hashCode && _comparer.Equals(entry.Value, item))
+                    if (entry.HashCode == hashCode && ItemEquals(entries, entry.Value, item))
                     {
                         if (last < 0)
                             bucket = entry.Next + 1;
@@ -304,6 +315,10 @@ namespace System.Collections.Generic
                     T value = entries[i].Value;
                     if (match(value) && Remove(value))
                         removed++;
+                    // match grew the set: entries is freed. .NET reads on in
+                    // the old array, and throws when it runs past its end.
+                    if (entries != _entries)
+                        throw new IndexOutOfRangeException();
                 }
             }
             return removed;

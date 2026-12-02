@@ -88,5 +88,12 @@ namespace System.Collections.Generic
             if (home.IsHeap)
                 System.Runtime.ObjectAllocator.FreeFromHeap(array);
         }
+
+        // For a method that finds its collection's arrays replaced after
+        // calling code that isn't its own (a comparer, a predicate): the old
+        // ones may be freed, so it can't go on. .NET's message for a
+        // collection changed while it was being changed.
+        internal static void ThrowConcurrentUpdate() =>
+            throw new InvalidOperationException("Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.");
     }
 }

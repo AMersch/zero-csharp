@@ -167,8 +167,16 @@ namespace System.Collections.Generic
             Entry[] entries = _entries;
             EqualityComparer<TValue> comparer = EqualityComparer<TValue>.Default;
             for (int i = 0; i < _count; i++)
-                if (entries[i].next >= -1 && comparer.Equals(entries[i].value, value))
-                    return true;
+            {
+                if (entries[i].next >= -1)
+                {
+                    bool equal = comparer.Equals(entries[i].value, value);
+                    if (entries != _entries) // as in KeyEquals
+                        CollectionMemory.ThrowConcurrentUpdate();
+                    if (equal)
+                        return true;
+                }
+            }
             return false;
         }
 
@@ -195,15 +203,15 @@ namespace System.Collections.Generic
                 throw new ArgumentNullException("key");
             if (_buckets != null)
             {
-                Entry[] entries = _entries;
                 uint hashCode = (uint)_comparer.GetHashCode(key);
+                Entry[] entries = _entries;
                 ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
                 int last = -1;
                 int i = bucket - 1;
                 while (i >= 0)
                 {
                     ref Entry entry = ref entries[i];
-                    if (entry.hashCode == hashCode && _comparer.Equals(entry.key, key))
+                    if (entry.hashCode == hashCode && KeyEquals(entries, entry.key, key))
                     {
                         if (last < 0)
                             bucket = entry.next + 1;
@@ -307,19 +315,30 @@ namespace System.Collections.Generic
                 throw new ArgumentNullException("key");
             if (_buckets == null)
                 return -1;
-            Entry[] entries = _entries;
             uint hashCode = (uint)_comparer.GetHashCode(key);
+            Entry[] entries = _entries;
             int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
             uint collisions = 0;
             while ((uint)i < (uint)entries.Length)
             {
-                if (entries[i].hashCode == hashCode && _comparer.Equals(entries[i].key, key))
+                if (entries[i].hashCode == hashCode && KeyEquals(entries, entries[i].key, key))
                     return i;
                 i = entries[i].next;
                 if (++collisions > (uint)entries.Length)
-                    throw new InvalidOperationException("Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.");
+                    CollectionMemory.ThrowConcurrentUpdate();
             }
             return -1;
+        }
+
+        // _comparer.Equals, for a method reading entries. A comparer that
+        // changes the dictionary may make it move to new arrays and free
+        // entries (CollectionMemory.cs): the method must not go on with them.
+        private bool KeyEquals(Entry[] entries, TKey x, TKey y)
+        {
+            bool equal = _comparer.Equals(x, y);
+            if (entries != _entries)
+                CollectionMemory.ThrowConcurrentUpdate();
+            return equal;
         }
 
         private enum InsertionBehavior : byte
@@ -336,12 +355,12 @@ namespace System.Collections.Generic
             if (_buckets == null)
                 Initialize(0);
 
-            Entry[] entries = _entries;
             uint hashCode = (uint)_comparer.GetHashCode(key);
+            Entry[] entries = _entries;
             int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
             while ((uint)i < (uint)entries.Length)
             {
-                if (entries[i].hashCode == hashCode && _comparer.Equals(entries[i].key, key))
+                if (entries[i].hashCode == hashCode && KeyEquals(entries, entries[i].key, key))
                 {
                     if (behavior == InsertionBehavior.OverwriteExisting)
                     {

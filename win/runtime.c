@@ -459,17 +459,68 @@ int __wrap_chdir(const char *path)
 // Universal CRT before this file, so a getenv here would clash with its; the
 // link passes /wrap:getenv instead, which sends calls to getenv here.
 // (Environment.Exit uses the Universal CRT's exit, which flushes its files.)
+//
+// The value is in a buffer of the calling thread's own, valid until that
+// thread's next getenv (Environment copies it at once): one buffer for every
+// thread let a second thread's call rewrite the value while the first was
+// still reading it. The buffer grows to the longest value asked for and is
+// freed when the thread ends (pthread_key_create's destructor above).
+typedef struct { u64 size; char text[]; } EnvBuffer;
+static u32 env_key;
+static int env_key_state; // 0: no key yet, 1: being made, 2: made, 3: none to be had
+
+static void free_env_buffer(void *buffer) { HeapFree(GetProcessHeap(), 0, buffer); }
+
+static char *env_buffer(u64 size)
+{
+    int state = __atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE);
+    if (state != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&env_key_state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            u64 key;
+            int made = pthread_key_create(&key, free_env_buffer) == 0;
+            env_key = (u32)key;
+            __atomic_store_n(&env_key_state, made ? 2 : 3, __ATOMIC_RELEASE);
+        }
+        while ((state = __atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE)) == 1)
+            Sleep(0);
+        if (state != 2)
+            return 0;
+    }
+    EnvBuffer *buffer = TlsGetValue(env_key);
+    if (buffer && buffer->size >= size)
+        return buffer->text;
+    if (buffer)
+        HeapFree(GetProcessHeap(), 0, buffer);
+    buffer = HeapAlloc(GetProcessHeap(), 0, sizeof(EnvBuffer) + size);
+    if (buffer)
+        buffer->size = size;
+    TlsSetValue(env_key, buffer);
+    return buffer ? buffer->text : 0;
+}
+
 char *__wrap_getenv(const char *name)
 {
-    enum { MaxValue = 32767 }; // the longest a variable can be, in UTF-16
-    static wchar wide_name[256], wide_value[MaxValue];
-    static char value[MaxValue * 3 + 1];
-    if (!MultiByteToWideChar(65001, 0, name, -1, wide_name, 256))
+    wchar wide_name[256];
+    if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, wide_name, 256))
         return 0;
-    u32 length = GetEnvironmentVariableW(wide_name, wide_value, MaxValue);
-    if (length == 0 || length >= MaxValue)
-        return 0;
-    return WideCharToMultiByte(65001, 0, wide_value, -1, value, sizeof value, 0, 0) ? value : 0;
+    for (;;) {
+        u32 needed = GetEnvironmentVariableW(wide_name, 0, 0); // in UTF-16 units, with the NUL
+        if (needed == 0)
+            return 0;
+        // The UTF-16 value, then its UTF-8 (at most 3 bytes a unit) after it.
+        char *text = env_buffer((u64)needed * 2 + (u64)needed * 3);
+        if (!text)
+            return 0;
+        wchar *wide = (wchar *)text;
+        u32 length = GetEnvironmentVariableW(wide_name, wide, needed);
+        if (length == 0)
+            return 0; // removed meanwhile, or empty
+        if (length >= needed)
+            continue; // longer meanwhile: size it again
+        char *value = text + (u64)needed * 2;
+        return WideCharToMultiByte(CP_UTF8, 0, wide, -1, value, (int)needed * 3, 0, 0) ? value : 0;
+    }
 }
 
 // Linux's clock numbers, as lib/Clock.cs passes them: 0 is the wall clock

@@ -48,6 +48,20 @@ static void protect_flash(void)
     __asm__ volatile("csrw pmpcfg0, %0" ::"r"(0x80u | 0x18u | 0x04u | 0x01u) : "memory");
 }
 
+// The shadow stack's guard (arm/bare-metal.c): the next PMP entry, no rights
+// at all, locked like the flash's so it applies in machine mode. A power of
+// two in size, aligned to it (NAPOT). Only where the flash's entry took.
+static void protect_guard(uint32_t start, uint32_t size)
+{
+    uint32_t flash;
+    __asm__ volatile("csrr %0, pmpcfg0" : "=r"(flash));
+    if ((flash & 0xFFu) == 0 || size < 8 || (size & (size - 1)) || (start & (size - 1)))
+        return;
+    __asm__ volatile("csrw pmpaddr1, %0" ::"r"((start | (size / 2 - 1)) >> 2));
+    // Entry 1's byte: L | A = NAPOT, no R, W or X.
+    __asm__ volatile("csrs pmpcfg0, %0" ::"r"((0x80u | 0x18u) << 8) : "memory");
+}
+
 // ---- the timer, for lib/Board.cs ------------------------------------------------
 //
 // The machine timer every RISC-V core has: a 64-bit count (mtime) going up
@@ -168,7 +182,14 @@ __attribute__((naked, aligned(4))) static void riscv_trap(void)
         "csrr    a0, mcause\n"
         "bgez    a0, 1f\n"
         "call    riscv_interrupt\n"
+        "j       3f\n"
+        // An exception: one zero_riscv_fault recognizes stops the program
+        // with a message; any other goes on to _trap below.
         "1:\n"
+        "csrr    a1, mtval\n"
+        "addi    a2, sp, 64\n"
+        "call    zero_riscv_fault\n"
+        "3:\n"
         "lw      ra, 0(sp)\n"
         "lw      t0, 4(sp)\n"
         "lw      t1, 8(sp)\n"
@@ -234,6 +255,14 @@ void zero_irq_restore(uint32_t mstatus)
 }
 
 #include "../arm/bare-metal.c"
+
+// From riscv_trap, for an exception: a load or store access fault (mcause 5
+// or 7) in the shadow stack's guard is the shadow stack running out.
+void zero_riscv_fault(uint32_t cause, uint32_t address, uint32_t sp)
+{
+    if ((cause == 5 || cause == 7) && in_shadow_guard(address))
+        shadow_stack_overflow(sp);
+}
 
 // ---- file positions are 64 bits (lib/File.cs) ------------------------------------
 //

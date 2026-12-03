@@ -28,6 +28,7 @@ public static class Program
             Console.WriteLine("  restore-after-reset  a mark from before a Reset()");
             Console.WriteLine("  list-after-reset     a list used after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-grew-in-scope   an older list that grew inside a scope, used after it (DebugChecks)");
+            Console.WriteLine("  shadow-overflow      recursion past the shadow stack's end (microcontrollers only)");
             Console.WriteLine("  map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)");
             Console.WriteLine("  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)");
             Console.WriteLine("  builder-grew-in-place  the same for a StrBuilder (DebugChecks)");
@@ -114,6 +115,11 @@ public static class Program
             case "restore-after-reset": RestoreAfterReset(); break;
             case "list-after-reset": ListAfterReset(); break;
             case "list-grew-in-scope": ListGrewInScope(); break;
+            case "shadow-overflow":
+                SixteenRefs refs = default;
+                refs.A = refs.H = refs.P = s_word;
+                Console.WriteLine(Deeper(0, refs));
+                break;
             case "map-query-grew-in-scope": MapQueryGrewInScope(); break;
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
@@ -277,6 +283,30 @@ public static class Program
         unsafe { arena.Reset(); }
         list.Add(2);
         // docs:end
+    }
+
+    // Sixteen references, passed on and used after the call: they must be
+    // kept across it, on the shadow stack (where locals that hold
+    // references live on the microcontrollers), and each frame there is
+    // bigger than its machine stack frame, so the shadow stack runs out
+    // first. test.sh runs this only there; elsewhere there's no shadow
+    // stack, and the machine stack's own overflow ends the program
+    // differently.
+    struct SixteenRefs
+    {
+        public string A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P;
+    }
+
+    static string s_word = "deep";
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Deeper(int depth, SixteenRefs refs)
+    {
+        SixteenRefs next = refs;
+        next.A = refs.P;
+        next.P = refs.A;
+        int below = Deeper(depth + 1, next);
+        return below + refs.A.Length + refs.H.Length + refs.P.Length;
     }
 
     // The map's entries moved into the scope's memory as it grew; a query

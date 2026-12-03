@@ -33,16 +33,20 @@ namespace System.Runtime
         // some 450 bytes).
         [RuntimeExport("RhpNewArray")]
         internal static object RhpNewArray(MethodTable* type, int length)
+            => NewArray(type, length, ArrayMaxLength);
+
+        // One place that refuses a length, for arrays and (with its own,
+        // shorter maximum) strings: each call to FailFast costs some 30 bytes.
+        internal static object NewArray(MethodTable* type, int length, int maxLength)
         {
-            if (length < 0)
-                Environment.FailFast("Negative array length");
+            var componentSize = type->ComponentSize;
 #if MOS6502
-            if (length > 0xFFFF)
+            if ((uint)length > 0xFFFF)
 #else
-            if (length > ArrayMaxLength || sizeof(nuint) == 4 && (ulong)(uint)length * type->ComponentSize + type->BaseSize > int.MaxValue)
+            if ((uint)length > (uint)maxLength || sizeof(nuint) == 4 && (ulong)(uint)length * componentSize + type->BaseSize > int.MaxValue)
 #endif
-                Environment.FailFast("Out of memory");
-            object array = Allocate(type, type->BaseSize + (nuint)(uint)length * type->ComponentSize);
+                Environment.FailFast("Out of memory"); // a negative length too: string.Concat passes a wrapped total
+            object array = Allocate(type, type->BaseSize + (nuint)(uint)length * componentSize);
             Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
             return array;
         }

@@ -96,12 +96,13 @@ namespace System
 
             // More characters than an int counts. .NET throws
             // ArgumentOutOfRangeException. The 6502s stop instead: the
-            // exception's class and message would cost them some 550 bytes.
+            // exception's class and message would cost them some 550 bytes,
+            // and the microcontrollers 90.
             [System.Diagnostics.CodeAnalysis.DoesNotReturn]
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             private static void TooLong()
             {
-#if MOS6502
+#if MOS6502 || INTERRUPTS
                 Environment.FailFast("Out of memory");
 #else
                 throw new ArgumentOutOfRangeException();

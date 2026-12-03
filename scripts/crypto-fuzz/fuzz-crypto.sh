@@ -42,6 +42,9 @@ cat > "$work/Shims.cs" <<'SHIM'
 // in .NET's CoreLib), which these files no longer name: .NET's is the same.
 global using CryptographicException = System.Security.Cryptography.CryptographicException;
 
+// zerocore marks structs whose equality ignores no field (#286); .NET has no such marker.
+namespace System { internal interface IKeepsNoArgument { } }
+
 namespace ZeroTest
 {
     // lib/CryptoRandom.cs calls the C library; .NET has its own.

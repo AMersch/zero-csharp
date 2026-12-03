@@ -706,9 +706,22 @@ public static partial class Fiber
             // SAFETY: the waiters are parked fibers' records; PollFds has
             // room for PollCapacity entries of 8 bytes.
             int n = s->IoWaiting;
-            if (n > s->PollCapacity)
+#if ZERO_TEST_HOOKS
+            if (n > 0 && System.Net.Sockets.SocketTestHooks.BeforeWakePipe != null)
+                unsafe { System.Net.Sockets.SocketTestHooks.BeforeWakePipe(); } // SAFETY: a test's static method
+#endif
+            // This thread's wake pipe, last in the array: Socket.Close on
+            // another thread writes to it (Closing).
+            int wake = Closing.WakeFd != null ? Closing.WakeFd() : -1;
+            // A close of one of these, listed before the pipe existed (or
+            // before this look), wrote to no pipe of ours: don't wait.
+            bool listed = false;
+            if (Closing.Any)
+                for (Record* f = s->IoWaiters; f != null && !listed; f = f->Next)
+                    listed = Closing.Contains(f->Fd);
+            if (n + 1 > s->PollCapacity)
             {
-                int capacity = Math.Max(n, s->PollCapacity * 2);
+                int capacity = Math.Max(n + 1, s->PollCapacity * 2);
                 free(s->PollFds);
                 s->PollFds = malloc((nuint)capacity * 8);
                 if (s->PollFds == null)
@@ -731,8 +744,26 @@ public static partial class Fiber
                 }
             }
             int timeout = until == long.MaxValue ? -1 : until == 0 ? 0 : MillisecondsUntil(until);
-            int ready = Poll(fds, (nuint)n, timeout);
-            if (ready == 0 && !deadlines)
+            int count = n;
+            if (wake >= 0)
+            {
+                *(int*)(fds + n * 8) = wake;
+                *(short*)(fds + n * 8 + 4) = 1; // POLLIN
+                *(short*)(fds + n * 8 + 6) = 0;
+                count++;
+            }
+            else if (Closing.WakeFd != null && (uint)timeout > Closing.LookMilliseconds)
+            {
+                // Sockets, but no wake pipe: look for closes now and then.
+                timeout = Closing.LookMilliseconds;
+            }
+            if (listed)
+                timeout = 0;
+            int ready = Poll(fds, (nuint)count, timeout);
+            if (wake >= 0 && ready > 0 && *(short*)(fds + n * 8 + 6) != 0)
+                Closing.Woken();
+            bool closing = Closing.Any;
+            if (ready == 0 && !deadlines && !closing)
                 return;
             long now = deadlines ? Clock.Monotonic : 0;
             Record* done = null;
@@ -745,6 +776,8 @@ public static partial class Fiber
                 i++;
                 if (revents == 0 && f->WakeAt != 0 && f->WakeAt <= now)
                     revents = TimedOut;
+                if (closing && Closing.Contains(f->Fd))
+                    revents = Cancelled;
                 if (revents == 0)
                 {
                     link = &f->Next;
@@ -754,6 +787,97 @@ public static partial class Fiber
                 Finish(s, f, revents, ref done);
             }
             CallReady(done);
+        }
+    }
+
+    // The sockets being closed while a thread may still wait on them: a
+    // Socket.Close from another thread, or a Catch.Run's. The closer puts
+    // the number here and writes to every waiting thread's wake pipe (lib/
+    // Sockets.cs), which each thread polls along with its sockets (PollIO,
+    // and a socket's own wait outside a fiber); woken, a wait on a number
+    // here gives up with Cancelled, and the last of them closes the socket.
+    // Its number stays open until then, so no other socket or file can get
+    // it while it's on this list, or on a waiting thread's poll list.
+    internal static class Closing
+    {
+        // Without a wake pipe (pipe failed), how often a wait looks here.
+        internal const int LookMilliseconds = 100;
+        static int s_lock, s_count, s_capacity;
+        static int* s_fds;
+
+        // Set by the first socket made (null before: nothing can be on the
+        // list): this thread's wake pipe to poll, or -1; and what to call
+        // once it has been written to.
+        internal static delegate*<int> WakeFd;
+        internal static delegate*<void> Woken;
+
+        internal static bool Any => System.Threading.Volatile.Read(ref s_count) != 0;
+
+        static void Lock()
+        {
+            while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
+        }
+
+        static void Unlock() => System.Threading.Volatile.Write(ref s_lock, 0);
+
+        internal static void Add(int fd)
+        {
+            Lock();
+            unsafe
+            {
+                // SAFETY: s_fds has room for s_capacity numbers, from malloc.
+                if (s_count == s_capacity)
+                {
+                    int capacity = s_capacity == 0 ? 8 : s_capacity * 2;
+                    int* grown = (int*)malloc((nuint)capacity * sizeof(int));
+                    if (grown == null)
+                        Environment.FailFast("Socket.Close: out of memory");
+                    for (int i = 0; i < s_count; i++)
+                        grown[i] = s_fds[i];
+                    free(s_fds);
+                    s_fds = grown;
+                    s_capacity = capacity;
+                }
+                s_fds[s_count] = fd;
+                System.Threading.Volatile.Write(ref s_count, s_count + 1);
+            }
+            Unlock();
+        }
+
+        internal static void Remove(int fd)
+        {
+            if (!Any)
+                return;
+            Lock();
+            unsafe
+            {
+                // SAFETY: s_count numbers in s_fds.
+                for (int i = 0; i < s_count; i++)
+                {
+                    if (s_fds[i] != fd)
+                        continue;
+                    s_fds[i] = s_fds[s_count - 1];
+                    System.Threading.Volatile.Write(ref s_count, s_count - 1);
+                    break;
+                }
+            }
+            Unlock();
+        }
+
+        internal static bool Contains(int fd)
+        {
+            if (!Any)
+                return false;
+            bool found = false;
+            Lock();
+            unsafe
+            {
+                // SAFETY: s_count numbers in s_fds.
+                for (int i = 0; i < s_count && !found; i++)
+                    found = s_fds[i] == fd;
+            }
+            Unlock();
+            return found;
         }
     }
 

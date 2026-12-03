@@ -392,10 +392,12 @@ public static class Catch
         public unsafe OpenHandle* Previous;
         public unsafe CatchFrame* Frame;            // the Catch.Run whose list it's in; null: none
         public unsafe delegate*<nint, void> Close;  // closes Value
+        public unsafe delegate*<nint, void> Wake;   // null, or wakes what waits on Value when a Catch.Run takes it while Busy (called under the lock)
         public nint Value;                   // the FILE*, or the socket's number
         public uint Uses;                    // goes up each time the record is given up
         public int Busy;                     // operations on another thread using Value (FileAsync.cs)
         public bool CloseLater;              // a Catch.Run took it while Busy: the last of them closes it
+        public bool Taken;                   // a Catch.Run took it (CloseAll), as opposed to its owner closing it (Claim)
     }
 
     /// <summary>What a File or Socket keeps of its record, from Opened.</summary>
@@ -421,7 +423,7 @@ public static class Catch
         // Null until the first Catch.Run.
         internal static Tracker s_instance;
 
-        internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close);
+        internal abstract unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake);
         internal abstract bool Claim(Ticket ticket);
         internal abstract void Unlist(Ticket ticket);
     }
@@ -430,9 +432,9 @@ public static class Catch
     {
         internal static readonly RunTracker Instance = new RunTracker();
 
-        internal override unsafe Ticket Track(nint value, delegate*<nint, void> close)
+        internal override unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake)
         {
-            unsafe { return Catch.Track(value, close); } // SAFETY: Opened's caller's
+            unsafe { return Catch.Track(value, close, wake); } // SAFETY: Opened's caller's
         }
 
         internal override bool Claim(Ticket ticket) => Catch.Claim(ticket);
@@ -442,19 +444,46 @@ public static class Catch
 
     /// <summary>
     /// For File and Socket, once open: a ticket to keep, for ClosedByThrow
-    /// and Closing.
+    /// and Closing. <paramref name="wake"/>, if given, is called when a
+    /// Catch.Run takes the handle to close while it's in use (Using), so
+    /// that what waits on it gives up; the last DoneUsing then closes it.
     /// </summary>
-    internal static unsafe Ticket Opened(nint value, delegate*<nint, void> close)
+    internal static unsafe Ticket Opened(nint value, delegate*<nint, void> close, delegate*<nint, void> wake = null)
     {
         Tracker tracker = Tracker.s_instance;
         unsafe
         {
             // SAFETY: close closes value, as Track needs.
-            return tracker == null ? default : tracker.Track(value, close);
+            return tracker == null ? default : tracker.Track(value, close, wake);
         }
     }
 
-    static unsafe Ticket Track(nint value, delegate*<nint, void> close)
+    /// <summary>
+    /// The owner has put a new handle in place of the old one (a socket
+    /// renewed between connects): the record, if it's still the owner's,
+    /// closes that one now. The record stays where it was (its Catch.Run's
+    /// list, or none after Catch.Keep). False if a Catch.Run has taken the
+    /// record (the socket is closed): the new handle is then the owner's to
+    /// close.
+    /// </summary>
+    internal static bool Reopened(Ticket ticket, nint value)
+    {
+        unsafe
+        {
+            // SAFETY: a record is never freed; changed under the lock.
+            OpenHandle* handle = ticket.Handle;
+            if (handle == null)
+                return true;
+            Lock();
+            bool mine = handle->Uses == ticket.Uses;
+            if (mine)
+                handle->Value = value;
+            Unlock();
+            return mine;
+        }
+    }
+
+    static unsafe Ticket Track(nint value, delegate*<nint, void> close, delegate*<nint, void> wake)
     {
         unsafe
         {
@@ -474,6 +503,9 @@ public static class Catch
             if (handle == null)
                 return default; // out of memory: this one goes unlisted
             handle->Close = close;
+            handle->Wake = wake;
+            handle->Taken = false;
+            handle->CloseLater = false;
             handle->Value = value;
             Lock();
             handle->Frame = frame;
@@ -612,6 +644,16 @@ public static class Catch
             if (handle == null)
                 return;
             Lock();
+            // Not the owner's any more, and not taken by a Catch.Run either:
+            // the owner closed it (Claim), and the record may serve another
+            // handle by now. (Taken, not CloseLater: CloseAll marks a record
+            // taken at once, and decides who closes it a moment later.)
+            bool taken = handle->Uses == ticket.Uses + 1 && handle->Taken;
+            if (handle->Uses != ticket.Uses && !taken)
+            {
+                Unlock();
+                return;
+            }
             handle->Busy--;
             bool closeNow = handle->CloseLater && handle->Busy == 0;
             if (closeNow)
@@ -723,8 +765,13 @@ public static class Catch
                 handle->Frame = null;
                 handle->Previous = null;
                 handle->Uses++;
+                handle->Taken = true;
             }
             Unlock();
+#if ZERO_TEST_HOOKS
+            if (System.Net.Sockets.SocketTestHooks.AfterTake != null)
+                unsafe { System.Net.Sockets.SocketTestHooks.AfterTake(); } // SAFETY: a test's static method
+#endif
             while (taken != null)
             {
                 OpenHandle* next = taken->Next;
@@ -732,7 +779,12 @@ public static class Catch
                 // In use on another thread: the last operation closes it.
                 bool busy = taken->Busy > 0;
                 if (busy)
+                {
                     taken->CloseLater = true;
+                    // Under the lock, before any DoneUsing can close it.
+                    if (taken->Wake != null)
+                        taken->Wake(taken->Value);
+                }
                 Unlock();
                 if (!busy)
                 {

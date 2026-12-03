@@ -699,6 +699,9 @@ run_all() {
         if [ "$status" = 0 ]; then
             echo "FAIL Guards $name: the program wasn't stopped"
             failures=$((failures + 1))
+        elif [ "$status" = "$timeout_status" ]; then
+            echo "FAIL Guards $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+            failures=$((failures + 1))
         elif [ -n "$missing" ]; then
             echo "FAIL Guards $name: stopped (exit code $status) without the message \"$missing\""
             echo "$out" | tail -3 | sed 's/^/       /'
@@ -766,6 +769,9 @@ run_all() {
         out=$("${run[@]}" Fibers overflow < /dev/null 2>&1) || status=$?
         if [ "$status" = 0 ]; then
             echo "FAIL Fibers overflow: the program wasn't stopped"
+            failures=$((failures + 1))
+        elif [ "$status" = "$timeout_status" ]; then
+            echo "FAIL Fibers overflow: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
             failures=$((failures + 1))
         elif { [ "$target" = uefi ] || [ "$target" = dos ]; } && [[ "$out" != *"Fiber 1 overflowed its stack"* ]]; then
             echo "FAIL Fibers overflow: stopped (exit code $status) without the message"
@@ -1104,8 +1110,9 @@ test_win() {
 # already in bin/win-arm64: bflat can't run there, and arm64 Wine can't run
 # them elsewhere. Build them with ./build.sh --win-arm64 on Linux or macOS.
 test_win_arm64() {
-    case "$(uname -s)" in
-        MINGW* | MSYS* | CYGWIN*) ;;
+    # PROCESSOR_ARCHITEW6432: what Windows is, when this shell runs emulated.
+    case "$(uname -s) ${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
+        MINGW*\ ARM64 | MSYS*\ ARM64 | CYGWIN*\ ARM64) ;;
         *) echo "Error: ./test.sh --win-arm64 runs on Windows on arm64, with bin/win-arm64 built by ./build.sh --win-arm64 elsewhere." >&2
            exit 1 ;;
     esac

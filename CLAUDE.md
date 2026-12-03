@@ -90,6 +90,9 @@ Report test results as they were: what ran, on which targets, what failed, what 
 - **Object scope checks**: statics pointing into a freed scope, double `Dispose`, wrong arena.
   A lambda or object made lazily and stored in a static must be made in a static constructor or
   under `ObjectAllocator.Lasting()`.
+- **Lazy instance fields** (`scripts/static-stores/check.sh`, `allowed-fields.txt`, CI): a field
+  filled with a new object after construction must use the owner's home allocator
+  (`CollectionHome`) or `Lasting()`; each allowed line says why, or names the pending fix.
 - **GC stress on .NET** (`dotnet/test.sh --gc-stress`) finds `lib/` code that keeps an object's
   address; a flaky failure there is still a real bug.
 - **`dotnet/known-differences*.txt`.** Only where .NET is the one that differs or can't do it,
@@ -114,6 +117,9 @@ The site is `docs/`, built by `scripts/build-docs.py` into `output/`, deployed f
 - Commit subjects start with the area: `[lib]`, `[zerocore]`, `[docs]`, `[dotnet]`, `[sdk]`,
   `[fsharp]`, `[ci]`, `[c64]`, `[test]`, `[samples]`, then a sentence in plain words.
 - Branch off `master`; one topic per pull request.
+- `master` merges through a merge queue: `gh pr merge N --merge` queues the pull request, and
+  `test.yml` runs again (without macOS) on it merged with `master` and anything queued ahead. A
+  failure there takes it out of the queue; two pull requests that pass alone can fail together.
 - Stacked pull requests: merge bottom-up one at a time, or retarget each to `master` first.
   Before pushing more to a PR branch, check it isn't already merged (`gh pr view N --json state`).
 - CI (`test.yml`) covers Linux x64/arm64, Wine, real Windows, UEFI, macOS/iOS, WebAssembly, the

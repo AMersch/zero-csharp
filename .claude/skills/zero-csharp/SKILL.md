@@ -1,6 +1,6 @@
 ---
 name: zero-csharp
-description: Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`/`ZeroTargets`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.
+description: 'Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`/`ZeroTargets`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.'
 ---
 
 # Zero-mode C# and F#
@@ -103,13 +103,15 @@ comments are the API reference.
   with `Create(arena)`) for anything rebuilt often, except on the C64 (below). `new ArenaList<int>()` is an uncreated list whose
   `Add` returns `false`. .NET's `List<T>`/`Dictionary` also work.
 - **LINQ** is `lib/Seq.cs`: start from `.AsQuery()`.
-- Structs used as keys implement `IEquatable<T>`. Array or interface variance aborts.
+- Structs used as keys implement `IEquatable<T>`. Generic variance aborts (an `IEnumerable<string>`
+  used as an `IEnumerable<object>`); array covariance (`string[]` as `object[]`) works.
   `IsSupported` is decided at build time (`ZeroInstructionSet`).
 - **Pay for use**: on small targets (C64 has 50 KB for program, heap and stack) every feature costs.
   Read the target's page before using strings, formatting, cultures, `double` or collections there.
   On the C64, `build-for-c64.md`'s cost table is the most useful thing to read. `$"..."` passed to
-  anything but `Console.Write`/`WriteLine` (e.g. `Console.Error.WriteLine($"...")`) goes through
-  `String.Format`, about 30 KB.
+  an API without an interpolated-string handler (e.g. `Console.Error.WriteLine($"...")`) goes
+  through `String.Format`, about 30 KB. `Console.Write`/`WriteLine`, `Str.Format` and
+  `StrBuilder.Append` have handlers and don't.
   - Arena collections aren't the default on the C64. Each time a `StrDict`/`Dict` grows it leaves
     its old table in the arena, and the arena's blocks have overhead. In a test, a `StrDict` word
     counter ran out of memory at about 120 distinct words, and plain arrays with a hand-written
@@ -166,8 +168,8 @@ dotnet build -p:ZeroTarget=<target>   # bin/<cfg>/zero03/<target>/...
 - A native library: `<OutputType>Library</OutputType><NativeLib>Shared</NativeLib>`.
 - **C64 specifics outside the repo** (`dotnet run` doesn't start VICE):
   - Run with input and see the result:
-    `x64sc -autostartprgmode 1 -warp -limitcycles 200000000 -keybuf-delay 50 -keybuf $'line one\nline two\n_' -exitscreenshot out.png App.prg`.
-    The `_` types `←`, which is end of input. Then read the screenshot.
+    `x64sc -autostartprgmode 1 -warp -limitcycles 200000000 -keybuf-delay 50 -keybuf 'line one\nline two\n_\n' -exitscreenshot out.png App.prg`.
+    The `_` types `←`, and a line holding only `←` (with its RETURN, the final `\n`) is end of input. Then read the screenshot.
   - If the build says "doesn't fit in a C64's memory", the byte count is in
     `obj/**/bitcode/mos/link.log` ("overflowed by N bytes").
   - Heap left: `llvm-nm` from `~/.cache/zerocsharp/tools/llvm-mos-*/bin/` on the `.prg.elf`; look at

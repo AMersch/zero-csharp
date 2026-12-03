@@ -281,7 +281,40 @@ public static class Program
         using SafeProcessHandle handle = SafeProcessHandle.Start(Self("sleep", "10000"));
         ProcessExitStatus orKill = handle.WaitForExitOrKillOnTimeout(TimeSpan.FromMilliseconds(100));
         Check("WaitForExitOrKillOnTimeout", orKill.Canceled);
+
+        // One thread waits for the end while another asks whether it has
+        // come, as .NET allows: both get the code. (On Windows the asking
+        // thread closed the process's handle under the waiting one's poll,
+        // which then wrote through a null pointer.)
+        int agreed = 0;
+        for (int round = 0; round < 10; round++)
+        {
+            using Process quick = Process.Start(s_self, new[] { "exit", "7" });
+            var watch = new Watch { Child = quick };
+            Parallel.For(0, 2, watch, static (w, i) =>
+            {
+                if (i == 0)
+                {
+                    w.Child.WaitForExit();
+                    w.Waited = w.Child.ExitCode;
+                }
+                else
+                {
+                    while (!w.Child.HasExited) { }
+                    w.Asked = w.Child.ExitCode;
+                }
+            });
+            if (watch.Waited == 7 && watch.Asked == 7)
+                agreed++;
+        }
+        Check("waited for and asked about by two threads", agreed == 10);
         Section("Timeouts, Kill and signals");
+    }
+
+    sealed class Watch
+    {
+        public Process Child = null!;
+        public int Waited, Asked;
     }
 
     static void Pipes()

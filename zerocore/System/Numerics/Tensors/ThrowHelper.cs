@@ -35,10 +35,12 @@ namespace System
         public static void ThrowArgument_DestinationSpansMustNotOverlap() =>
             throw new ArgumentException(SR.Argument_DestinationSpansMustNotOverlap);
 
-        [DoesNotReturn]
-        internal static void ThrowArrayTypeMismatchException()
+        // As .NET's: a tensor over a string[] seen as object[] could store any
+        // object in it (the same check as Span's, which folds away for structs).
+        internal static void ThrowIfArrayTypeMismatch<T>(T[]? array)
         {
-            throw new ArrayTypeMismatchException();
+            if (array is not null)
+                ArrayTypeCheck.ForWriting(array);
         }
 
         [DoesNotReturn]

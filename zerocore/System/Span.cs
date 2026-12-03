@@ -1,4 +1,6 @@
+using Internal.Runtime;
 using Internal.Runtime.CompilerHelpers;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -16,6 +18,7 @@ namespace System
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             _reference = ref MemoryMarshal.GetArrayDataReference(array);
             _length = array.Length;
         }
@@ -29,6 +32,7 @@ namespace System
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
                 ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
             _reference = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start);
@@ -290,6 +294,57 @@ namespace System
             public bool MoveNext() => ++_index < _span.Length;
 
             public ref readonly T Current => ref _span[_index];
+        }
+    }
+
+    // A Span or Memory over an array stores into it with no check per element,
+    // so .NET's check comes first: over a string[] seen as object[], a
+    // Span<object> could store any object in the string[] (an array store
+    // checks each element, TypeCast.StelemRef; a store through a ref doesn't).
+    // T[] for a struct T is always exactly that type, and the test folds away
+    // when the program is built. ReadOnlySpan can't store: no check, as .NET.
+    internal static class ArrayTypeCheck
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe void ForWriting<T>(T[] array)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null
+                && array.m_pEEType != MethodTable.Of<T[]>())
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+        }
+
+        // A span over part of an array the collection made itself, so exactly
+        // a T[] (or null, as an empty list's): the range is checked, the type
+        // needn't be.
+        internal static Span<T> Own<T>(T[] array, int start, int length)
+        {
+            if (array == null)
+            {
+                if (start != 0 || length != 0)
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
+                return default;
+            }
+            if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
+            return new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start), length);
+        }
+
+        // source into destination from index, which the caller checked fits:
+        // in one go when destination is exactly a T[], else (a string[] seen
+        // as object[]) one element at a time, each cast to the destination's
+        // element type, as .NET's Array.Copy does: one that isn't throws
+        // InvalidCastException. For a struct T the test folds away.
+        internal static unsafe void CopyInto<T>(ReadOnlySpan<T> source, T[] destination, int index)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null
+                && destination.m_pEEType != MethodTable.Of<T[]>())
+            {
+                object[] target = Unsafe.As<object[]>(destination);
+                for (int i = 0; i < source.Length; i++)
+                    TypeCast.StoreCast(target, index + i, source[i]);
+                return;
+            }
+            source.CopyTo(new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(destination), index), source.Length));
         }
     }
 }

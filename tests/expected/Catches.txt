@@ -2,6 +2,7 @@ ok   a callback that returns gives null
 ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
+ok   a throw out of a Sort's comparison leaves the list usable
 ok   throw null throws a NullReferenceException
 ok   ArgumentException.ThrowIfNullOrEmpty
 ok   ArgumentOutOfRangeException.ThrowIfGreaterThan
@@ -12,6 +13,7 @@ ok   and one before a ReadOnlySpan's start
 ok   a slice past a Span's end throws ArgumentOutOfRangeException
 ok   and so does a range past a ReadOnlySpan's end
 ok   and a Span made over more than its array
+ok   and the Span of a torn Memory whose range is past its array
 ok   and a range past an array's end
 ok   a CopyTo into a shorter span throws ArgumentException
 ok   a range of a null array throws ArgumentNullException
@@ -23,6 +25,31 @@ ok   Comparer<object> on two objects without IComparable throws ArgumentExceptio
 ok   an eight-item ValueTuple whose Rest isn't a tuple throws ArgumentException
 ok   and so does comparing a tuple with something else
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
+ok   and so does an object[] stored in a string[][] seen as object[][]
+ok   a Span<object> over a string[] throws ArrayTypeMismatchException
+ok   and so does one over part of it
+ok   and a Memory<object> over it
+ok   and a Memory<object> over part of it
+ok   and a TensorSpan<object> over it
+ok   and AsTensorSpan
+ok   and Tensor.Create
+ok   and Tensor.Create over part of it
+ok   a ReadOnlySpan<object> over it is fine
+ok   and so is a Span<object> over an object[]
+ok   copying an object[] of strings into a string[] works, as in .NET
+ok   and copying an int[] into it throws InvalidCastException
+ok   and so is a List<object>'s CopyTo into it
+ok   which throws InvalidCastException for an item that isn't a string
+ok   and a Queue<object>'s CopyTo into it
+ok   which throws InvalidCastException for an item that isn't a string
+ok   copying a string[] into an object[] works, as in .NET
+ok   and an object[] of strings into an IComparable[]
+ok   but a string[] into an int[] throws ArrayTypeMismatchException
+ok   an int*[] isn't an object[]
+ok   and storing one in an object[][] throws ArrayTypeMismatchException
+ok   a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException
+ok   an Exception[] isn't an IComparable<string>[]
+ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have
@@ -58,6 +85,7 @@ ok   scratch memory from the calls jumped out of is freed
 ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
+ok   a throw out of an object scope closes it
 ok   each fiber's throw comes back to its own Catch.Run
 ok   Average of no items throws
 ok   Average of a selector over no items throws
@@ -75,5 +103,6 @@ ok   string.LastIndexOf(Rune) names a start at the end as .NET does
 ok   string.LastIndexOf(char) ignoring case names its start as .NET does
 ok   string.CopyTo names a count past the end as .NET does
 ok   string.ToCharArray compares a negative start as uint, as .NET does
+ok   a throw inside string.Join comes back, and Join still works
 ok   an empty ToCharArray is the shared empty array
 All checks passed.

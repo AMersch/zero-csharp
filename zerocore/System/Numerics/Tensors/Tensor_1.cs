@@ -28,6 +28,7 @@ namespace System.Numerics.Tensors
 
         internal Tensor(T[]? array)
         {
+            ThrowHelper.ThrowIfArrayTypeMismatch<T>(array);
             _shape = TensorShape.Create(array);
             _values = (array is not null) ? array : [];
             _start = 0;
@@ -35,6 +36,7 @@ namespace System.Numerics.Tensors
 
         internal Tensor(T[]? array, scoped ReadOnlySpan<nint> lengths, scoped ReadOnlySpan<nint> strides)
         {
+            ThrowHelper.ThrowIfArrayTypeMismatch<T>(array);
             _shape = TensorShape.Create(array, lengths, strides);
             _values = (array is not null) ? array : [];
             _start = 0;
@@ -42,6 +44,7 @@ namespace System.Numerics.Tensors
 
         internal Tensor(T[]? array, int start, scoped ReadOnlySpan<nint> lengths, scoped ReadOnlySpan<nint> strides, bool pinned = false)
         {
+            ThrowHelper.ThrowIfArrayTypeMismatch<T>(array);
             _shape = TensorShape.Create(array, start, lengths, strides, pinned);
             _values = (array is not null) ? array : [];
             _start = start;

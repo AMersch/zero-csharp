@@ -32,6 +32,7 @@
 
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace System.Runtime
 {
@@ -43,14 +44,29 @@ namespace System.Runtime
         public Exception Exception;  // what was thrown, once it was
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
         public bool Inner;           // one of zerocore's own (Lazy's): it has no Handles
+        public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
     }
 
     internal static unsafe class CatchFrames
     {
-#if WASM
-        // One thread (WebAssembly, DOS, microcontrollers, the C64): a plain
-        // static, which spares a small machine the thread-local storage code
-        // (1.2 KB on a C64).
+#if WASM && INTERRUPTS
+        // The microcontrollers: one thread, but the Pico 2 has two cores,
+        // which run at once. With one chain for both, a throw on one core
+        // could jump to a mark on the other's stack, and marks unlinked out
+        // of order left a dead one in the chain. ZeroCatchChain gives this
+        // core's own (arm/bare-metal.c; arm/rp2350.c on the real chip).
+        [DllImport("*"), SuppressGCTransition]
+        private static extern CatchFrame** ZeroCatchChain();
+
+        private static CatchFrame* t_innermost
+        {
+            get => *ZeroCatchChain();
+            set => *ZeroCatchChain() = value;
+        }
+#elif WASM
+        // One thread (WebAssembly, DOS, the C64): a plain static, which
+        // spares a small machine the thread-local storage code (1.2 KB on a
+        // C64).
         private static CatchFrame* t_innermost;
 #else
         [ThreadStatic]
@@ -61,6 +77,7 @@ namespace System.Runtime
         internal static delegate*<object, void> s_throw;                              // Throw
         internal static delegate*<void*, void*> s_swap;                               // Swap
         internal static delegate*<RuntimeFailure, string, void> s_fail;               // Fail
+        private static delegate*<CatchFrame*, void> s_freeOwned;                      // FreeOwned, set by Own
 
         [RuntimeImport("*", "ZeroCatchCall"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ZeroCatchCall(void** saved, delegate*<void*, void> body, void* argument);
@@ -89,10 +106,58 @@ namespace System.Runtime
         internal static void RunInner(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
             frame->Exception = null;
+            frame->Natives = null;
             frame->Outer = t_innermost;
             t_innermost = frame;
             ZeroCatchCall(&frame->Saved, body, argument);
             t_innermost = frame->Outer;
+            // What a throw jumped past without freeing (none when body returned).
+            // Only Own adds to the list, and it sets s_freeOwned, so a program
+            // that never calls Own has none of the freeing code.
+            if (frame->Natives != null)
+                s_freeOwned(frame);
+        }
+
+        private static void FreeOwned(CatchFrame* frame)
+        {
+            while (frame->Natives != null)
+            {
+                void* block = frame->Natives;
+                frame->Natives = *(void**)block;
+                System.Runtime.InteropServices.NativeMemory.Free(block);
+            }
+        }
+
+        // A native block whose first word is free for the list: held by the
+        // innermost mark until Disown, so a throw past its owner doesn't leak
+        // it. Returns the mark (null if none: then a throw ends the program).
+        // Called directly by the code that owns such blocks (TextBuffer), so
+        // a program that catches but owns none has none of this.
+        internal static CatchFrame* Own(void* block)
+        {
+            CatchFrame* frame = t_innermost;
+            if (frame != null)
+            {
+                s_freeOwned = &FreeOwned;
+                *(void**)block = frame->Natives;
+                frame->Natives = block;
+            }
+            return frame;
+        }
+
+        // Takes block back from the mark Own gave it to.
+        internal static void Disown(CatchFrame* frame, void* block)
+        {
+            if (frame == null)
+                return;
+            for (void** link = &frame->Natives; *link != null; link = (void**)*link)
+            {
+                if (*link == block)
+                {
+                    *link = *(void**)block;
+                    return;
+                }
+            }
         }
 
         // From RhpThrowEx: back to the innermost mark, or return if there's

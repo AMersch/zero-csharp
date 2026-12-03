@@ -10,14 +10,32 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 
 namespace CatchesSample;
+
+// Memory<T>'s fields, in its order: a Memory torn by two threads writing it
+// at once can hold one value's array with another's start and length.
+public struct TornMemory
+{
+    public byte[] Array;
+    public int Index;
+    public int Length;
+}
 
 public struct Counter
 {
     public int Calls;
     public int Result;
+}
+
+// An object scope opened inside a Catch.Run, and kept where the code after
+// it can see it.
+public ref struct Abandoned
+{
+    public Arena Frame;
+    public Arena.ObjectScope Scope;
 }
 
 public static class Program
@@ -47,6 +65,15 @@ public static class Program
     static object Boxed(object value) => value;
     [MethodImpl(MethodImplOptions.NoInlining)]
     static object[] Objects() => Words;
+    static readonly object[] Things = [null];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object[] RealObjects() => Things;
+    static readonly string[][] WordRows = [null];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object[][] Rows() => WordRows;
+    static readonly string[] TwoWords = ["a", "b"];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static object[] Pair() => TwoWords;
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int[] NoNumbers() => null;
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -137,6 +164,21 @@ public static class Program
         outer = Catch.Run(() => { inner = Catch.Run(() => throw new FormatException("x")); });
         Check(inner is FormatException && outer == null, "an inner Catch.Run keeps its exception from the outer");
 
+        // A comparison that moves the list to a bigger array, then throws:
+        // the throw comes back here, and the list sorts again afterwards.
+        var list = new List<int> { 4, 3, 2, 1 };
+        e = Catch.Run(() => list.Sort((x, y) =>
+        {
+            if (list.Count == list.Capacity)
+            {
+                list.Add(0);
+                throw new FormatException("no order");
+            }
+            return x.CompareTo(y);
+        }));
+        list.Sort();
+        Check(e != null && list.Count == 5 && list[0] == 0 && list[4] == 4, "a throw out of a Sort's comparison leaves the list usable");
+
         // throw null throws a NullReferenceException, as in .NET.
         e = Catch.Run(static () => throw null);
         Check(e is NullReferenceException, "throw null throws a NullReferenceException");
@@ -167,6 +209,13 @@ public static class Program
         Check(e is ArgumentOutOfRangeException, "and so does a range past a ReadOnlySpan's end");
         e = Catch.Run(static () => { Numbers[0] = new Span<int>(Numbers, Opaque(1), 3)[0]; });
         Check(e is ArgumentOutOfRangeException, "and a Span made over more than its array");
+        e = Catch.Run(static () =>
+        {
+            TornMemory torn = new() { Array = new byte[Opaque(10)], Index = 900, Length = 100 };
+            // SAFETY: TornMemory has Memory<byte>'s layout; the span is only measured.
+            unsafe { Numbers[0] = Unsafe.As<TornMemory, Memory<byte>>(ref torn).Span.Length; }
+        });
+        Check(e is ArgumentOutOfRangeException, "and the Span of a torn Memory whose range is past its array");
         e = Catch.Run(static () => { Numbers[0] = Numbers[1..Opaque(4)][0]; });
         Check(e is ArgumentOutOfRangeException, "and a range past an array's end");
         e = Catch.Run(static () => { ReadOnlySpan<int> all = Numbers; all.CopyTo(stackalloc int[Opaque(2)]); });
@@ -192,6 +241,71 @@ public static class Program
         Check(e is ArgumentException, "and so does comparing a tuple with something else");
         e = Catch.Run(static () => { Objects()[0] = Opaque(1); });
         Check(e is ArrayTypeMismatchException, "an int stored in a string[] seen as object[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { Rows()[0] = (object[])Boxed(Things); });
+        Check(e is ArrayTypeMismatchException, "and so does an object[] stored in a string[][] seen as object[][]");
+
+        // A Span or Memory over an array can store into it with no check
+        // per element, so making one over a string[] seen as object[] throws
+        // at once, as .NET does. A ReadOnlySpan can't store: it's fine.
+        e = Catch.Run(static () => { Span<object> s = Objects(); s[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "a Span<object> over a string[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { new Span<object>(Objects(), 0, 1)[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "and so does one over part of it");
+        e = Catch.Run(static () => { new Memory<object>(Objects()).Span[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "and a Memory<object> over it");
+        e = Catch.Run(static () => { new Memory<object>(Objects(), 0, 1).Span[0] = Boxed(1); });
+        Check(e is ArrayTypeMismatchException, "and a Memory<object> over part of it");
+        e = Catch.Run(static () => { new TensorSpan<object>(Objects()).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and a TensorSpan<object> over it");
+        e = Catch.Run(static () => { Objects().AsTensorSpan([1]).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and AsTensorSpan");
+        e = Catch.Run(static () => { Tensor.Create(Objects()).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and Tensor.Create");
+        e = Catch.Run(static () => { Tensor.Create(Objects(), 0, [1], []).Fill(Boxed(1)); });
+        Check(e is ArrayTypeMismatchException, "and Tensor.Create over part of it");
+        e = Catch.Run(static () => { ReadOnlySpan<object> r = Objects(); Words[0] = (string)r[0]; });
+        Check(e == null, "a ReadOnlySpan<object> over it is fine");
+        e = Catch.Run(static () => { Span<object> s = RealObjects(); s[0] = Boxed(Numbers); });
+        Check(e == null && Things[0] == (object)Numbers, "and so is a Span<object> over an object[]");
+        System.Collections.ICollection copied = new object[] { "b" };
+        copied.CopyTo(Objects(), 0);
+        Check(Words[0] == "b", "copying an object[] of strings into a string[] works, as in .NET");
+        Words[0] = "a";
+        e = Catch.Run(static () => { ((ICollection<object>)RealObjects()).CopyTo(Objects(), 0); });
+        Check(e is InvalidCastException, "and copying an int[] into it throws InvalidCastException");
+        e = Catch.Run(static () => { new List<object> { Boxed("c") }.CopyTo(Objects(), 0); });
+        Check(e == null && Words[0] == "c", "and so is a List<object>'s CopyTo into it");
+        e = Catch.Run(static () => { new List<object> { Boxed(Numbers) }.CopyTo(0, Objects(), 0, 1); });
+        Check(e is InvalidCastException, "which throws InvalidCastException for an item that isn't a string");
+        Queue<object> queue = new Queue<object>();
+        queue.Enqueue("d");
+        e = Catch.Run(() => queue.CopyTo(Objects(), 0));
+        Check(e == null && Words[0] == "d", "and a Queue<object>'s CopyTo into it");
+        queue.Enqueue(Numbers);
+        e = Catch.Run(() => queue.CopyTo(Pair(), 0));
+        Check(e is InvalidCastException, "which throws InvalidCastException for an item that isn't a string");
+        Words[0] = "a";
+        e = Catch.Run(static () => { ((System.Collections.ICollection)new string[] { "e" }).CopyTo(RealObjects(), 0); });
+        Check(e == null && (string)Things[0] == "e", "copying a string[] into an object[] works, as in .NET");
+        e = Catch.Run(static () => { ((System.Collections.ICollection)RealObjects()).CopyTo(new IComparable[1], 0); });
+        Check(e == null, "and an object[] of strings into an IComparable[]");
+        e = Catch.Run(static () => { ((System.Collections.ICollection)new string[] { "e" }).CopyTo(new int[1], 0); });
+        Check(e is ArrayTypeMismatchException, "but a string[] into an int[] throws ArrayTypeMismatchException");
+
+        // An array of pointers is no object[], as in .NET.
+        e = Catch.Run(static () => { unsafe { Things[0] = Boxed(new int*[1]) is object[] ? "yes" : "no"; } });
+        Check(e == null && (string)Things[0] == "no", "an int*[] isn't an object[]");
+        e = Catch.Run(static () => { unsafe { ((object[])Boxed(new object[1][]))[0] = Boxed(new int*[1]); } });
+        Check(e is ArrayTypeMismatchException, "and storing one in an object[][] throws ArrayTypeMismatchException");
+
+        // Generic variance isn't supported and stops the program, but only
+        // where it could change the answer: here no variance could.
+        e = Catch.Run(static () => { ((object[])Boxed(new IEnumerable<int>[1]))[0] = Boxed("x"); });
+        Check(e is ArrayTypeMismatchException, "a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException");
+        e = Catch.Run(static () => { Things[0] = Boxed(new Exception[1]) is IComparable<string>[] ? "yes" : "no"; });
+        Check(e == null && (string)Things[0] == "no", "an Exception[] isn't an IComparable<string>[]");
+        e = Catch.Run(static () => { Things[0] = Boxed(new Exception("x")) is IComparable<string> ? "yes" : "no"; });
+        Check(e == null && (string)Things[0] == "no", "nor is an Exception an IComparable<string>");
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));
@@ -478,6 +592,23 @@ public static class Program
         int failedAttempts = Retry(attempts, 1000);
         long left = GC.GetTotalAllocatedBytes() - bytesBefore;
         Check(failedAttempts == 1000 && left == 0, "1000 failed attempts in an arena leave nothing behind");
+
+        // A throw out of an object scope: Catch.Run puts back the allocator
+        // from before and closes the scope, giving its record back for the
+        // next one (a loop of failing requests doesn't lose one each time).
+        // A Dispose of a copy kept outside then does nothing: what the scope
+        // made stays until the arena is reset, as above.
+        var gone = new Abandoned { Frame = Arena.Create(1024) };
+        Exception abandoned = Catch.Run(ref gone, static (ref Abandoned g) =>
+        {
+            unsafe { g.Scope = g.Frame.OpenObjectScope(); } // SAFETY: nothing from it is kept
+            Opaque(new int[4].Length);
+            throw new InvalidOperationException("abandoned");
+        });
+        nuint usedAfter = gone.Frame.Used;
+        gone.Scope.Dispose();
+        Check(abandoned != null && gone.Frame.Used == usedAfter, "a throw out of an object scope closes it");
+        unsafe { gone.Frame.Destroy(); } // SAFETY: nothing from it is used after this
         unsafe { attempts.Destroy(); } // SAFETY: nothing from it is used after this
 
         // Fibers: each has its own Catch.Run, even across a yield.
@@ -524,6 +655,10 @@ public static class Program
         e = Catch.Run(() => abc.ToCharArray(-1, 1));
         Check(e?.Message == "startIndex ('4294967295') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4294967295.",
             "string.ToCharArray compares a negative start as uint, as .NET does");
+        // A throw from inside string.Join's enumerator, after the text has
+        // outgrown its stack buffer: Join's native buffer is freed by this mark.
+        e = Catch.Run(() => string.Join(",", Parts()));
+        Check(e is IOException && string.Join(",", ShortParts()) == "x,y", "a throw inside string.Join comes back, and Join still works");
         Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
             "an empty ToCharArray is the shared empty array");
 
@@ -534,6 +669,19 @@ public static class Program
     // Big enough to be still running on the I/O thread when the throw comes;
     // where there are no threads the write runs at once, and a small one
     // leaves a microcontroller's heap for the tests after it.
+    static IEnumerable<string> Parts()
+    {
+        for (int i = 0; i < 100; i++)
+            yield return "part";
+        throw new IOException("enumerator failed");
+    }
+
+    static IEnumerable<string> ShortParts()
+    {
+        yield return "x";
+        yield return "y";
+    }
+
     static int AsyncWriteSize => Parallel.ProcessorCount > 1 ? 200_000 : 2_000;
 
     static long Length(string path)

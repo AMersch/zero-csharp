@@ -63,10 +63,18 @@ using System.Threading;
 
 // Each thread's scratch state: its arena and how many Arena.Scratch calls are
 // running on it. It is the arena's first allocation, which no Restore frees.
+//
+// The thread's scratch key holds its own (from malloc), with Buffer set
+// while an Arena.Scratch with a buffer or ScratchOnStack runs over it; on a
+// thread with none of its own, such a call's (in the buffer) with its lowest
+// bit set. So after a throw jumped out of such a call, Catch.Run can put
+// back what the key held without reading memory that may be a stack frame
+// that is gone.
 internal struct ScratchThread
 {
     public Arena Arena;
     public int Depth;
+    public ScratchThread* Buffer; // the running buffer call's, in place of this one (own only)
 
     // Stops the program unless the callback at depth is the innermost one
     // running, the only one allowed to allocate from the scratch arena.
@@ -809,26 +817,63 @@ public partial struct Arena
             CreateScratchKey();
         unsafe
         {
-            // SAFETY: the key holds null or the ScratchThread of an arena this
-            // thread created below and hasn't destroyed.
-            ScratchThread* thread = (ScratchThread*)Platform.pthread_getspecific(s_scratchKey);
+            // SAFETY: the key holds null, the ScratchThread of an arena this
+            // thread created below and hasn't destroyed, or a running buffer
+            // call's (see ScratchThread).
+            void* key = Platform.pthread_getspecific(s_scratchKey);
+            ScratchThread* thread = InPlace(key);
             if (thread == null)
-            {
-                // The arena stops the program rather than return null, here
-                // too if ScratchMaxCapacity has no room for the ScratchThread.
-                Arena arena = Create(ScratchBlockSize, "scratch", stopOnOutOfMemory: true,
-                    maxCapacity: ScratchMaxCapacity);
-                thread = arena.Alloc<ScratchThread>();
-                thread->Arena = arena;
-                // For Catch.Run: see ScratchForCatch.
-                ScratchForCatch.s_instance = ArenaScratchForCatch.Instance;
-                if (Platform.pthread_setspecific(s_scratchKey, thread) != 0)
-                    Environment.FailFast("Arena.Scratch: can't keep the thread's scratch arena");
-            }
+                thread = CreateOwnScratch();
             mark = thread->Arena.Save();
             thread->Depth++;
             return thread;
         }
+    }
+
+    // The ScratchThread Scratch calls use, from what the key holds (see
+    // ScratchThread). Reads only the thread's own, which is alive.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static ScratchThread* InPlace(void* key)
+    {
+        if (((nint)key & 1) != 0)
+            return (ScratchThread*)((nint)key - 1);
+        ScratchThread* own = (ScratchThread*)key;
+        unsafe
+        {
+            // SAFETY: an untagged key is null or the thread's own live state.
+            if (own != null && own->Buffer != null)
+                return own->Buffer;
+        }
+        return own;
+    }
+
+    // A new scratch arena of the thread's own, in the key.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static ScratchThread* CreateOwnScratch()
+    {
+        // The arena stops the program rather than return null, here too if
+        // ScratchMaxCapacity has no room for the ScratchThread.
+        Arena arena = Create(ScratchBlockSize, "scratch", stopOnOutOfMemory: true,
+            maxCapacity: ScratchMaxCapacity);
+        ScratchThread* thread = NewScratchThread(arena);
+        // For Catch.Run: see ScratchForCatch.
+        ScratchForCatch.s_instance = ArenaScratchForCatch.Instance;
+        unsafe
+        {
+            // SAFETY: the key is created; thread is this thread's new state.
+            if (Platform.pthread_setspecific(s_scratchKey, thread) != 0)
+                Environment.FailFast("Arena.Scratch: can't keep the thread's scratch arena");
+        }
+        return thread;
+    }
+
+    // Alloc<T> aligns to at least 2 (16, or T's own alignment under
+    // GuardOverruns), so the key can tag the address's lowest bit.
+    static ScratchThread* NewScratchThread(Arena arena)
+    {
+        ScratchThread* thread = arena.Alloc<ScratchThread>();
+        unsafe { thread->Arena = arena; } // SAFETY: the arena stops the program rather than return null
+        return thread;
     }
 
     static void CreateScratchKey()
@@ -856,7 +901,8 @@ public partial struct Arena
     // waits inside Scratch would otherwise share the thread's, and whichever
     // scope closed first would free the other's memory. The scheduler swaps
     // the thread's scratch state on every switch: this puts thread (null:
-    // none yet, made on first use) in place and returns what was there.
+    // none yet, made on first use), a value the key held, in place and
+    // returns what was there.
     internal static void* SwapScratch(void* thread)
     {
         if (Volatile.Read(ref s_scratchKeyState) != 2)
@@ -867,7 +913,7 @@ public partial struct Arena
         }
         unsafe
         {
-            // SAFETY: the key only ever holds null or a live ScratchThread.
+            // SAFETY: only passes the key's value on (see ScratchThread).
             void* previous = Platform.pthread_getspecific(s_scratchKey);
             if (previous != thread && Platform.pthread_setspecific(s_scratchKey, thread) != 0)
                 Environment.FailFast("Arena.Scratch: can't keep the thread's scratch arena");
@@ -876,9 +922,10 @@ public partial struct Arena
     }
 
     // A fiber's scratch arena, once the fiber has ended.
+    // (A buffer call's state, tagged, owns no memory: nothing to free.)
     internal static void FreeScratch(void* thread)
     {
-        if (thread != null)
+        if (thread != null && ((nint)thread & 1) == 0)
             DestroyArenaOf(thread);
     }
 
@@ -886,7 +933,7 @@ public partial struct Arena
     [UnmanagedCallersOnly]
     static void DestroyScratch(void* thread)
     {
-        DestroyArenaOf(thread);
+        FreeScratch(thread);
     }
 
     // The ScratchThread lives in its own arena's first block, and Destroy
@@ -905,31 +952,39 @@ public partial struct Arena
         }
     }
 
-    // Catch.Run (Catch.cs) notes where the thread's Scratch calls are when it
-    // starts, and after a throw jumps past some of them, frees what they
-    // allocated, as their return would have. null and 0 when there's no
-    // scratch arena yet. It calls the two through ScratchForCatch, at the end
-    // of this file.
-    internal static void* ScratchBeforeCatch(out Mark mark, out int depth)
+    // Catch.Run (Catch.cs) notes what the thread's scratch key holds when it
+    // starts, the own state's Buffer, and where the Scratch calls in use
+    // are. After a throw jumps past some of them, it puts those back (the
+    // buffer calls it jumped out of can't) and frees what the calls
+    // allocated, as their return would have. It makes no scratch arena: a
+    // thread without one has none until its first Scratch call. It calls the
+    // two through ScratchForCatch, at the end of this file, which only a
+    // program that uses Scratch has set.
+    internal static void* ScratchBeforeCatch(out void* buffer, out Mark mark, out int depth)
     {
+        buffer = null;
         mark = default;
         depth = 0;
         if (Volatile.Read(ref s_scratchKeyState) != 2)
             return null;
         unsafe
         {
-            // SAFETY: the key holds null or this thread's live ScratchThread.
-            ScratchThread* thread = (ScratchThread*)Platform.pthread_getspecific(s_scratchKey);
+            // SAFETY: the key holds null or this thread's live scratch state;
+            // the Catch.Run runs inside the buffer calls running now.
+            void* key = Platform.pthread_getspecific(s_scratchKey);
+            if (key != null && ((nint)key & 1) == 0)
+                buffer = ((ScratchThread*)key)->Buffer;
+            ScratchThread* thread = InPlace(key);
             if (thread != null)
             {
                 mark = thread->Arena.Save();
                 depth = thread->Depth;
             }
-            return thread;
+            return key;
         }
     }
 
-    internal static void ScratchAfterCatch(void* before, Mark mark, int depth)
+    internal static void ScratchAfterCatch(void* before, void* buffer, Mark mark, int depth)
     {
         if (Volatile.Read(ref s_scratchKeyState) != 2)
             return;
@@ -937,21 +992,47 @@ public partial struct Arena
         {
             // SAFETY: as above. The callbacks the throw jumped out of are
             // gone, and with them everything that could point into what
-            // this frees (the compiler kept it inside them).
-            ScratchThread* thread = (ScratchThread*)Platform.pthread_getspecific(s_scratchKey);
-            if (thread == null || thread->Depth <= depth)
-                return;
-            if (thread == before)
+            // this frees (the compiler kept it inside them). A buffer call's
+            // state is never read: its memory may be a stack frame the
+            // throw left.
+            void* key = Platform.pthread_getspecific(s_scratchKey);
+            if (key != before)
+            {
+                // The thread's own, made inside the Catch.Run (before was
+                // null: only then can one be made): it stays the thread's,
+                // emptied, as the calls' returns would have left it.
+                if (before == null && ((nint)key & 1) == 0)
+                {
+                    EmptyOwnScratch((ScratchThread*)key);
+                    return;
+                }
+                if (Platform.pthread_setspecific(s_scratchKey, before) != 0)
+                    Environment.FailFast("Arena.Scratch: can't keep the thread's scratch arena");
+            }
+            if (before != null && ((nint)before & 1) == 0)
+                ((ScratchThread*)before)->Buffer = (ScratchThread*)buffer;
+            ScratchThread* thread = InPlace(before);
+            if (thread != null && thread->Depth > depth)
             {
                 thread->Arena.Restore(mark);
                 thread->Depth = depth;
-                return;
             }
-            // Made inside the Catch.Run, with no mark from before: the next
-            // Scratch call makes a new one.
-            if (Platform.pthread_setspecific(s_scratchKey, null) != 0)
+        }
+    }
+
+    // Frees everything in the thread's own scratch arena, the ScratchThread
+    // too, and puts a new ScratchThread, its first allocation, in the key.
+    static void EmptyOwnScratch(ScratchThread* own)
+    {
+        unsafe
+        {
+            // SAFETY: nothing uses the arena's memory any more (see
+            // ScratchAfterCatch); the copy of Arena outlives the ScratchThread.
+            Arena arena = own->Arena;
+            arena.Reset();
+            ScratchThread* thread = NewScratchThread(arena);
+            if (Platform.pthread_setspecific(s_scratchKey, thread) != 0)
                 Environment.FailFast("Arena.Scratch: can't keep the thread's scratch arena");
-            DestroyArenaOf(thread);
         }
     }
 
@@ -1179,37 +1260,55 @@ public partial struct Arena
     }
 
     // An arena in the buffer, with its ScratchThread as its first allocation,
-    // made the thread's scratch state for the call: nested Scratch calls find
-    // it as EnterScratch finds the thread's own. A fiber switch saves and
-    // puts back whichever is in place (SwapScratch), so a fiber can wait
-    // inside the call. previous is what to put back when it returns. Not
-    // inlined: on a C64 it is 3 KB, which each overload used would copy.
+    // made the thread's scratch state for the call (see ScratchThread):
+    // nested Scratch calls find it as EnterScratch finds the thread's own. A
+    // fiber switch saves and puts back whichever is in place (SwapScratch),
+    // so a fiber can wait inside the call. previous is what to put back when
+    // it returns. Not inlined: on a C64 it is 3 KB, which each overload used
+    // would copy.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static ScratchThread* EnterBuffer(Span<byte> buffer, out void* previous)
     {
+        // For Catch.Run, which puts the thread's state back after a throw
+        // out of the call: see ScratchForCatch.
+        ScratchForCatch.s_instance = ArenaScratchForCatch.Instance;
         unsafe
         {
             // SAFETY: the caller promised the buffer to this call alone, and
-            // the arena is used only until LeaveBuffer, before the call returns.
+            // the arena is used only until LeaveBuffer, before the call
+            // returns. The key holds null or this thread's live state.
             Arena arena = FromBuffer(buffer, "scratch buffer", stopOnOutOfMemory: true);
-            ScratchThread* thread = arena.Alloc<ScratchThread>();
-            thread->Arena = arena;
+            ScratchThread* thread = NewScratchThread(arena);
             thread->Depth = 1;
-            previous = SwapScratch(thread);
+            void* key = Volatile.Read(ref s_scratchKeyState) == 2 ? Platform.pthread_getspecific(s_scratchKey) : null;
+            if (key != null && ((nint)key & 1) == 0)
+            {
+                // Over the thread's own: see ScratchThread.
+                previous = ((ScratchThread*)key)->Buffer;
+                ((ScratchThread*)key)->Buffer = thread;
+            }
+            else
+                previous = SwapScratch((void*)((nint)thread + 1));
             return thread;
         }
     }
 
-    // Puts the thread's own scratch state back. The buffer's arena needs no
-    // Restore or Destroy: nothing of it is used again, and it owns no memory.
+    // Puts back the thread's scratch state EnterBuffer found. The buffer's
+    // arena needs no Restore or Destroy: nothing of it is used
+    // again, and it owns no memory.
     static void LeaveBuffer(ScratchThread* thread, void* previous)
     {
         unsafe
         {
             // SAFETY: thread lives in the buffer, which the call still holds;
-            // previous was the thread's scratch state, null or still alive.
+            // the key holds what EnterBuffer left (a fiber switch puts it
+            // back), and previous was in its place, null or still alive.
             thread->Depth = 0;
-            SwapScratch(previous);
+            void* key = Platform.pthread_getspecific(s_scratchKey);
+            if (((nint)key & 1) == 0)
+                ((ScratchThread*)key)->Buffer = (ScratchThread*)previous;
+            else
+                SwapScratch(previous);
         }
     }
 
@@ -1231,8 +1330,9 @@ public partial struct Arena
     // Each thread's format buffer (OpenFormatScope): objects are bumped in
     // [Start, End); Outer is where they went before the scope, for a
     // ToString of the program's and for what doesn't fit. Made on a thread's
-    // first printf, from malloc, and kept: a thread that ends leaves its
-    // buffer behind, as it would its own heap objects.
+    // (or fiber's) first printf, from malloc, and kept: a thread that ends
+    // leaves its buffer behind, as it would its own heap objects; a fiber's
+    // goes when it ends.
     internal struct FormatBuffer
     {
         internal byte* Start;
@@ -1243,6 +1343,48 @@ public partial struct Arena
     }
 
     [ThreadStatic] static FormatBuffer* t_formatBuffer;
+
+    // Fibers (Fibers.cs) each have a buffer of their own, made on their
+    // first printf: a fiber can wait inside a format scope (in a value's
+    // ToString), and another's scope on the same buffer would end in the
+    // middle of its objects. The scheduler swaps the thread's buffer on every
+    // switch through Swap, which the first format scope sets: programs
+    // without printf don't link Swap, and programs without fibers never call
+    // it (the pointer, in a class of its own, is laid out wherever printf
+    // or fibers are).
+    internal static class FormatBuffers
+    {
+        internal static delegate*<void*, void*> s_swap;
+
+        // A fiber's buffer once the fiber has ended: freed, unless a throw
+        // jumped out of a scope in it (Depth above 0). Objects made there
+        // may still be in use (an exception Catch.Run handed back, passed on
+        // to another fiber), so it stays, as a thread's does.
+        internal static void Free(void* buffer)
+        {
+            unsafe
+            {
+                // SAFETY: the ended fiber's buffer, or null; nothing else uses it.
+                if (buffer != null && ((FormatBuffer*)buffer)->Depth == 0)
+                {
+                    // Under DebugChecks, as an arena's freed memory: an
+                    // object left in it reads as garbage.
+                    FormatBuffer* b = (FormatBuffer*)buffer;
+                    if (DebugChecks)
+                        System.Runtime.InteropServices.NativeMemory.Fill(b->Start, (nuint)(b->End - b->Start), PoisonByte);
+                    System.Runtime.InteropServices.NativeMemory.Free(buffer);
+                }
+            }
+        }
+
+        // Puts buffer (null: none yet) in place, and returns what was there.
+        internal static void* Swap(void* buffer)
+        {
+            void* previous = t_formatBuffer;
+            t_formatBuffer = (FormatBuffer*)buffer;
+            return previous;
+        }
+    }
 
     // 4 KB holds what a line of printf makes; 1 KB on a microcontroller or a
     // Commodore 64 (page sizes of 1 KB and 256 bytes, as ScratchBlockSize).
@@ -1266,6 +1408,10 @@ public partial struct Arena
                 System.Runtime.InteropServices.NativeMemory.Clear(at, size);
                 return at;
             }
+            // Outside any object scope, objects went to calloc (a null
+            // function in the setting).
+            if (buffer->Outer.Allocate == null)
+                return System.Runtime.ObjectAllocator.AllocateFromHeap(size);
             return buffer->Outer.Allocate(buffer->Outer.Context, size);
         }
     }
@@ -1304,6 +1450,7 @@ public partial struct Arena
                 buffer->End = buffer->Start + size;
                 buffer->Depth = 0;
                 t_formatBuffer = buffer;
+                FormatBuffers.s_swap = &FormatBuffers.Swap;
             }
             // The outermost scope starts from an empty buffer. (After a throw
             // that jumped out of a scope, Depth stays above 0: objects then
@@ -1405,8 +1552,8 @@ internal abstract class ScratchForCatch
     // Null until a thread calls Arena.Scratch.
     internal static ScratchForCatch s_instance;
 
-    internal abstract unsafe void* Before(out Arena.Mark mark, out int depth);
-    internal abstract unsafe void After(void* before, Arena.Mark mark, int depth);
+    internal abstract unsafe void* Before(out void* buffer, out Arena.Mark mark, out int depth);
+    internal abstract unsafe void After(void* before, void* buffer, Arena.Mark mark, int depth);
 }
 
 internal sealed class ArenaScratchForCatch : ScratchForCatch
@@ -1415,13 +1562,13 @@ internal sealed class ArenaScratchForCatch : ScratchForCatch
     // are going to at the time.
     internal static readonly ArenaScratchForCatch Instance = new ArenaScratchForCatch();
 
-    internal override unsafe void* Before(out Arena.Mark mark, out int depth)
+    internal override unsafe void* Before(out void* buffer, out Arena.Mark mark, out int depth)
     {
-        unsafe { return Arena.ScratchBeforeCatch(out mark, out depth); } // SAFETY: this thread's own scratch state
+        unsafe { return Arena.ScratchBeforeCatch(out buffer, out mark, out depth); } // SAFETY: this thread's own scratch state
     }
 
-    internal override unsafe void After(void* before, Arena.Mark mark, int depth)
+    internal override unsafe void After(void* before, void* buffer, Arena.Mark mark, int depth)
     {
-        unsafe { Arena.ScratchAfterCatch(before, mark, depth); } // SAFETY: before, mark and depth are Before's
+        unsafe { Arena.ScratchAfterCatch(before, buffer, mark, depth); } // SAFETY: what Before gave
     }
 }

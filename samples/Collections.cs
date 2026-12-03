@@ -36,6 +36,12 @@ public struct Modulo : IEqualityComparer<int>
 // docs:end
 
 // The 500-key check's map and what it found, passed to Arena.Scratch by ref.
+// A value on the heap (on .NET, the GC's), for StrDict's references.
+public sealed class Box
+{
+    public int N;
+}
+
 public struct SquareWork
 {
     public StrDict<long> Map;
@@ -475,8 +481,10 @@ public static class Program
         var counts = StrDict<int>.Create(arena, 0);
         Span<char> wordBuffer = stackalloc char[8]; // every word is read into this buffer
         // docs:word-counts
-        foreach (ReadOnlySpan<char> w in "the cat and the hat and the bat".Split(' '))
+        const string sentence = "the cat and the hat and the bat";
+        foreach (Range r in sentence.AsSpan().Split(' ')) // no allocation
         {
+            ReadOnlySpan<char> w = sentence.AsSpan()[r];
             for (int i = 0; i < w.Length; i++)
                 wordBuffer[i] = w[i];
             ReadOnlySpan<char> key = wordBuffer.Slice(0, w.Length);
@@ -532,6 +540,46 @@ public static class Program
         labels.Set("ok", Str.Format(arena, $"fine x{2}"));
         // docs:end
         Console.WriteLine($"StrDict<string>: ok = {(labels.TryGet("ok", out string label) ? label : "missing")}, Count {labels.Count}");
+        // Values made with new (on .NET in the GC's heap, which moves and
+        // frees what it sees nothing refer to): the map must keep them, across
+        // growing, removing, cloning and collections.
+        Arena boxArena = Arena.Create(16384); // its boxArena: Arena used below stays
+        var boxes = StrDict<Box>.Create(boxArena, 8);
+        var texts = StrDict<string>.Create(boxArena, 8);
+        for (int i = 0; i < 60; i++)
+        {
+            boxes.Set(Str.Format(boxArena, $"b{i}"), new Box { N = i });
+            texts.Set(Str.Format(boxArena, $"n{i}"), (i * 7).ToString());
+        }
+        for (int i = 0; i < 60; i += 3)
+        {
+            boxes.Remove(Str.Format(boxArena, $"b{i}"));
+            texts.Remove(Str.Format(boxArena, $"n{i}"));
+        }
+#if ZERO_DOTNET
+        for (int round = 0; round < 3; round++)
+        {
+            for (int i = 0; i < 2000; i++)
+                _ = new byte[100];
+            GC.Collect(2, GCCollectionMode.Forced, true, true);
+        }
+#endif
+        StrDict<Box> boxCopy = boxes.Clone(boxArena);
+        long boxSum = 0, textSum = 0;
+        int boxesRight = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            if (boxes.TryGet(Str.Format(boxArena, $"b{i}"), out Box box) && box.N == i)
+                boxesRight++;
+            if (texts.TryGet(Str.Format(boxArena, $"n{i}"), out string text))
+                textSum += long.Parse(text);
+        }
+        foreach (var pair in boxCopy)
+            boxSum += pair.Value.N;
+        Console.WriteLine($"StrDict<Box> and <string> of new values: {boxesRight} boxes found, clone sums {boxSum}, texts sum {textSum}");
+        if (boxesRight != 40 || boxSum != 1200 || textSum != 8400)
+            return 1; // also for the runs that check only the exit code
+        unsafe { boxArena.Destroy(); } // SAFETY: nothing from it is used after this
         StrDict<int> noCounts = default;
         Console.WriteLine($"default(StrDict): Count {noCounts.Count}, Set returns {noCounts.Set("x", 1)}, found: {noCounts.ContainsKey("x")}");
         Console.WriteLine();

@@ -72,10 +72,55 @@ i64 write(int fd, const void *buffer, u64 count)
 #define KEYS_POLL keys_poll
 #include "console-keys.h"
 
+// A typed line from the console, as UTF-8. ReadFile would give it in the
+// console's input code page (OEM: 437, 850...), where lib/In reads UTF-8,
+// so "café" came out as "caf\uFFFD"; ReadConsoleW gives UTF-16, as .NET
+// reads it, and that is converted here. What doesn't fit the caller's
+// buffer waits for the next read; a high surrogate at the end of a batch
+// waits for its other half. A line that starts with Ctrl+Z is the end, as
+// ReadFile and .NET have it.
+static char console_text[3 * 1024];
+static u32 console_text_at, console_text_end;
+static wchar console_high; // a surrogate's first half, held over
+
+static i64 read_console(Handle file, char *bytes, u32 chunk)
+{
+    while (console_text_at == console_text_end) {
+        wchar wide[1025];
+        u32 held = console_high != 0, got = 0;
+        if (held)
+            wide[0] = console_high;
+        console_high = 0;
+        if (!ReadConsoleW(file, wide + held, 1024 - held, &got, 0))
+            return -1;
+        if (got == 0)
+            return 0;
+        if (wide[held] == 0x1A) // Ctrl+Z
+            return 0;
+        got += held;
+        if (wide[got - 1] >= 0xD800 && wide[got - 1] <= 0xDBFF)
+            console_high = wide[--got];
+        u32 kept = 0;
+        for (u32 i = 0; i < got; i++)
+            if (wide[i] != '\r')
+                wide[kept++] = wide[i];
+        console_text_at = 0;
+        console_text_end = kept ? (u32)WideCharToMultiByte(CP_UTF8, 0, wide, (int)kept, console_text, sizeof console_text, 0, 0) : 0;
+    }
+    u32 n = console_text_end - console_text_at;
+    if (n > chunk)
+        n = chunk;
+    for (u32 i = 0; i < n; i++)
+        bytes[i] = console_text[console_text_at + i];
+    console_text_at += n;
+    return n;
+}
+
 // A console hands over typed lines ending in "\r\n", so carriage returns from
-// a console are dropped. In raw mode (Console.ReadKey) it hands over keys, as
-// console-keys.h has them. A file or a pipe is passed through as it is: its
-// bytes may not be text (lib/In's Read), and In's ReadLine handles "\r\n".
+// a console are dropped (read_console above). In raw mode (Console.ReadKey)
+// it hands over keys, as console-keys.h has them. A file or a pipe is passed
+// through as it is: its bytes may not be text (lib/In's Read), and In's
+// ReadLine handles "\r\n".
 i64 read(int fd, void *buffer, u64 count)
 {
     if (handle_kind(fd))
@@ -88,22 +133,12 @@ i64 read(int fd, void *buffer, u64 count)
     if (fd == 0 && keys_raw)
         return keys_read(buffer, chunk);
     u32 mode;
-    int console = GetConsoleMode(file, &mode);
-    for (;;) {
-        u32 got = 0;
-        if (!ReadFile(file, bytes, chunk, &got, 0))
-            return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
-        if (got == 0)
-            return 0;
-        if (!console)
-            return got;
-        u32 kept = 0;
-        for (u32 i = 0; i < got; i++)
-            if (bytes[i] != '\r')
-                bytes[kept++] = bytes[i];
-        if (kept > 0)
-            return kept;
-    }
+    if (GetConsoleMode(file, &mode))
+        return read_console(file, bytes, chunk);
+    u32 got = 0;
+    if (!ReadFile(file, bytes, chunk, &got, 0))
+        return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return got;
 }
 
 // ---- threads, as pthreads ---------------------------------------------------
@@ -113,11 +148,45 @@ i64 read(int fd, void *buffer, u64 count)
 
 typedef struct { void *(*start)(void *); void *argument; } ThreadStart;
 
+// The keys with a destructor (zerocore's thread statics, lib's Scratch
+// arena, getenv's buffer below): a TLS slot has none, so run_thread calls
+// them when the thread's start function returns, as pthreads does. Only
+// threads made by pthread_create, and not the main thread at exit: as on
+// Linux. A destructor is published after its slot, so a thread that ends
+// meanwhile sees either both or neither.
+enum { MaxKeyDestructors = 16, DestructorPasses = 4 }; // PTHREAD_DESTRUCTOR_ITERATIONS
+static struct { u32 index; void (*destructor)(void *); } key_destructors[MaxKeyDestructors];
+static int key_destructor_count;
+
+static void run_key_destructors(void)
+{
+    int count = __atomic_load_n(&key_destructor_count, __ATOMIC_ACQUIRE);
+    // A destructor may set a key again: look again, a few times, as pthreads does.
+    for (int pass = 0; pass < DestructorPasses; pass++) {
+        int called = 0;
+        for (int i = 0; i < count; i++) {
+            void (*destructor)(void *) = __atomic_load_n(&key_destructors[i].destructor, __ATOMIC_ACQUIRE);
+            if (!destructor)
+                continue;
+            u32 index = key_destructors[i].index;
+            void *value = TlsGetValue(index);
+            if (value) {
+                TlsSetValue(index, 0);
+                destructor(value);
+                called = 1;
+            }
+        }
+        if (!called)
+            break;
+    }
+}
+
 static u32 run_thread(void *parameter)
 {
     ThreadStart start = *(ThreadStart *)parameter;
     HeapFree(GetProcessHeap(), 0, parameter);
     start.start(start.argument);
+    run_key_destructors();
     return 0;
 }
 
@@ -155,11 +224,24 @@ int pthread_join(Handle thread, void **result)
 
 int pthread_key_create(u64 *key, void (*destructor)(void *))
 {
-    (void)destructor;
+    // A slot for the destructor, claimed without ever counting past the
+    // table: a thread ending meanwhile reads only slots below the count.
+    int slot = 0;
+    if (destructor) {
+        slot = __atomic_load_n(&key_destructor_count, __ATOMIC_ACQUIRE);
+        do {
+            if (slot >= MaxKeyDestructors)
+                return 11; // EAGAIN
+        } while (!__atomic_compare_exchange_n(&key_destructor_count, &slot, slot + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    }
     u32 index = TlsAlloc();
     if (index == 0xFFFFFFFF)
-        return 11;
+        return 11; // a claimed slot stays without a destructor: skipped
     *key = index;
+    if (destructor) {
+        key_destructors[slot].index = index;
+        __atomic_store_n(&key_destructors[slot].destructor, destructor, __ATOMIC_RELEASE);
+    }
     return 0;
 }
 
@@ -414,17 +496,69 @@ int __wrap_chdir(const char *path)
 // Universal CRT before this file, so a getenv here would clash with its; the
 // link passes /wrap:getenv instead, which sends calls to getenv here.
 // (Environment.Exit uses the Universal CRT's exit, which flushes its files.)
+//
+// The value is in a buffer of the calling thread's own, valid until that
+// thread's next getenv (Environment copies it at once): one buffer for every
+// thread let a second thread's call rewrite the value while the first was
+// still reading it. The buffer grows to the longest value asked for and is
+// freed when the thread ends (pthread_key_create's destructor above).
+typedef struct { u64 size; char text[]; } EnvBuffer;
+static u32 env_key;
+static int env_key_state; // 0: no key yet, 1: being made, 2: made, 3: none to be had
+
+static void free_env_buffer(void *buffer) { HeapFree(GetProcessHeap(), 0, buffer); }
+
+static char *env_buffer(u64 size)
+{
+    int state = __atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE);
+    if (state != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&env_key_state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            u64 key = 0;
+            int made = pthread_key_create(&key, free_env_buffer) == 0;
+            if (made)
+                env_key = (u32)key;
+            __atomic_store_n(&env_key_state, made ? 2 : 3, __ATOMIC_RELEASE);
+        }
+        while ((state = __atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE)) == 1)
+            Sleep(0);
+        if (state != 2)
+            return 0;
+    }
+    EnvBuffer *buffer = TlsGetValue(env_key);
+    if (buffer && buffer->size >= size)
+        return buffer->text;
+    if (buffer)
+        HeapFree(GetProcessHeap(), 0, buffer);
+    buffer = HeapAlloc(GetProcessHeap(), 0, sizeof(EnvBuffer) + size);
+    if (buffer)
+        buffer->size = size;
+    TlsSetValue(env_key, buffer);
+    return buffer ? buffer->text : 0;
+}
+
 char *__wrap_getenv(const char *name)
 {
-    enum { MaxValue = 32767 }; // the longest a variable can be, in UTF-16
-    static wchar wide_name[256], wide_value[MaxValue];
-    static char value[MaxValue * 3 + 1];
-    if (!MultiByteToWideChar(65001, 0, name, -1, wide_name, 256))
+    wchar wide_name[256];
+    if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, wide_name, 256))
         return 0;
-    u32 length = GetEnvironmentVariableW(wide_name, wide_value, MaxValue);
-    if (length == 0 || length >= MaxValue)
-        return 0;
-    return WideCharToMultiByte(65001, 0, wide_value, -1, value, sizeof value, 0, 0) ? value : 0;
+    for (;;) {
+        u32 needed = GetEnvironmentVariableW(wide_name, 0, 0); // in UTF-16 units, with the NUL
+        if (needed == 0)
+            return 0;
+        // The UTF-16 value, then its UTF-8 (at most 3 bytes a unit) after it.
+        char *text = env_buffer((u64)needed * 2 + (u64)needed * 3);
+        if (!text)
+            return 0;
+        wchar *wide = (wchar *)text;
+        u32 length = GetEnvironmentVariableW(wide_name, wide, needed);
+        if (length == 0)
+            return 0; // removed meanwhile, or empty
+        if (length >= needed)
+            continue; // longer meanwhile: size it again
+        char *value = text + (u64)needed * 2;
+        return WideCharToMultiByte(CP_UTF8, 0, wide, -1, value, (int)needed * 3, 0, 0) ? value : 0;
+    }
 }
 
 // Linux's clock numbers, as lib/Clock.cs passes them: 0 is the wall clock
@@ -1229,8 +1363,18 @@ IMPORT i64 _get_osfhandle(int fd);
 
 #define HANDLE_FD_BASE 0x40000000
 #define HANDLE_FDS 1024
-static struct { Handle handle; int kind; int full; } handle_fds[HANDLE_FDS];
+// users: polls looking at the entry now; closing: closed while they were,
+// so the handle is closed (and the entry free to reuse) when the last ends.
+static struct { Handle handle; int kind; int full; int users; int closing; } handle_fds[HANDLE_FDS];
 static int handle_lock;
+
+static void lock_handles(void)
+{
+    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+
+static void unlock_handles(void) { __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE); }
 
 static int handle_kind(int fd)
 {
@@ -1244,27 +1388,43 @@ static Handle handle_of(int fd) { return handle_fds[fd - HANDLE_FD_BASE].handle;
 // The handle's new fd, or -1 (EMFILE) if the table is full.
 static int add_handle_fd(Handle handle, int kind)
 {
-    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
-        Sleep(0);
+    lock_handles();
     int fd = -1;
     for (int i = 0; i < HANDLE_FDS; i++)
-        if (handle_fds[i].kind == HANDLE_FREE) {
+        if (handle_fds[i].kind == HANDLE_FREE && !handle_fds[i].closing) {
             handle_fds[i].handle = handle;
             handle_fds[i].full = 0;
             __atomic_store_n(&handle_fds[i].kind, kind, __ATOMIC_RELEASE);
             fd = HANDLE_FD_BASE + i;
             break;
         }
-    __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE);
+    unlock_handles();
     if (fd < 0)
         *_errno() = 24; // EMFILE
     return fd;
 }
 
+// Closing an fd a poll in another thread is looking at: the poll sees it
+// closed (POLLNVAL), and the handle stays open until that poll ends, so it
+// never waits on a handle that was closed, or given to something else. A
+// second close of the same fd is EBADF, not a close of whatever has the
+// handle now.
 static int handle_close(int fd)
 {
-    CloseHandle(handle_of(fd));
-    __atomic_store_n(&handle_fds[fd - HANDLE_FD_BASE].kind, HANDLE_FREE, __ATOMIC_RELEASE);
+    int i = fd - HANDLE_FD_BASE;
+    lock_handles();
+    if (handle_fds[i].kind == HANDLE_FREE) {
+        unlock_handles();
+        *_errno() = 9; // EBADF
+        return -1;
+    }
+    Handle handle = handle_fds[i].handle;
+    __atomic_store_n(&handle_fds[i].kind, HANDLE_FREE, __ATOMIC_RELEASE);
+    int in_use = handle_fds[i].users != 0;
+    handle_fds[i].closing = in_use;
+    unlock_handles();
+    if (!in_use)
+        CloseHandle(handle);
     return 0;
 }
 
@@ -1331,57 +1491,83 @@ static short handle_revents(int fd, short events)
     return 0;
 }
 
+// Which entries are the table's and which are sockets is decided once, at
+// the start: an fd closed meanwhile is POLLNVAL from then on, as on Linux,
+// never taken for a socket. The table's entries are held (users) until the
+// poll ends, so their handles stay open.
 static int poll_handles(LinuxPoll *in, unsigned long long count, int timeout)
 {
     u64 start = GetTickCount64();
     u32 nap = 1;
-    LinuxPoll *sockets = 0;
-    unsigned long long socket_count = 0;
-    for (unsigned long long i = 0; i < count; i++)
-        if (!handle_kind(in[i].fd))
-            socket_count++;
-    if (socket_count) {
-        sockets = HeapAlloc(GetProcessHeap(), 0, socket_count * sizeof(LinuxPoll));
-        if (!sockets) {
-            *_errno() = 12; // ENOMEM
-            return -1;
-        }
+    // The sockets' entries for poll_sockets, then a byte per entry: the table's?
+    LinuxPoll *sockets = HeapAlloc(GetProcessHeap(), 0, count * (sizeof(LinuxPoll) + 1));
+    if (!sockets) {
+        *_errno() = 12; // ENOMEM
+        return -1;
     }
+    unsigned char *table = (unsigned char *)(sockets + count);
+    unsigned long long socket_count = 0;
+    lock_handles();
+    for (unsigned long long i = 0; i < count; i++) {
+        table[i] = handle_kind(in[i].fd) != HANDLE_FREE;
+        if (table[i])
+            handle_fds[in[i].fd - HANDLE_FD_BASE].users++;
+        else
+            socket_count++;
+    }
+    unlock_handles();
+    int ready;
     for (;;) {
-        int ready = 0;
+        ready = 0;
         unsigned long long k = 0;
         for (unsigned long long i = 0; i < count; i++) {
-            if (handle_kind(in[i].fd)) {
-                in[i].revents = handle_revents(in[i].fd, in[i].events);
-                if (in[i].revents)
-                    ready++;
-            } else {
+            if (!table[i]) {
                 sockets[k++] = in[i];
+                continue;
             }
+            in[i].revents = handle_kind(in[i].fd) == HANDLE_FREE
+                ? 0x20 // POLLNVAL: closed meanwhile
+                : handle_revents(in[i].fd, in[i].events);
+            if (in[i].revents)
+                ready++;
         }
         if (socket_count) {
             int found = poll_sockets(sockets, socket_count, 0);
             k = 0;
             for (unsigned long long i = 0; i < count; i++)
-                if (!handle_kind(in[i].fd))
+                if (!table[i])
                     in[i].revents = found < 0 ? 1 : sockets[k++].revents;
             ready += found < 0 ? (int)socket_count : found;
         }
         u64 waited = GetTickCount64() - start;
-        if (ready || timeout == 0 || (timeout > 0 && waited >= (u64)timeout)) {
-            if (sockets)
-                HeapFree(GetProcessHeap(), 0, sockets);
-            return ready;
-        }
+        if (ready || timeout == 0 || (timeout > 0 && waited >= (u64)timeout))
+            break;
         u32 left = timeout < 0 ? 0xFFFFFFFF : (u32)((u64)timeout - waited);
-        if (count == 1 && handle_kind(in[0].fd) == HANDLE_PROCESS) {
-            WaitForSingleObject(handle_of(in[0].fd), left); // nothing else to watch: wait for it
+        if (count == 1 && table[0] && handle_kind(in[0].fd) == HANDLE_PROCESS) {
+            // Nothing else to watch: wait for it. The handle is held open
+            // (users) even if another thread closes the fd meanwhile; the
+            // wait goes in slices of 100 ms, after each of which the loop
+            // looks again and reports such a close (POLLNVAL).
+            WaitForSingleObject(handle_of(in[0].fd), left < 100 ? left : 100);
             continue;
         }
         Sleep(nap < left ? nap : left);
         if (nap < 10)
             nap++;
     }
+    lock_handles();
+    for (unsigned long long i = 0; i < count; i++) {
+        if (!table[i])
+            continue;
+        int e = in[i].fd - HANDLE_FD_BASE;
+        if (--handle_fds[e].users == 0 && handle_fds[e].closing) {
+            CloseHandle(handle_fds[e].handle);
+            handle_fds[e].closing = 0;
+        }
+    }
+    unlock_handles();
+    HeapFree(GetProcessHeap(), 0, sockets);
+    return ready;
 }
 
 // pipe2: a real anonymous pipe, both ends kept to this program (not

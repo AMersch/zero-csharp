@@ -16,7 +16,7 @@ root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$here/Program.cs" "$work/"
+cp "$here/Program.cs" "$root/scripts/zerocore-shims.cs" "$work/"
 # Interfaces.cs is left out: the collections implement .NET's own interfaces here,
 # so arrays and .NET's collections are ICollection<T> to them, as in zero mode.
 for f in EmptyEnumerators List Dictionary HashSet Queue ArraySortHelper HashHelpers; do
@@ -41,6 +41,16 @@ namespace ZeroCollections
     {
         internal static T[] NewArray<T>(int length, CollectionHome home) => new T[length];
         internal static void Free(object array, CollectionHome home) { }
+        internal static unsafe System.Exception CallUnderMark(ICallUnderMark target, void* state)
+        {
+            target.Call(state);
+            return null;
+        }
+    }
+
+    internal unsafe interface ICallUnderMark
+    {
+        void Call(void* state);
     }
 }
 EOT

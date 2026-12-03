@@ -78,6 +78,7 @@ Word counts: 5 distinct, the = 3, and = 2, bat = 1, dog = 0
 500 keys, 250 even ones removed: Count 250, odd keys intact: 250, foreach: 250 pairs summing to 20833250
 key0 gone: True, key499 = 249001
 StrDict<string>: ok = fine x2, Count 1
+StrDict<Box> and <string> of new values: 40 boxes found, clone sums 1200, texts sum 8400
 default(StrDict): Count 0, Set returns False, found: False
 
 --- RefDict<int, string> ---

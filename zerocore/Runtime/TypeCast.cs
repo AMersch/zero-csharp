@@ -10,25 +10,32 @@ namespace System.Runtime
     //
     // Supported: casts to classes and to interfaces, and to array types: an
     // array's exact type, and by covariance an array of classes (string[] as
-    // object[]). Not supported, and reported as such instead of giving a wrong
-    // answer: generic variance (IEnumerable<string> as IEnumerable<object>),
-    // covariance of arrays of arrays, and the generic interfaces of arrays
-    // (IList<T>).
+    // object[], string[][] as object[][]). Not supported, and reported as such
+    // instead of giving a wrong answer: generic variance (IEnumerable<string>
+    // as IEnumerable<object>, a Func<string> cast to a Func<object>) and the
+    // generic interfaces of arrays (a string[] as an IList<object>). The
+    // compiler answers `is` and `as` for a sealed class (a delegate type)
+    // itself, with an exact comparison: those say no, with no stop.
     internal static unsafe class TypeCast
     {
         private static object IsInstanceOfClass(MethodTable* target, object obj)
         {
             if (obj == null || IsDerivedFrom(obj.m_pEEType, target))
                 return obj;
+            // A generic delegate type is a class that can be variant (a
+            // Func<string> is a Func<object>); no other class is. The program
+            // stops saying so, instead of an answer .NET wouldn't give. (The
+            // compiler answers `is` and `as` for a sealed delegate type
+            // itself, so only a cast gets here.)
+            if (target->HasGenericVariance)
+                ThrowHelpers.Fail(RuntimeFailure.InvalidCast, "Casts that need generic variance aren't supported");
             return null;
         }
 
         private static object IsInstanceOfInterface(MethodTable* target, object obj)
         {
-            if (obj == null || Implements(obj.m_pEEType, target))
+            if (obj == null || ImplementsOrFails(obj.m_pEEType, target))
                 return obj;
-            if (target->HasGenericVariance)
-                Environment.FailFast("Casts that need generic variance aren't supported");
             return null;
         }
 
@@ -41,29 +48,60 @@ namespace System.Runtime
             if (!target->IsParameterized)
                 return IsInstanceOfClass(target, obj);
 
-            // An array type: only an array of exactly that type matches.
-            MethodTable* type = obj.m_pEEType;
-            if (type == target)
+            if (ArrayFits(obj.m_pEEType, target))
                 return obj;
-            if (type->IsParameterized && type->ElementType != target->ElementType)
-            {
-                // An array of structs matches no other array type (.NET also
-                // lets int[] pass as uint[], and an enum's array as its
-                // underlying type's; not here).
-                MethodTable* from = type->ElementType, to = target->ElementType;
-                if (IsValueType(from) || IsValueType(to))
-                    return null;
-                // Arrays of classes match by covariance, as in .NET: a
-                // string[] is an object[] and an IComparable[]. Storing into
-                // one checks each element (StelemRef), so that stays safe.
-                if (to->IsInterface)
-                    return Implements(from, to) ? obj : null;
-                if (!to->IsParameterized)
-                    return IsDerivedFrom(from, to) ? obj : null;
-                // string[][] as object[][]: covariance one level down.
-                Environment.FailFast("Casts between arrays of arrays aren't supported");
-            }
+            ArrayMayVary(obj.m_pEEType, target);
             return null;
+        }
+
+        // Whether an object of array type `type` is a `target`, an array
+        // type: the same type, or by covariance, as in .NET, an array of
+        // classes as an array of their base class or interface (a string[] is
+        // an object[] and an IComparable[]), and an array of arrays as an
+        // array of arrays they are (a string[][] is an object[][]). Storing
+        // into one checks each element (StelemRef), and a Span or Memory over
+        // one checks the array's type (ArrayTypeCheck), so that stays safe.
+        private static bool ArrayFits(MethodTable* type, MethodTable* target)
+        {
+            if (type == target)
+                return true;
+            // The same kind of array: a string[,] is no object[] (an
+            // array's base size grows with its rank).
+            if (!type->IsParameterized || type->ElementTypeKind != target->ElementTypeKind
+                || type->BaseSize != target->BaseSize
+                || (type->ElementTypeKind != SzArrayKind && type->ElementTypeKind != ArrayKind))
+                return false;
+            MethodTable* from = type->ElementType, to = target->ElementType;
+            // An array of structs matches no other array type (.NET also lets
+            // int[] pass as uint[], and an enum's array as its underlying
+            // type's; not here), nor does an array of pointers.
+            if (from == to || !IsReference(from) || !IsReference(to))
+                return false;
+            if (to->IsInterface)
+                return Implements(from, to);
+            if (to->IsParameterized)
+                return ArrayFits(from, to);
+            // An array of interfaces is an object[] (an interface's method
+            // table has no base type to follow).
+            if (from->IsInterface)
+                return to->BaseType == null;
+            return IsDerivedFrom(from, to);
+        }
+
+        // type is no array of target's kind by ArrayFits: stop where generic
+        // variance, which it doesn't follow, could make it one (an
+        // IEnumerable<string>[] is an IEnumerable<object>[]). Not part of
+        // ArrayFits, so the variance code is only linked by casts.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ArrayMayVary(MethodTable* type, MethodTable* target)
+        {
+            // One-dimensional arrays of an interface and of a class (not of
+            // arrays of them: those are answered no).
+            if (type->ElementTypeKind != SzArrayKind || target->ElementTypeKind != SzArrayKind)
+                return;
+            MethodTable* from = type->ElementType, to = target->ElementType;
+            if (to->IsInterface && !from->IsParameterized && IsReference(from))
+                ImplementsOrFails(from, to);
         }
 
         private static bool IsInstanceOfException(MethodTable* target, object obj)
@@ -109,8 +147,61 @@ namespace System.Runtime
             return false;
         }
 
-        // .NET's EETypeElementType for System.Array.
+        // .NET's EETypeElementType for System.Array, a multi-dimensional
+        // array, a one-dimensional one, and a byref, pointer and function
+        // pointer.
         private const int SystemArrayKind = 0x16;
+        private const int ArrayKind = 0x17;
+        private const int SzArrayKind = 0x18;
+        private const int ByRefKind = 0x19;
+
+        // A type an object can be, or an element of an array of references:
+        // not a struct, a pointer or a byref.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool IsReference(MethodTable* type)
+            => !IsValueType(type) && type->ElementTypeKind < ByRefKind;
+
+        // Generic variance isn't supported: rather than a wrong answer (an
+        // IEnumerable<string>[] is an IEnumerable<object>[] in .NET), the
+        // program stops, as for a cast to such an interface; but only where
+        // variance could change the answer (an Exception is no
+        // IComparable<string> whatever the variance).
+        private static bool ImplementsOrFails(MethodTable* type, MethodTable* target)
+        {
+            if (Implements(type, target))
+                return true;
+            // An array of classes implements the generic interfaces of its
+            // element's base types too, as .NET does (a string[] is an
+            // IList<object>, though IList<T> isn't variant).
+            if ((target->HasGenericVariance || (type->IsParameterized && target->IsGeneric)) && MayVary(type, target))
+                StopForVariance();
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void StopForVariance()
+            => Environment.FailFast("Casts that need generic variance aren't supported");
+
+        // Whether variance might turn type into target, told cheaply (a
+        // program with interface casts carries this): type, or one of its
+        // interfaces, must have variance itself, and variance never applies
+        // to structs, so an IEnumerable<int> (one type parameter, a struct
+        // for it) is never reached by variance. Otherwise it may be.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static bool MayVary(MethodTable* type, MethodTable* target)
+        {
+            if (target->GenericDefinition->BaseSize == 1 && !IsReference(target->FirstGenericArgument))
+                return false;
+            if (type->HasGenericVariance)
+                return true;
+            MethodTable** map = type->InterfaceMap;
+            for (int i = 0; i < type->NumInterfaces; i++)
+            {
+                if (map[i]->HasGenericVariance)
+                    return true;
+            }
+            return false;
+        }
 
         // .NET's EETypeElementType: Boolean (2) up to Nullable (18) are structs.
         private static bool IsValueType(MethodTable* type)
@@ -133,18 +224,40 @@ namespace System.Runtime
         // check is what lets a string[] be passed as an object[] safely.
         private static void StelemRef(object[] array, nint index, object obj)
         {
+            if (!TryStore(array, index, obj))
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+        }
+
+        // array[index] = obj as .NET's Array.Copy stores between arrays of
+        // reference types: an object that isn't of the element type throws
+        // InvalidCastException. Not through the virtual Array.SetItem, which
+        // would be compiled for every array type in the program.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void StoreCast(object[] array, int index, object obj)
+        {
+            if (!TryStore(array, index, obj))
+                ThrowInvalidCast();
+        }
+
+        // Stores obj if it's of the array's element type: exactly, or derived
+        // from it, or implementing it; into an array of arrays (object[][])
+        // an array that is one by covariance too (a string[]), as in .NET.
+        // Not by generic variance.
+        private static bool TryStore(object[] array, nint index, object obj)
+        {
             ref object element = ref ElementAt(array, index);
             if (obj != null)
             {
                 MethodTable* elementType = array.m_pEEType->ElementType;
                 MethodTable* type = obj.m_pEEType;
-                bool fits = elementType->IsInterface ? Implements(type, elementType)
-                    : elementType->IsParameterized ? type == elementType
-                    : IsDerivedFrom(type, elementType);
-                if (!fits)
-                    ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+                if (type != elementType
+                    && !(elementType->IsInterface ? Implements(type, elementType)
+                        : elementType->IsParameterized ? ArrayFits(type, elementType)
+                            : IsDerivedFrom(type, elementType)))
+                    return false;
             }
             element = obj;
+            return true;
         }
 
         // ref array[index], for arrays of reference types.

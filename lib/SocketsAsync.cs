@@ -26,9 +26,11 @@
 // - One receive (ReceiveAsync, ReceiveFromAsync) and one send at a time on a
 //   socket: starting another while one waits ends the program. .NET queues
 //   them. Likewise one AcceptAsync and one ConnectAsync.
-// - A failure ends the program as SocketException would, when it happens.
-//   NetworkStream's ReadAsync and WriteAsync don't: as Read and Write, they
-//   return 0 (or drop the bytes) and set Error.
+// - A failure faults the task with a SocketException, as in .NET: awaiting
+//   it throws, which ends the program unless a Catch.Run (Catch.RunAsync
+//   around the await) is waiting for it. NetworkStream's ReadAsync and
+//   WriteAsync don't fail: as Read and Write, they return 0 (or drop the
+//   bytes) and set Error.
 // - Canceling the token cancels the task, as in .NET, and awaiting a canceled
 //   task ends the program (see lib/Tasks.cs). NetworkStream again doesn't:
 //   canceled, ReadAsync returns 0 with Error OperationAborted, and the next
@@ -36,13 +38,13 @@
 //   too (in .NET they don't), returning 0 with Error TimedOut. So an async
 //   server can drop a slow client without ending the program.
 // - Closing a socket wakes its waiting operations: Socket's tasks (and
-//   TcpListener's, UdpClient's) are canceled, where .NET's fault with
-//   OperationAborted, and NetworkStream's return 0 with Error OperationAborted.
-//   To stop an accept loop, Stop the listener (or cancel a token), and await
-//   the accept as a plain Task with SuppressThrowing, then look at IsCanceled:
+//   TcpListener's, UdpClient's) fault with OperationAborted, as in .NET, and
+//   NetworkStream's return 0 with Error OperationAborted. To stop an accept
+//   loop without a throw, Stop the listener (or cancel a token), await the
+//   accept as a plain Task with SuppressThrowing, then look at IsCompletedSuccessfully:
 //     Task<TcpClient> next = listener.AcceptTcpClientAsync();
 //     await ((Task)next).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-//     if (next.IsCanceled) return;
+//     if (!next.IsCompletedSuccessfully) return;
 
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -69,6 +71,8 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
     Registration? _onCancel;
     CancellationTokenRegistration _registration;
     long _deadline;
+    int _fd;                        // while waiting: the socket's number, held by Socket.Enter
+    Catch.Ticket _used;             // and what Socket.Leave gives back
     bool _waiting;
     // Quiet (NetworkStream's, and ConnectAsync(host)'s tries): failures and
     // cancellation complete with Result, and Error says why, rather than
@@ -97,50 +101,67 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         _quiet = quiet || stream != null;
         _stream = stream;
         Error = SocketError.Success;
-        int fd = (int)Socket.Handle;
+        int fd = Socket.Enter(out Catch.Ticket used);
         if (fd < 0)
         {
+            // As .NET: a call on a closed socket throws.
+            if (!_quiet)
+                throw new ObjectDisposedException("Socket");
             Error = SocketError.OperationAborted;
             return Now();
         }
         if (cancellationToken.IsCancellationRequested)
         {
+            Socket.Leave(used);
             if (!_quiet)
                 return ValueTask.FromCanceled<TResult>(cancellationToken);
             Error = SocketError.OperationAborted;
             return Now();
         }
         if (Attempt(fd))
+        {
+            Socket.Leave(used);
             return Now();
+        }
+        _fd = fd;
+        _used = used;
         _waiting = true;
         _deadline = deadline;
         _task.Reset();
         Wait(fd);
         if (cancellationToken.CanBeCanceled)
         {
-            _onCancel ??= new Registration(null, null, s_cancel, this);
+            if (_onCancel == null)
+                using (Socket.Home.Enter())
+                    _onCancel = new Registration(null, null, s_cancel, this);
             _registration = cancellationToken.Attach(_onCancel);
         }
         return new ValueTask<TResult>(_task);
     }
 
-    // Done without waiting.
+    // Done without waiting. A failure comes in the task, as in .NET, not
+    // thrown by the call (Task.WhenAll of two connects gets both).
     ValueTask<TResult> Now()
     {
+        if (Error != SocketError.Success && !_quiet)
+            return new ValueTask<TResult>(FaultedTask.Of<TResult>(new SocketException((int)Error)));
         Report();
         return new ValueTask<TResult>(Result);
     }
 
-    // A failure: the stream's Error, or the end of the program.
+    // A quiet operation's failure: the stream's Error.
     void Report()
     {
-        if (Error == SocketError.Success)
+        if (Error == SocketError.Success || _stream == null)
             return;
-        if (!_quiet)
-            throw new SocketException((int)Error);
-        if (_stream != null && _stream.Error == SocketError.Success)
+        if (_stream.Error == SocketError.Success)
             _stream.Error = Error;
+        if (Partly)
+            _stream.WriteFailure = Error; // later writes are dropped
     }
+
+    // Whether some of it was done before it stopped: a send cut off part way.
+    protected virtual bool Partly => false;
 
     void Wait(int fd)
     {
@@ -154,31 +175,31 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         }
     }
 
+    // Called on Fiber.Run's stack, under whatever object scope that thread
+    // has open: what it makes (a SocketException, an accepted Socket, what
+    // the task's observers make) comes from the socket's home instead.
     internal override void Ready(short revents)
     {
-        if (revents == Fiber.Cancelled)
+        using (Socket.Home.Enter())
+            ReadyHere(revents);
+    }
+
+    void ReadyHere(short revents)
+    {
+        if (revents == Fiber.Cancelled || (revents != Fiber.TimedOut && Socket.Handle < 0))
         {
-            // The socket was closed: canceled, as .NET's task would fault
-            // with OperationAborted (a stream's ReadAsync returns 0).
-            Finish(canceled: true);
-            return;
+            // The socket was closed while it waited: OperationAborted, as in
+            // .NET (a stream's ReadAsync returns 0 with that Error).
+            Error = SocketError.OperationAborted;
         }
-        if (revents == Fiber.TimedOut)
+        else if (revents == Fiber.TimedOut)
         {
             Error = SocketError.TimedOut;
         }
-        else
+        else if (!Attempt(_fd))
         {
-            int fd = (int)Socket.Handle;
-            if (fd < 0)
-            {
-                Error = SocketError.OperationAborted;
-            }
-            else if (!Attempt(fd))
-            {
-                Wait(fd); // not ready after all
-                return;
-            }
+            Wait(_fd); // not ready after all
+            return;
         }
         Finish(canceled: false);
     }
@@ -197,6 +218,9 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
         _registration.Dispose();
         _registration = default;
         _waiting = false;
+        Catch.Ticket used = _used;
+        _used = default;
+        Socket.Leave(used); // may close the socket, if Close waited for this
         if (canceled)
         {
             if (!_quiet)
@@ -205,6 +229,14 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
                 return;
             }
             Error = SocketError.OperationAborted;
+        }
+        // Not thrown: this runs on Fiber.Run's stack (PollIO), not in the
+        // code that awaits. The task faults, as in .NET, and the await
+        // throws it there.
+        if (Error != SocketError.Success && !_quiet)
+        {
+            _task.Fail(new SocketException((int)Error));
+            return;
         }
         Report();
         _task.TrySetResult(Result);
@@ -266,6 +298,8 @@ internal sealed class SendOperation(Socket socket) : SocketOperation<int>(socket
         Socket.Failed(error);
         return true;
     }
+
+    protected override bool Partly => Result > 0 && Result < _bytes.Length;
 }
 
 // Accept: Result is the new connection's socket.
@@ -353,7 +387,9 @@ internal sealed class Mapped<TIn, TOut> : Observer
 
     internal override void Completed(Task task)
     {
-        if (task.IsCanceled)
+        if (task.IsFaulted)
+            _result.Fail(task._exception!);
+        else if (task.IsCanceled)
             _result.Complete(true);
         else
             _result.TrySetResult(_map(((Task<TIn>)task)._result));
@@ -392,13 +428,55 @@ public partial class Socket
     AcceptOperation? _accepting;
     ConnectOperation? _connecting;
 
-    internal ReceiveOperation Receiving => _receiving ??= new ReceiveOperation(this);
-    internal SendOperation Sending => _sending ??= new SendOperation(this);
+    // Made on first use, from the socket's home (ObjectHome).
+    internal ReceiveOperation Receiving
+    {
+        get
+        {
+            if (_receiving == null)
+                using (Home.Enter())
+                    _receiving = new ReceiveOperation(this);
+            return _receiving;
+        }
+    }
+
+    internal SendOperation Sending
+    {
+        get
+        {
+            if (_sending == null)
+                using (Home.Enter())
+                    _sending = new SendOperation(this);
+            return _sending;
+        }
+    }
+
+    AcceptOperation Accepting
+    {
+        get
+        {
+            if (_accepting == null)
+                using (Home.Enter())
+                    _accepting = new AcceptOperation(this);
+            return _accepting;
+        }
+    }
+
+    ConnectOperation Connecting
+    {
+        get
+        {
+            if (_connecting == null)
+                using (Home.Enter())
+                    _connecting = new ConnectOperation(this);
+            return _connecting;
+        }
+    }
 
     /// <summary>
     /// Receives what has arrived, up to buffer.Length bytes, waiting while
     /// nothing has; 0 when the other end has shut its sending down. Failing
-    /// ends the program.
+    /// faults the task (SocketException).
     /// </summary>
     public ValueTask<int> ReceiveAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         => Receiving.Start(buffer, SocketFlags.None, null, null, 0, cancellationToken);
@@ -407,7 +485,7 @@ public partial class Socket
     public ValueTask<int> ReceiveAsync(Memory<byte> buffer, SocketFlags socketFlags, CancellationToken cancellationToken = default)
         => Receiving.Start(buffer, socketFlags, null, null, 0, cancellationToken);
 
-    /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing ends the program.</summary>
+    /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing faults the task (SocketException).</summary>
     public ValueTask<int> SendAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
         => Sending.Start(buffer, SocketFlags.None, null, null, 0, cancellationToken);
 
@@ -427,19 +505,19 @@ public partial class Socket
     public ValueTask<int> SendToAsync(ReadOnlyMemory<byte> buffer, EndPoint remoteEP, CancellationToken cancellationToken = default)
         => Sending.Start(buffer, SocketFlags.None, ToIP(remoteEP), null, 0, cancellationToken);
 
-    /// <summary>The next connection, once one comes. Failing ends the program.</summary>
+    /// <summary>The next connection, once one comes. Failing faults the task (SocketException).</summary>
     public Task<Socket> AcceptAsync() => AcceptAsync(CancellationToken.None).AsTask();
 
     /// <summary>The next connection, once one comes, or canceled with the token.</summary>
     public ValueTask<Socket> AcceptAsync(CancellationToken cancellationToken)
-        => (_accepting ??= new AcceptOperation(this)).Start(cancellationToken);
+        => Accepting.Start(cancellationToken);
 
-    /// <summary>Connects to the endpoint. Failing ends the program.</summary>
+    /// <summary>Connects to the endpoint. Failing faults the task (SocketException).</summary>
     public Task ConnectAsync(EndPoint remoteEP) => ConnectAsync(remoteEP, CancellationToken.None).AsTask();
 
-    /// <summary>Connects to the endpoint, or is canceled with the token (a way to time a connection out). Failing ends the program.</summary>
+    /// <summary>Connects to the endpoint, or is canceled with the token (a way to time a connection out). Failing faults the task (SocketException).</summary>
     public ValueTask ConnectAsync(EndPoint remoteEP, CancellationToken cancellationToken)
-        => Untyped((_connecting ??= new ConnectOperation(this)).Start(ToIP(remoteEP), false, cancellationToken));
+        => Untyped(Connecting.Start(ToIP(remoteEP), false, cancellationToken));
 
     /// <summary>Connects to the address and port.</summary>
     public Task ConnectAsync(IPAddress address, int port) => ConnectAsync(new IPEndPoint(address, port));
@@ -453,14 +531,14 @@ public partial class Socket
 
     /// <summary>
     /// Connects to a host name's port, trying each of its addresses in turn.
-    /// Failing, or the token's cancellation, ends the program (a canceled
-    /// await would too).
+    /// Failing faults the task (SocketException); the token cancels it.
     /// </summary>
     public async ValueTask ConnectAsync(string host, int port, CancellationToken cancellationToken)
     {
         IPAddress[] addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
-        var connecting = _connecting ??= new ConnectOperation(this);
+        ConnectOperation connecting = Connecting;
         SocketError error = SocketError.HostNotFound;
+        bool tried = false;
         foreach (IPAddress address in addresses)
         {
             IPAddress target = address;
@@ -471,6 +549,10 @@ public partial class Socket
                 else
                     continue;
             }
+            // A new socket after a failed try (see Renew).
+            if (tried && (error = Renew()) != SocketError.Success)
+                throw new SocketException((int)error);
+            tried = true;
             // Quiet: a failure goes on to the next address.
             if (await connecting.Start(new IPEndPoint(target, port), true, cancellationToken))
                 return;
@@ -502,12 +584,13 @@ public partial class NetworkStream
 
     /// <summary>
     /// Sends all of the bytes; on a broken connection, a WriteTimeout that ran
-    /// out or a canceled token, it stops, and Error says why.
+    /// out or a canceled token, it stops, and Error says why. Stopped part
+    /// way, later writes are dropped (see Error).
     /// </summary>
     public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
     {
         EnsureOpen();
-        if (!Usable())
+        if (!Writable())
             return default;
         ValueTask<int> sending = Socket.Sending.Start(buffer, SocketFlags.None, null, this, SocketNative.Deadline(Socket.SendTimeout), cancellationToken);
         return sending._task == null ? default : new ValueTask(sending._task);
@@ -516,7 +599,7 @@ public partial class NetworkStream
 
 public partial class TcpListener
 {
-    /// <summary>The next connection as a TcpClient, once one comes. Failing ends the program.</summary>
+    /// <summary>The next connection as a TcpClient, once one comes. Failing faults the task (SocketException).</summary>
     public Task<TcpClient> AcceptTcpClientAsync() => AcceptTcpClientAsync(CancellationToken.None).AsTask();
 
     // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
@@ -535,7 +618,7 @@ public partial class TcpListener
 
 public partial class TcpClient
 {
-    /// <summary>Connects to the address and port. Failing ends the program.</summary>
+    /// <summary>Connects to the address and port. Failing faults the task (SocketException).</summary>
     public Task ConnectAsync(IPAddress address, int port) => _socket.ConnectAsync(address, port);
 
     /// <summary>Connects to the address and port, or is canceled with the token.</summary>
@@ -556,7 +639,18 @@ public partial class TcpClient
 
 public partial class UdpClient
 {
-    byte[]? _datagram; // 64 KB, for ReceiveAsync, which then copies what came
+    byte[]? _datagram; // 64 KB, for Receive and ReceiveAsync, which then copy what came
+
+    byte[] Datagram
+    {
+        get
+        {
+            if (_datagram == null)
+                using (_home.Enter())
+                    _datagram = new byte[65536];
+            return _datagram;
+        }
+    }
 
     /// <summary>The next datagram, in a new array, and where it came from.</summary>
     public Task<UdpReceiveResult> ReceiveAsync() => ReceiveAsync(CancellationToken.None).AsTask();
@@ -564,7 +658,7 @@ public partial class UdpClient
     /// <summary>The next datagram, in a new array, and where it came from; or canceled with the token.</summary>
     public ValueTask<UdpReceiveResult> ReceiveAsync(CancellationToken cancellationToken)
     {
-        byte[] buffer = _datagram ??= new byte[65536];
+        byte[] buffer = Datagram;
         var from = new IPEndPoint(IPAddress.Any, 0);
         return Mapped<int, UdpReceiveResult>.Map(_socket.Receiving.Start(buffer, SocketFlags.None, from, null, 0, cancellationToken), n =>
         {

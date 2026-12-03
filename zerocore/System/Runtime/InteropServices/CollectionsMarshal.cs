@@ -7,10 +7,13 @@ namespace System.Runtime.InteropServices
     {
         /// <summary>
         /// The items of <paramref name="list"/>, in its own array: empty for
-        /// null. The span stops being the list's items when the list grows,
-        /// and nothing checks that the list isn't changed while it's in use.
+        /// null. When the list grows it moves to a new array and frees this
+        /// one (if it came from the heap), so the span must not be used after
+        /// that; nothing checks that the list isn't changed while it's in
+        /// use. The list's own AddRange and InsertRange take it as their
+        /// source safely.
         /// </summary>
         public static Span<T> AsSpan<T>(List<T> list)
-            => list == null ? default : new Span<T>(list._items, 0, list._size);
+            => list == null ? default : ArrayTypeCheck.Own(list._items, 0, list._size);
     }
 }

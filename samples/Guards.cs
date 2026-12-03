@@ -28,6 +28,7 @@ public static class Program
             Console.WriteLine("  restore-after-reset  a mark from before a Reset()");
             Console.WriteLine("  list-after-reset     a list used after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-grew-in-scope   an older list that grew inside a scope, used after it (DebugChecks)");
+            Console.WriteLine("  shadow-overflow      recursion past the shadow stack's end (microcontrollers only)");
             Console.WriteLine("  map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)");
             Console.WriteLine("  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)");
             Console.WriteLine("  builder-grew-in-place  the same for a StrBuilder (DebugChecks)");
@@ -43,6 +44,7 @@ public static class Program
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
+            Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
@@ -54,6 +56,9 @@ public static class Program
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
             Console.WriteLine("  range-too-long       an array range that ends past the array");
+            Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
+            Console.WriteLine("  delegate-variance    a Func<string> cast to a Func<object>");
+            Console.WriteLine("  array-as-ilist       a string[] tested as an IList<object>");
             Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
             Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");
             Console.WriteLine("  min-of-none          a query Min with no items");
@@ -62,6 +67,7 @@ public static class Program
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
+            Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
             Console.WriteLine("  null-string-query    a query over a null string");
             Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
             Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
@@ -112,6 +118,11 @@ public static class Program
             case "restore-after-reset": RestoreAfterReset(); break;
             case "list-after-reset": ListAfterReset(); break;
             case "list-grew-in-scope": ListGrewInScope(); break;
+            case "shadow-overflow":
+                SixteenRefs refs = default;
+                refs.A = refs.H = refs.P = s_word;
+                Console.WriteLine(Deeper(0, refs));
+                break;
             case "map-query-grew-in-scope": MapQueryGrewInScope(); break;
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
@@ -127,6 +138,7 @@ public static class Program
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
+            case "copyout-after-close": CopyOutAfterClose(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
@@ -138,6 +150,9 @@ public static class Program
             case "debug-assert": DebugAssert(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
             case "range-too-long": RangeTooLong(Opaque(10)); break;
+            case "array-variance-cast": Console.WriteLine(Boxed(new IEnumerable<string>[1]) is IEnumerable<object>[]); break;
+            case "delegate-variance": Console.WriteLine((Func<object>)Boxed((Func<string>)(() => "x")) != null); break;
+            case "array-as-ilist": Console.WriteLine(Boxed(new string[1]) is IList<object>); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
@@ -156,6 +171,13 @@ public static class Program
                 HashSet<int> seen = new() { 1, Opaque(2), 3 };
                 foreach (int item in seen.AsQuery().Where(static x => x > 1))
                     seen.Add(item * 10);
+                break;
+            case "set-grew-in-predicate":
+                // Full at 3: the Add moves the items to a new array, and
+                // RemoveWhere reads on in the old one, as .NET's does, until
+                // its index runs past the end: .NET throws this too.
+                HashSet<int> full = new() { 1, Opaque(2), 3 };
+                full.RemoveWhere(x => { if (x == 3) full.Add(103); return false; });
                 break;
             case "list-parallel-grown":
                 List<int> grown = new() { 1, Opaque(2), 3 };
@@ -267,6 +289,30 @@ public static class Program
         unsafe { arena.Reset(); }
         list.Add(2);
         // docs:end
+    }
+
+    // Sixteen references, passed on and used after the call: they must be
+    // kept across it, on the shadow stack (where locals that hold
+    // references live on the microcontrollers), and each frame there is
+    // bigger than its machine stack frame, so the shadow stack runs out
+    // first. test.sh runs this only there; elsewhere there's no shadow
+    // stack, and the machine stack's own overflow ends the program
+    // differently.
+    struct SixteenRefs
+    {
+        public string A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P;
+    }
+
+    static string s_word = "deep";
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Deeper(int depth, SixteenRefs refs)
+    {
+        SixteenRefs next = refs;
+        next.A = refs.P;
+        next.P = refs.A;
+        int below = Deeper(depth + 1, next);
+        return below + refs.A.Length + refs.H.Length + refs.P.Length;
     }
 
     // The map's entries moved into the scope's memory as it grew; a query
@@ -436,6 +482,19 @@ public static class Program
             unsafe { frame.Destroy(); }
             Opaque(new int[4].Length);
         }
+    }
+
+    // `using (objects)` closes a copy: the variable's own copy still says
+    // open, but its scope isn't, and CopyOut would allocate with what was in
+    // effect before it.
+    static void CopyOutAfterClose()
+    {
+        Arena frame = Arena.Create(1024, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            Opaque(new int[4].Length);
+        Opaque(objects.CopyOut("kept").Length);
     }
 
     static void Throw()
@@ -953,6 +1012,8 @@ public static class Program
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static object Boxed(object value) => value;
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static string NullText() => null;

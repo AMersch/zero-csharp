@@ -235,10 +235,10 @@ public static class C64
         get => !s_kernalOff;
         set
         {
-            if (!value)
-                c64_keep_time();
             s_kernalOff = !value;
             c64_poke(0xDC0D, value ? 0x81 : 0x7F);     // the timer's interrupt, enabled or not
+            if (!value)
+                c64_keep_time();
         }
     }
 

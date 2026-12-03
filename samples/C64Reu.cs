@@ -87,6 +87,15 @@ public static class Program
         // goes on while the KERNAL's interrupt is off, and so does a sleep:
         // then it counts tenths of a second, on CIA 2's time-of-day clock.
         C64.KernalInterrupt = false;
+        // The first tenth counts when it comes, not after a second one: in
+        // seven frames (140 ms) the clock's tenths are one or two. (The
+        // check below, ten frames, has the second tenth only a frame or two
+        // before its end, and where the clock's tenths fall in it depends on
+        // the machine's start-up; a check that wanted two would be flaky.)
+        long first = Environment.TickCount64;
+        for (int i = 0; i < 7; i++)
+            C64.WaitFrame();
+        first = Environment.TickCount64 - first;
         long started = Environment.TickCount64;
         uint ticks = C64.Ticks;
         for (int i = 0; i < 10; i++)
@@ -99,6 +108,7 @@ public static class Program
         C64.KernalInterrupt = true;
         // Ten frames are 200 ms on a PAL machine (50 a second), 167 on NTSC,
         // here in tenths.
+        Check("the first tenth of a second counts at once", first >= 100 && first <= 200);
         Check("the clock runs with the KERNAL's interrupt off", tenFrames >= 100 && tenFrames <= 300);
         Check("a sleep ends with it off", slept >= 300 && slept <= 450);
         Check("C64.Ticks, the KERNAL's count, stood still", jiffiesStood);

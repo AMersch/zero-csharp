@@ -682,19 +682,31 @@ static void keep_time(void)
     }
 }
 
+// Called once the program has switched the KERNAL's interrupt off (after
+// the switching, so no jiffy can come after it). The first time, it starts
+// the time-of-day clock. Every time, it says the jiffies stand still from
+// here: each tenth counts when it is seen. Waiting to find out from the
+// clock that two tenths passed with no jiffy (what keep_time does when
+// something else stops the interrupt) made the first tenth count late, or,
+// in a short measurement, not at all.
 void cs_c64_keep_time(void)
 {
     if (clock_check)
-        return;
-    volatile unsigned char *control = (volatile unsigned char *)0xDD0E;
-    *control = (*control & 0x7F) | (*(volatile unsigned char *)0x02A6 ? 0x80 : 0);
-    *(volatile unsigned char *)0xDD0F &= 0x7F; // TOD writes set the time, not the alarm
-    TOD2[3] = 0; // writing the hours stops it, the tenths start it again
-    TOD2[2] = 0;
-    TOD2[1] = 0;
-    TOD2[0] = 0;
+        clock_check(); // what passed so far: by jiffies, or the tenths of an earlier stop
+    else {
+        volatile unsigned char *control = (volatile unsigned char *)0xDD0E;
+        *control = (*control & 0x7F) | (*(volatile unsigned char *)0x02A6 ? 0x80 : 0);
+        *(volatile unsigned char *)0xDD0F &= 0x7F; // TOD writes set the time, not the alarm
+        TOD2[3] = 0; // writing the hours stops it, the tenths start it again
+        TOD2[2] = 0;
+        TOD2[1] = 0;
+        TOD2[0] = 0;
+        clock_check = keep_time;
+    }
+    tod_passed(); // tenths up to now are the jiffies' (or counted above)
     tod_jiffies = jiffies();
-    clock_check = keep_time;
+    tod_still = 0;
+    tod_stalled = 1;
 }
 
 // ---- the rest of what zerocore and lib/ import -------------------------------------

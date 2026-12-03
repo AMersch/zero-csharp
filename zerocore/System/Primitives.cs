@@ -293,10 +293,14 @@ namespace System
 
         }
         public override bool Equals(object obj) => obj is float other && Equals(other);
+        // As .NET: every NaN hashes alike, and so do 0 and -0, since Equals
+        // says they're equal. (bits - 1) wraps both zeros above infinity.
         public override int GetHashCode()
         {
-            float value = (float)this == 0 ? 0 : (float)this;
-            return *(int*)&value;
+            uint bits = Bits((float)this);
+            if (((bits - 1) & 0x7FFFFFFF) >= 0x7F800000)
+                bits &= 0x7F800000;
+            return (int)bits;
         }
         public override string ToString() => ToString((string)null);
         public string ToString(string format) => ToString(format, null);
@@ -361,10 +365,12 @@ namespace System
 
         }
         public override bool Equals(object obj) => obj is double other && Equals(other);
+        // As .NET: every NaN hashes alike, and so do 0 and -0 (see float's).
         public override int GetHashCode()
         {
-            double value = (double)this == 0 ? 0 : (double)this;
-            long bits = *(long*)&value;
+            ulong bits = Bits((double)this);
+            if (((bits - 1) & 0x7FFFFFFFFFFFFFFF) >= 0x7FF0000000000000)
+                bits &= 0x7FF0000000000000;
             return unchecked((int)bits ^ (int)(bits >> 32));
         }
         public override string ToString() => ToString((string)null);

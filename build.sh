@@ -58,6 +58,7 @@
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
+#         ./build.sh --c64-must-not-build    check that zero-bitcode refuses tests/c64-must-not-build/*.cs for the C64
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
 #         ./build.sh --generate [Sample...]  only the source generators' code (bin/gen/<Sample>.g.cs)
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
@@ -79,6 +80,7 @@ SMALL_SAMPLES=(
     SmallIntegers
     SmallDoubles
     SmallObjects
+    SmallEquality
     SmallArena
     SmallNative
     SmallLists
@@ -149,6 +151,7 @@ ALL_SAMPLES=(
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -233,6 +236,7 @@ DOS_SAMPLES=(
     ScratchQueries
     Threads
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -381,6 +385,7 @@ ARM_SAMPLES=(
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -430,7 +435,8 @@ ARM_SAMPLES=(
     PicoHardware
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
-# Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
+# Scratch, Links, Unicode and Equality (SmallEquality is its part for small
+# machines) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
@@ -758,7 +764,8 @@ compile_bitcode() {
     rm -rf "$obj"
     mkdir -p "$obj"
 
-    "$BFLAT_DIR/bflat" build-il $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
+    # BITCODE_SOURCES: a program's files instead of the sample's.
+    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
 
     # --directpinvoke binds [DllImport("libc")] and ("libm.so.6") at link time,
     # to the target's C library.
@@ -1022,6 +1029,43 @@ c64_shadow_stack() {
         SmallScratch | SmallFormats | SmallConsoleError) echo 512 ;; # use 112, 164, 172; their heaps need the room
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
+}
+
+# tests/c64-must-not-build/*.cs: C64 programs zero-bitcode must refuse, each
+# with a piece of the message it must give on its first line (// expect:
+# ...). The bitcode is made in the build container, the link (which refuses)
+# on the host.
+build_c64_must_not_build_bitcode() {
+    local file name
+    check_bflat
+    check_dos_ilc
+    build_core "$CORE"
+    build_core "$C64_CORE" -d WASM -d C64
+    build_lib
+    for file in tests/c64-must-not-build/*.cs; do
+        name=$(basename "$file" .cs)
+        BITCODE_SOURCES=$file compile_bitcode "$name" "bin/c64/must-not-build/$name" "$C64_CORE" --Os
+    done
+}
+
+check_c64_must_not_build() {
+    local file name expected out failures=0
+    for file in tests/c64-must-not-build/*.cs; do
+        name=$(basename "$file" .cs)
+        expected=$(sed -n '1s|^// expect: ||p' "$file")
+        if out=$(zero_bitcode c64-link "bin/c64/must-not-build/$name" "$name" c64/runtime.c "bin/c64/must-not-build/$name.prg" \
+                --llvm-mos "$LLVM_MOS" --libm efi/libm 2>&1); then
+            echo "FAIL c64-must-not-build $name: it built"
+            failures=$((failures + 1))
+        elif [ -z "$expected" ] || [[ "$out" != *"$expected"* ]]; then
+            echo "FAIL c64-must-not-build $name: not refused with \"${expected:-(no // expect: line)}\""
+            echo "$out" | tail -2 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   c64-must-not-build $name"
+        fi
+    done
+    return "$failures"
 }
 
 build_c64_programs() {
@@ -1787,6 +1831,11 @@ if [ "${1:-}" = "--native-c64-bitcode" ]; then
     build_c64_bitcode "$@"
     exit 0
 fi
+if [ "${1:-}" = "--native-c64-must-not-build-bitcode" ]; then
+    shift
+    build_c64_must_not_build_bitcode
+    exit 0
+fi
 if [ "${1:-}" = "--native-cx16-bitcode" ]; then
     shift
     build_cx16_bitcode "$@"
@@ -1872,6 +1921,7 @@ case "${1:-}" in
     --cuda) TARGET=cuda; shift ;;
     --uefi) TARGET=uefi; shift ;;
     --must-not-compile) TARGET=must-not-compile; shift ;;
+    --c64-must-not-build) TARGET=c64-must-not-build; shift ;;
     --il) TARGET=il; shift ;;
     --generate) TARGET=generate; shift ;;
     --sdk-payload)
@@ -2241,6 +2291,12 @@ case "$TARGET" in
         run c64-bitcode "$@"
         build_c64_programs "$@"
         ;;
+    c64-must-not-build)
+        check_c64
+        build_bitcode_tool
+        run c64-must-not-build-bitcode
+        check_c64_must_not_build
+        exit $? ;;
     cx16)
         check_cx16
         build_bitcode_tool

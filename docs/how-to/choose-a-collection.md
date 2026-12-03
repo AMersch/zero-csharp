@@ -923,9 +923,12 @@ otherwise answer for the new object with the same id.
 
 `Dict` and `ArenaHashSet` compare keys as .NET's `Dictionary` and `HashSet` do, with
 `EqualityComparer<T>.Default`: a type's own `Equals(T)` if it implements `IEquatable<T>` (every
-primitive does, so `0.0` and `-0.0` are one key), an enum's value, and otherwise a struct's bytes.
-None of it boxes. A struct that overrides `Equals(object)` without implementing `IEquatable<T>` is
-still compared by its bytes: implement `IEquatable<T>` to have your `Equals` used.
+primitive does, so `0.0` and `-0.0` are one key), an enum's value, and otherwise a struct field by
+field, as .NET's `ValueType.Equals` does (a string field by its `Equals`, `0.0` equal to `-0.0`), or
+by the struct's own `Equals(object)` and `GetHashCode` if it has them. None of it boxes, except one
+case: a struct of yours that overrides `Equals(object)` without implementing `IEquatable<T>` gets a
+real box of the other key on each comparison, which nothing frees outside an object scope.
+Implement `IEquatable<T>` to avoid it.
 
 For other rules, name a comparer: `Dict<TKey, TValue, TComparer>` and `ArenaHashSet<T, TComparer>` take an
 unmanaged struct that implements `IEqualityComparer<T>`. It is kept with the collection, so it can

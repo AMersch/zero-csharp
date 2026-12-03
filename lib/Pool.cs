@@ -33,7 +33,7 @@ using System.Collections.Generic;
 using System.Threading;
 
 /// <summary>Finds an item in a <see cref="Pool{T}"/>; refused once the item is removed or moved.</summary>
-public readonly struct Handle<T> : IEquatable<Handle<T>> where T : unmanaged
+public readonly struct Handle<T> : IEquatable<Handle<T>>, IKeepsNoArgument where T : unmanaged
 {
     internal readonly int Index;
     internal readonly uint Generation; // odd for a live item; 0 for the null handle

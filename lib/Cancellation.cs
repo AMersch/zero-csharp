@@ -388,7 +388,7 @@ namespace System.Threading
     }
 
     /// <summary>Asks code to stop early: look at IsCancellationRequested, or Register a callback.</summary>
-    public readonly struct CancellationToken : IEquatable<CancellationToken>
+    public readonly struct CancellationToken : IEquatable<CancellationToken>, IKeepsNoArgument
     {
         readonly CancellationTokenSource? _source;
 

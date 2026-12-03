@@ -59,7 +59,7 @@ namespace System.Device.Gpio
     }
 
     /// <summary>A pin's level, High or Low, as .NET's System.Device.Gpio has it.</summary>
-    public readonly struct PinValue : IEquatable<PinValue>
+    public readonly struct PinValue : IEquatable<PinValue>, IKeepsNoArgument
     {
         readonly byte _value;
 
@@ -107,7 +107,7 @@ namespace Rp2350
     /// and 26 to 28; 25 is its LED). Just the number: copying one is free,
     /// and two with the same number are the same pin.
     /// </summary>
-    public readonly struct Pin : IEquatable<Pin>
+    public readonly struct Pin : IEquatable<Pin>, IKeepsNoArgument
     {
         /// <summary>The GPIO number.</summary>
         public int Number { get; }

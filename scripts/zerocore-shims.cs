@@ -14,6 +14,15 @@ namespace System.Runtime
     }
 }
 
+// zerocore's mark for structs whose Equals(object) keeps nothing
+// (System/Object.cs); nothing reads it under .NET.
+namespace System
+{
+    internal interface IKeepsNoArgument
+    {
+    }
+}
+
 // zerocore's array checks for spans and copies (System/Span.cs), the .NET
 // way: .NET's Span constructor and array stores check the type themselves.
 namespace System

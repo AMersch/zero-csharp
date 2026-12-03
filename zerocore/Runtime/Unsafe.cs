@@ -103,6 +103,12 @@ namespace System.Runtime.CompilerServices
 
         [Intrinsic]
         public static bool IsReferenceOrContainsReferences<T>() => IsReferenceOrContainsReferences<T>();
+
+        // Whether two T are equal exactly when their bytes are: the compiler
+        // answers for each T. False for a struct with a reference, a float or
+        // double, a gap between fields, its own Equals or IEquatable<T>.
+        [Intrinsic]
+        internal static bool IsBitwiseEquatable<T>() => IsBitwiseEquatable<T>();
     }
 }
 

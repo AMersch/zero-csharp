@@ -217,6 +217,7 @@ static class C64
         CheckFatPointers(name, irFiles);
         Ll2Mos.Run(outDir, irFiles);
         Wasm.Convert(Path.Combine(obj, name + ".bc"), Path.Combine(outDir, "data"), new Mos(irFiles));
+        CheckFatPointerData(name, Path.Combine(outDir, "data.s"));
         string external = Path.Combine(obj, name + ".external.o");
         if (File.Exists(external))
             Wasm.Convert(external, Path.Combine(outDir, "external"), new Mos(irFiles));
@@ -399,6 +400,25 @@ static class C64
                         found.Add(m.Groups[1].Value);
         if (found.Count > 0)
             throw Fail($"{name} takes pointers to generic methods over classes (&Method<SomeClass>), which a C64's 16-bit pointers can't hold: call through a generic class's virtual method instead:\n  {string.Join("\n  ", found)}");
+    }
+
+    // The same pointers kept in data: a generic dictionary holds one for
+    // shared code to call, as a struct over a class (S<string>) implementing
+    // IEquatable<S<string>> does through EqualityComparer<S<string>>.Default.
+    // The check above sees only the code; this one the data, where the tag
+    // (sym-2147483648) is cut to 16 bits, and the call hangs the program.
+    static void CheckFatPointerData(string name, string dataFile)
+    {
+        var use = new Regex(@"^\s*\.(short|long|word)\s+""?__fatpointer_([^""\s+-]+)");
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string line in File.ReadLines(dataFile))
+        {
+            Match m = use.Match(line);
+            if (m.Success)
+                found.Add(m.Groups[2].Value);
+        }
+        if (found.Count > 0)
+            throw Fail($"{name} calls generic methods over classes from shared code (through a generic dictionary). Those calls go through \"fat\" pointers, told apart by bit 31, a tag a C64's 16-bit pointers lose: the program would jump into data and hang, so it isn't built. A generic struct over a class that implements IEquatable<T> or IComparable<T>, compared through EqualityComparer<T>.Default or Comparer<T>.Default, gets there: a tuple holding a class, such as (string, int), as a Dictionary or HashSet key, or sorted. Use a struct of your own with IEquatable<T> instead:\n  {string.Join("\n  ", found)}");
     }
 
     public static (int Code, string Log) Capture(string program, IEnumerable<string> arguments)

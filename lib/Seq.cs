@@ -56,7 +56,7 @@
 // GroupBy has to collect every item before it can answer, so it takes an
 // arena, like ToList, and builds the groups there: a list of (key, items)
 // pairs, in the order the keys first appear. It's freed with the arena. Keys
-// are compared by their bytes, as in Dict. Query syntax's `group ... by` can't
+// are compared as in Dict. Query syntax's `group ... by` can't
 // pass an arena, so call GroupBy as a method. CountBy and AggregateBy take
 // an arena too, but keep only one running result per key, not the items.
 //

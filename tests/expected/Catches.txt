@@ -21,6 +21,9 @@ ok   Convert.FromHexString(null) throws ArgumentNullException
 ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)
 ok   and Comparer.Create(null)
+ok   Comparer<object> on two objects without IComparable throws ArgumentException
+ok   an eight-item ValueTuple whose Rest isn't a tuple throws ArgumentException
+ok   and so does comparing a tuple with something else
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
 ok   and so does an object[] stored in a string[][] seen as object[][]
 ok   a Span<object> over a string[] throws ArrayTypeMismatchException

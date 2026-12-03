@@ -2,7 +2,7 @@ namespace System
 {
     // A date with no time of day: the number of days since 0001-01-01, with
     // .NET's members, results and messages. No Calendar overloads.
-    public readonly struct DateOnly : IComparable, IComparable<DateOnly>, IEquatable<DateOnly>, ISpanFormattable
+    public readonly struct DateOnly : IComparable, IComparable<DateOnly>, IEquatable<DateOnly>, ISpanFormattable, IKeepsNoArgument
     {
         private const int MaxDayNumber = DateTime.DaysTo10000 - 1;
 
@@ -85,7 +85,7 @@ namespace System
 
     // A time of day with no date: ticks since midnight, with .NET's members,
     // results and messages. Adding wraps around midnight.
-    public readonly struct TimeOnly : IComparable, IComparable<TimeOnly>, IEquatable<TimeOnly>, ISpanFormattable
+    public readonly struct TimeOnly : IComparable, IComparable<TimeOnly>, IEquatable<TimeOnly>, ISpanFormattable, IKeepsNoArgument
     {
         private const long MaxTimeTicks = TimeSpan.TicksPerDay - 1;
 

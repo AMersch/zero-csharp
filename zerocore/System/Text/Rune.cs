@@ -6,7 +6,7 @@ namespace System.Text
     // A Unicode scalar value (a code point that isn't a surrogate), with
     // .NET's members for making, decoding, encoding, casing and classifying
     // one. Its answers come from the same tables as char's (Unicode 16.0).
-    public readonly struct Rune : IComparable, IComparable<Rune>, IEquatable<Rune>
+    public readonly struct Rune : IComparable, IComparable<Rune>, IEquatable<Rune>, IKeepsNoArgument
     {
         private readonly uint _value;
 

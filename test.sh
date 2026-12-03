@@ -57,6 +57,7 @@ SMALL_SAMPLES=(
     SmallIntegers
     SmallDoubles
     SmallObjects
+    SmallEquality
     SmallArena
     SmallNative
     SmallLists
@@ -127,6 +128,7 @@ SAMPLES=(
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -220,6 +222,7 @@ DOS_SAMPLES=(
     ScratchQueries
     Threads
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -361,6 +364,7 @@ ARM_SAMPLES=(
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -411,7 +415,8 @@ ARM_SAMPLES=(
 NOT_RISCV=" Blink Interrupts Spi Shared Ticks "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
-# formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
+# formats are decoded onto the heap) and Equality (SmallEquality is its part
+# for small machines) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
@@ -1164,6 +1169,8 @@ test_cx16() {
 test_c64() {
     tests/c64-math/run.sh
     tests/c64-libm/run.sh
+    # What zero-bitcode must refuse for the C64 (tests/c64-must-not-build).
+    ./build.sh --c64-must-not-build || failures=$((failures + $?))
     # With 64 bytes less heap than the programs get (ZERO_C64_HEAP_MARGIN,
     # build.sh): a change that takes the last bytes of a program's heap
     # (8 bytes did, twice: #200, #215) fails here, on its own pull request,

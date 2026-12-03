@@ -6,7 +6,10 @@
 // Keys are compared as .NET's Dictionary compares them, by
 // EqualityComparer<TKey>.Default: a type's own Equals(T) if it implements
 // IEquatable<T> (every primitive does, so 0.0 and -0.0 are one key), an
-// enum's value, and a struct's bytes otherwise, all without boxing.
+// enum's value, and a struct field by field otherwise (or by its own Equals
+// and GetHashCode), without boxing, except for a struct of the program's own
+// that overrides Equals(object) without IEquatable<T>: it gets a real box of
+// the other key per comparison (see zerocore's Boxes).
 //
 // Dict<TKey, TValue, TComparer> takes a comparer of your own: an unmanaged
 // struct that implements IEqualityComparer<TKey>, kept in the map's header, so

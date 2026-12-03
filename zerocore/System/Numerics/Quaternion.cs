@@ -1,7 +1,7 @@
 namespace System.Numerics
 {
     // A rotation in 3D, as x i + y j + z k + w, with .NET's members.
-    public struct Quaternion : IEquatable<Quaternion>
+    public struct Quaternion : IEquatable<Quaternion>, IKeepsNoArgument
     {
         public float X;
         public float Y;

@@ -4,7 +4,7 @@ namespace System.Numerics
     // treats this type as a SIMD register, which zero mode's compiler does only
     // for types marked [Intrinsic], so here the operations are scalar code that
     // works on every target. The compiler still vectorizes some of it.
-    public struct Vector2 : IEquatable<Vector2>
+    public struct Vector2 : IEquatable<Vector2>, IKeepsNoArgument
     {
         public float X;
         public float Y;

@@ -236,10 +236,11 @@ Arenas and `lib/`'s collections aren't thread-safe, so give each thread its own;
   `Catch.Run` is how to get it back.
 - **Nothing you `new` is freed**, nor boxed values, concatenated strings or closures, unless an object
   scope is open.
-- **A struct's default `Equals` compares bytes.** A reference field compares by reference, where .NET
-  calls its `Equals`. Records and `IEquatable<T>` compare field by field. `Dict` and `ArenaHashSet` keys
-  follow the same rule, and a struct that overrides `Equals(object)` without implementing
-  `IEquatable<T>` is compared by its bytes there too.
+- **A struct of your own that overrides only `Equals(object)` allocates when compared.** Struct
+  equality is .NET's: field by field, and a struct's own `Equals` and `GetHashCode` are used, also by
+  `Dict` and `ArenaHashSet` keys, without boxing. But a struct that overrides `Equals(object)` without
+  implementing `IEquatable<T>` is handed a real box of the other struct each time (its method could
+  keep it), and nothing frees that outside an object scope. Implement `IEquatable<T>`.
 - **A `Type` has no name.** `typeof` and `GetType()` work for comparing types, and a class without its
   own `ToString` prints `object`.
 - **`[ModuleInitializer]` runs before `Main`, but not everywhere.** Not on the C64, the Commander X16

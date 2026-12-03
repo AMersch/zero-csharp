@@ -23,7 +23,7 @@ namespace System.Threading.Tasks
 {
     /// <summary>An operation that completed at once, or a Task to wait for.</summary>
     [AsyncMethodBuilder(typeof(AsyncValueTaskMethodBuilder))]
-    public readonly struct ValueTask : IEquatable<ValueTask>
+    public readonly struct ValueTask : IEquatable<ValueTask>, IKeepsNoArgument
     {
         internal readonly Task? _task; // null: completed
         internal readonly int _version;
@@ -85,7 +85,7 @@ namespace System.Threading.Tasks
 
     /// <summary>A result there at once, or a Task&lt;T&gt; to wait for.</summary>
     [AsyncMethodBuilder(typeof(AsyncValueTaskMethodBuilder<>))]
-    public readonly struct ValueTask<TResult> : IEquatable<ValueTask<TResult>>
+    public readonly struct ValueTask<TResult> : IEquatable<ValueTask<TResult>>, IKeepsNoArgument
     {
         internal readonly Task<TResult>? _task; // null: _result is it
         internal readonly TResult _result;

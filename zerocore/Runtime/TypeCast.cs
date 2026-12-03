@@ -209,7 +209,7 @@ namespace System.Runtime
 
         // A type's interface map lists everything it implements, including what
         // its base types and its interfaces bring in, so one pass is enough.
-        private static bool Implements(MethodTable* type, MethodTable* target)
+        internal static bool Implements(MethodTable* type, MethodTable* target)
         {
             MethodTable** map = type->InterfaceMap;
             for (int i = 0; i < type->NumInterfaces; i++)

@@ -6,7 +6,7 @@
 //       OUTDIR/<name>.external.o. CORE.dll is zerocore built for bitcode
 //       targets (-d WASM). On a Mac it runs in a Linux container.
 //
-//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...]
+//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...] [--include DIR ...]
 //                         [--libm DIR] [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply] [--stack-check 1|2]
 //       llvm-mos: the bitcode in OBJDIR -> OUT.prg, through ll2mos and
 //       wasm2mos, linked with RUNTIME.c (c64/runtime.c, zerocore's native
@@ -163,6 +163,13 @@ static class C64
                 libm = Path.GetFullPath(args[++i]);
             else if (args[i] == "--source" && i + 1 < args.Length)
                 sources.Add(Path.GetFullPath(args[++i]));
+            // A folder the sources' #include and .include look in.
+            else if (args[i] == "--include" && i + 1 < args.Length)
+                sizes.Add($"-I{Path.GetFullPath(args[++i])}");
+            // A folder of the project's that the compiler must see (only
+            // where it runs in a container, which the C64's doesn't).
+            else if (args[i] == "--mount" && i + 1 < args.Length)
+                i++;
             else if (args[i] == "--shadow-stack" && i + 1 < args.Length)
                 sizes.Add($"-DZERO_SHADOW_STACK={Bytes(args[++i])}");
             else if (args[i] == "--stack-reserve" && i + 1 < args.Length)
@@ -182,7 +189,7 @@ static class C64
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
+            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...] [--include DIR ...]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         if (stackCheck)
         {

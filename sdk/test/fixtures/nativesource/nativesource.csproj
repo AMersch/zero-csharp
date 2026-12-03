@@ -2,16 +2,19 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
-  <!-- zn_answer in assembly for the 6502 and Cortex-M targets; the C# beside
-       the import answers everywhere else. -->
+  <!-- zn_answer in 6502 assembly for the C64 and the X16, in C for the
+       Cortex-M targets; the C# beside the import answers everywhere else. -->
+  <PropertyGroup>
+    <ZeroNativeIncludePath>shared</ZeroNativeIncludePath>
+  </PropertyGroup>
   <ItemGroup>
     <ZeroNativeSource Include="answer-6502.s" ZeroTarget="c64;cx16" Feature="Fixture.NativeAnswer" />
-    <ZeroNativeSource Include="answer-arm.S" ZeroTarget="pico2; r4" Feature="Fixture.NativeAnswer" />
+    <ZeroNativeSource Include="native/answer.c" ZeroTarget="pico2; r4" Feature="Fixture.NativeAnswer" />
   </ItemGroup>
   <!-- EveryTarget=true: a source for every target, which the host's target
        can't compile yet (ZERO021). -->
   <ItemGroup Condition="'$(EveryTarget)' == 'true'">
-    <ZeroNativeSource Include="answer-arm.S" />
+    <ZeroNativeSource Include="native/answer.c" />
   </ItemGroup>
   <!-- Missing=true: a source that isn't there (ZERO021). -->
   <ItemGroup Condition="'$(Missing)' == 'true'">

@@ -11,7 +11,9 @@
 //       program for a real Raspberry Pi Pico 2 (arm/rp2350.c and rp2350.S).
 //       BOARD: pico2 or r4. --source: the program's own C (.c) or assembly
 //       (.s, .S), in both programs; a function NAME there is what
-//       [DllImport("libc")] NAME calls.
+//       [DllImport("libc")] NAME calls. --include: a folder their #include
+//       and .include look in; --mount: a folder of the project's the
+//       compiler must see, when it runs in a container (a Mac).
 //
 // The bitcode needs no rewriting: a Cortex-M is 32-bit and little-endian,
 // like WebAssembly. wasm2arm (Wasm2Arm.cs) writes its data as assembly. On a
@@ -51,17 +53,23 @@ static class ArmTarget
         string? armFolder = null;
         var positional = new List<string>();
         var own = new List<string>();
+        var includes = new List<string>();
+        var seen = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--arm" && i + 1 < args.Length)
                 armFolder = args[++i];
             else if (args[i] == "--source" && i + 1 < args.Length)
                 own.Add(Path.GetFullPath(args[++i]));
+            else if (args[i] == "--include" && i + 1 < args.Length)
+                includes.Add(Path.GetFullPath(args[++i]));
+            else if (args[i] == "--mount" && i + 1 < args.Length)
+                seen.Add(Path.GetFullPath(args[++i]));
             else
                 positional.Add(args[i]);
         }
         if (positional.Count != 5 && positional.Count != 7)
-            throw Fail("usage: zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR] [--source FILE ...]");
+            throw Fail("usage: zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR] [--source FILE ...] [--include DIR ...] [--mount DIR ...]");
         string obj = Path.GetFullPath(positional[0]), name = positional[1];
         string runtime = Path.GetFullPath(positional[2]);
         Board board = Boards.FirstOrDefault(b => b.Name == positional[3])
@@ -88,7 +96,8 @@ static class ArmTarget
         foreach (string source in own.Where(s => !File.Exists(s)))
             throw Fail($"no source {source}");
         var mounts = new[] { armFolder, obj, runtime }.Concat(outputs)
-            .Concat(own.Select(s => Path.GetDirectoryName(s)!)).Distinct(StringComparer.Ordinal).ToList();
+            .Concat(own.Select(s => Path.GetDirectoryName(s)!)).Concat(includes).Concat(seen)
+            .Where(Directory.Exists).Distinct(StringComparer.Ordinal).ToList();
 
         // Runs clang in `work`: here, or on a Mac in a Linux container with
         // every folder it uses mounted at the same path.
@@ -152,7 +161,7 @@ static class ArmTarget
 
         void LinkProgram(string what, string startup, string[] libraries, string layout, string[] own, string[] flags, string output)
         {
-            var (code, log) = Clang([.. board.Target, .. board.Defines, "-Os", "-nostartfiles", startup, .. libraries,
+            var (code, log) = Clang([.. board.Target, .. board.Defines, .. includes.Select(d => "-I" + d), "-Os", "-nostartfiles", startup, .. libraries,
                 "-T", layout, "-Wl,--gc-sections", .. flags, .. own, .. objects, "-o", output]);
             File.WriteAllText(output + ".log", log);
             if (code == 0)

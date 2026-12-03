@@ -612,8 +612,11 @@ test_cuda_errors() {
 # ZeroNativeSource: a project's own assembly for some targets, behind a
 # feature switch. The host has none, so the C# answers (42) and the import is
 # left out; the C64, the X16 and the microcontrollers link their file (whose
-# function answers 90), and run it where an emulator is. A source for a target
-# that can't compile one yet, and a missing one, are ZERO021.
+# function answers 90), and run it where an emulator is. The microcontrollers'
+# C includes a header from a sibling folder and one through
+# ZeroNativeIncludePath (both mounted where clang runs in Docker), and changing
+# a header builds again. A source for a target that can't compile one yet, and
+# a missing one, are ZERO021.
 test_native_source() {
     local name="native source" dir out exe target
     can_build "$name" || return
@@ -641,6 +644,12 @@ test_native_source() {
             if ! grep -q zn_answer "$out"/*.elf 2> /dev/null; then fail "$name" "the $target program has no zn_answer"; return; fi
         fi
     done
+    # A header is an input: changing only include/answer.h builds again.
+    if command -v qemu-system-arm > /dev/null 2>&1; then
+        echo '#define OFFSET 11' > "$dir/include/answer.h"
+        if ! run_in "$dir" nativesource-header run -p:ZeroTarget=r4 < /dev/null; then fail "$name" "dotnet run after changing a header failed"; return; fi
+        if ! grep -q "answer: 91" "$LOG"; then fail "$name" "changing include/answer.h didn't build the r4 program again"; return; fi
+    fi
     if ! c64_usable; then
         echo "     (this host doesn't build for the C64 and the X16)"
         pass "$name"

@@ -285,9 +285,30 @@
            Text="ZeroNativeSource isn't supported for $(ZeroTarget) yet: so far only c64, cx16, pico2 and r4 compile a project's own C and assembly. Give the item a ZeroTarget, such as ZeroTarget=&quot;c64&quot;." />
     <Error Code="ZERO021" Condition="'@(_ZeroNativeSourceHere)' != '' and !Exists('%(_ZeroNativeSourceHere.FullPath)')"
            Text="The source '%(_ZeroNativeSourceHere.Identity)' (ZeroNativeSource) doesn't exist." />
+    <!-- ZeroNativeIncludePath: folders the sources' #include and .include
+         look in, besides each source's own. They and the project's folder
+         are mounted where the compiler runs in a container (a Mac), and the
+         headers in them (.h, .inc) are inputs: changing one builds again. -->
+    <ItemGroup Condition="'@(_ZeroNativeSourceHere)' != ''">
+      <_ZeroNativeInclude Remove="@(_ZeroNativeInclude)" />
+      <_ZeroNativeInclude Include="$(ZeroNativeIncludePath)" />
+      <_ZeroNativeInclude>
+        <Slashed>$([MSBuild]::EnsureTrailingSlash('%(FullPath)'))</Slashed>
+      </_ZeroNativeInclude>
+    </ItemGroup>
+    <!-- (Through a property: MSBuild expands wildcards there, not in an
+         item transform.) -->
+    <PropertyGroup Condition="'@(_ZeroNativeSourceHere)' != ''">
+      <_ZeroNativeHeaders>$(MSBuildProjectDirectory)/**/*.h;$(MSBuildProjectDirectory)/**/*.inc;@(_ZeroNativeInclude->'%(Slashed)**/*.h;%(Slashed)**/*.inc')</_ZeroNativeHeaders>
+    </PropertyGroup>
+    <ItemGroup Condition="'@(_ZeroNativeSourceHere)' != ''">
+      <ZeroNativeHeader Remove="@(ZeroNativeHeader)" />
+      <ZeroNativeHeader Include="$(_ZeroNativeHeaders)" Exclude="$(MSBuildProjectDirectory)/bin/**;$(MSBuildProjectDirectory)/obj/**" />
+    </ItemGroup>
     <PropertyGroup>
       <_ZeroIlcFeatures>$(_ZeroIlcFeatures) @(_ZeroNativeFeature->'--feature:%(Identity)=true', ' ')</_ZeroIlcFeatures>
       <_ZeroNativeSourceOptions>@(_ZeroNativeSourceHere->'--source &quot;%(FullPath)&quot;', ' ')</_ZeroNativeSourceOptions>
+      <_ZeroNativeSourceOptions Condition="'@(_ZeroNativeSourceHere)' != ''">$(_ZeroNativeSourceOptions) --mount &quot;$(MSBuildProjectDirectory)&quot; @(_ZeroNativeInclude->'--include &quot;%(FullPath)&quot;', ' ')</_ZeroNativeSourceOptions>
     </PropertyGroup>
   </Target>
 
@@ -322,7 +343,7 @@
   <Target Name="ZeroC64Build" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')"
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);$(ZeroBitcodeOptionsFile)"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeHeader);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
     <!-- zero-bitcode says why it failed ("doesn't fit in a C64's memory: too
          big by ...") on standard error, which Exec logs at normal
@@ -356,7 +377,7 @@
   <Target Name="ZeroArmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4')"
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);$(ZeroBitcodeOptionsFile)"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeHeader);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput);$(ZeroArmQemuOutput)">
     <PropertyGroup>
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>

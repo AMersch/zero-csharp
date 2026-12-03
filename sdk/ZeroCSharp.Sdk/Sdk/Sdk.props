@@ -166,7 +166,8 @@
          builds only; the C# that calls the code checks it, and the other
          targets run the C# beside the call. [DllImport("libc")] NAME calls
          NAME (cs_NAME on the C64 and the X16). So far for c64, cx16, pico2
-         and r4 (ZERO021 elsewhere). -->
+         and r4 (ZERO021 elsewhere). ZeroNativeIncludePath: more folders
+         their #include and .include look in. -->
     <!-- ZeroInstructionSet: passed to bflat as -m (x86-64-v3, dotprod, ...). -->
     <!-- ZeroGpu: Metal compiles the program's [RuntimeExport("Name")] methods
          for the GPU as well, as kernels lib/Gpu.cs launches (Gpu.Run("Name", ...)).

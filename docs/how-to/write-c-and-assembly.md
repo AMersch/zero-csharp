@@ -84,6 +84,10 @@ The project names the files, the targets each one is for, and the switch they tu
 `ZeroTarget` takes one or more targets, separated by semicolons; without it, a file is for every target.
 Several files can turn on the same switch, one per processor.
 
+`#include` and `.include` find files next to the source, by relative paths anywhere in the project, and
+in the folders of `ZeroNativeIncludePath` (separated by semicolons). The headers there (`.h`, `.inc`)
+are inputs of the build: changing one builds the program again.
+
 ## The function's name
 
 `[DllImport("libc")]` with `EntryPoint = "zn_sum_bytes"` calls:

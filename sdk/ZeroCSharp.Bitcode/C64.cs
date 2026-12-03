@@ -146,7 +146,7 @@ static class C64
         target ??= new MosTarget();
         string? llvmMos = null;
         var positional = new List<string>();
-        // The program's own C or assembly (ZeroC64Source in a project): 6502
+        // The program's own C or assembly (ZeroNativeSource in a project): 6502
         // code for what the IL is too big or too slow for, compiled and
         // optimized with the rest.
         var sources = new List<string>();
@@ -337,7 +337,8 @@ static class C64
             }
             var missing = Regex.Matches(log, @"undefined symbol: cs_([A-Za-z0-9_]*)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}\n"
+                    + "  (a project's own C or assembly for this target, ZeroNativeSource, can define them, as cs_NAME)");
             if (method != null)
                 throw Fail($"{method} is too complex for llvm-mos (the 6502 has three registers). Split it into smaller methods.\n{log}");
             throw Fail($"linking {name} failed:\n{log}");

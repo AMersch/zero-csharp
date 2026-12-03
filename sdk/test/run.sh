@@ -609,6 +609,65 @@ test_cuda_errors() {
     pass "$name"
 }
 
+# ZeroNativeSource: a project's own assembly for some targets, behind a
+# feature switch. The host has none, so the C# answers (42) and the import is
+# left out; the C64, the X16 and the microcontrollers link their file (whose
+# function answers 90), and run it where an emulator is. A source for a target
+# that can't compile one yet, and a missing one, are ZERO021.
+test_native_source() {
+    local name="native source" dir out exe target
+    can_build "$name" || return
+    dir=$(fixture nativesource)
+    if ! run_in "$dir" nativesource build; then fail "$name" "the host build failed"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/nativesource")
+    if [ "$("$exe")" != "answer: 42" ]; then fail "$name" "the host program didn't answer from C#: $("$exe")"; return; fi
+    if run_in "$dir" nativesource-every build -p:EveryTarget=true; then fail "$name" "a source for the host's target built"; return; fi
+    if ! grep -q "ZERO021: ZeroNativeSource isn't supported for $HOST_RID yet" "$LOG"; then fail "$name" "no ZERO021 for the host's target"; return; fi
+    if run_in "$dir" nativesource-missing build -p:Missing=true -p:ZeroTarget=pico2; then fail "$name" "a missing source built"; return; fi
+    if ! grep -q "ZERO021: The source 'no-such-file.s' (ZeroNativeSource) doesn't exist" "$LOG"; then fail "$name" "no ZERO021 for a missing source"; return; fi
+
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        echo "     (no Docker: the bitcode targets not built)"
+        pass "$name"
+        return
+    fi
+    for target in pico2 r4; do
+        if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
+        if command -v qemu-system-arm > /dev/null 2>&1; then
+            if ! run_in "$dir" nativesource-run-$target run -p:ZeroTarget=$target < /dev/null; then fail "$name" "dotnet run in QEMU ($target) failed"; return; fi
+            if ! grep -q "answer: 90" "$LOG"; then fail "$name" "the $target program didn't answer from its assembly"; return; fi
+        else
+            out=$dir/bin/Debug/$TFM/$target
+            if ! grep -q zn_answer "$out"/*.elf 2> /dev/null; then fail "$name" "the $target program has no zn_answer"; return; fi
+        fi
+    done
+    if ! c64_usable; then
+        echo "     (this host doesn't build for the C64 and the X16)"
+        pass "$name"
+        return
+    fi
+    for target in c64 cx16; do
+        if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
+        out=$dir/bin/Debug/$TFM/$target/nativesource.prg
+        if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
+    done
+    # The C64's in VICE, where it is (c64/run.sh runs bin/c64/<name>.prg).
+    if command -v x64sc > /dev/null 2>&1; then
+        mkdir -p bin/c64
+        cp "$dir/bin/Debug/$TFM/c64/nativesource.prg" bin/c64/SdkNativeSource.prg
+        cp "$dir/bin/Debug/$TFM/c64/nativesource.prg.elf" bin/c64/SdkNativeSource.prg.elf
+        LOG=$WORK/nativesource-c64-run.log
+        if ! c64/run.sh SdkNativeSource < /dev/null > "$WORK/nativesource-c64.out" 2> "$LOG"; then
+            fail "$name" "the C64 program failed in VICE: $(tail -3 "$WORK/nativesource-c64.out" | tr '\n' ' ')"; return
+        fi
+        rm -f bin/c64/SdkNativeSource.prg bin/c64/SdkNativeSource.prg.elf
+        if [ "$(cat "$WORK/nativesource-c64.out")" != "answer: 90" ]; then fail "$name" "the C64 program printed: $(cat "$WORK/nativesource-c64.out")"; return; fi
+    else
+        echo "     (no VICE: the C64 program built, not run)"
+    fi
+    pass "$name"
+}
+
 # ZeroTarget=pico2 and r4: the first build downloads NativeAOT-LLVM and Arm
 # Toolchain for Embedded into ZERO_TOOLS_CACHE (zero-bitcode's Tools.cs); a
 # Mac runs both in Docker. The pico2 build makes the real board's UF2 (the
@@ -2870,7 +2929,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    native_hello_runs cross_targets android_target c64_target cx16_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import json_context xml_serializer inherited_settings clean_and_rebuild

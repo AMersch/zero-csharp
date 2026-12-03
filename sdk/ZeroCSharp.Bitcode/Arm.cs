@@ -4,12 +4,14 @@
 //   zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
 //       NativeAOT-LLVM, as for the C64 (C64.cs) but optimizing for speed.
 //
-//   zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2]
+//   zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--source FILE ...]
 //       Arm Toolchain for Embedded: the bitcode in OBJDIR -> QEMU.elf, the
 //       program for QEMU's stand-in board (arm/runtime.c and arm/semihost.c,
 //       from RUNTIMEDIR); for the pico2, also BOARD.elf and BOARD.uf2, the
 //       program for a real Raspberry Pi Pico 2 (arm/rp2350.c and rp2350.S).
-//       BOARD: pico2 or r4.
+//       BOARD: pico2 or r4. --source: the program's own C (.c) or assembly
+//       (.s, .S), in both programs; a function NAME there is what
+//       [DllImport("libc")] NAME calls.
 //
 // The bitcode needs no rewriting: a Cortex-M is 32-bit and little-endian,
 // like WebAssembly. wasm2arm (Wasm2Arm.cs) writes its data as assembly. On a
@@ -48,15 +50,18 @@ static class ArmTarget
     {
         string? armFolder = null;
         var positional = new List<string>();
+        var own = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--arm" && i + 1 < args.Length)
                 armFolder = args[++i];
+            else if (args[i] == "--source" && i + 1 < args.Length)
+                own.Add(Path.GetFullPath(args[++i]));
             else
                 positional.Add(args[i]);
         }
         if (positional.Count != 5 && positional.Count != 7)
-            throw Fail("usage: zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]");
+            throw Fail("usage: zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR] [--source FILE ...]");
         string obj = Path.GetFullPath(positional[0]), name = positional[1];
         string runtime = Path.GetFullPath(positional[2]);
         Board board = Boards.FirstOrDefault(b => b.Name == positional[3])
@@ -80,7 +85,10 @@ static class ArmTarget
         var outputs = new[] { qemuElf, boardElf, boardUf2 }.Where(o => o != null).Select(o => Path.GetDirectoryName(o!)!).Distinct().ToList();
         foreach (string folder in outputs)
             Directory.CreateDirectory(folder);
-        var mounts = new[] { armFolder, obj, runtime }.Concat(outputs).Distinct(StringComparer.Ordinal).ToList();
+        foreach (string source in own.Where(s => !File.Exists(s)))
+            throw Fail($"no source {source}");
+        var mounts = new[] { armFolder, obj, runtime }.Concat(outputs)
+            .Concat(own.Select(s => Path.GetDirectoryName(s)!)).Distinct(StringComparer.Ordinal).ToList();
 
         // Runs clang in `work`: here, or on a Mac in a Linux container with
         // every folder it uses mounted at the same path.
@@ -157,7 +165,8 @@ static class ArmTarget
                 throw Fail($"{name} doesn't fit in the {board.What}'s RAM ({what}):\n  too big by {tooBig.Groups[1].Value} bytes");
             var missing = Regex.Matches(log, @"undefined symbol: ([A-Za-z0-9_]+)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions the microcontroller's runtime (arm/) doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions the microcontroller's runtime (arm/) doesn't have:\n  {string.Join(" ", missing)}\n"
+                    + "  (a project's own C or assembly for this target, ZeroNativeSource, can define them)");
             throw Fail($"linking {name} ({what}) failed:\n{log}");
         }
 
@@ -166,14 +175,14 @@ static class ArmTarget
         // file (--wrap=read), and names a shadow stack overflow after a
         // HardFault (--wrap=_exit).
         LinkProgram("for QEMU", "-lcrt0-semihost", ["-lsemihost"], Layout(board.Layout),
-            [Path.Combine(runtime, "runtime.c"), Path.Combine(runtime, "semihost.c")], ["-Wl,--wrap=read", "-Wl,--wrap=_exit"], qemuElf);
+            [Path.Combine(runtime, "runtime.c"), Path.Combine(runtime, "semihost.c"), .. own], ["-Wl,--wrap=read", "-Wl,--wrap=_exit"], qemuElf);
 
         // For the real Pico 2: crt0-hosted (the plain crt0 never returns
         // from main), the chip's own startup, and the boot ROM's block.
         if (boardElf != null)
         {
             LinkProgram("for the board", "-lcrt0-hosted", [], Layout("rp2350.ld.in"),
-                [Path.Combine(runtime, "runtime.c"), Path.Combine(runtime, "rp2350.c"), Path.Combine(runtime, "rp2350.S")], [], boardElf);
+                [Path.Combine(runtime, "runtime.c"), Path.Combine(runtime, "rp2350.c"), Path.Combine(runtime, "rp2350.S"), .. own], [], boardElf);
             Uf2.Run(boardElf, boardUf2!);
         }
     }

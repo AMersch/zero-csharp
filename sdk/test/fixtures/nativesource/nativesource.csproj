@@ -1,0 +1,20 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <!-- zn_answer in assembly for the 6502 and Cortex-M targets; the C# beside
+       the import answers everywhere else. -->
+  <ItemGroup>
+    <ZeroNativeSource Include="answer-6502.s" ZeroTarget="c64;cx16" Feature="Fixture.NativeAnswer" />
+    <ZeroNativeSource Include="answer-arm.S" ZeroTarget="pico2; r4" Feature="Fixture.NativeAnswer" />
+  </ItemGroup>
+  <!-- EveryTarget=true: a source for every target, which the host's target
+       can't compile yet (ZERO021). -->
+  <ItemGroup Condition="'$(EveryTarget)' == 'true'">
+    <ZeroNativeSource Include="answer-arm.S" />
+  </ItemGroup>
+  <!-- Missing=true: a source that isn't there (ZERO021). -->
+  <ItemGroup Condition="'$(Missing)' == 'true'">
+    <ZeroNativeSource Include="no-such-file.s" ZeroTarget="c64;pico2" Feature="Fixture.NativeAnswer" />
+  </ItemGroup>
+</Project>

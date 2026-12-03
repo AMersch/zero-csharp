@@ -26,6 +26,15 @@ namespace System.Runtime
         // and the size in bytes must fit (ArraySize).
         [RuntimeExport("RhpNewArray")]
         internal static object RhpNewArray(MethodTable* type, int length)
+#if MOS6502
+        {
+            // ArraySize's own limit covers a negative length and a long one,
+            // and a second maximum argument would cost the C64 some 60 bytes.
+            object array = Allocate(type, ArraySize(type, length));
+            Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
+            return array;
+        }
+#else
             => NewArray(type, length, ArrayMaxLength);
 
         // One place that refuses a length, for arrays and (with its own,
@@ -40,6 +49,7 @@ namespace System.Runtime
             Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
             return array;
         }
+#endif
 
         // Array.MaxLength.
         internal const int ArrayMaxLength = 0x7FFFFFC7;

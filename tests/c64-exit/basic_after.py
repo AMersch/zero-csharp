@@ -33,12 +33,18 @@ try:
         print("no VICE monitor; VICE said:", said)
         sys.exit(1)
 
+    # VICE can take longer than the timeout to stop and answer, on a busy
+    # machine: what came by then is checked, and the loop asks again. The rest
+    # of a late answer arrives before the next one; both read the same address.
     def ask(command):
         sock.sendall((command + "\n").encode())
         data = b""
         sock.settimeout(5)
-        while not re.search(rb"\(C:\$[0-9a-f]{4}\) $", data):
-            data += sock.recv(65536)
+        try:
+            while not re.search(rb"\(C:\$[0-9a-f]{4}\) $", data):
+                data += sock.recv(65536)
+        except socket.timeout:
+            pass
         return data.decode(errors="replace")
 
     while time.time() - start < limit:

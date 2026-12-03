@@ -36,8 +36,8 @@ doesn't download it, but says whether it and its ROM are found. Put it on the `P
 
 The SDK builds for the X16 as for the C64: `dotnet build -p:ZeroTarget=cx16` makes
 `bin/Debug/<framework>/cx16/NAME.prg`, and, for a program whose code doesn't fit the fixed RAM, a `.BNK` file
-next to it, which belongs with it on the disk. The target is in the SDK packages from the first release
-after it was added (0.17.0 doesn't have it):
+next to it, which belongs with it on the disk. The target is in the SDK packages from
+0.18.0 on:
 
 ```bash
 dotnet new zero -o Hello && cd Hello

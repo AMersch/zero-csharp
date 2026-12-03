@@ -13,8 +13,16 @@ you chose**.
 
 ## What the core library's string has
 
-zerocore's `string` has `Length`, an indexer, `==`, `!=`, `+`, `Equals`, `IsNullOrEmpty`, `switch` on
-strings, and .NET's casing and comparing (see [Change case and compare](#change-case-and-compare)). String literals, static string fields and static string arrays work. `a + b`
+zerocore's `string` has `Length`, an indexer, `==`, `!=`, `+`, `Equals`, `string.Empty`,
+`IsNullOrEmpty`, `IsNullOrWhiteSpace`, `switch` on strings, and .NET's casing and comparing (see
+[Change case and compare](#change-case-and-compare)). It has .NET 11's searches too, with all their
+overloads for `char`, `string` and `Rune`: `Contains`, `StartsWith`, `EndsWith`, `IndexOf`,
+`LastIndexOf`, `IndexOfAny` and `LastIndexOfAny`, plus `CopyTo`, `TryCopyTo` and `ToCharArray`. As in
+.NET, `StartsWith`, `EndsWith`, `IndexOf` and `LastIndexOf` with a `string` and no
+`StringComparison` follow the current culture, which compares ordinally until a program sets
+`CultureInfo.CurrentCulture`; `Contains(string)` and the `char` and `Rune` overloads always compare
+ordinally. Pass `StringComparison.Ordinal` to compare char by char whatever the culture. String literals, static
+string fields and static string arrays work. `a + b`
 works too, but it allocates with `calloc` and is never freed, like every allocation the core library
 makes outside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena). Use it for
 strings built once; in a loop, use the arena versions below.
@@ -25,17 +33,21 @@ counterparts.
 
 ## Spans: reading without allocating
 
-`lib/Str.cs` defines the span operations .NET has in `System.MemoryExtensions`, with the same names:
-`SequenceEqual`, `StartsWith`, `EndsWith`, `IndexOf`, `LastIndexOf`, `Contains`, `Trim` and `Split`. None
-of them allocate. Where .NET would return a new string, these return a span over the original
-characters: `s.AsSpan(i, n)` takes the place of `s.Substring(i, n)`, `Trim` returns a span, and `Split`
-yields one span per part:
+`string`'s own `Trim`, `Split`, `Substring` and `Replace` make new strings, as in .NET (see
+[New strings](#new-strings)). To read without allocating, work on a span instead. `lib/Str.cs`
+defines the span operations .NET has in `System.MemoryExtensions`, with the same names:
+`SequenceEqual`, `StartsWith`, `EndsWith`, `IndexOf`, `LastIndexOf`, `Contains`, `Trim` and `Split`.
+None of them allocate. They answer with a span over the original characters, or a `Range` into
+them: `s.AsSpan(i, n)` takes the place of `s.Substring(i, n)`, `s.AsSpan().Trim()` returns a span,
+and `Split` on a span yields each part's `Range`, as in .NET 9 and later:
 
 <!-- sample: samples/Strings.cs split -->
 ```csharp
 int parts = 0;
-foreach (ReadOnlySpan<char> part in "x,y,z".Split(','))
-    parts++;
+ReadOnlySpan<char> csv = "x,y,z";
+foreach (Range part in csv.Split(',')) // no allocation
+    if (!csv[part].IsEmpty)
+        parts++;
 Check("Split count", parts == 3);
 ```
 
@@ -52,7 +64,26 @@ check "Split count" (parts = 3)
 Defining `AsSpan(string)` also switches on C# 14's implicit conversion from `string` to
 `ReadOnlySpan<char>`. So every string converts to a span, and any span parameter takes a string. A
 null string acts as an empty one. F# converts a string to a span where a method takes one, through
-the same conversion (`op_Implicit`), and `for part in text.Split(',')` loops over the parts there too.
+the same conversion (`op_Implicit`). The F# example uses `string`'s `Split`, which makes each part
+as a new string, as it does in .NET.
+
+`lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
+`IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
+forms, `Count`, `CommonPrefixLength`, `Replace` in place or into another span, `Trim` with given
+characters, `IsWhiteSpace`, `EnumerateLines` and `EnumerateRunes`. When a program needs the parts of
+a line all at once, `Split` and `SplitAny` write each part's `Range` into a `Span<Range>` the caller
+provides (`stackalloc Range[8]`), with .NET's `StringSplitOptions`.
+
+## New strings
+
+`string` has .NET 11's members that make a new string: `Trim`, `TrimStart` and `TrimEnd`, `Split`,
+`Replace`, `ReplaceLineEndings`, `Insert`, `Remove`, `PadLeft`, `PadRight`, `Join` and `Concat`,
+with their overloads and .NET's answers. As in .NET, a call that changes nothing returns the string
+itself and allocates nothing. A new string goes where `+` puts one: on the heap, never freed, or
+inside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena) in that arena, which
+frees it with everything else when it is reset. So `s.Trim()` or `line.Split(',')` in a loop that
+runs for the program's life should either work on spans (`s.AsSpan().Trim()`,
+`line.AsSpan().Split(',')`) or put each round's strings in an arena it resets.
 
 `lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
 `IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
@@ -434,6 +465,12 @@ Check("capitals first", string.Compare("Banana", "apple") < 0);
   ...IgnoreCase                      the same as OrdinalIgnoreCase, until
                                      then
 ```
+
+`StringComparer` gives the same comparisons as objects, for collections and sorting:
+`new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)` finds `"KEY"` under `"Key"`, and
+`list.Sort(StringComparer.Ordinal)` sorts by code unit. `StringComparer.Create(culture, ignoreCase)`
+compares by a culture, and `CurrentCulture` keeps the culture that was current when it was made, as in
+.NET. A program that has set no culture gets the invariant comparer from it, not a new object each time.
 
 To change case without allocating, `MemoryExtensions.ToUpperInvariant` and its siblings write into a
 span you pass, and the span overloads compare in place:

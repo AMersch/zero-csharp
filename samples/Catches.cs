@@ -52,6 +52,14 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static string NoText() => null;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int[] NoItems() => [];
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static long[] Longs() => [long.MaxValue, 1, -2];
+    static readonly int[] s_amounts = [120, 40];
+
+    static bool IsNoElements(Exception e) => e is InvalidOperationException && e.Message == "Sequence contains no elements";
+
     static int s_after;
 
     // A throw three calls down: nothing after it, at any level, runs.
@@ -472,6 +480,50 @@ public static class Program
         Fiber.Run();
         Check(first == "one" && second == "two", "each fiber's throw comes back to its own Catch.Run");
 
+        // Seq's aggregates throw what .NET 11's LINQ throws.
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Average())), "Average of no items throws");
+        Check(IsNoElements(Catch.Run(static () => s_amounts.AsQuery().Take(0).Average(static n => n))), "Average of a selector over no items throws");
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().MinBy(static n => n))), "MinBy of no ints throws");
+        Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Aggregate(static (a, b) => a * b))), "Aggregate without a seed over no items throws");
+        Check(Catch.Run(static () => Longs().AsQuery().Average()) is OverflowException, "Average of longs whose sum overflows throws");
+        Check(Catch.Run(static () => Longs().AsQuery().Where(static x => true).Average()) is OverflowException, "and so does it after a Where, one item at a time");
+
+        // string's argument checks (zerocore's ThrowHelpers.Fail) throw .NET's
+        // exceptions, with .NET's messages, under Catch.Run.
+        string abc = Opaque(1) == 1 ? "abc" : null;
+        e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
+        Check(e is ArgumentOutOfRangeException, "string.LastIndexOf ignoring case refuses startIndex == Length");
+        Check(abc.LastIndexOf('c', 3, 4, StringComparison.CurrentCulture) == 2, "string.LastIndexOf in a culture takes startIndex == Length");
+        e = Catch.Run(() => abc.IndexOf('a', 4));
+        Check(e is ArgumentOutOfRangeException && e.Message.StartsWith("Index was out of range."), "string.IndexOf refuses a start past the end");
+        e = Catch.Run(() => abc.Contains((string)null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'value')", "string.Contains(null) throws ArgumentNullException");
+        // .NET 11's messages for these checks, with the value that was wrong.
+        e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), -1));
+        Check(e?.Message == "startIndex ('-1') must be a non-negative value. (Parameter 'startIndex')\nActual value was -1.",
+            "string.IndexOf(Rune) names a negative start as .NET does");
+        e = Catch.Run(() => abc.IndexOf(new System.Text.Rune('a'), 4));
+        Check(e?.Message == "startIndex ('4') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4.",
+            "string.IndexOf(Rune) names a start past the end as .NET does");
+        e = Catch.Run(() => abc.LastIndexOf(new System.Text.Rune('a'), 3));
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+            "string.LastIndexOf(Rune) names a start at the end as .NET does");
+        e = Catch.Run(() => abc.LastIndexOf('c', 3, 4, StringComparison.OrdinalIgnoreCase));
+        Check(e?.Message == "startIndex ('3') must be less than '3'. (Parameter 'startIndex')\nActual value was 3.",
+            "string.LastIndexOf(char) ignoring case names its start as .NET does");
+        e = Catch.Run(() => abc.CopyTo(1, new char[5], 0, 3));
+        Check(e?.Message == "sourceIndex ('3') must be less than or equal to '2'. (Parameter 'sourceIndex')\nActual value was 3.",
+            "string.CopyTo names a count past the end as .NET does");
+        e = Catch.Run(() => abc.ToCharArray(-1, 1));
+        Check(e?.Message == "startIndex ('4294967295') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4294967295.",
+            "string.ToCharArray compares a negative start as uint, as .NET does");
+        // A throw from inside string.Join's enumerator, after the text has
+        // outgrown its stack buffer: Join's native buffer is freed by this mark.
+        e = Catch.Run(() => string.Join(",", Parts()));
+        Check(e is IOException && string.Join(",", ShortParts()) == "x,y", "a throw inside string.Join comes back, and Join still works");
+        Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
+            "an empty ToCharArray is the shared empty array");
+
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;
     }
@@ -479,6 +531,19 @@ public static class Program
     // Big enough to be still running on the I/O thread when the throw comes;
     // where there are no threads the write runs at once, and a small one
     // leaves a microcontroller's heap for the tests after it.
+    static IEnumerable<string> Parts()
+    {
+        for (int i = 0; i < 100; i++)
+            yield return "part";
+        throw new IOException("enumerator failed");
+    }
+
+    static IEnumerable<string> ShortParts()
+    {
+        yield return "x";
+        yield return "y";
+    }
+
     static int AsyncWriteSize => Parallel.ProcessorCount > 1 ? 200_000 : 2_000;
 
     static long Length(string path)

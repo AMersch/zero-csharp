@@ -244,8 +244,10 @@ int got = patient.Read(one);
 ```
 
 As with a broken connection, a timed-out `Read` returns 0 and sets `Error`. Unlike one, it leaves the
-connection as it was, so the next `Read` waits again. A timed-out `Send` returns how many bytes went
-before it gave up. `Receive` and `Send` with `out SocketError` give `TimedOut`, and those without throw a
+connection as it was, so the next `Read` waits again. A `Write` that times out part way is different:
+the other end couldn't tell where the next write's bytes begin, so the stream drops every later write
+and keeps `Error` at `TimedOut` (.NET's `Write` throws an `IOException`). A timed-out `Send` returns how
+many bytes went before it gave up. `Receive` and `Send` with `out SocketError` give `TimedOut`, and those without throw a
 `SocketException`, as in .NET. In a fiber the other fibers run during the wait, and outside
 one the thread waits.
 
@@ -349,28 +351,29 @@ int timedOut = await a.ReadAsync(buffer);
 ```
 
 Closing a socket wakes what waits on it. A `NetworkStream` call returns 0 with `Error`
-`OperationAborted`. A `Socket`, `TcpListener` or `UdpClient` task is canceled, where .NET's would fault.
-To stop an accept loop, stop the listener (or cancel its token), and await the accept as a plain `Task`
-with `SuppressThrowing`:
+`OperationAborted`. A `Socket`, `TcpListener` or `UdpClient` task faults with a `SocketException`
+(`OperationAborted`), as in .NET. To stop an accept loop without a throw, stop the listener (or cancel
+its token), and await the accept as a plain `Task` with `SuppressThrowing`:
 
 <!-- sample: samples/Network.cs stop -->
 ```csharp
-// Stopping the listener cancels the accept that waits on it. Awaited
-// as a plain Task with SuppressThrowing, a canceled task doesn't end
-// the program: the loop looks at IsCanceled instead.
+// Stopping the listener faults the accept that waits on it. Awaited
+// as a plain Task with SuppressThrowing, it doesn't throw: the loop
+// looks at IsCompletedSuccessfully instead.
 Task<TcpClient> next = pair.AcceptTcpClientAsync();
 pair.Stop();
 await ((Task)next).ConfigureAwait(
     ConfigureAwaitOptions.SuppressThrowing);
-bool stopped = next.IsCanceled; // true
+bool stopped = !next.IsCompletedSuccessfully; // true
 ```
 
 Some other differences from .NET:
 
 - **One at a time.** A socket takes one receive and one send at a time. Starting a second
   `ReceiveAsync` while one waits ends the program; .NET would queue it.
-- **Failures.** On a `Socket` they end the program when they happen, as an unobserved fault would
-  when awaited. `NetworkStream` returns 0 and sets `Error`, as its `Read` does.
+- **Failures.** On a `Socket` they fault the task with a `SocketException`, as in .NET; awaiting it
+  throws, which ends the program unless a `Catch.RunAsync` around the await is waiting for it.
+  `NetworkStream` returns 0 and sets `Error` instead, as its `Read` does.
 - **Name lookups.** `Dns.GetHostAddressesAsync` runs the system's resolver on a thread of its own. If its
   token is canceled, the lookup itself carries on in the background.
 

@@ -29,6 +29,7 @@ public static class Program
             Console.WriteLine("  list-after-reset     a list used after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-grew-in-scope   an older list that grew inside a scope, used after it (DebugChecks)");
             Console.WriteLine("  shadow-overflow      recursion past the shadow stack's end (microcontrollers only)");
+            Console.WriteLine("  map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)");
             Console.WriteLine("  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)");
             Console.WriteLine("  builder-grew-in-place  the same for a StrBuilder (DebugChecks)");
             Console.WriteLine("  list-index           a list index out of range");
@@ -117,6 +118,7 @@ public static class Program
                 refs.A = refs.H = refs.P = s_word;
                 Console.WriteLine(Deeper(0, refs));
                 break;
+            case "map-query-grew-in-scope": MapQueryGrewInScope(); break;
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
             case "list-index": ListIndex(); break;
@@ -295,6 +297,27 @@ public static class Program
         next.P = refs.A;
         int below = Deeper(depth + 1, next);
         return below + refs.A.Length + refs.H.Length + refs.P.Length;
+    }
+
+    // The map's entries moved into the scope's memory as it grew; a query
+    // made after the scope ends must stop, not read them.
+    static void MapQueryGrewInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(4096, "maps");
+        Dict<int, int> map = Dict<int, int>.Create(arena, 8);
+
+        Arena.Scope temp;
+        unsafe { temp = arena.OpenScope(); }
+        using (temp)
+        {
+            for (int i = 0; i < 20; i++)
+                map.Set(i, i); // grows twice, inside the scope
+        }
+        int sum = 0;
+        foreach (var pair in map.AsQuery())
+            sum += pair.Value;
+        Console.WriteLine(sum);
     }
 
     static void ListGrewInScope()

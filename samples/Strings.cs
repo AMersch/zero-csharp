@@ -137,18 +137,20 @@ public static class Program
 
         End("spans: compare, search, slice");
 
-        Expect("Trim", "  hi \t\n".Trim(), "hi");
-        Expect("TrimStart", "  hi \t\n".TrimStart(), "hi \t\n");
-        Expect("TrimEnd", "  hi \t\n".TrimEnd(), "  hi");
-        Check("Trim all whitespace", "   ".Trim().Length == 0);
+        Expect("Trim", "  hi \t\n".AsSpan().Trim(), "hi");
+        Expect("TrimStart", "  hi \t\n".AsSpan().TrimStart(), "hi \t\n");
+        Expect("TrimEnd", "  hi \t\n".AsSpan().TrimEnd(), "  hi");
+        Check("Trim all whitespace", "   ".AsSpan().Trim().Length == 0);
         Expect("Split keeps empty parts", Join("a,b,,c"), "a|b||c");
         Expect("Split without separator", Join("abc"), "abc");
         Expect("Split empty string", Join(""), "");
         Expect("Split trailing separator", Join("a,"), "a|");
         // docs:split
         int parts = 0;
-        foreach (ReadOnlySpan<char> part in "x,y,z".Split(','))
-            parts++;
+        ReadOnlySpan<char> csv = "x,y,z";
+        foreach (Range part in csv.Split(',')) // no allocation
+            if (!csv[part].IsEmpty)
+                parts++;
         Check("Split count", parts == 3);
         // docs:end
 
@@ -249,6 +251,109 @@ public static class Program
 
         End("spans: split into ranges, lines, runes");
 
+        // ---- string's own search members, as .NET 11's ----
+        const string world = "hello world";
+        System.Text.Rune smile = new System.Text.Rune(0x1F600);
+        const string smiles = "a\U0001F600b\U0001F600";
+        Check("Empty", string.Empty == "" && string.Empty.Length == 0);
+        Check("IsNullOrWhiteSpace", string.IsNullOrWhiteSpace(null) && string.IsNullOrWhiteSpace("")
+            && string.IsNullOrWhiteSpace(" \t\n") && !string.IsNullOrWhiteSpace(" x "));
+        Check("Contains string", world.Contains("o w") && !world.Contains("xyz") && world.Contains(""));
+        Check("Contains char", world.Contains('w') && !world.Contains('z'));
+        Check("Contains Rune", world.Contains(new System.Text.Rune('w')) && smiles.Contains(smile) && !world.Contains(smile));
+        Check("Contains Rune ignoring case", world.Contains(new System.Text.Rune('W'), StringComparison.OrdinalIgnoreCase));
+        Check("StartsWith/EndsWith string", world.StartsWith("hel") && !world.StartsWith("world") && world.StartsWith("")
+            && world.EndsWith("rld") && !world.EndsWith("hello"));
+        Check("StartsWith/EndsWith char", world.StartsWith('h') && world.EndsWith('d') && !"".StartsWith('h') && !"".EndsWith('\0'));
+        Check("StartsWith/EndsWith char ignoring case", "Hello".StartsWith('h', StringComparison.OrdinalIgnoreCase)
+            && !"Hello".StartsWith('h', StringComparison.Ordinal) && "Hello".EndsWith('O', StringComparison.OrdinalIgnoreCase));
+        Check("StartsWith/EndsWith Rune", "\U0001F600x".StartsWith(smile) && smiles.EndsWith(smile) && !"x".EndsWith(smile)
+            && "Ab".StartsWith(new System.Text.Rune('a'), StringComparison.OrdinalIgnoreCase));
+        Check("IndexOf char", world.IndexOf('o') == 4 && world.IndexOf('o', 5) == 7 && world.IndexOf('o', 11) == -1);
+        Check("IndexOf char in a range", world.IndexOf('o', 5, 2) == -1 && world.IndexOf('o', 5, 3) == 7);
+        Check("IndexOf char ignoring case", world.IndexOf('O', 0, StringComparison.OrdinalIgnoreCase) == 4
+            && world.IndexOf('O', 5, 6, StringComparison.OrdinalIgnoreCase) == 7);
+        Check("IndexOf string", world.IndexOf("o w") == 4 && world.IndexOf("o", 5) == 7 && world.IndexOf("o", 0, 4) == -1);
+        Check("IndexOf empty string", world.IndexOf("") == 0 && world.IndexOf("", 3) == 3);
+        Check("IndexOf Rune", smiles.IndexOf(smile) == 1 && smiles.IndexOf(smile, 2) == 4 && smiles.IndexOf(smile, 2, 2) == -1);
+        Check("IndexOf Rune ignoring case", smiles.IndexOf(new System.Text.Rune('B'), StringComparison.OrdinalIgnoreCase) == 3);
+        char[] wr = { 'w', 'r' };
+        Check("IndexOfAny", world.IndexOfAny(wr) == 6 && world.IndexOfAny(wr, 7) == 8 && world.IndexOfAny(wr, 7, 1) == -1
+            && world.IndexOfAny(new char[0]) == -1);
+        Check("LastIndexOf char", world.LastIndexOf('o') == 7 && world.LastIndexOf('o', 6) == 4);
+        Check("LastIndexOf char in a range", world.LastIndexOf('o', 6, 2) == -1 && world.LastIndexOf('o', 7, 1) == 7
+            && "".LastIndexOf('x', 5, 3) == -1);
+        Check("LastIndexOf char ignoring case", world.LastIndexOf('O', StringComparison.OrdinalIgnoreCase) == 7
+            && world.LastIndexOf('L', 5, StringComparison.OrdinalIgnoreCase) == 3);
+        Check("LastIndexOf string", world.LastIndexOf("o") == 7 && world.LastIndexOf("o", 6) == 4 && world.LastIndexOf("l", 10, 3) == 9);
+        Check("LastIndexOf empty string", world.LastIndexOf("") == 11);
+        Check("LastIndexOf Rune", smiles.LastIndexOf(smile) == 4 && smiles.LastIndexOf(smile, 3) == 1);
+        Check("LastIndexOfAny", world.LastIndexOfAny(new[] { 'h', 'e' }) == 1 && world.LastIndexOfAny(new[] { 'h', 'e' }, 0) == 0
+            && world.LastIndexOfAny(new[] { 'd' }, 9) == -1);
+        char[] copied = new char[5];
+        "hello".CopyTo(1, copied, 0, 3);
+        Expect("CopyTo array", copied.AsSpan(0, 3), "ell");
+        Span<char> into = stackalloc char[5];
+        "hi".CopyTo(into);
+        Expect("CopyTo span", into.Slice(0, 2), "hi");
+        Check("TryCopyTo", !"toolong".TryCopyTo(into) && "abc".TryCopyTo(into) && into.Slice(0, 3).SequenceEqual("abc"));
+        Check("ToCharArray", new string("abc".ToCharArray()) == "abc" && new string("hello".ToCharArray(1, 3)) == "ell"
+            && "abc".ToCharArray(3, 0).Length == 0 && "".ToCharArray().Length == 0);
+
+        End("string: search, copy");
+
+        // ---- string's members that make a new string, as .NET 11's ----
+        const string hi = "hi";
+        Check("Trim", "  hi \t".Trim() == "hi" && "  hi".TrimStart() == "hi" && "hi  ".TrimEnd() == "hi");
+        Check("Trim changes nothing: same string", ReferenceEquals(hi.Trim(), hi) && ReferenceEquals(hi.Trim('x'), hi));
+        Check("Trim everything: string.Empty", ReferenceEquals("   ".Trim(), string.Empty));
+        Check("Trim chars", "xxhixx".Trim('x') == "hi" && "xyhiyx".Trim('x', 'y') == "hi" && " hi ".Trim(new char[0]) == "hi"
+            && "xxhi".TrimStart('x') == "hi" && "hixy".TrimEnd('y', 'x') == "hi");
+        Check("Trim Rune", "\U0001F600a\U0001F600".Trim(smile) == "a" && "\U0001F600a".TrimStart(smile) == "a"
+            && "a\U0001F600".TrimEnd(smile) == "a");
+        Check("Insert", "held".Insert(2, "llo wor") == "hello world" && "".Insert(0, "x") == "x" && ReferenceEquals(hi.Insert(1, ""), hi));
+        Check("Remove", "hello".Remove(1, 3) == "ho" && "hello".Remove(2) == "he" && ReferenceEquals("hello".Remove(0, 5), string.Empty)
+            && ReferenceEquals(hi.Remove(1, 0), hi));
+        Check("PadLeft/PadRight", "7".PadLeft(3) == "  7" && "7".PadLeft(3, '0') == "007" && "7".PadRight(3, '.') == "7.."
+            && ReferenceEquals(hi.PadLeft(2), hi));
+        Check("Replace char", "a-b-c".Replace('-', '+') == "a+b+c" && ReferenceEquals(hi.Replace('x', 'y'), hi));
+        Check("Replace string", "aaa".Replace("aa", "b") == "ba" && "banana".Replace("an", "") == "ba"
+            && "banana".Replace("a", null) == "bnn" && ReferenceEquals(hi.Replace("xyz", "q"), hi));
+        Check("Replace ignoring case", "Hello hello".Replace("HELLO", "bye", StringComparison.OrdinalIgnoreCase) == "bye bye"
+            && "Hello hello".Replace("hello", "bye", false, System.Globalization.CultureInfo.InvariantCulture) == "Hello bye");
+        Check("Replace Rune", "a\U0001F600b".Replace(smile, new System.Text.Rune('x')) == "axb"
+            && ReferenceEquals(hi.Replace(smile, new System.Text.Rune('x')), hi));
+        Check("TrimEnd Rune, all of it", "\U0001F600".TrimEnd(smile) == "" && "\U0001F600\U0001F600".TrimEnd(smile) == ""
+            && "\U0001F600\U0001F600".Trim(smile) == "");
+        ReadOnlySpan<string> items = new[] { "a", null, "b" };
+        int itemParts = 0;
+        foreach (Range r in items.Split((string)null))
+            itemParts++;
+        Check("Split on a null separator", itemParts == 2);
+        Check("ReplaceLineEndings", "a\r\nb\rc\nd\u2028e".ReplaceLineEndings("|") == "a|b|c|d|e"
+            && ReferenceEquals(world.ReplaceLineEndings("|"), world));
+        Check("Split", string.Join("|", "a,,b".Split(',')) == "a||b" && "a,,b".Split(',').Length == 3);
+        Check("Split options", string.Join("|", "a,,b".Split(',', StringSplitOptions.RemoveEmptyEntries)) == "a|b"
+            && string.Join("|", "a, b ,c".Split(',', StringSplitOptions.TrimEntries)) == "a|b|c");
+        Check("Split with a count", string.Join("|", "a,b,c".Split(',', 2)) == "a|b,c"
+            && string.Join("|", "a,,b,,c".Split(',', 2, StringSplitOptions.RemoveEmptyEntries)) == "a|b,,c"
+            && "a,b".Split(',', 1)[0] == "a,b" && "abc".Split(',', 0).Length == 0);
+        Check("Split on whitespace", string.Join("|", "a b\tc".Split()) == "a|b|c");
+        Check("Split on strings", string.Join("|", "a::b::c".Split("::")) == "a|b|c"
+            && string.Join("|", "a::b:c".Split(new[] { "::", ":" }, StringSplitOptions.None)) == "a|b|c"
+            && "abc".Split("")[0] == "abc");
+        Check("Split empty", "".Split(',').Length == 1 && "".Split(',')[0] == "" && "".Split(',', StringSplitOptions.RemoveEmptyEntries).Length == 0);
+        Check("Join", string.Join(", ", "a", "b", "c") == "a, b, c" && string.Join('-', new[] { "x", null, "y" }) == "x--y"
+            && string.Join(",", new[] { "a", "b", "c" }, 1, 2) == "b,c");
+        Check("Join enumerables and objects", string.Join("+", new System.Collections.Generic.List<string> { "1", "2" }) == "1+2"
+            && string.Join(",", 1, 2, 3) == "1,2,3" && string.Join(";", new System.Collections.Generic.List<int> { 4, 5 }) == "4;5");
+        Check("Concat", string.Concat((object)null) == "" && string.Concat(1, "a", 'b') == "1ab"
+            && string.Concat("ab".AsSpan(), "cd".AsSpan()) == "abcd"
+            && string.Concat(new System.Collections.Generic.List<string> { "x", "y" }) == "xy");
+        Check("Substring of nothing: string.Empty", ReferenceEquals("abc".Substring(1, 0), string.Empty));
+
+        End("string: trim, split, replace, join");
+
         Check("123", Parses("123", 123));
         Check("-42", Parses("-42", -42));
         Check("+7", Parses("+7", 7));
@@ -317,6 +422,41 @@ public static class Program
         Check("$ with string holes", $"{foo}-{bar}" == "foo-bar");
         Check("switch", Classify("alpha") == 1 && Classify("eta") == 7 && Classify("omega") == 0 && Classify(none) == 0);
         End("core library: ==, +, switch");
+
+        // ---- StringComparer, as .NET 11's ----
+        StringComparer ordinal = StringComparer.Ordinal, ignoreCase = StringComparer.OrdinalIgnoreCase;
+        Check("Ordinal", ordinal.Compare("a", "B") > 0 && ordinal.Equals("a", "a") && !ordinal.Equals("a", "A")
+            && ordinal.GetHashCode("abc") == "abc".GetHashCode());
+        Check("OrdinalIgnoreCase", ignoreCase.Equals("Hello", "HELLO") && ignoreCase.Compare("a", "B") < 0
+            && ignoreCase.GetHashCode("abc") == ignoreCase.GetHashCode("ABC"));
+        Check("null first", ordinal.Compare(null, "a") < 0 && ordinal.Compare("a", null) > 0 && ordinal.Equals(null, null)
+            && !ignoreCase.Equals("a", null));
+        Check("InvariantCulture", StringComparer.InvariantCulture.Equals("x", "x")
+            && StringComparer.InvariantCultureIgnoreCase.Equals("x", "X") && !StringComparer.InvariantCulture.Equals("x", "X"));
+        Check("FromComparison", ReferenceEquals(StringComparer.FromComparison(StringComparison.Ordinal), ordinal)
+            && ReferenceEquals(StringComparer.FromComparison(StringComparison.OrdinalIgnoreCase), ignoreCase));
+        Check("comparers equal when they compare alike", StringComparer.CurrentCulture.Equals(StringComparer.InvariantCulture)
+            && StringComparer.Create(System.Globalization.CultureInfo.InvariantCulture, true).Equals(StringComparer.InvariantCultureIgnoreCase)
+            && !ordinal.Equals(ignoreCase));
+        Check("IsWellKnownOrdinalComparer", StringComparer.IsWellKnownOrdinalComparer(ignoreCase, out bool ignoring) && ignoring
+            && StringComparer.IsWellKnownOrdinalComparer(System.Collections.Generic.EqualityComparer<string>.Default, out bool notIgnoring) && !notIgnoring
+            && !StringComparer.IsWellKnownOrdinalComparer(StringComparer.InvariantCulture, out _));
+        Check("IsWellKnownCultureAwareComparer", StringComparer.IsWellKnownCultureAwareComparer(StringComparer.InvariantCultureIgnoreCase,
+                out System.Globalization.CompareInfo compareInfo, out System.Globalization.CompareOptions compareOptions)
+            && compareOptions == System.Globalization.CompareOptions.IgnoreCase && compareInfo.Name == ""
+            && !StringComparer.IsWellKnownCultureAwareComparer(ordinal, out _, out _));
+        Check("non-generic", ((System.Collections.IComparer)ordinal).Compare("a", "b") < 0
+            && ((System.Collections.IEqualityComparer)ignoreCase).Equals("A", "a"));
+        var byName = new System.Collections.Generic.Dictionary<string, int>(ignoreCase);
+        byName["Key"] = 1;
+        Check("Dictionary ignoring case", byName.ContainsKey("KEY") && byName["key"] == 1);
+        var names = new System.Collections.Generic.List<string> { "b", "C", "a" };
+        names.Sort(ordinal);
+        Check("List.Sort ordinal", names[0] == "C" && names[1] == "a" && names[2] == "b");
+        names.Sort(ignoreCase);
+        Check("List.Sort ignoring case", names[0] == "a" && names[1] == "b" && names[2] == "C");
+
+        End("StringComparer");
 
         Check("preinitialized static string", s_label == "initial");
         s_label = Str.Format(s_arena, $"changed {1}");
@@ -592,11 +732,12 @@ public static class Program
     {
         StrBuilder sb = StrBuilder.Create(s_arena);
         bool first = true;
-        foreach (ReadOnlySpan<char> part in text.Split(','))
+        ReadOnlySpan<char> chars = text;
+        foreach (Range part in chars.Split(','))
         {
             if (!first)
                 sb.Append('|');
-            sb.Append(part);
+            sb.Append(chars[part]);
             first = false;
         }
         return sb.ToArenaString();

@@ -1,0 +1,179 @@
+---
+name: zero-csharp
+description: Write, build and publish C# or F# programs with ZeroCSharp.Sdk ("zero mode": no .NET runtime, no GC, arenas) for Linux, Windows, macOS, iOS simulator, Android, UEFI, WebAssembly, DOS, Commodore 64, Commander X16, Pico 2 / Uno R4 microcontrollers, Metal/CUDA GPUs or .NET itself. Use when a project uses `Sdk="ZeroCSharp.Sdk/..."`, targets `zero03`, sets `ZeroTarget`/`ZeroTargets`, or the user asks for a zero-mode / bflat / no-runtime C# or F# program, `dotnet new zero`, or a build for one of those platforms.
+---
+
+# Zero-mode C# and F#
+
+The language is ordinary C# 15 (preview) or F#. What's different is underneath: no runtime, no GC,
+almost no BCL except what zerocore and `lib/` reimplement with .NET's names and results. This file
+holds only the rules you can't get wrong and the commands. For everything else, **read the docs and
+samples in the repository** (below) before writing code: don't guess an API from .NET memory.
+
+## 1. Get the docs
+
+The docs and samples are in the public repo `https://github.com/OnurGumus/zero-csharp`.
+
+1. If the working directory (or a parent) is that repo (it has `zerocore/`, `lib/`, `docs/`), use it.
+2. Otherwise use a shallow clone, made once and refreshed if older than a day:
+   ```bash
+   Z=~/.cache/zero-csharp
+   if [ ! -d $Z/.git ]; then   # clone aside, then move: other sessions may clone at once
+     T=$(mktemp -d) && git clone -q --depth 1 https://github.com/OnurGumus/zero-csharp $T/z &&
+     { [ -e $Z ] || mv $T/z $Z; }; rm -rf $T
+   elif [ -z "$(find $Z/.git/HEAD $Z/.git/FETCH_HEAD -mmin -1440 2>/dev/null)" ]; then
+     git -C $Z pull --ff-only -q; fi
+   ```
+3. Can't clone? Read the published pages: `https://onurgumus.github.io/zero-csharp/<dir>/<page>.html`
+   (same paths as `docs/*.md`).
+
+`master` can be ahead of the released package. Version numbers in the docs' project snippets and in
+`sdk/version.props` may not be on nuget.org yet. Use the version `dotnet new` writes, or the newest
+on nuget.org (`dotnet package search ZeroCSharp.Sdk --exact-match`). If a property, target or API
+from the docs isn't in that version, tell the user it needs a newer SDK. Don't work around it.
+
+## 2. Where to look
+
+Find answers with `grep -rn` in `docs/` and `samples/`. Every C# block in the docs is a verified
+region of a file in `samples/` (`<!-- sample: samples/X.cs region -->`), so open that sample for the full,
+compiling code. `samples/*.fs` are the F# versions. `lib/` and `zerocore/` sources with their `///`
+comments are the API reference.
+
+| Need | Read |
+|---|---|
+| Install, templates, every MSBuild property, `[DllImport]`/`[LibraryImport]` | `docs/get-started/install-with-dotnet.md` |
+| .NET habit → what to use here (table), what compiles but behaves differently | `docs/get-started/coming-from-dotnet.md` |
+| Arenas, scopes, lifetimes | `docs/concepts/memory.md`, `docs/how-to/free-memory-yourself.md`, `keep-a-string.md` |
+| `unsafe`, `SAFETY:` comments, C# memory safety rules | `docs/concepts/safety-rules.md` |
+| What's missing, known issues | `docs/concepts/limits.md` |
+| Strings, cultures, formatting, input | `docs/concepts/strings.md`, `docs/how-to/format-text.md`, `read-input.md` |
+| Collections, LINQ (`AsQuery()`), regex | `docs/how-to/choose-a-collection.md`, `query-data.md`, `match-patterns.md` |
+| Errors (`Catch.Run`, unions) | `docs/how-to/recover-from-errors.md` |
+| Guard messages, debug checks | `docs/how-to/catch-arena-mistakes.md`, `debug-a-program.md` |
+| Files, paths, streams, processes, env | `docs/how-to/read-and-write-files.md`, `work-with-paths-and-directories.md`, `use-streams.md`, `start-programs.md`, `use-the-environment.md` |
+| JSON, XML (readers and source-generated serializers) | `docs/how-to/read-and-write-json.md`, `serialize-json.md`, `read-and-write-xml.md`, `serialize-xml.md` |
+| Network, TLS, crypto | `docs/how-to/use-the-network.md`, `use-https.md`, `use-cryptography.md` |
+| Fibers, async/await, channels, threads, `Parallel.For` | `docs/how-to/use-fibers.md`, `run-in-parallel.md` |
+| Dates, clock, random | `docs/how-to/work-with-dates-and-times.md`, `use-the-clock-and-random-numbers.md` |
+| SIMD, tensors, GPU kernels | `docs/how-to/use-simd.md`, `use-tensors.md`, `run-code-on-the-gpu.md` |
+| Windows/games (SDL 3), C libraries | `docs/how-to/make-a-game-window.md` |
+| Libraries, packages, native `.so/.dll/.dylib` | `docs/how-to/create-a-library.md`, `build-a-native-library.md` |
+| F# (printf, collections, CE builders, task/async/MailboxProcessor, scopes, what's missing) | `docs/how-to/write-fsharp.md` |
+| One target in depth | `docs/concepts/targets.md`, `docs/how-to/build-for-<target>.md` |
+| A walk through one program | `docs/tutorial/` |
+| `ZERO0nn` build error | `grep -rn ZERO0nn docs/ sdk/ZeroCSharp.Sdk/Sdk/` |
+
+## 3. Rules to follow without looking them up
+
+- **`new` is never freed** outside an object scope: no GC. That also covers boxing, string `+`,
+  `$"..."` kept as a string, `Console.ReadLine()` and capturing lambdas. That's fine once, but in a
+  loop, a request handler or a frame it leaks. Put short-lived work in an arena or
+  `OpenObjectScope()`, read lines with `In.ReadLine(span)`, format with `Str.Format(arena, ...)`,
+  `StrBuilder` or `TryFormat`, and use `static` lambdas that take state.
+  **This is the mistake nothing catches.** A program with `Console.ReadLine()` in its input loop
+  builds, gives the right output, and needed 274 MB for 1M input lines where the `In.ReadLine`
+  version needed 1.7 MB. So correct output proves nothing here. Run every program that loops
+  over input on a large input, and check that peak memory stays flat (`/usr/bin/time -l` on macOS,
+  `/usr/bin/time -v` on Linux).
+- **Freeing is `unsafe`**, and each `unsafe { }` block gets a `// SAFETY:` comment that says why
+  nothing uses the memory afterwards.
+- **`throw` ends the program.** `catch` and the `finally` blocks on the way out never run. Return
+  outcomes as a C# 15 `union` or a status. Wrap code that throws by design (I/O) in `Catch.Run`.
+- **No reflection.** `typeof(T).Name` doesn't exist. JSON and XML serialization go through source
+  generators (`[JsonSerializable]`, `new XmlSerializer(typeof(T))`).
+- **No ordinary NuGet packages.** Only zero libraries packed for `zero03`, plus `[DllImport]`/
+  `[LibraryImport]` to C, which is unmarshalled (numbers, pointers, enums, structs of them). Never
+  set `TargetFramework` (ZERO001).
+- **No `Thread`.** Use `Task`/`async` on fibers (one thread), `Task.RunOnThread` for a blocking call,
+  and `Parallel.For` for CPU work. Arenas and `lib/` collections are single-thread: give each thread
+  its own.
+- **Prefer arena collections** (`ArenaList<T>`, `Dict<K,V>`, `RefList`, `StrDict`, `RefDict`, made
+  with `Create(arena)`) for anything rebuilt often, except on the C64 (below). `new ArenaList<int>()` is an uncreated list whose
+  `Add` returns `false`. .NET's `List<T>`/`Dictionary` also work.
+- **LINQ** is `lib/Seq.cs`: start from `.AsQuery()`.
+- Structs used as keys implement `IEquatable<T>`. Array or interface variance aborts.
+  `IsSupported` is decided at build time (`ZeroInstructionSet`).
+- **Pay for use**: on small targets (C64 has 50 KB for program, heap and stack) every feature costs.
+  Read the target's page before using strings, formatting, cultures, `double` or collections there.
+  On the C64, `build-for-c64.md`'s cost table is the most useful thing to read. `$"..."` passed to
+  anything but `Console.Write`/`WriteLine` (e.g. `Console.Error.WriteLine($"...")`) goes through
+  `String.Format`, about 30 KB.
+  - Arena collections aren't the default on the C64. Each time a `StrDict`/`Dict` grows it leaves
+    its old table in the arena, and the arena's blocks have overhead. In a test, a `StrDict` word
+    counter ran out of memory at about 120 distinct words, and plain arrays with a hand-written
+    hash table held more. Measure capacity: feed growing inputs in VICE until it stops, and report
+    the limit. Prefer fixed arrays sized from the heap you have.
+- **One source, per-target code:** native targets have no `#if` of their own. Branch on build-time
+  constants such as `Mos6502.IsSupported` (`System.Runtime.Intrinsics.Mos`, true on the C64 and X16),
+  and the untaken branch isn't linked. `OperatingSystem.Is*` are run-time calls, and all return
+  false on the C64 (`docs/concepts/limits.md`, `build-for-several-targets.md`).
+- **F#** follows the same rules with its own names: `Arena.Sprintf` or an `arena { }` builder instead
+  of `Str.Format`, `try ... with` never catches (use `Catch.result`), `[<Safety>]` for unsafe calls,
+  and each `printf` call leaves about 100 B on the heap. Arena sizes are `unativeint` (`4096un`).
+  Read `write-fsharp.md` before writing F#.
+- `dotnet build` is the judge. An editor can flag C# 15 features that the pinned compiler accepts.
+
+## 4. Make, build, run, publish
+
+Needs the .NET SDK **10.0.400+** (older → ZERO014). It builds on Linux x64/arm64, Windows x64 and
+Apple Silicon Macs. On an Intel Mac everything works except linking a program.
+
+```bash
+dotnet new install ZeroCSharp.Templates
+dotnet new zero -o App            # C#;  -lang F# for F#
+#   others: zerolib (library), zeropico (microcontroller), zerosdl (window/game),
+#           zerogpu (Metal kernels), zerollama (language model)
+cd App
+dotnet build                      # bin/Debug/zero03/App, unoptimized, debuggable
+dotnet run -- args
+dotnet publish                    # Release, optimized and stripped, into the publish folder
+dotnet build -p:ZeroTarget=<target>   # bin/<cfg>/zero03/<target>/...
+```
+
+| `ZeroTarget` | Output | Run with / notes |
+|---|---|---|
+| `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64` | native exe | cross-builds from any of the host OSes |
+| `iossimulator-arm64` | console exe | `dotnet run` uses `xcrun simctl` (Mac + Xcode) |
+| `android-arm64` | console exe | `dotnet run` copies via adb to `/data/local/tmp/zero` |
+| `uefi-x64`, `uefi-arm64` | `.efi` | QEMU + OVMF, or a USB stick |
+| `c64` | `.prg` (+ `.prg.elf`) | VICE (below); first build downloads compilers; on a Mac it needs `docker` |
+| `cx16` | `.prg` (+ `.BNK`) | `x16emu`; newer than 0.17.0; not from Linux arm64 |
+| `pico2`, `r4` | Pico 2: `.uf2` (copy to the board), `.elf`, `qemu/*.elf`; R4: QEMU only so far | `dotnet run` runs it in QEMU; first build downloads ~400 MB of tools; on a Mac Docker must run; start with `dotnet new zeropico` |
+| `dotnet` | `bin/<cfg>/net11.0/App.dll`, framework-dependent | `dotnet bin/Debug/net11.0/App.dll`; .NET debugger, profilers; `docs/how-to/build-for-dotnet.md` |
+
+- Several at once: `<ZeroTargets>linux-x64;win-x64;c64;dotnet</ZeroTargets>`
+  (`docs/how-to/build-for-several-targets.md`). `dotnet build` builds them all, but `dotnet run`
+  and `dotnet publish` take one target. Publish each with its own folder, because native targets
+  share `bin/Release/zero03/publish/` and the second publish replaces the first:
+  `dotnet publish -p:ZeroTarget=win-x64 -o publish/win-x64`.
+- GPU: `-p:ZeroGpu=Metal` on `osx-arm64` (needs Xcode). `Cuda` is experimental and untested on real
+  hardware.
+- A native library: `<OutputType>Library</OutputType><NativeLib>Shared</NativeLib>`.
+- **C64 specifics outside the repo** (`dotnet run` doesn't start VICE):
+  - Run with input and see the result:
+    `x64sc -autostartprgmode 1 -warp -limitcycles 200000000 -keybuf-delay 50 -keybuf $'line one\nline two\n_' -exitscreenshot out.png App.prg`.
+    The `_` types `←`, which is end of input. Then read the screenshot.
+  - If the build says "doesn't fit in a C64's memory", the byte count is in
+    `obj/**/bitcode/mos/link.log` ("overflowed by N bytes").
+  - Heap left: `llvm-nm` from `~/.cache/zerocsharp/tools/llvm-mos-*/bin/` on the `.prg.elf`; look at
+    `__heap_start`.
+  - On a Mac, `exec .../ilc: no such file or directory` means Docker ran an amd64 `ubuntu:24.04`.
+    Build with `DOCKER_DEFAULT_PLATFORM=linux/arm64` and tell the user (SDK bug).
+- **WebAssembly and DOS aren't SDK targets.** They build only from a repo checkout (`./setup.sh
+  --wasm|--dos`, then `./build.sh --wasm|--dos <Sample>`). See `build-for-webassembly.md` and
+  `build-for-dos.md`.
+- Other useful properties: `ZeroOptimizeFor` (`Speed`/`Size`), `ZeroStripSymbols`,
+  `ZeroInstructionSet`, `ZeroLinkLibrary` items, `ZeroDllImports`. The full table is in
+  install-with-dotnet.md.
+
+## 5. Before you call it done
+
+- Build every target the user asked for, and run what can run here (native, Mac, iOS simulator,
+  QEMU, VICE...). Tell the user plainly which targets were built but not run (real Windows, real
+  boards, real NVIDIA GPU, a real C64).
+- For a small target, report the output size against its limit.
+- For a program that loops or serves requests, check that memory doesn't grow per iteration (an
+  arena/scope per iteration). `Arena.DebugChecks` and guard pages find mistakes
+  (`catch-arena-mistakes.md`).
+- If you hit a library bug, as opposed to a usage mistake, say so and point to the repo's issues.
+  Don't paper over it in the user's code without telling them.

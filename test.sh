@@ -62,6 +62,7 @@ SMALL_SAMPLES=(
     SmallEquality
     SmallArena
     SmallNative
+    SmallNativeSource
     SmallLists
     SmallDicts
     SmallStrDicts

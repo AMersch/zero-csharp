@@ -137,6 +137,21 @@ public static class Program
         outer = Catch.Run(() => { inner = Catch.Run(() => throw new FormatException("x")); });
         Check(inner is FormatException && outer == null, "an inner Catch.Run keeps its exception from the outer");
 
+        // A comparison that moves the list to a bigger array, then throws:
+        // the throw comes back here, and the list sorts again afterwards.
+        var list = new List<int> { 4, 3, 2, 1 };
+        e = Catch.Run(() => list.Sort((x, y) =>
+        {
+            if (list.Count == list.Capacity)
+            {
+                list.Add(0);
+                throw new FormatException("no order");
+            }
+            return x.CompareTo(y);
+        }));
+        list.Sort();
+        Check(e != null && list.Count == 5 && list[0] == 0 && list[4] == 4, "a throw out of a Sort's comparison leaves the list usable");
+
         // throw null throws a NullReferenceException, as in .NET.
         e = Catch.Run(static () => throw null);
         Check(e is NullReferenceException, "throw null throws a NullReferenceException");

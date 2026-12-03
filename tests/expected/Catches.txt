@@ -2,6 +2,7 @@ ok   a callback that returns gives null
 ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
+ok   a throw out of a Sort's comparison leaves the list usable
 ok   throw null throws a NullReferenceException
 ok   ArgumentException.ThrowIfNullOrEmpty
 ok   ArgumentOutOfRangeException.ThrowIfGreaterThan

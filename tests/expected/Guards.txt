@@ -38,6 +38,7 @@ Usage: Guards <case>, where the case is one of:
   parallel-min-of-none an AsParallel Min with no items
   list-changed         a List changed while a query over it runs
   set-changed          a HashSet changed while a query over it runs
+  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere
   null-string-query    a query over a null string
   list-parallel-grown  a List grown by a lambda of AsParallel over it
   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it

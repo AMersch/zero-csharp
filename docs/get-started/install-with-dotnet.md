@@ -290,36 +290,37 @@ strings. The same task written with `In.ReadLine` into a buffer needed 1.7 MB. T
 from a single measurement with SDK 0.17.0, not a sample that CI checks, but the cause is the one
 [Memory](../concepts/memory.html) describes: what `new` makes is never freed.
 
-The repository has a [Claude Code](https://claude.com/claude-code) skill for this:
-`.claude/skills/zero-csharp/SKILL.md`. It holds the rules the compiler doesn't catch and the
-commands for each target. It also maps each topic to the page of these docs and the sample to
-read before writing code. The skill reads them from a shallow copy of the repository, which it
-keeps in `~/.cache/zero-csharp` and refreshes once a day, so it stays current without
-reinstalling. Install it for your user, so every project gets it:
+This repository is a [Claude Code](https://claude.com/claude-code) plugin marketplace with one
+plugin, `zero-csharp`. Its skill holds the rules the compiler doesn't catch and the commands for
+each target, and maps each topic to the page of these docs and the sample to read before writing
+code. It reads them from a shallow copy of the repository, which it keeps in
+`~/.cache/zero-csharp` and refreshes once a day. Install it in Claude Code:
 
-```bash
-mkdir -p ~/.claude/skills/zero-csharp
-curl -fsSL -o ~/.claude/skills/zero-csharp/SKILL.md \
-  https://raw.githubusercontent.com/OnurGumus/zero-csharp/master/.claude/skills/zero-csharp/SKILL.md
+```text
+/plugin install zero-csharp --marketplace OnurGumus/zero-csharp
 ```
 
-On Windows, in PowerShell:
+On a Claude Code older than 2.1.275, add the marketplace first:
 
-```powershell
-$dir = "$HOME\.claude\skills\zero-csharp"
-New-Item -ItemType Directory -Force $dir | Out-Null
-Invoke-WebRequest -OutFile "$dir\SKILL.md" `
-  https://raw.githubusercontent.com/OnurGumus/zero-csharp/master/.claude/skills/zero-csharp/SKILL.md
+```text
+/plugin marketplace add OnurGumus/zero-csharp
+/plugin install zero-csharp@zero-csharp
 ```
 
-To give it to one project and everyone who clones it, put the file in that project's
-`.claude/skills/zero-csharp/` instead, and commit it. Run the same command again to update the
-skill itself.
+From a shell, the same is `claude plugin marketplace add OnurGumus/zero-csharp`, then
+`claude plugin install zero-csharp@zero-csharp`. Add `--scope project` to the install to record
+the plugin in the project's `.claude/settings.json`, so everyone who clones the project is offered
+it. In the Claude desktop app, **Customize > Plugins > Add marketplace** takes the same
+`OnurGumus/zero-csharp`.
 
 Claude Code uses the skill by itself when a project uses `ZeroCSharp.Sdk` or you ask for a
-zero-mode program, and `/zero-csharp` starts it by name. It needs `git` to fetch the docs. On
-Windows its fetch script needs Git Bash or WSL; without them Claude runs `git clone` itself, or
-reads this site.
+zero-mode program, and `/zero-csharp:zero-csharp` starts it by name. It needs `git` to fetch the
+docs. On Windows its fetch script needs Git Bash or WSL; without them Claude runs `git clone`
+itself, or reads this site.
+
+New versions of the plugin come with the marketplace: `/plugin marketplace update zero-csharp`
+fetches them, or turn on auto-update for the marketplace under **/plugin > Marketplaces**. The
+docs it reads are refreshed by the skill itself, without updating anything.
 
 ## Next
 

@@ -56,8 +56,9 @@ More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/get-started/com
 [the tutorial](https://onurgumus.github.io/zero-csharp/tutorial/index.html),
 [Build a native library](https://onurgumus.github.io/zero-csharp/how-to/build-a-native-library.html),
 [Debug a program](https://onurgumus.github.io/zero-csharp/how-to/debug-a-program.html).
-For Claude Code there is a skill that teaches it zero mode's rules and where to read the docs:
-[Write programs with Claude Code](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html#write-programs-with-claude-code).
+For Claude Code, this repository is a plugin marketplace whose plugin teaches it zero mode's rules
+and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus/zero-csharp`
+([Write programs with Claude Code](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html#write-programs-with-claude-code)).
 
 ## Targets
 

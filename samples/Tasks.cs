@@ -487,6 +487,8 @@ public static class Program
     static void EmptyTheArena()
     {
         s_reusedTokens?.Cancel();
+        // Made in the arena: no static may point there when it is reset.
+        s_reusedTokens = null;
         unsafe { s_reused.Reset(); } // SAFETY: what was made in it isn't used after, by the program
         Arena.ObjectScope objects;
         unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: the filler lives until Destroy

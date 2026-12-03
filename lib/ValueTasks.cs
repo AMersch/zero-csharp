@@ -58,7 +58,8 @@ namespace System.Threading.Tasks
             _task.CheckVersion(_version);
             if (_task.IsCompleted)
             {
-                Task done = _task.IsCanceled ? Task.FromCanceled(default) : Task.CompletedTask;
+                Task done = _task.IsFaulted ? FaultedTask.Of<VoidResult>(_task._exception!)
+                    : _task.IsCanceled ? Task.FromCanceled(default) : Task.CompletedTask;
                 _task.Release();
                 return done;
             }
@@ -119,8 +120,14 @@ namespace System.Threading.Tasks
                 if (!_task.Reusable)
                     return _task.Result;
                 _task.CheckVersion(_version);
-                TResult result = _task.Result;
+                // Freed for its next use before throwing too: a canceled
+                // channel wait that throws here would keep it for good.
+                _task.WaitDone();
+                Exception? failure = _task.Failure;
+                TResult result = _task._result;
                 _task.Release();
+                if (failure != null)
+                    throw failure;
                 return result;
             }
         }
@@ -135,7 +142,8 @@ namespace System.Threading.Tasks
             _task.CheckVersion(_version);
             if (_task.IsCompleted)
             {
-                Task<TResult> done = _task.IsCanceled ? Task.FromCanceled<TResult>(default) : Task.FromResult(_task._result);
+                Task<TResult> done = _task.IsFaulted ? FaultedTask.Of<TResult>(_task._exception!)
+                    : _task.IsCanceled ? Task.FromCanceled<TResult>(default) : Task.FromResult(_task._result);
                 _task.Release();
                 return done;
             }
@@ -160,13 +168,28 @@ namespace System.Threading.Tasks
         public override string? ToString() => IsCompletedSuccessfully ? Result?.ToString() : "";
     }
 
+    // A task that has faulted with the exception: what AsTask gives for a
+    // reused task that faulted, and a socket operation's failure found at
+    // once (lib/SocketsAsync.cs).
+    static class FaultedTask
+    {
+        internal static Task<TResult> Of<TResult>(Exception exception)
+        {
+            var task = new Task<TResult>();
+            task.Fail(exception);
+            return task;
+        }
+    }
+
     // AsTask of a reused task still running: a copy, completed with it, and
     // the reused task freed. VoidResult: a plain Task.
     sealed class CopyOnCompletion<TResult>(Task copy) : Observer
     {
         internal override void Completed(Task task)
         {
-            if (task.IsCanceled)
+            if (task.IsFaulted) // and observed: the copy carries the fault on
+                copy.Fail(task._exception!);
+            else if (task.IsCanceled)
                 copy.Complete(true);
             else if (task is Task<TResult> withResult && copy is Task<TResult> copyWithResult)
                 copyWithResult.TrySetResult(withResult._result);
@@ -198,8 +221,12 @@ namespace System.Runtime.CompilerServices
             if (m_task == null)
                 return;
             m_task.CheckVersion(_version);
-            m_task.Wait();
+            // Freed before throwing, as ValueTask<T>.Result does.
+            m_task.WaitDone();
+            Exception? failure = m_task.Failure;
             m_task.Release();
+            if (failure != null)
+                throw failure;
         }
 
         public void OnCompleted(Action continuation) => AsyncMethods.OnCompleted(m_task ?? Task.CompletedTask, continuation);

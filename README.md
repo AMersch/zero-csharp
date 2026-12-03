@@ -75,8 +75,11 @@ More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/get-started/com
 | Raspberry Pi Pico 2 (Cortex-M33), in QEMU | `./build.sh --pico2` | 8 KB (Tiny) to 138 KB (Collections) of flash |
 | Arduino Uno R4 (Cortex-M4, 32 KB of RAM), in QEMU | `./build.sh --r4` | 8 KB (Tiny) to 214 KB (Guards) of flash |
 
-The sizes leave out Llama, which carries its model and is about 1.1 MB everywhere, and the samples
-that carry culture and collation data (Cultures, Locales, Sorting), about 1 MB. Windows programs
+The sizes are examples, not bounds: Tiny, the smallest program, and Collections, a mid-sized one
+(for the Commodore 64, the Commander X16 and the R4, the smallest and largest that build there).
+Programs that use more of the library are bigger: Queries is 369 KB on Linux x64, the samples with
+culture and collation data (Cultures, Locales, Sorting) about 1 MB, and Llama, which carries its
+model, about 1.1 MB. Windows programs
 are built and tested under Wine, and CI then runs them again on Windows itself, with page heap
 checking every heap access. WebAssembly, DOS
 and the Commodore 64 go through [NativeAOT-LLVM](https://github.com/dotnet/runtimelab/tree/feature/NativeAOT-LLVM)

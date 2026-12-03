@@ -517,6 +517,10 @@ public static class Program
         e = Catch.Run(() => abc.ToCharArray(-1, 1));
         Check(e?.Message == "startIndex ('4294967295') must be less than or equal to '3'. (Parameter 'startIndex')\nActual value was 4294967295.",
             "string.ToCharArray compares a negative start as uint, as .NET does");
+        // A throw from inside string.Join's enumerator, after the text has
+        // outgrown its stack buffer: Join's native buffer is freed by this mark.
+        e = Catch.Run(() => string.Join(",", Parts()));
+        Check(e is IOException && string.Join(",", ShortParts()) == "x,y", "a throw inside string.Join comes back, and Join still works");
         Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
             "an empty ToCharArray is the shared empty array");
 
@@ -527,6 +531,19 @@ public static class Program
     // Big enough to be still running on the I/O thread when the throw comes;
     // where there are no threads the write runs at once, and a small one
     // leaves a microcontroller's heap for the tests after it.
+    static IEnumerable<string> Parts()
+    {
+        for (int i = 0; i < 100; i++)
+            yield return "part";
+        throw new IOException("enumerator failed");
+    }
+
+    static IEnumerable<string> ShortParts()
+    {
+        yield return "x";
+        yield return "y";
+    }
+
     static int AsyncWriteSize => Parallel.ProcessorCount > 1 ? 200_000 : 2_000;
 
     static long Length(string path)

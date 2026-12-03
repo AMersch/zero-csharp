@@ -102,6 +102,7 @@ SMALL_SAMPLES=(
     SmallScratch
     SmallCatches
     SmallScratchBuffer
+    SmallFormatScope
     SmallDot
     SmallStack
     SmallConsoleError
@@ -123,6 +124,7 @@ ALL_SAMPLES=(
     Paths
     Streams
     Catches
+    ScratchCatches
     Network
     NetworkRaces
     Processes
@@ -195,7 +197,7 @@ ALL_SAMPLES=(
 # program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -215,6 +217,7 @@ DOS_SAMPLES=(
     Paths
     Streams
     Catches
+    ScratchCatches
     Dice
     Pipe
     Env
@@ -360,6 +363,7 @@ ARM_SAMPLES=(
     Paths
     Streams
     Catches
+    ScratchCatches
     Dice
     Pipe
     Env
@@ -414,6 +418,7 @@ ARM_SAMPLES=(
     Blink
     Registers
     Interrupts
+    Ticks
     Pins
     Spi
     Buses
@@ -453,14 +458,17 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    Ticks
     Shared
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
 # these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
 # Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
-# UsbConsole and PicoHardware attach handlers to the NVIC.
-NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware "
+# UsbConsole and PicoHardware attach handlers to the NVIC. Ticks needs a
+# timer, and QEMU's empty machine has none (riscv/runtime.c: the RISC-V ticks
+# are untested until they run on a board).
+NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware Ticks "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")
@@ -1167,9 +1175,10 @@ build_arm_programs() {
 
         # crt0-semihost: picolibc's startup code, which gets the command line
         # from the host; libsemihost: its file functions, done by the host.
-        # --wrap=read: arm/semihost.c reads piped standard input from a file.
+        # --wrap=read: arm/semihost.c reads piped standard input from a file;
+        # --wrap=_exit: it names a shadow stack overflow after a HardFault.
         "$clang" "${ARM_TARGET[@]}" -nostartfiles -lcrt0-semihost -lsemihost \
-            -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read \
+            -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read -Wl,--wrap=_exit \
             -o "bin/$board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/semihost.o" "$out"/*.o
 
         # The real Pico 2: picolibc's crt0-hosted (the plain crt0 never returns

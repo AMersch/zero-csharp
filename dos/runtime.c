@@ -460,6 +460,15 @@ static u32 bios_ticks(void)
     return ticks;
 }
 
+// Milliseconds in that many ticks (65536 clocks, 54.925 ms each) and clocks
+// into the next. Modulo 2^32, as clock_gettime takes it: ticks * 925 alone
+// would pass 2^32 after 4,643,207 ticks (2.95 days, with the days dos_ticks
+// carries) and drop the count by 4,294,912 ms. tests/dos-clock checks it.
+static u32 dos_milliseconds(u32 ticks, u32 clocks)
+{
+    return ticks * 54 + ticks / 1000 * 925 + ticks % 1000 * 925 / 1000 + clocks * 1000 / 1193182;
+}
+
 u32 dos_ticks(void)
 {
     static u32 latest;
@@ -486,8 +495,7 @@ u32 dos_ticks(void)
         earlier_days += 0x1800B0;
     previous_ticks = ticks;
     ticks += earlier_days;
-    // 65536 clocks are 54.925 ms.
-    u32 now = ticks * 54 + ticks * 925 / 1000 + clocks * 1000 / 1193182;
+    u32 now = dos_milliseconds(ticks, clocks);
     // If the counter has wrapped but its interrupt hasn't been counted yet,
     // the result is one period early; never go backwards because of it.
     if ((int)(now - latest) < 0 && latest - now < 60)

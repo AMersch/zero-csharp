@@ -46,6 +46,26 @@ match Catch.result (fun () -> printfn "%O" (Throws())) with
 | Error e -> printfn "caught: %s" e.Message
 printfn "after: %d %s" 5 (sprintf "%s" "fine")
 
+// Longer than the format buffer (4 KB, 1 KB on a small machine): what
+// doesn't fit goes to the heap, as it would without the scope.
+let long = String('x', 3000)
+eprintfn "%s" long
+printfn "long: %d %d" (sprintf "%s" long).Length (sprintf "%s|%s" long long).Length
+
+// Fibers that wait inside printf (a ToString that yields): each formats in
+// a buffer of its own, so the first ending its call while the second waits
+// in its own leaves the second's text as it was.
+type Yielder(tag: string) =
+    override _.ToString() =
+        Fiber.Yield()
+        tag
+
+Fiber.Spawn((), fun () ->
+    printfn "%O %s" (Yielder "a") (String('a', 16))
+    printfn "%s" (String('A', 64))) |> ignore
+Fiber.Spawn((), fun () -> printfn "%s %O %s" (String('b', 16)) (Yielder "b") (String('b', 16))) |> ignore
+Fiber.Run()
+
 // docs:arena-sprintf
 // A string to keep: made in an arena of yours, which frees it with the
 // rest of what it holds, rather than on the heap for good.

@@ -185,7 +185,7 @@ public static class C64
     /// <summary>Waits for the picture's lower border: once per frame, 50 times a second (60 on an American machine), and the moment to move things without flicker.</summary>
     public static void WaitFrame() => c64_wait_line(251);
 
-    /// <summary>Sixtieths of a second since the machine was switched on.</summary>
+    /// <summary>Sixtieths of a second since the machine was switched on or BASIC's TI$ was set: the KERNAL's own count, which starts again at 0 after 24 hours (Environment.TickCount64 and Stopwatch go on).</summary>
     public static uint Ticks => c64_ticks();
 
     // ---- keyboard and joystick -------------------------------------------------------

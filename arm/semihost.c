@@ -91,6 +91,26 @@ ssize_t __wrap_read(int fd, void *buffer, size_t count)
     return left < 0 ? -1 : (ssize_t)(count - (size_t)left);
 }
 
+#ifdef __arm__
+// picolibc's HardFault handler prints the registers and calls _exit. One a
+// write into the shadow stack's guard caused, with interrupts held off
+// (arm/runtime.c: zero_escalated_guard_fault), is then also said in words,
+// with the exit code of every other way the program stops (134). The link
+// wraps _exit (-Wl,--wrap=_exit).
+int zero_escalated_guard_fault(void);
+void zero_say_shadow_overflow(void);
+__attribute__((noreturn)) void __real__exit(int code);
+
+__attribute__((noreturn)) void __wrap__exit(int code)
+{
+    if (zero_escalated_guard_fault()) {
+        zero_say_shadow_overflow();
+        code = 134;
+    }
+    __real__exit(code);
+}
+#endif
+
 // ---- the board ------------------------------------------------------------------
 //
 // QEMU's MPS2 boards have LEDs in their FPGA's registers (LED0, bit 0 is the

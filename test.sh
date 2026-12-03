@@ -80,6 +80,7 @@ SMALL_SAMPLES=(
     SmallScratch
     SmallCatches
     SmallScratchBuffer
+    SmallFormatScope
     SmallDot
     SmallStack
     SmallConsoleError
@@ -101,6 +102,7 @@ SAMPLES=(
     Paths
     Streams
     Catches
+    ScratchCatches
     Network
     NetworkRaces
     Processes
@@ -172,7 +174,7 @@ SAMPLES=(
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes "
@@ -202,6 +204,7 @@ DOS_SAMPLES=(
     Paths
     Streams
     Catches
+    ScratchCatches
     Dice
     Pipe
     Env
@@ -340,6 +343,7 @@ ARM_SAMPLES=(
     Paths
     Streams
     Catches
+    ScratchCatches
     Dice
     Pipe
     Env
@@ -394,6 +398,7 @@ ARM_SAMPLES=(
     Blink
     Registers
     Interrupts
+    Ticks
     Spi
     Shared
     PioAsm
@@ -401,8 +406,9 @@ ARM_SAMPLES=(
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
 # these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
 # interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
-# Shared uses the Cortex-M's interrupt masking (CriticalSection).
-NOT_RISCV=" Blink Interrupts Spi Shared "
+# Shared uses the Cortex-M's interrupt masking (CriticalSection); Ticks needs
+# a timer, which QEMU's empty machine hasn't (the RISC-V ticks run only on a board).
+NOT_RISCV=" Blink Interrupts Spi Shared Ticks "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
@@ -433,6 +439,7 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    Ticks
     Shared
 )
 
@@ -833,7 +840,33 @@ run_all() {
     # with QEMU taking one instruction at a time, a pair the ticks' handler
     # reads inside the lock is never half changed, while without the lock
     # it is (the control: interrupts really came in between).
+    # On the microcontrollers, running off the shadow stack's end must stop
+    # the program, saying so (the guard after it, arm/bare-metal.c), not
+    # overwrite what follows. Elsewhere there's no shadow stack.
+    if [[ " ${samples[*]} " == *" Guards "* ]] && { [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; }; then
+        status=0
+        out=$("${run[@]}" Guards shadow-overflow < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Stack overflow: the shadow stack"* ]]; then
+            echo "FAIL Guards shadow-overflow: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Guards shadow-overflow (stopped, as it must be)"
+        fi
+    fi
+
     if [[ " ${samples[*]} " == *" Shared "* ]]; then
+        # The same with interrupts held off, where the fault comes as a
+        # HardFault (arm/runtime.c: zero_escalated_guard_fault).
+        status=0
+        out=$("${run[@]}" Shared overflow < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Stack overflow: the shadow stack"* ]]; then
+            echo "FAIL Shared overflow: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared overflow (stopped, as it must be)"
+        fi
         status=0
         out=$("${run[@]}" Shared reenter < /dev/null 2>&1) || status=$?
         if [ "$status" = 0 ] || [[ "$out" != *"already inside the critical section"* ]]; then
@@ -1052,6 +1085,7 @@ test_uefi() {
 
 # build.sh --dos also checks every program for instructions newer than a 386.
 test_dos() {
+    tests/dos-clock/run.sh || failures=$((failures + 1))
     ./build.sh --dos > /dev/null
     local emulator cpu=486
     emulator=$(find_dos_emulator)
@@ -1129,6 +1163,7 @@ test_c64() {
 }
 
 test_pico2() {
+    tests/arm-vectors/run.sh || failures=$((failures + 1))
     ./build.sh --pico2 > /dev/null
     run_all "Raspberry Pi Pico 2, Cortex-M33 (QEMU mps2-an505)" pico2 check
 }

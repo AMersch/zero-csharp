@@ -257,6 +257,7 @@ void zero_start(int *argc, char ***argv);
 #ifdef ZERO_STACK_CHECK
 static void stack_check_start(void);
 #endif
+static void guard_shadow_stack(void);
 
 int main(int argc, char **argv)
 {
@@ -266,6 +267,7 @@ int main(int argc, char **argv)
 #ifdef ZERO_STACK_CHECK
     stack_check_start();
 #endif
+    guard_shadow_stack();
     return __managed__Main(argc, argv);
 }
 
@@ -285,13 +287,78 @@ void *ZeroGetModuleHeader(void *shadowStack)
 #ifndef SHADOW_STACK_SIZE
 #define SHADOW_STACK_SIZE (16 << 10)
 #endif
-static char shadow_stack[SHADOW_STACK_SIZE] __attribute__((aligned(16)));
+
+// Running off the shadow stack's end would overwrite the statics after it
+// without a word: wrong answers, then a crash at some other place. So it is
+// followed by a guard, SHADOW_GUARD bytes nothing may write to (each
+// processor's protect_guard: the MPU, the PMP), and a write there stops the
+// program saying the shadow stack ran out. A sixteenth of the stack: a
+// frame bigger than that could still jump over it. A power of two, aligned
+// to its size, as an ARMv7-M MPU region must be.
+#ifndef SHADOW_GUARD
+#define SHADOW_GUARD (SHADOW_STACK_SIZE / 16)
+#endif
+static char shadow_stack[SHADOW_STACK_SIZE + SHADOW_GUARD] __attribute__((aligned(SHADOW_GUARD)));
+
+// Whether address is in the guard (each processor's fault handler asks).
+static int in_shadow_guard(uint32_t address)
+{
+    uint32_t guard = (uint32_t)(shadow_stack + SHADOW_STACK_SIZE);
+    return address - guard < SHADOW_GUARD;
+}
+
+// After the stack check fills the stack (the guard isn't part of it).
+static void guard_shadow_stack(void) { protect_guard((uint32_t)(shadow_stack + SHADOW_STACK_SIZE), SHADOW_GUARD); }
+
+// sp: the machine stack's pointer when the fault came. The machine stack
+// grows down from the top of RAM and can reach the guard too, after running
+// through everything below it: then it's the one that ran out.
+// Short: every program carries it (docs/how-to/build-for-microcontrollers.md
+// says what to do).
+static const char shadow_overflow_message[] = "Stack overflow: the shadow stack (C# locals holding references) ran out\n";
+
+static void shadow_stack_overflow(uint32_t sp)
+{
+    uint32_t guard = (uint32_t)(shadow_stack + SHADOW_STACK_SIZE);
+    if (sp - guard < SHADOW_GUARD + 256)
+        fatal("Stack overflow: the machine stack ran out\n");
+    fatal(shadow_overflow_message);
+}
 
 // An interrupt handler written in C# needs one of its own: it can interrupt
 // managed code anywhere, and must leave that code's frames alone. Handlers
 // don't interrupt each other (they all have the same priority), so one is
 // enough. A quarter of the other.
-static char interrupt_shadow_stack[SHADOW_STACK_SIZE / 4] __attribute__((aligned(16)));
+//
+// Only a program with handlers pays for it: the array's section is referenced
+// by zero_handlers_start alone, which only the code that attaches a handler
+// (a tick, an interrupt line) calls, so --gc-sections drops the array, and
+// that code, from every other program. (A static 1 KB of the Uno R4's 32 KB
+// of RAM in every program, before.) It is no malloc: a program that has
+// filled its heap can still attach a handler.
+#define INTERRUPT_SHADOW_SIZE (SHADOW_STACK_SIZE / 4)
+static char interrupt_shadow_storage[INTERRUPT_SHADOW_SIZE] __attribute__((aligned(16)));
+static char *interrupt_shadow_stack;
+int32_t zero_handlers_started;
+#ifdef ZERO_STACK_CHECK
+static void stack_check_fill_interrupt(void);
+#endif
+
+// Called by every runtime's first attach, before an interrupt can come:
+// from then on interrupts run on their own shadow stack, and static
+// constructors with interrupts held off (see zero_cctor_begin). The two
+// are set together, so no interrupt can find one without the other.
+// Not static: each runtime.c calls it.
+void zero_handlers_start(void)
+{
+    if (zero_handlers_started)
+        return;
+    interrupt_shadow_stack = interrupt_shadow_storage;
+#ifdef ZERO_STACK_CHECK
+    stack_check_fill_interrupt();
+#endif
+    zero_handlers_started = 1;
+}
 
 // One shadow stack for every C# handler holds only while none interrupts
 // another. A processor's runtime that can tell (arm/runtime.c: ICSR's
@@ -307,8 +374,6 @@ void (*zero_nesting_check)(void);
 // Before, nothing interrupts C# code, and a constructor runs with
 // interrupts on: so a program without handlers never waits for one, and a
 // long one delays nothing. Not static, for the reason above.
-int32_t zero_handlers_started;
-
 // zero_irq_save/restore are the including file's.
 uint32_t zero_cctor_begin(void)
 {
@@ -344,6 +409,8 @@ static void *entry_shadow_stack(void)
         zero_nesting_check();
     if (zero_core1_stacks && *(volatile uint32_t *)0xd0000000 == 1)
         return exception ? zero_core1_stacks->interrupt_shadow : zero_core1_stacks->shadow;
+    if (exception && !interrupt_shadow_stack)
+        fatal("An interrupt came in a program that attached no handler\n");
     return exception ? interrupt_shadow_stack : shadow_stack;
 }
 
@@ -381,12 +448,13 @@ void exit(int code)
     int close = zero_stack_check("machine stack",
         zero_stack_used_down(__stack_bottom, __stack), (unsigned long)(__stack - __stack_bottom));
     close |= zero_stack_check("shadow stack",
-        zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack),
-        sizeof shadow_stack);
-    close |= zero_stack_check("interrupt shadow stack",
-        zero_stack_used_up((unsigned char *)interrupt_shadow_stack,
-            (unsigned char *)interrupt_shadow_stack + sizeof interrupt_shadow_stack),
-        sizeof interrupt_shadow_stack);
+        zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + SHADOW_STACK_SIZE),
+        SHADOW_STACK_SIZE);
+    if (interrupt_shadow_stack)
+        close |= zero_stack_check("interrupt shadow stack",
+            zero_stack_used_up((unsigned char *)interrupt_shadow_stack,
+                (unsigned char *)interrupt_shadow_stack + INTERRUPT_SHADOW_SIZE),
+            INTERRUPT_SHADOW_SIZE);
     _exit(close ? 134 : code);
 }
 
@@ -395,9 +463,14 @@ void exit(int code)
 static void stack_check_start(void)
 {
     zero_stack_fill(__stack_bottom, (unsigned char *)__builtin_frame_address(0) - 64);
-    zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + sizeof shadow_stack);
+    zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + SHADOW_STACK_SIZE);
+}
+
+// The same for the interrupt shadow stack, when it is made.
+static void stack_check_fill_interrupt(void)
+{
     zero_stack_fill((unsigned char *)interrupt_shadow_stack,
-        (unsigned char *)interrupt_shadow_stack + sizeof interrupt_shadow_stack);
+        (unsigned char *)interrupt_shadow_stack + INTERRUPT_SHADOW_SIZE);
 }
 #endif
 
@@ -491,6 +564,15 @@ __attribute__((weak)) int usleep(useconds_t microseconds)
 // ends the program with its message, as it does with no Catch.Run. A
 // handler's own Catch.Run works.
 #include <setjmp.h>
+
+// Catch.Run's chain of marks, the innermost first (zerocore/Runtime/Catch.cs
+// keeps it here): one per core. One core here; arm/rp2350.c gives each of
+// the real Pico 2's two cores its own.
+__attribute__((weak)) void **ZeroCatchChain(void)
+{
+    static void *chain;
+    return &chain;
+}
 
 struct catch_mark
 {

@@ -69,7 +69,7 @@ namespace System.Buffers
         /// <summary>Forgets what was written and clears it.</summary>
         public void Clear()
         {
-            new Span<T>(_buffer, 0, _index).Clear();
+            ArrayTypeCheck.Own(_buffer, 0, _index).Clear();
             _index = 0;
         }
 
@@ -88,13 +88,13 @@ namespace System.Buffers
         public Memory<T> GetMemory(int sizeHint = 0)
         {
             CheckAndResizeBuffer(sizeHint);
-            return new Memory<T>(_buffer, _index, _buffer.Length - _index);
+            return new Memory<T>(_buffer, _index, _buffer.Length - _index, true);
         }
 
         public Span<T> GetSpan(int sizeHint = 0)
         {
             CheckAndResizeBuffer(sizeHint);
-            return new Span<T>(_buffer, _index, _buffer.Length - _index);
+            return ArrayTypeCheck.Own(_buffer, _index, _buffer.Length - _index);
         }
 
         private void CheckAndResizeBuffer(int sizeHint)

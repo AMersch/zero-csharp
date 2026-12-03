@@ -131,7 +131,7 @@ namespace System
             return -1;
         }
 
-        internal override void ClearItems() => new Span<T>(Items).Clear();
+        internal override void ClearItems() => ArrayTypeCheck.Own(Items, 0, Length).Clear();
 
         // As .NET's Array.Copy into destination at index, with its checks.
         internal override void CopyItemsTo(Array destination, int index)
@@ -139,11 +139,24 @@ namespace System
             if (destination == null)
                 throw new ArgumentNullException("destinationArray");
             ArgumentOutOfRangeException.ThrowIfLessThan(index, 0, "destinationIndex");
-            if (destination is not T[] typed)
+            // Between two arrays of reference types either way round, as
+            // .NET: a string[] into an object[] too, each element cast on the
+            // way. (Not .NET's boxing or unboxing between an array of structs
+            // and an object[]: that throws here.)
+            bool references = RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null;
+            if (destination is not T[] && !(references && destination is object[]))
                 throw new ArrayTypeMismatchException("Source array type cannot be assigned to destination array type.");
-            if ((uint)(index + Length) > (uint)typed.Length)
+            if ((uint)(index + Length) > (uint)destination.Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
-            new ReadOnlySpan<T>(Items).CopyTo(new Span<T>(typed, index, Length));
+            if (destination is T[] typed)
+            {
+                ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(Items), typed, index);
+                return;
+            }
+            T[] items = Items;
+            object[] target = Unsafe.As<object[]>(destination);
+            for (int i = 0; i < items.Length; i++)
+                System.Runtime.TypeCast.StoreCast(target, index + i, items[i]);
         }
 
         int ICollection<T>.Count => Length;
@@ -178,7 +191,7 @@ namespace System
                 throw new ArgumentOutOfRangeException("destinationIndex", "Non-negative number required.");
             if (array.Length - arrayIndex < Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
-            new ReadOnlySpan<T>(Items).CopyTo(new Span<T>(array, arrayIndex, Length));
+            ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(Items), array, arrayIndex);
         }
 
         void ICollection<T>.Add(T item) => throw new NotSupportedException("Collection was of a fixed size.");

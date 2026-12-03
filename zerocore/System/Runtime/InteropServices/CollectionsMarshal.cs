@@ -14,6 +14,6 @@ namespace System.Runtime.InteropServices
         /// source safely.
         /// </summary>
         public static Span<T> AsSpan<T>(List<T> list)
-            => list == null ? default : new Span<T>(list._items, 0, list._size);
+            => list == null ? default : ArrayTypeCheck.Own(list._items, 0, list._size);
     }
 }

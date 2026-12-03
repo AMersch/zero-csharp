@@ -25,7 +25,7 @@ dotnet new zerolib -lang F# -o Shapes
 ```
 
 ```xml
-<Project Sdk="ZeroCSharp.Sdk/0.17.0">
+<Project Sdk="ZeroCSharp.Sdk/0.18.0">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
   </PropertyGroup>

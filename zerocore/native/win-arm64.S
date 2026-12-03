@@ -97,13 +97,15 @@ RhpInitialDynamicInterfaceDispatch:
 // lowest committed address, [x18, #0x1478] the bottom of the allocation, as
 // on x64), which code compiled for Windows checks (see win-x64.S). So the
 // switch swaps them with the stack. UEFI has no such block, and efi/'s build
-// defines ZERO_UEFI to leave them out.
+// defines ZERO_UEFI to leave them out. The floating-point control register's
+// rounding and flush-to-zero settings are the callee's to keep on Windows (as
+// mxcsr is on x64), so each fiber has its own.
 //
 // The frame, from the saved stack pointer up (192 bytes):
 //   0    x19-x28, x29, x30
 //   96   d8-d15
 //   160  stack top, 168 stack limit, 176 allocation bottom (Windows only)
-//   184  (padding)
+//   184  fpcr (0 for a new fiber: round to nearest, no flush to zero)
 // x0: where to store this stack's pointer
 // x1: the stack pointer to resume
     .globl ZeroFiberSwitch
@@ -119,6 +121,8 @@ ZeroFiberSwitch:
     stp     d10, d11, [sp, #112]
     stp     d12, d13, [sp, #128]
     stp     d14, d15, [sp, #144]
+    mrs     x9, fpcr
+    str     x9, [sp, #184]
 #ifndef ZERO_UEFI
     ldp     x9, x10, [x18, #8]
     stp     x9, x10, [sp, #160]
@@ -136,6 +140,8 @@ ZeroFiberSwitch:
     add     x11, x18, #0x1000
     str     x9, [x11, #0x478]
 #endif
+    ldr     x9, [sp, #184]
+    msr     fpcr, x9
     ldp     x19, x20, [sp]
     ldp     x21, x22, [sp, #16]
     ldp     x23, x24, [sp, #32]

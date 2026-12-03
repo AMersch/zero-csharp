@@ -53,6 +53,53 @@ public static class Program
     static int s_sectionChecks;
     static int s_sectionFailures;
 
+    sealed class Reads
+    {
+        public string Long, Short; // two variables' values, read before
+        public string LongName, ShortName;
+        public int Rounds, Wrong;
+    }
+
+    // Threads reading two variables over and over must each get the value
+    // they asked for. (Windows' getenv once kept the value in one buffer for
+    // every thread: a value of one could be read with another's in it.)
+    // Where there are no threads it's one thread taking turns.
+    static bool NoTornValues()
+    {
+        var reads = new Reads
+        {
+            LongName = "PATH",
+            ShortName = OperatingSystem.IsWindows() ? "SystemRoot" : "HOME",
+            Rounds = Parallel.ProcessorCount > 1 ? 3000 : 20,
+        };
+        reads.Long = Environment.GetEnvironmentVariable(reads.LongName);
+        reads.Short = Environment.GetEnvironmentVariable(reads.ShortName);
+        Parallel.For(0, 8, reads, static (r, part) =>
+        {
+            string name = part % 2 == 0 ? r.LongName : r.ShortName;
+            string expected = part % 2 == 0 ? r.Long : r.Short;
+            // The values go into an arena, emptied after each read.
+            Arena arena = Arena.Create(4096);
+            Arena.ObjectScope objects;
+            // SAFETY: no value read outlives the round it was read in.
+            unsafe { objects = arena.AllocateObjectsHere(); }
+            using (objects)
+            {
+                Arena.Mark mark = arena.Save();
+                for (int i = 0; i < r.Rounds; i++)
+                {
+                    if (Environment.GetEnvironmentVariable(name) != expected)
+                        Interlocked.Increment(ref r.Wrong);
+                    unsafe { arena.Restore(mark); } // SAFETY: see above.
+                }
+            }
+            unsafe { arena.Destroy(); } // SAFETY: see above.
+        });
+        if (reads.Wrong != 0)
+            Console.WriteLine($"  {reads.Wrong} of {8 * reads.Rounds} reads gave another value");
+        return reads.Wrong == 0;
+    }
+
     static void Section(string section)
     {
         Console.WriteLine($"{(s_sectionFailures == 0 ? "PASS" : "FAIL")} {section} ({s_sectionChecks} checks)");
@@ -247,6 +294,7 @@ public static class Program
         Configured.Value = 3;
         Check("then its own copy", Configured.Value == 3 && Configured.ConstructorRuns == 1);
         Check("a thread's key destructors run when it ends", KeyDestructorsRun());
+        Check("threads reading variables at once each get their own", NoTornValues());
         Section("[ThreadStatic]");
 
         var shared = new Shared();

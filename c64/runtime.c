@@ -703,7 +703,8 @@ void cs_c64_keep_time(void)
         TOD2[0] = 0;
         clock_check = keep_time;
     }
-    tod_passed(); // tenths up to now are the jiffies' (or counted above)
+    // The baseline is the one the clock check (or the start at 0) left: a
+    // tenth that comes after it is counted by the next check, not dropped.
     tod_jiffies = jiffies();
     tod_still = 0;
     tod_stalled = 1;

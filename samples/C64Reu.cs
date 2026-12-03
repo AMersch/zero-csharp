@@ -26,6 +26,12 @@ public static class Program
         }
     }
 
+    // The tenths register of CIA 2's time-of-day clock.
+    static byte Tenths()
+    {
+        unsafe { return *(byte*)0xDD08; }
+    }
+
     static bool Same(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
     {
         if (a.Length != b.Length)
@@ -87,18 +93,13 @@ public static class Program
         // goes on while the KERNAL's interrupt is off, and so does a sleep:
         // then it counts tenths of a second, on CIA 2's time-of-day clock.
         C64.KernalInterrupt = false;
-        // The first tenth counts when it comes, not after a second one: in
-        // seven frames (140 ms) the clock's tenths are one or two. (The
-        // check below, ten frames, has the second tenth only a frame or two
-        // before its end, and where the clock's tenths fall in it depends on
-        // the machine's start-up; a check that wanted two would be flaky.)
-        long first = Environment.TickCount64;
-        for (int i = 0; i < 7; i++)
-            C64.WaitFrame();
-        first = Environment.TickCount64 - first;
         long started = Environment.TickCount64;
         uint ticks = C64.Ticks;
-        for (int i = 0; i < 10; i++)
+        // Seven frames (140 ms): the clock's tenths in them are one or two,
+        // and the first counts when it comes, not after a second one. (Ten
+        // frames put the second only a frame before the end, where the
+        // machine's start-up decides whether it is in: flaky.)
+        for (int i = 0; i < 7; i++)
             C64.WaitFrame();
         long tenFrames = Environment.TickCount64 - started;
         long slept = Environment.TickCount64;
@@ -106,10 +107,7 @@ public static class Program
         slept = Environment.TickCount64 - slept;
         bool jiffiesStood = C64.Ticks == ticks;
         C64.KernalInterrupt = true;
-        // Ten frames are 200 ms on a PAL machine (50 a second), 167 on NTSC,
-        // here in tenths.
-        Check("the first tenth of a second counts at once", first >= 100 && first <= 200);
-        Check("the clock runs with the KERNAL's interrupt off", tenFrames >= 100 && tenFrames <= 300);
+        Check("the clock runs with the KERNAL's interrupt off", tenFrames >= 100 && tenFrames <= 200);
         Check("a sleep ends with it off", slept >= 300 && slept <= 450);
         Check("C64.Ticks, the KERNAL's count, stood still", jiffiesStood);
 
@@ -118,6 +116,26 @@ public static class Program
         Fiber.Sleep(500);
         long sleptOn = Environment.TickCount64 - started;
         Check("a sleep with it on again", sleptOn >= 500 && sleptOn <= 540);
+
+        // Switching it off again and again (it is off already) loses no time:
+        // each call looks at the clock, and a tenth that comes just after
+        // the look must be counted by the next one. The time-of-day clock's
+        // own tenths, counted here, say how much time there was.
+        C64.KernalInterrupt = false;
+        int clockFrom = (int)Environment.TickCount64;
+        int todMs = 0;
+        byte last = Tenths();
+        for (int i = 0; i < 4000; i++)
+        {
+            C64.KernalInterrupt = false;
+            byte now = Tenths();
+            if (now != last)
+                todMs += 100;
+            last = now;
+        }
+        int lost = (int)Environment.TickCount64 - clockFrom - todMs;
+        C64.KernalInterrupt = true;
+        Check("off again loses no time", todMs >= 300 && lost >= -100 && lost <= 100);
 
         if (s_failures == 0)
             Console.WriteLine($"All {s_checks} checks passed.");

@@ -73,5 +73,6 @@ ok   string.LastIndexOf(Rune) names a start at the end as .NET does
 ok   string.LastIndexOf(char) ignoring case names its start as .NET does
 ok   string.CopyTo names a count past the end as .NET does
 ok   string.ToCharArray compares a negative start as uint, as .NET does
+ok   a throw inside string.Join comes back, and Join still works
 ok   an empty ToCharArray is the shared empty array
 All checks passed.

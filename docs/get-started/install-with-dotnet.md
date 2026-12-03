@@ -280,6 +280,45 @@ VS Code with the C# extension has been checked on a Mac and works with these pro
 and VS Code on Linux and Windows, haven't been checked yet. If yours disagrees with `dotnet build`,
 `dotnet build` is right.
 
+## Write programs with Claude Code
+
+An AI assistant that knows .NET writes zero-mode code the way it writes .NET code, and much of
+that compiles and gives the right output while doing something else here. In a test, an
+assistant without guidance read input with `Console.ReadLine()` in a loop. The program built and
+printed the right totals, but it needed 274 MB for a million lines, because nothing frees those
+strings. The same task written with `In.ReadLine` into a buffer needed 1.7 MB.
+
+The repository has a [Claude Code](https://claude.com/claude-code) skill for this:
+`.claude/skills/zero-csharp/SKILL.md`. It holds the rules the compiler doesn't catch and the
+commands for each target. It also maps each topic to the page of these docs and the sample to
+read before writing code. The skill reads them from a shallow copy of the repository, which it
+keeps in `~/.cache/zero-csharp` and refreshes once a day, so it stays current without
+reinstalling. Install it for your user, so every project gets it:
+
+```bash
+mkdir -p ~/.claude/skills/zero-csharp
+curl -fsSL -o ~/.claude/skills/zero-csharp/SKILL.md \
+  https://raw.githubusercontent.com/OnurGumus/zero-csharp/master/.claude/skills/zero-csharp/SKILL.md
+```
+
+On Windows, in PowerShell:
+
+```powershell
+$dir = "$HOME\.claude\skills\zero-csharp"
+New-Item -ItemType Directory -Force $dir | Out-Null
+Invoke-WebRequest -OutFile "$dir\SKILL.md" `
+  https://raw.githubusercontent.com/OnurGumus/zero-csharp/master/.claude/skills/zero-csharp/SKILL.md
+```
+
+To give it to one project and everyone who clones it, put the file in that project's
+`.claude/skills/zero-csharp/` instead, and commit it. Run the same command again to update the
+skill itself.
+
+Claude Code uses the skill by itself when a project uses `ZeroCSharp.Sdk` or you ask for a
+zero-mode program, and `/zero-csharp` starts it by name. It needs `git` to fetch the docs. On
+Windows its fetch script needs Git Bash or WSL; without them Claude runs `git clone` itself, or
+reads this site.
+
 ## Next
 
 - [Your first program](first-program.html) goes through what a zero-mode program can and can't do,

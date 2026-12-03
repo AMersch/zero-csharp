@@ -192,6 +192,12 @@ public static class Program
         Same("Clear keeps the array", "0 8", numbers.Count + " " + numbers.Capacity);
         numbers.TrimExcess();
         Same("TrimExcess", "0", numbers.Capacity.ToString());
+        // An empty list has no array yet: spans over it are empty.
+        var none = new List<int>();
+        none.Sort();
+        none.Clear();
+        Check("an empty List's span, Sort and Clear", System.Runtime.InteropServices.CollectionsMarshal.AsSpan(none).Length == 0
+            && none.Count == 0);
         Section("List<T>");
     }
 

@@ -13,6 +13,7 @@ ok   and one before a ReadOnlySpan's start
 ok   a slice past a Span's end throws ArgumentOutOfRangeException
 ok   and so does a range past a ReadOnlySpan's end
 ok   and a Span made over more than its array
+ok   and the Span of a torn Memory whose range is past its array
 ok   and a range past an array's end
 ok   a CopyTo into a shorter span throws ArgumentException
 ok   a range of a null array throws ArgumentNullException
@@ -21,6 +22,31 @@ ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)
 ok   and Comparer.Create(null)
 ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
+ok   and so does an object[] stored in a string[][] seen as object[][]
+ok   a Span<object> over a string[] throws ArrayTypeMismatchException
+ok   and so does one over part of it
+ok   and a Memory<object> over it
+ok   and a Memory<object> over part of it
+ok   and a TensorSpan<object> over it
+ok   and AsTensorSpan
+ok   and Tensor.Create
+ok   and Tensor.Create over part of it
+ok   a ReadOnlySpan<object> over it is fine
+ok   and so is a Span<object> over an object[]
+ok   copying an object[] of strings into a string[] works, as in .NET
+ok   and copying an int[] into it throws InvalidCastException
+ok   and so is a List<object>'s CopyTo into it
+ok   which throws InvalidCastException for an item that isn't a string
+ok   and a Queue<object>'s CopyTo into it
+ok   which throws InvalidCastException for an item that isn't a string
+ok   copying a string[] into an object[] works, as in .NET
+ok   and an object[] of strings into an IComparable[]
+ok   but a string[] into an int[] throws ArrayTypeMismatchException
+ok   an int*[] isn't an object[]
+ok   and storing one in an object[][] throws ArrayTypeMismatchException
+ok   a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException
+ok   an Exception[] isn't an IComparable<string>[]
+ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have

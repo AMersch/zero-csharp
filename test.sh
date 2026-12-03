@@ -25,6 +25,7 @@
 #                              samples that fit in it
 #         ./test.sh --riscv    RISC-V (the Pico 2's Hazard3 cores), in QEMU (needs Docker)
 #         ./test.sh --win      Windows x64, under Wine in a container
+#         ./test.sh --win-arm64  Windows arm64, on Windows on arm64 only (CI)
 #         ./test.sh --mac      macOS, natively (on a Mac with Apple Silicon)
 #         ./test.sh --ios      iOS, in the simulator (on a Mac with Apple Silicon and Xcode's iOS platform)
 #         ./test.sh --android  Android arm64, through adb (a phone, or Android Studio's emulator);
@@ -497,6 +498,7 @@ run_all() {
         done
     fi
     [ "$target" = win ] && run+=(--win)
+    [ "$target" = win-arm64 ] && run+=(--win-arm64)
     [ "$target" = mac ] && run+=(--mac)
     [ "$target" = ios ] && run+=(--ios)
     [ "$target" = android ] && run+=(--android)
@@ -565,7 +567,7 @@ run_all() {
         # shellcheck disable=SC2086
         out=$("${run[@]}" "$name" $argument < "$input" 2>&1) || status=$?
         # The C library's puts ends lines with "\r\n" on Windows, as it should.
-        [ "$target" = win ] && out=${out//$'\r'/}
+        [[ "$target" = win* ]] && out=${out//$'\r'/}
         expected=$EXPECTED/$name.txt
         # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
         # nothing grows in place, so the bytes an arena used differ: those
@@ -706,10 +708,10 @@ run_all() {
     # the C64, the sample's expected output above is the whole check.)
     if [[ " ${samples[*]} " == *" SmallConsoleError "* ]]; then
         case "$target" in
-            native|mac|win|wasm)
+            native|mac|win|win-arm64|wasm)
                 status=0
                 out=$("${run[@]}" SmallConsoleError < /dev/null 2> /dev/null) || status=$?
-                [ "$target" = win ] && out=${out//$'\r'/}
+                [[ "$target" = win* ]] && out=${out//$'\r'/}
                 expected=$(grep '^out ' "$EXPECTED/SmallConsoleError.txt")
                 if [ "$status" != 0 ] || [ "$out" != "$expected" ]; then
                     echo "FAIL SmallConsoleError without standard error (exit code $status)"
@@ -1092,6 +1094,13 @@ test_win() {
     run_all "Windows x64 (Wine)" win check
 }
 
+# On Windows on arm64 (CI's windows-arm64-native job), with the programs built
+# elsewhere: WIN_PREBUILT=1 skips the build, which needs bflat and Docker.
+test_win_arm64() {
+    [ -n "${WIN_PREBUILT:-}" ] || ./build.sh --win-arm64 > /dev/null
+    run_all "Windows arm64" win-arm64 check
+}
+
 # Each program boots the firmware in QEMU: about 11 s each on an arm64 host
 # without KVM, so the samples run in ZERO_UEFI_JOBS processes at once
 # (default: the processors, at most 4), each with its own work folder, and
@@ -1232,6 +1241,7 @@ case "${1:-}" in
     --r4)     test_r4 ;;
     --riscv)  test_riscv ;;
     --win)    test_win ;;
+    --win-arm64) test_win_arm64 ;;
     --mac)    test_mac ;;
     --ios)    test_ios ;;
     --android) test_android ;;
@@ -1299,7 +1309,7 @@ case "${1:-}" in
             echo "(skipping the microcontrollers: run ./setup.sh --arm first)"
         fi
         ;;
-    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --cx16-audio | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
+    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --cx16-audio | --pico2 | --r4 | --win | --win-arm64 | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
 esac
 
 echo

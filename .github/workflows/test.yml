@@ -1,6 +1,6 @@
 # Builds the samples and runs ./test.sh on every target CI can run:
 # Linux x64 and arm64, Android arm64 (in a container), macOS on Apple Silicon,
-# the iOS simulator, Windows x64 (under Wine),
+# the iOS simulator, Windows x64 (under Wine, and on Windows), Windows arm64,
 # WebAssembly, UEFI x64 and arm64 (in QEMU, on OVMF), and .NET's own runtime on Linux x64 (dotnet/). DOS isn't here: it runs under an emulated 386 for 15 minutes
 # and more, so run ./test.sh --dos locally. The GPU's kernels are checked up to
 # Metal (./test.sh --gpu-air) and to CUDA's ptxas (./build.sh --cuda), not run:
@@ -377,6 +377,57 @@ jobs:
             if ./bin/win/Https.exe "$host" < /dev/null; then exit 0; fi
           done
           exit 1
+
+  # Windows on arm64: built on Linux like the windows job (bflat's layout has
+  # the arm64 import libraries), then run on Windows itself, on GitHub's arm64
+  # runner. Not under Wine: arm64 Wine in a container on Apple Silicon crashes
+  # in its own startup, so this job is the only place they run.
+  windows-arm64:
+    needs: bflat
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            bflat/layouts/linux-glibc-x64
+            bflat/layouts/linux-glibc-arm64
+          key: ${{ needs.bflat.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install what bflat and the build need
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils clang
+      - name: Build for Windows arm64
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./build.sh --win-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-arm64-programs
+          path: zero-csharp/bin/win-arm64/*.exe
+
+  windows-arm64-native:
+    needs: windows-arm64
+    runs-on: windows-11-arm
+    steps:
+      # tests/expected/ as committed, with "\n" line ends.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: win-arm64-programs
+          path: bin/win-arm64
+      - name: Test on Windows arm64
+        shell: bash
+        timeout-minutes: 90
+        env:
+          WIN_PREBUILT: '1'
+        run: ./test.sh --win-arm64
 
   uefi:
     needs: bflat
@@ -792,7 +843,7 @@ jobs:
   # failed or was cancelled, or when changes couldn't tell.
   all-tests:
     name: all tests
-    needs: [changes, bflat, linux, windows, windows-native, uefi, mac-objects, macos, wasm, c64, dotnet, harnesses, microcontrollers, riscv]
+    needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, c64, dotnet, harnesses, microcontrollers, riscv]
     if: always()
     runs-on: ubuntu-24.04
     steps:

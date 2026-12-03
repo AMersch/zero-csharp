@@ -39,6 +39,8 @@ set -euo pipefail
 #   0 for none; see build.sh).
 # ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
 # processors, at most 4).
+# ZERO_TEST_HOOKS=1 (build.sh) builds lib/ with the test hooks NetworkRaces
+# needs; without it that sample only says so, and just its exit code is checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -100,6 +102,7 @@ SAMPLES=(
     Streams
     Catches
     Network
+    NetworkRaces
     Processes
     Directories
     Dice
@@ -108,6 +111,7 @@ SAMPLES=(
     Simd
     Kernels
     Strings
+    StringFuzz
     QuizStep1
     QuizStep2
     QuizStep3
@@ -168,10 +172,10 @@ SAMPLES=(
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network Processes "
+NOT_UEFI=" Directories Network NetworkRaces Processes "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
 NOT_PAGE=" Files Streams Directories "
@@ -202,6 +206,7 @@ DOS_SAMPLES=(
     Pipe
     Env
     Strings
+    StringFuzz
     QuizStep1
     QuizStep2
     QuizStep3
@@ -562,7 +567,7 @@ run_all() {
             echo "$out" | grep -E '^ *(failed:|FAIL )' | head -10 | sed 's/^/       /' || true
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
-        elif [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
+        elif { [ "$name" = NetworkRaces ] && [ -z "${ZERO_TEST_HOOKS:-}" ]; } || [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
             echo "ok   $name (exit code only)"
         elif [ "$mode" = update ]; then
             mkdir -p "$EXPECTED"
@@ -868,7 +873,7 @@ run_all() {
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
         cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
@@ -899,6 +904,18 @@ run_all() {
                 echo "ok   Tasks $arg (reported)"
             fi
         done
+
+        # Faults passed on by Task.Run of an async lambda and by WaitAsync,
+        # awaited through the outer task: nothing is left to report.
+        status=0
+        out=$("${run[@]}" Tasks forwarded < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" == *"Unobserved task exception"* ]]; then
+            echo "FAIL Tasks forwarded: reported a fault that was awaited (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Tasks forwarded (nothing reported)"
+        fi
     fi
 
     # Main returning with a timer still running, never given Fiber.Run, must

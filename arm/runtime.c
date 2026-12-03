@@ -239,8 +239,7 @@ int zero_tick_start(int32_t hz, void (*handler)(void))
         return -1;
     SYST_CSR = 0;
     nesting_check = check_not_nested;
-    zero_interrupt_stack_make();
-    zero_handlers_started = 1;
+    zero_handlers_start();
     tick_handler = handler;
     SYST_RVR = reload - 1;
     SYST_CVR = 0;
@@ -317,8 +316,7 @@ int zero_irq_attach(int32_t irq, void (*handler)(void))
         return -1;
     use_ram_vectors();
     nesting_check = check_not_nested;
-    zero_interrupt_stack_make();
-    zero_handlers_started = 1;
+    zero_handlers_start();
     ram_vectors[16 + irq] = handler ? handler : irq_unattached;
     __asm__ volatile("dsb" ::: "memory");
     return 0;

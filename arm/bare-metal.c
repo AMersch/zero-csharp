@@ -330,27 +330,34 @@ static void shadow_stack_overflow(uint32_t sp)
 // don't interrupt each other (they all have the same priority), so one is
 // enough. A quarter of the other.
 //
-// Only a program with handlers pays for it: zero_interrupt_stack_make, which
-// the runtime calls before it sets zero_handlers_started, takes it from the
-// heap. (A static one was 1 KB of the Uno R4's 32 KB of RAM in every program.)
+// Only a program with handlers pays for it: the array's section is referenced
+// by zero_handlers_start alone, which only the code that attaches a handler
+// (a tick, an interrupt line) calls, so --gc-sections drops the array, and
+// that code, from every other program. (A static 1 KB of the Uno R4's 32 KB
+// of RAM in every program, before.) It is no malloc: a program that has
+// filled its heap can still attach a handler.
 #define INTERRUPT_SHADOW_SIZE (SHADOW_STACK_SIZE / 4)
+static char interrupt_shadow_storage[INTERRUPT_SHADOW_SIZE] __attribute__((aligned(16)));
 static char *interrupt_shadow_stack;
+int32_t zero_handlers_started;
 #ifdef ZERO_STACK_CHECK
 static void stack_check_fill_interrupt(void);
 #endif
 
-// (RISC-V has no handlers: its runtime doesn't call this.)
-__attribute__((unused)) static void zero_interrupt_stack_make(void)
+// Called by every runtime's first attach, before an interrupt can come:
+// from then on interrupts run on their own shadow stack, and static
+// constructors with interrupts held off (see zero_cctor_begin). The two
+// are set together, so no interrupt can find one without the other.
+// Not static: each runtime.c calls it.
+void zero_handlers_start(void)
 {
-    if (interrupt_shadow_stack)
+    if (zero_handlers_started)
         return;
-    char *block = malloc(INTERRUPT_SHADOW_SIZE + 16);
-    if (!block)
-        fatal("Out of memory: the interrupt handlers' shadow stack\n");
-    interrupt_shadow_stack = (char *)(((uintptr_t)block + 15) & ~(uintptr_t)15);
+    interrupt_shadow_stack = interrupt_shadow_storage;
 #ifdef ZERO_STACK_CHECK
     stack_check_fill_interrupt();
 #endif
+    zero_handlers_started = 1;
 }
 
 // One shadow stack for every C# handler holds only while none interrupts
@@ -367,8 +374,6 @@ void (*zero_nesting_check)(void);
 // Before, nothing interrupts C# code, and a constructor runs with
 // interrupts on: so a program without handlers never waits for one, and a
 // long one delays nothing. Not static, for the reason above.
-int32_t zero_handlers_started;
-
 // zero_irq_save/restore are the including file's.
 uint32_t zero_cctor_begin(void)
 {

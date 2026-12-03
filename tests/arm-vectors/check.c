@@ -15,7 +15,7 @@ static void fatal(const char *message) { printf("fatal: %s", message); }
 static void (*nesting_check)(void);
 static void check_not_nested(void) { }
 static int zero_handlers_started;
-static void zero_interrupt_stack_make(void) { }
+static void zero_handlers_start(void) { zero_handlers_started = 1; }
 #include "vectors.h"
 
 static void on_a(void) { }

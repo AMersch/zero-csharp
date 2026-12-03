@@ -19,7 +19,7 @@
 # With --gpu, runs bin/gpu/<Sample>, a macOS program whose kernels run on the GPU.
 # With --uefi, runs bin/uefi/<Sample>.efi in QEMU on UEFI firmware, x64 or
 # arm64; --uefi --window shows the screen. See efi/run.sh.
-# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
+# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
 # Standard input reaches the program on every target (on DOS, from a file or a pipe).
 # Env:   BFLAT_ARCH (see env.sh): on macOS, runs a cross-compiled binary under emulation
 set -euo pipefail
@@ -129,7 +129,7 @@ if [ "${1:-}" = --wasm ]; then
     shift
 fi
 if [ $# -lt 1 ]; then
-    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
+    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
     exit 1
 fi
 name=$1

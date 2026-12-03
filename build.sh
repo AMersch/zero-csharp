@@ -300,6 +300,10 @@ C64_SAMPLES=(
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
 # by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
+# CX16Demo, Mouse, ClockSeed, ScreenModes, BitmapDemo, BitmapShapes, TileDemo, VeraFxDemo, SoundDemo,
+# PcmDemo and ColumnsDemo are for the X16 only (lib/CX16.cs, and CX16.Bitmap, Tiles, Affine, Fm and Pcm
+# in it); each checks itself. Those that wait for a key (CX16Demo, Mouse, BitmapDemo, TileDemo,
+# VeraFxDemo) are given the one in tests/input.
 CX16_SAMPLES=(
     Tiny
     Minimal
@@ -324,16 +328,27 @@ CX16_SAMPLES=(
     SmallFloats
     SmallFormats
     SmallDoubleFormats
+    CX16Demo
     BanksDemo
     BanksFill
     BankedDemo
     BankedListDemo
     BankLoad
     BanksWithCode
+    Mouse
     DiskFiles
     SmallMath
     SmallTrig
     SmallMathFunctions
+    ClockSeed
+    ScreenModes
+    BitmapDemo
+    TileDemo
+    BitmapShapes
+    SoundDemo
+    VeraFxDemo
+    ColumnsDemo
+    PcmDemo
     DiskList
     DiskFolders
     DiskChange

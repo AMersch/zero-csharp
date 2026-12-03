@@ -18,16 +18,23 @@ The docs and samples are in the public repo `https://github.com/OnurGumus/zero-c
 2. Otherwise use a shallow clone, made once and refreshed if older than a day. The snippet needs
    bash (on Windows, Git Bash or WSL):
    ```bash
-   Z="$HOME/.cache/zero-csharp"
-   if [ ! -d "$Z/.git" ]; then   # clone aside, then move: other sessions may clone at once
-     mkdir -p "$(dirname "$Z")" && T=$(mktemp -d) &&
-     git clone -q --depth 1 https://github.com/OnurGumus/zero-csharp "$T/z" &&
-     { [ -e "$Z" ] || mv "$T/z" "$Z"; }; rm -rf "$T"
+   Z="$HOME/.cache/zero-csharp"; U=https://github.com/OnurGumus/zero-csharp
+   if [ ! -d "$Z/.git" ]; then   # none yet, or a broken one: clone beside it, then rename
+     mkdir -p "$(dirname "$Z")" && T=$(mktemp -d "$Z.XXXXXX") &&
+     git clone -q --depth 1 "$U" "$T" &&
+     if [ -d "$Z/.git" ]; then :           # another session got there first
+     else rm -rf "$Z"; mv "$T" "$Z"; fi
+     [ -n "$T" ] && rm -rf "$T" "$Z/$(basename "$T")"   # ours, wherever a race put it
    elif [ -z "$(find "$Z/.git/HEAD" "$Z/.git/FETCH_HEAD" -mmin -1440 2>/dev/null)" ]; then
-     git -C "$Z" pull --ff-only -q; fi
+     # A read-only copy: follow master even if it was rewritten.
+     git -C "$Z" fetch -q --depth 1 origin master && git -C "$Z" reset -q --hard FETCH_HEAD ||
+       echo "zero-csharp docs: refresh failed, $Z may be stale"
+   fi
+   [ -d "$Z/docs" ] || echo "zero-csharp docs: no copy in $Z, use the published pages"
    ```
    Without bash (PowerShell, cmd): `git clone --depth 1 <url> <dir>` the first time, and
-   `git -C <dir> pull --ff-only` after that. Check that `<dir>/docs` exists before going on.
+   `git -C <dir> fetch --depth 1 origin master` then `git -C <dir> reset --hard FETCH_HEAD`
+   after that. Check that `<dir>/docs` exists before going on.
 3. Can't clone? Read the published pages: `https://onurgumus.github.io/zero-csharp/<dir>/<page>.html`
    (same paths as `docs/*.md`).
 
@@ -74,9 +81,9 @@ comments are the API reference.
   loop, a request handler or a frame it leaks. Put short-lived work in an arena or
   `OpenObjectScope()`, read lines with `In.ReadLine(span)`, format with `Str.Format(arena, ...)`,
   `StrBuilder` or `TryFormat`, and use `static` lambdas that take state.
-  **This is the mistake nothing catches.** A program with `Console.ReadLine()` in its input loop
-  builds, gives the right output, and needed 274 MB for 1M input lines where the `In.ReadLine`
-  version needed 1.7 MB. So correct output proves nothing here. Run every program that loops
+  **This is the mistake nothing catches.** In one test (SDK 0.17.0, December 2026), a program with
+  `Console.ReadLine()` in its input loop built, gave the right output, and needed 274 MB for 1M
+  input lines where the `In.ReadLine` version needed 1.7 MB. So correct output proves nothing here. Run every program that loops
   over input on a large input, and check that peak memory stays flat (`/usr/bin/time -l` on macOS,
   `/usr/bin/time -v` on Linux).
 - **Freeing is `unsafe`**, and each `unsafe { }` block gets a `// SAFETY:` comment that says why
@@ -115,7 +122,9 @@ comments are the API reference.
 - **F#** follows the same rules with its own names: `Arena.Sprintf` or an `arena { }` builder instead
   of `Str.Format`. `try ... with` catches inside `async`/`task` (they run on `Catch.Run`), but
   outside them it never catches, so use `Catch.result` there. `[<Safety>]` for unsafe calls,
-  and each `printf` call leaves about 100 B on the heap. Arena sizes are `unativeint` (`4096un`).
+  and each `printf` call site leaves heap memory each time it runs: 40 B with no values, about 100 B
+  with up to three, 200 B with four, 600 B with eight (`write-fsharp.md`, "What printf leaves
+  behind"). Use `Console.Write` in long loops, which leaves nothing. Arena sizes are `unativeint` (`4096un`).
   Read `write-fsharp.md` before writing F#.
 - `dotnet build` is the judge. An editor can flag C# 15 features that the pinned compiler accepts.
 
@@ -142,7 +151,7 @@ dotnet build -p:ZeroTarget=<target>   # bin/<cfg>/zero03/<target>/...
 | `iossimulator-arm64` | console exe | `dotnet run` uses `xcrun simctl` (Mac + Xcode) |
 | `android-arm64` | console exe | `dotnet run` copies via adb to `/data/local/tmp/zero` |
 | `uefi-x64`, `uefi-arm64` | `.efi` | QEMU + OVMF, or a USB stick |
-| `c64` | `.prg` (+ `.prg.elf`) | VICE (below); first build downloads compilers; on a Mac it needs `docker` |
+| `c64` | `.prg` (+ `.prg.elf`) | VICE (below); first build downloads compilers; on a Mac it needs `docker`; not from Linux arm64 (no llvm-mos build there) |
 | `cx16` | `.prg` (+ `.BNK`) | `x16emu`; needs SDK 0.18.0+; not from Linux arm64 |
 | `pico2`, `r4` | Pico 2: `.uf2` (copy to the board), `.elf`, `qemu/*.elf`; R4: QEMU only so far | `dotnet run` runs it in QEMU; first build downloads ~400 MB of tools; on a Mac Docker must run; start with `dotnet new zeropico` |
 | `dotnet` | `bin/<cfg>/net11.0/App.dll`, framework-dependent | `dotnet bin/Debug/net11.0/App.dll`; .NET debugger, profilers; `docs/how-to/build-for-dotnet.md` |

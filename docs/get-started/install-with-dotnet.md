@@ -286,7 +286,9 @@ An AI assistant that knows .NET writes zero-mode code the way it writes .NET cod
 that compiles and gives the right output while doing something else here. In a test, an
 assistant without guidance read input with `Console.ReadLine()` in a loop. The program built and
 printed the right totals, but it needed 274 MB for a million lines, because nothing frees those
-strings. The same task written with `In.ReadLine` into a buffer needed 1.7 MB.
+strings. The same task written with `In.ReadLine` into a buffer needed 1.7 MB. Those numbers come
+from a single measurement with SDK 0.17.0, not a sample that CI checks, but the cause is the one
+[Memory](../concepts/memory.html) describes: what `new` makes is never freed.
 
 The repository has a [Claude Code](https://claude.com/claude-code) skill for this:
 `.claude/skills/zero-csharp/SKILL.md`. It holds the rules the compiler doesn't catch and the

@@ -225,15 +225,7 @@ namespace System.Runtime
         private static void StelemRef(object[] array, nint index, object obj)
         {
             if (!TryStore(array, index, obj))
-            {
-                // .NET stores a string[] in an object[][] (arrays are covariant
-                // one level down); that needs ArrayFits, which a program that
-                // only stores into arrays mustn't link: it stops instead.
-                if (array.m_pEEType->ElementType->IsParameterized)
-                    ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch,
-                        "covariant store into an array of arrays is not supported; use the exact element type");
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
-            }
         }
 
         // array[index] = obj as .NET's Array.Copy stores between arrays of
@@ -248,8 +240,9 @@ namespace System.Runtime
         }
 
         // Stores obj if it's of the array's element type: exactly, or derived
-        // from it, or implementing it. Not by generic variance or covariance of
-        // arrays of arrays.
+        // from it, or implementing it; into an array of arrays (object[][])
+        // an array that is one by covariance too (a string[]), as in .NET.
+        // Not by generic variance.
         private static bool TryStore(object[] array, nint index, object obj)
         {
             ref object element = ref ElementAt(array, index);
@@ -259,7 +252,8 @@ namespace System.Runtime
                 MethodTable* type = obj.m_pEEType;
                 if (type != elementType
                     && !(elementType->IsInterface ? Implements(type, elementType)
-                        : !elementType->IsParameterized && IsDerivedFrom(type, elementType)))
+                        : elementType->IsParameterized ? ArrayFits(type, elementType)
+                            : IsDerivedFrom(type, elementType)))
                     return false;
             }
             element = obj;

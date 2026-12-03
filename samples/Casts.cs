@@ -12,7 +12,7 @@
 // Not supported, and reported at run time rather than answered wrongly:
 // generic variance (IProducer<string> as IProducer<object>). Arrays are
 // covariant, as in .NET (string[] as object[], string[][] as object[][]),
-// but storing a string[] into an object[][] stops the program (see Guards).
+// and so are stores of a string[] into an object[][].
 
 using System;
 
@@ -242,9 +242,13 @@ public static class Program
         // (The program makes an object[][] and an IComparable[][]: the fork loops
         // on a test for an array type that nothing creates.)
         object[][] jagged = (object[][])Opaque(new object[2][]);
-        jagged[0] = new object[2]; // exactly an object[]: the store needs no covariance
+        jagged[0] = (string[])words; // a string[] is an object[]: the store checks that
+        jagged[1] = (object[])Opaque(new IShape[1]);
         IComparable[][] comparables = (IComparable[][])Opaque(new IComparable[1][]);
-        Check("an array of arrays of interfaces", comparables.Length == 1 && jagged[0].Length == 2);
+        Check("an array of arrays of interfaces", comparables.Length == 1);
+        comparables[0] = (string[])words;
+        Check("covariant stores into arrays of arrays", jagged[0].Length == 2
+            && jagged[1].Length == 1 && comparables[0].Length == 2 && ((string[])jagged[0])[1] == "b");
         // Generic variance isn't supported, but these need none: a string is
         // an IComparable<string>, which no variance makes an IComparable<int>.
         Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)

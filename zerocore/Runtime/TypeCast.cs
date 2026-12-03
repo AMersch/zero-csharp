@@ -91,8 +91,7 @@ namespace System.Runtime
         // type is no array of target's kind by ArrayFits: stop where generic
         // variance, which it doesn't follow, could make it one (an
         // IEnumerable<string>[] is an IEnumerable<object>[]). Not part of
-        // ArrayFits, which StelemRef uses: a program that stores into arrays
-        // must not carry the variance code, a program that casts to them does.
+        // ArrayFits, so the variance code is only linked by casts.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ArrayMayVary(MethodTable* type, MethodTable* target)
         {
@@ -227,7 +226,15 @@ namespace System.Runtime
         {
             ref object element = ref ElementAt(array, index);
             if (obj != null && !Fits(obj.m_pEEType, array.m_pEEType->ElementType))
+            {
+                // .NET stores a string[] in an object[][] (arrays are covariant
+                // one level down); that needs ArrayFits, which a program that
+                // only stores into arrays mustn't link: it stops instead.
+                if (array.m_pEEType->ElementType->IsParameterized)
+                    ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch,
+                        "covariant store into an array of arrays is not supported; use the exact element type");
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+            }
             element = obj;
         }
 
@@ -246,7 +253,7 @@ namespace System.Runtime
         private static bool Fits(MethodTable* type, MethodTable* elementType)
             => type == elementType ? true
                 : elementType->IsInterface ? Implements(type, elementType)
-                : elementType->IsParameterized ? ArrayFits(type, elementType)
+                : elementType->IsParameterized ? false // not exactly its type: see StelemRef
                 : IsDerivedFrom(type, elementType);
 
         // ref array[index], for arrays of reference types.

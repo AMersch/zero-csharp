@@ -32,6 +32,7 @@ array-variance-cast|Casts that need generic variance aren't supported
 array-variance-store|ArrayTypeMismatchException
 delegate-variance|Casts that need generic variance aren't supported
 array-as-ilist|Casts that need generic variance aren't supported
+jagged-covariant-store|covariant store into an array of arrays is not supported; use the exact element type
 sum-overflow|Unhandled exception: Arithmetic operation resulted in an overflow.
 seq-range-negative|Unhandled exception: Specified argument was out of the range of valid values. (Parameter 'count')
 min-of-none|Unhandled exception: Sequence contains no elements.

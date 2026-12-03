@@ -57,6 +57,7 @@ public static class Program
             Console.WriteLine("  array-variance-store a List<string> stored in an IEnumerable<object>[] (generic variance)");
             Console.WriteLine("  delegate-variance    a Func<string> cast to a Func<object> (generic variance)");
             Console.WriteLine("  array-as-ilist       a string[] tested as an IList<object> (arrays implement it for every base type)");
+            Console.WriteLine("  jagged-covariant-store a string[] stored in an object[][] (not supported; .NET allows it)");
             Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
             Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");
             Console.WriteLine("  min-of-none          a query Min with no items");
@@ -144,6 +145,7 @@ public static class Program
             case "array-variance-store": ((object[])Boxed(new IEnumerable<object>[1]))[0] = Boxed(new List<string>()); break;
             case "delegate-variance": Console.WriteLine((Func<object>)Boxed((Func<string>)(() => "x")) != null); break;
             case "array-as-ilist": Console.WriteLine(Boxed(new string[1]) is IList<object>); break;
+            case "jagged-covariant-store": ((object[][])Boxed(new object[1][]))[0] = (string[])Boxed(new string[1]); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;

@@ -11,7 +11,8 @@
 //
 // Not supported, and reported at run time rather than answered wrongly:
 // generic variance (IProducer<string> as IProducer<object>). Arrays are
-// covariant, as in .NET (string[] as object[], string[][] as object[][]).
+// covariant, as in .NET (string[] as object[], string[][] as object[][]),
+// but storing a string[] into an object[][] stops the program (see Guards).
 
 using System;
 
@@ -238,17 +239,10 @@ public static class Program
         object rows = Opaque(new string[1][]);
         Check("array covariance, one level down", rows is object[][]
             && !(Opaque(new int[1][]) is object[][]));
-        object[][] jagged = (object[][])Opaque(new object[2][]);
-        jagged[0] = (string[])words; // a string[] is an object[]: the store checks that
-        jagged[1] = (object[])Opaque(new IShape[1]);
-        IComparable[][] comparables = (IComparable[][])Opaque(new IComparable[1][]);
-        comparables[0] = (string[])words;
         // Generic variance isn't supported, but these need none: a string is
         // an IComparable<string>, which no variance makes an IComparable<int>.
         Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
             && !(circle is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
-        Check("covariant stores into arrays of arrays", jagged[0].Length == 2
-            && jagged[1].Length == 1 && comparables[0].Length == 2);
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });

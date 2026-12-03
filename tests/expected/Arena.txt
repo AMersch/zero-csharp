@@ -50,6 +50,9 @@ Arena "local": 16 of 864 bytes used (peak 16 of 864), 1 block, in a buffer
   block 1: 864 bytes, 848 free (current)
 
 Static kept from a scope on a lasting arena: True, a second Dispose left the newer scope: True
+Dispose after using: kept what came after: True, left the newer scope: True
+Dispose after using, newer scope on the same arena: left it open with its objects: True
+Text too big for printf's buffer went to the object scope's arena: True
 Comparers and encodings first made inside a scope: True
 lib's caches first made inside a scope: True
 

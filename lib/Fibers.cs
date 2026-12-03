@@ -213,6 +213,7 @@ public static partial class Fiber
         public void* AllocateContext;
         public void* Scratch;       // its Arena.Scratch state, while switched out
         public void* Catch;         // its innermost Catch.Run, while switched out
+        public void* Format;        // its F# printf buffer, while switched out
         public int Id;
         public bool Done;
         public bool Woken;          // by a channel, as opposed to closed
@@ -456,6 +457,9 @@ public static partial class Fiber
                 // Null in a program that never calls Catch.Run (Catch.cs).
                 delegate*<void*, void*> swapCatch = System.Runtime.CatchFrames.s_swap;
                 void* mainCatch = swapCatch != null ? swapCatch(f->Catch) : null;
+                // Null in a program that never formats with F#'s printf (Scratch.cs).
+                delegate*<void*, void*> swapFormat = Arena.FormatBuffers.s_swap;
+                void* mainFormat = swapFormat != null ? swapFormat(f->Format) : null;
                 s->Current = f;
                 s->Switches++;
                 long turnStart = Watching ? Clock.Monotonic : 0;
@@ -474,6 +478,11 @@ public static partial class Fiber
                     mainCatch = null;
                 if (swapCatch != null)
                     f->Catch = swapCatch(mainCatch);
+                // Or to printf.
+                if (swapFormat == null && (swapFormat = Arena.FormatBuffers.s_swap) != null)
+                    mainFormat = null;
+                if (swapFormat != null)
+                    f->Format = swapFormat(mainFormat);
                 System.Runtime.ObjectAllocator.Get(out f->Allocate, out f->AllocateContext);
                 if (f->Allocate != mainAllocate || f->AllocateContext != mainContext)
                     System.Runtime.ObjectAllocator.Set(mainAllocate, mainContext);
@@ -481,6 +490,8 @@ public static partial class Fiber
                 if (f->Done)
                 {
                     Arena.FreeScratch(f->Scratch);
+                    if (swapFormat != null)
+                        Arena.FormatBuffers.Free(f->Format);
                     mprotect(f->Guard, f->GuardSize, ProtectReadWrite);
                     free(f->Memory);
                 }

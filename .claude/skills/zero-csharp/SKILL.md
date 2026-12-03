@@ -15,15 +15,19 @@ samples in the repository** (below) before writing code: don't guess an API from
 The docs and samples are in the public repo `https://github.com/OnurGumus/zero-csharp`.
 
 1. If the working directory (or a parent) is that repo (it has `zerocore/`, `lib/`, `docs/`), use it.
-2. Otherwise use a shallow clone, made once and refreshed if older than a day:
+2. Otherwise use a shallow clone, made once and refreshed if older than a day. The snippet needs
+   bash (on Windows, Git Bash or WSL):
    ```bash
-   Z=~/.cache/zero-csharp
-   if [ ! -d $Z/.git ]; then   # clone aside, then move: other sessions may clone at once
-     T=$(mktemp -d) && git clone -q --depth 1 https://github.com/OnurGumus/zero-csharp $T/z &&
-     { [ -e $Z ] || mv $T/z $Z; }; rm -rf $T
-   elif [ -z "$(find $Z/.git/HEAD $Z/.git/FETCH_HEAD -mmin -1440 2>/dev/null)" ]; then
-     git -C $Z pull --ff-only -q; fi
+   Z="$HOME/.cache/zero-csharp"
+   if [ ! -d "$Z/.git" ]; then   # clone aside, then move: other sessions may clone at once
+     mkdir -p "$(dirname "$Z")" && T=$(mktemp -d) &&
+     git clone -q --depth 1 https://github.com/OnurGumus/zero-csharp "$T/z" &&
+     { [ -e "$Z" ] || mv "$T/z" "$Z"; }; rm -rf "$T"
+   elif [ -z "$(find "$Z/.git/HEAD" "$Z/.git/FETCH_HEAD" -mmin -1440 2>/dev/null)" ]; then
+     git -C "$Z" pull --ff-only -q; fi
    ```
+   Without bash (PowerShell, cmd): `git clone --depth 1 <url> <dir>` the first time, and
+   `git -C <dir> pull --ff-only` after that. Check that `<dir>/docs` exists before going on.
 3. Can't clone? Read the published pages: `https://onurgumus.github.io/zero-csharp/<dir>/<page>.html`
    (same paths as `docs/*.md`).
 
@@ -59,7 +63,7 @@ comments are the API reference.
 | Windows/games (SDL 3), C libraries | `docs/how-to/make-a-game-window.md` |
 | Libraries, packages, native `.so/.dll/.dylib` | `docs/how-to/create-a-library.md`, `build-a-native-library.md` |
 | F# (printf, collections, CE builders, task/async/MailboxProcessor, scopes, what's missing) | `docs/how-to/write-fsharp.md` |
-| One target in depth | `docs/concepts/targets.md`, `docs/how-to/build-for-<target>.md` |
+| One target in depth | `docs/concepts/targets.md` (all targets; the only page for Linux, Windows, macOS, iOS simulator, Android), and `docs/how-to/build-for-{c64,cx16,dos,dotnet,uefi,webassembly,microcontrollers}.md` (`microcontrollers` covers `pico2` and `r4`, plus `use-pico2-hardware.md`). For iOS and Android with dotnet, see `install-with-dotnet.md` |
 | A walk through one program | `docs/tutorial/` |
 | `ZERO0nn` build error | `grep -rn ZERO0nn docs/ sdk/ZeroCSharp.Sdk/Sdk/` |
 
@@ -78,7 +82,8 @@ comments are the API reference.
 - **Freeing is `unsafe`**, and each `unsafe { }` block gets a `// SAFETY:` comment that says why
   nothing uses the memory afterwards.
 - **`throw` ends the program.** `catch` and the `finally` blocks on the way out never run. Return
-  outcomes as a C# 15 `union` or a status. Wrap code that throws by design (I/O) in `Catch.Run`.
+  outcomes as a C# 15 `union` or a status. Wrap code that throws by design (I/O) in `Catch.Run`,
+  or `Catch.RunAsync` in async code, where C# `catch` doesn't run either.
 - **No reflection.** `typeof(T).Name` doesn't exist. JSON and XML serialization go through source
   generators (`[JsonSerializable]`, `new XmlSerializer(typeof(T))`).
 - **No ordinary NuGet packages.** Only zero libraries packed for `zero03`, plus `[DllImport]`/
@@ -108,7 +113,8 @@ comments are the API reference.
   and the untaken branch isn't linked. `OperatingSystem.Is*` are run-time calls, and all return
   false on the C64 (`docs/concepts/limits.md`, `build-for-several-targets.md`).
 - **F#** follows the same rules with its own names: `Arena.Sprintf` or an `arena { }` builder instead
-  of `Str.Format`, `try ... with` never catches (use `Catch.result`), `[<Safety>]` for unsafe calls,
+  of `Str.Format`. `try ... with` catches inside `async`/`task` (they run on `Catch.Run`), but
+  outside them it never catches, so use `Catch.result` there. `[<Safety>]` for unsafe calls,
   and each `printf` call leaves about 100 B on the heap. Arena sizes are `unativeint` (`4096un`).
   Read `write-fsharp.md` before writing F#.
 - `dotnet build` is the judge. An editor can flag C# 15 features that the pinned compiler accepts.
@@ -137,7 +143,7 @@ dotnet build -p:ZeroTarget=<target>   # bin/<cfg>/zero03/<target>/...
 | `android-arm64` | console exe | `dotnet run` copies via adb to `/data/local/tmp/zero` |
 | `uefi-x64`, `uefi-arm64` | `.efi` | QEMU + OVMF, or a USB stick |
 | `c64` | `.prg` (+ `.prg.elf`) | VICE (below); first build downloads compilers; on a Mac it needs `docker` |
-| `cx16` | `.prg` (+ `.BNK`) | `x16emu`; newer than 0.17.0; not from Linux arm64 |
+| `cx16` | `.prg` (+ `.BNK`) | `x16emu`; needs SDK 0.18.0+; not from Linux arm64 |
 | `pico2`, `r4` | Pico 2: `.uf2` (copy to the board), `.elf`, `qemu/*.elf`; R4: QEMU only so far | `dotnet run` runs it in QEMU; first build downloads ~400 MB of tools; on a Mac Docker must run; start with `dotnet new zeropico` |
 | `dotnet` | `bin/<cfg>/net11.0/App.dll`, framework-dependent | `dotnet bin/Debug/net11.0/App.dll`; .NET debugger, profilers; `docs/how-to/build-for-dotnet.md` |
 

@@ -81,12 +81,13 @@ The project names the files, the targets each one is for, and the switch they tu
 </ItemGroup>
 ```
 
-`ZeroTarget` takes one or more targets, separated by semicolons; without it, a file is for every target.
+`ZeroTarget` takes one or more targets, separated by semicolons, in any case; a name that isn't a
+target stops the build (`ZERO021`). Without `ZeroTarget`, a file is for every target.
 Several files can turn on the same switch, one per processor.
 
 `#include` and `.include` find files next to the source, by relative paths anywhere in the project, and
-in the folders of `ZeroNativeIncludePath` (separated by semicolons). The headers there (`.h`, `.inc`)
-are inputs of the build: changing one builds the program again.
+in the folders of `ZeroNativeIncludePath` (separated by semicolons). Every file a source included when
+it was last compiled is an input of the build: changing one builds the program again.
 
 ## The function's name
 
@@ -131,7 +132,8 @@ Raw machine code goes in the same files, as `.byte` lines.
 ## Where it works
 
 The C64, the Commander X16, the Pico 2 and the Uno R4 compile a project's files with the compiler they
-already use (llvm-mos, Arm Toolchain for Embedded), with the rest of the program. On the other
+already use (llvm-mos, Arm Toolchain for Embedded), with the rest of the program. Functions nothing calls
+are left out, as for C#. On the other
 targets a file for them stops the build with `ZERO021`; a project whose files name only those four
 targets builds everywhere, and the other targets run the C#.
 

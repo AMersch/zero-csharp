@@ -114,6 +114,8 @@
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
+    <!-- Every ZeroTarget, between semicolons. -->
+    <_ZeroKnownTargets>;linux-x64;linux-arm64;win-x64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4;</_ZeroKnownTargets>
     <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
     <!-- Apple's platforms: bflat compiles a Mach-O object (as macOS), and the
          package's ld64.lld links it. The iOS simulator runs the same arm64
@@ -274,10 +276,18 @@
     out of the program, and runs the C# beside it instead.
   -->
   <Target Name="ZeroNativeSources" Condition="'$(ZeroBuildsNative)' == 'true'">
+    <!-- Each target an item names, in any case; a name that isn't a target
+         would leave the file out without a word. -->
+    <ItemGroup>
+      <_ZeroNativeTargetName Remove="@(_ZeroNativeTargetName)" />
+      <_ZeroNativeTargetName Include="%(ZeroNativeSource.ZeroTarget)" Source="%(ZeroNativeSource.Identity)" />
+    </ItemGroup>
+    <Error Code="ZERO021" Condition="'@(_ZeroNativeTargetName)' != '' and !$(_ZeroKnownTargets.Contains(';$([System.String]::Copy('%(_ZeroNativeTargetName.Identity)').Trim().ToLowerInvariant());'))"
+           Text="'%(_ZeroNativeTargetName.Identity)' (ZeroTarget of the ZeroNativeSource '%(_ZeroNativeTargetName.Source)') isn't a target. Use some of: $(_ZeroKnownTargets.Trim(';').Replace(';', ', '))." />
     <ItemGroup>
       <_ZeroNativeSourceHere Remove="@(_ZeroNativeSourceHere)" />
       <_ZeroNativeSourceHere Include="@(ZeroNativeSource)"
-                             Condition="'%(ZeroNativeSource.ZeroTarget)' == '' or $([System.String]::Copy(';%(ZeroNativeSource.ZeroTarget);').Replace(' ', '').Contains(';$(ZeroTarget);'))" />
+                             Condition="'%(ZeroNativeSource.ZeroTarget)' == '' or $([System.String]::Copy(';%(ZeroNativeSource.ZeroTarget);').Replace(' ', '').ToLowerInvariant().Contains(';$(ZeroTarget);'))" />
       <_ZeroNativeFeature Remove="@(_ZeroNativeFeature)" />
       <_ZeroNativeFeature Include="%(_ZeroNativeSourceHere.Feature)" Condition="'%(_ZeroNativeSourceHere.Feature)' != ''" KeepDuplicates="false" />
     </ItemGroup>
@@ -287,28 +297,28 @@
            Text="The source '%(_ZeroNativeSourceHere.Identity)' (ZeroNativeSource) doesn't exist." />
     <!-- ZeroNativeIncludePath: folders the sources' #include and .include
          look in, besides each source's own. They and the project's folder
-         are mounted where the compiler runs in a container (a Mac), and the
-         headers in them (.h, .inc) are inputs: changing one builds again. -->
+         are mounted where the compiler runs in a container (a Mac). (No
+         trailing separator: on Windows, \" in a quoted argument is a quote.) -->
     <ItemGroup Condition="'@(_ZeroNativeSourceHere)' != ''">
       <_ZeroNativeInclude Remove="@(_ZeroNativeInclude)" />
       <_ZeroNativeInclude Include="$(ZeroNativeIncludePath)" />
       <_ZeroNativeInclude>
-        <Slashed>$([MSBuild]::EnsureTrailingSlash('%(FullPath)'))</Slashed>
+        <Trimmed>$([System.IO.Path]::TrimEndingDirectorySeparator('%(FullPath)'))</Trimmed>
       </_ZeroNativeInclude>
     </ItemGroup>
-    <!-- (Through a property: MSBuild expands wildcards there, not in an
-         item transform.) -->
-    <PropertyGroup Condition="'@(_ZeroNativeSourceHere)' != ''">
-      <_ZeroNativeHeaders>$(MSBuildProjectDirectory)/**/*.h;$(MSBuildProjectDirectory)/**/*.inc;@(_ZeroNativeInclude->'%(Slashed)**/*.h;%(Slashed)**/*.inc')</_ZeroNativeHeaders>
+    <!-- What the sources included when they were last compiled (zero-bitcode
+         writes the list, from clang -M and the assembly's .include and
+         .incbin): changing any of those files builds again. -->
+    <PropertyGroup>
+      <ZeroNativeDependencyFile>$(ZeroBitcodeDir)native.deps</ZeroNativeDependencyFile>
     </PropertyGroup>
-    <ItemGroup Condition="'@(_ZeroNativeSourceHere)' != ''">
-      <ZeroNativeHeader Remove="@(ZeroNativeHeader)" />
-      <ZeroNativeHeader Include="$(_ZeroNativeHeaders)" Exclude="$(MSBuildProjectDirectory)/bin/**;$(MSBuildProjectDirectory)/obj/**" />
-    </ItemGroup>
+    <ReadLinesFromFile File="$(ZeroNativeDependencyFile)" Condition="'@(_ZeroNativeSourceHere)' != '' and Exists('$(ZeroNativeDependencyFile)')">
+      <Output TaskParameter="Lines" ItemName="ZeroNativeDependency" />
+    </ReadLinesFromFile>
     <PropertyGroup>
       <_ZeroIlcFeatures>$(_ZeroIlcFeatures) @(_ZeroNativeFeature->'--feature:%(Identity)=true', ' ')</_ZeroIlcFeatures>
       <_ZeroNativeSourceOptions>@(_ZeroNativeSourceHere->'--source &quot;%(FullPath)&quot;', ' ')</_ZeroNativeSourceOptions>
-      <_ZeroNativeSourceOptions Condition="'@(_ZeroNativeSourceHere)' != ''">$(_ZeroNativeSourceOptions) --mount &quot;$(MSBuildProjectDirectory)&quot; @(_ZeroNativeInclude->'--include &quot;%(FullPath)&quot;', ' ')</_ZeroNativeSourceOptions>
+      <_ZeroNativeSourceOptions Condition="'@(_ZeroNativeSourceHere)' != ''">$(_ZeroNativeSourceOptions) --mount &quot;$(MSBuildProjectDirectory)&quot; @(_ZeroNativeInclude->'--include &quot;%(Trimmed)&quot;', ' ') --deps &quot;$([System.IO.Path]::GetFullPath('$(ZeroNativeDependencyFile)'))&quot;</_ZeroNativeSourceOptions>
     </PropertyGroup>
   </Target>
 
@@ -343,7 +353,7 @@
   <Target Name="ZeroC64Build" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')"
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeHeader);$(ZeroBitcodeOptionsFile)"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
     <!-- zero-bitcode says why it failed ("doesn't fit in a C64's memory: too
          big by ...") on standard error, which Exec logs at normal
@@ -377,7 +387,7 @@
   <Target Name="ZeroArmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4')"
           DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeHeader);$(ZeroBitcodeOptionsFile)"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput);$(ZeroArmQemuOutput)">
     <PropertyGroup>
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
@@ -439,7 +449,7 @@
            Text="NativeLib '$(NativeLib)' isn't supported: Zero C# builds shared libraries (NativeLib=Shared)." />
     <Error Condition="'$(OutputType)' != 'Library'"
            Text="NativeLib=Shared builds a native library: set OutputType to Library (it's '$(OutputType)')." />
-    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64'"
+    <Error Condition="!$(_ZeroKnownTargets.Contains(';$(ZeroTarget);'))"
            Text="A native library (NativeLib=Shared) builds for linux-x64, linux-arm64, win-x64 or osx-arm64; ZeroTarget '$(ZeroTarget)' has no shared libraries." />
   </Target>
 
@@ -474,7 +484,7 @@
     <Error Condition="'$(ZeroHostRid)' == '' and !$([MSBuild]::IsOSPlatform('OSX'))"
            Text="Zero C# can't make native programs on this machine yet; build on Linux (x64 or arm64), Windows x64 or an Apple Silicon Mac." />
     <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64' and '$(ZeroTarget)' != 'iossimulator-arm64' and '$(ZeroTarget)' != 'android-arm64' and '$(ZeroTarget)' != 'uefi-x64' and '$(ZeroTarget)' != 'uefi-arm64' and '$(ZeroTarget)' != 'c64' and '$(ZeroTarget)' != 'cx16' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4'"
-           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: linux-x64, linux-arm64, win-x64, osx-arm64, iossimulator-arm64, android-arm64, uefi-x64, uefi-arm64, c64, cx16, pico2, r4." />
+           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: $(_ZeroKnownTargets.Trim(';').Replace(';', ', '))." />
     <Error Condition="('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16') and '$(ZeroHostRid)' == 'linux-arm64'"
            Text="ZeroTarget $(ZeroTarget) builds on Linux x64, Windows x64 or an Apple Silicon Mac: llvm-mos, the compiler for the 6502, has no build for Linux arm64." />
     <Error Condition="'$(ZeroGpu)' != '' and '$(ZeroGpu)' != 'Metal' and '$(ZeroGpu)' != 'Cuda'"

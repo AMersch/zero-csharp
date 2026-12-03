@@ -150,6 +150,8 @@ static class C64
         // code for what the IL is too big or too slow for, compiled and
         // optimized with the rest.
         var sources = new List<string>();
+        var searched = new List<string>();
+        string? deps = null;
         // The memory a program keeps for its two stacks, when it says how
         // much: its heap gets the rest.
         var sizes = new List<string>();
@@ -161,11 +163,26 @@ static class C64
                 llvmMos = args[++i];
             else if (args[i] == "--libm" && i + 1 < args.Length)
                 libm = Path.GetFullPath(args[++i]);
+            // Its .include looks in its own folder too (clang's assembler
+            // looks only in -I folders and where it runs).
             else if (args[i] == "--source" && i + 1 < args.Length)
-                sources.Add(Path.GetFullPath(args[++i]));
+            {
+                string source = Path.GetFullPath(args[++i]);
+                sources.Add(source);
+                sizes.Add($"-I{Path.GetDirectoryName(source)}");
+                searched.Add(Path.GetDirectoryName(source)!);
+            }
             // A folder the sources' #include and .include look in.
             else if (args[i] == "--include" && i + 1 < args.Length)
-                sizes.Add($"-I{Path.GetFullPath(args[++i])}");
+            {
+                string folder = Path.GetFullPath(args[++i]);
+                sizes.Add($"-I{folder}");
+                searched.Add(folder);
+            }
+            // The file to list what the sources include in, for the SDK's
+            // incremental build.
+            else if (args[i] == "--deps" && i + 1 < args.Length)
+                deps = Path.GetFullPath(args[++i]);
             // A folder of the project's that the compiler must see (only
             // where it runs in a container, which the C64's doesn't).
             else if (args[i] == "--mount" && i + 1 < args.Length)
@@ -189,7 +206,7 @@ static class C64
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...] [--include DIR ...]");
+            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...] [--include DIR ...] [--deps FILE]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         if (stackCheck)
         {
@@ -257,6 +274,9 @@ static class C64
         // to C# as soon as its address was taken (a NullReferenceException
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
         string[] mos = ["--config", $"mos-{target.Name}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
+        if (deps != null)
+            NativeSources.WriteDependencies(deps, sources, searched.Distinct(StringComparer.Ordinal).ToList(), outDir,
+                (source, depFile) => Capture(clang, [.. mos, "-M", "-MT", "x", "-MF", depFile, source]));
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.

@@ -609,14 +609,15 @@ test_cuda_errors() {
     pass "$name"
 }
 
-# ZeroNativeSource: a project's own assembly for some targets, behind a
+# ZeroNativeSource: a project's own C and assembly for some targets, behind a
 # feature switch. The host has none, so the C# answers (42) and the import is
 # left out; the C64, the X16 and the microcontrollers link their file (whose
-# function answers 90), and run it where an emulator is. The microcontrollers'
-# C includes a header from a sibling folder and one through
-# ZeroNativeIncludePath (both mounted where clang runs in Docker), and changing
-# a header builds again. A source for a target that can't compile one yet, and
-# a missing one, are ZERO021.
+# function answers 90), and run it where an emulator is. The 6502 file
+# .includes a file beside it; the microcontrollers' C includes a header from
+# a sibling folder and one through ZeroNativeIncludePath (both mounted where
+# clang runs in Docker), and its unused function is left out. Changing only
+# an included file builds again. A source for a target that can't compile
+# one yet, a target name that isn't one, and a missing file are ZERO021.
 test_native_source() {
     local name="native source" dir out exe target
     can_build "$name" || return
@@ -626,6 +627,8 @@ test_native_source() {
     if [ "$("$exe")" != "answer: 42" ]; then fail "$name" "the host program didn't answer from C#: $("$exe")"; return; fi
     if run_in "$dir" nativesource-every build -p:EveryTarget=true; then fail "$name" "a source for the host's target built"; return; fi
     if ! grep -q "ZERO021: ZeroNativeSource isn't supported for $HOST_RID yet" "$LOG"; then fail "$name" "no ZERO021 for the host's target"; return; fi
+    if run_in "$dir" nativesource-badtarget build -p:BadTarget=true; then fail "$name" "a source for target 'pico' built"; return; fi
+    if ! grep -q "ZERO021: 'pico' (ZeroTarget of the ZeroNativeSource 'native/answer.c') isn't a target" "$LOG"; then fail "$name" "no ZERO021 for target 'pico'"; return; fi
     if run_in "$dir" nativesource-missing build -p:Missing=true -p:ZeroTarget=pico2; then fail "$name" "a missing source built"; return; fi
     if ! grep -q "ZERO021: The source 'no-such-file.s' (ZeroNativeSource) doesn't exist" "$LOG"; then fail "$name" "no ZERO021 for a missing source"; return; fi
 
@@ -636,19 +639,23 @@ test_native_source() {
     fi
     for target in pico2 r4; do
         if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
+        out=$(ls "$dir/bin/Debug/$TFM/$target"/*.elf | head -1)
+        if ! grep -q zn_answer "$out"; then fail "$name" "the $target program has no zn_answer"; return; fi
+        if grep -q zn_unused "$out"; then fail "$name" "the $target program kept zn_unused, which nothing calls"; return; fi
         if command -v qemu-system-arm > /dev/null 2>&1; then
             if ! run_in "$dir" nativesource-run-$target run -p:ZeroTarget=$target < /dev/null; then fail "$name" "dotnet run in QEMU ($target) failed"; return; fi
-            if ! grep -q "answer: 90" "$LOG"; then fail "$name" "the $target program didn't answer from its assembly"; return; fi
-        else
-            out=$dir/bin/Debug/$TFM/$target
-            if ! grep -q zn_answer "$out"/*.elf 2> /dev/null; then fail "$name" "the $target program has no zn_answer"; return; fi
+            if ! grep -q "answer: 90" "$LOG"; then fail "$name" "the $target program didn't answer from its C"; return; fi
         fi
     done
-    # A header is an input: changing only include/answer.h builds again.
+    # Only a header of the C changes: the r4 program is built again.
+    echo '#define OFFSET 11' > "$dir/include/answer.h"
+    if ! run_in "$dir" nativesource-header build -p:ZeroTarget=r4 -v:n; then fail "$name" "the build after changing a header failed"; return; fi
+    if ! grep -q "arm-link" "$LOG"; then fail "$name" "changing include/answer.h didn't build the r4 program again"; return; fi
     if command -v qemu-system-arm > /dev/null 2>&1; then
-        echo '#define OFFSET 11' > "$dir/include/answer.h"
-        if ! run_in "$dir" nativesource-header run -p:ZeroTarget=r4 < /dev/null; then fail "$name" "dotnet run after changing a header failed"; return; fi
-        if ! grep -q "answer: 91" "$LOG"; then fail "$name" "changing include/answer.h didn't build the r4 program again"; return; fi
+        if ! run_in "$dir" nativesource-header-run run -p:ZeroTarget=r4 < /dev/null; then fail "$name" "dotnet run after changing a header failed"; return; fi
+        if ! grep -q "answer: 91" "$LOG"; then fail "$name" "the r4 program didn't answer 91 after its header changed"; return; fi
+    else
+        echo "     (no qemu-system-arm: the microcontroller programs built, not run)"
     fi
     if ! c64_usable; then
         echo "     (this host doesn't build for the C64 and the X16)"
@@ -660,19 +667,23 @@ test_native_source() {
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
     done
+    # Only the file the assembly .includes changes: the C64 program is built again.
+    echo 'ANSWER = 91' > "$dir/answer.inc"
+    if ! run_in "$dir" nativesource-inc build -p:ZeroTarget=c64 -v:n; then fail "$name" "the build after changing answer.inc failed"; return; fi
+    if ! grep -q "c64-link" "$LOG"; then fail "$name" "changing answer.inc didn't build the C64 program again"; return; fi
     # The C64's in VICE, where it is (c64/run.sh runs bin/c64/<name>.prg).
-    if command -v x64sc > /dev/null 2>&1; then
+    if bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
         mkdir -p bin/c64
         cp "$dir/bin/Debug/$TFM/c64/nativesource.prg" bin/c64/SdkNativeSource.prg
         cp "$dir/bin/Debug/$TFM/c64/nativesource.prg.elf" bin/c64/SdkNativeSource.prg.elf
         LOG=$WORK/nativesource-c64-run.log
-        if ! c64/run.sh SdkNativeSource < /dev/null > "$WORK/nativesource-c64.out" 2> "$LOG"; then
-            fail "$name" "the C64 program failed in VICE: $(tail -3 "$WORK/nativesource-c64.out" | tr '\n' ' ')"; return
-        fi
+        c64/run.sh SdkNativeSource < /dev/null > "$WORK/nativesource-c64.out" 2> "$LOG"
+        local status=$?
         rm -f bin/c64/SdkNativeSource.prg bin/c64/SdkNativeSource.prg.elf
-        if [ "$(cat "$WORK/nativesource-c64.out")" != "answer: 90" ]; then fail "$name" "the C64 program printed: $(cat "$WORK/nativesource-c64.out")"; return; fi
+        if [ "$status" != 0 ]; then fail "$name" "the C64 program failed in VICE: $(tail -3 "$WORK/nativesource-c64.out" | tr '\n' ' ')"; return; fi
+        if [ "$(cat "$WORK/nativesource-c64.out")" != "answer: 91" ]; then fail "$name" "the C64 program printed: $(cat "$WORK/nativesource-c64.out")"; return; fi
     else
-        echo "     (no VICE: the C64 program built, not run)"
+        echo "     (no VICE or llvm-mos tools: the C64 program built, not run)"
     fi
     pass "$name"
 }

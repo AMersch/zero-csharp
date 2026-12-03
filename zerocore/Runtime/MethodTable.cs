@@ -21,6 +21,7 @@ namespace Internal.Runtime
         private const uint HasFinalizerFlag = 0x00100000;
         private const uint HasSealedVTableEntriesFlag = 0x00400000;
         private const uint GenericVarianceFlag = 0x00800000;
+        private const uint IsGenericFlag = 0x02000000;
         private const uint ElementTypeMask = 0x7C000000;
         private const int ElementTypeShift = 26;
         private const uint ElementTypeNullable = 0x12;
@@ -96,6 +97,41 @@ namespace Internal.Runtime
         // if the type itself implements none.
         internal DispatchMap* DispatchMap
             => (_flags & HasDispatchMapFlag) != 0 ? (DispatchMap*)ReadOptionalField(DispatchMapField) : null;
+
+        // An instantiated generic type (IEnumerable<string>) has two more
+        // optional fields after the sealed virtual slots: its generic
+        // definition (IEnumerable<T>) and its type arguments.
+        internal bool IsGeneric => (_flags & IsGenericFlag) != 0;
+
+        private byte* GenericDefinitionField
+        {
+            get
+            {
+                byte* at = DispatchMapField;
+                if ((_flags & HasDispatchMapFlag) != 0)
+                    at += OptionalFieldSize;
+                if ((_flags & HasFinalizerFlag) != 0)
+                    at += OptionalFieldSize;
+                if ((_flags & HasSealedVTableEntriesFlag) != 0)
+                    at += OptionalFieldSize;
+                return at;
+            }
+        }
+
+        internal MethodTable* GenericDefinition
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            get => (MethodTable*)ReadOptionalField(GenericDefinitionField);
+        }
+
+        // A generic definition's base size is its number of type parameters.
+        // With one, the field after the definition is the argument itself;
+        // with several, it points to a list of them.
+        internal MethodTable* FirstGenericArgument
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            get => (MethodTable*)ReadOptionalField(GenericDefinitionField + OptionalFieldSize);
+        }
 
         // Virtual methods that can't be overridden any further aren't in the
         // vtable; they're in a table of their own, of relative or full pointers

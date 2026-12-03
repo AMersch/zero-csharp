@@ -398,6 +398,7 @@ ARM_SAMPLES=(
     Blink
     Registers
     Interrupts
+    Ticks
     Spi
     Shared
     PioAsm
@@ -405,8 +406,9 @@ ARM_SAMPLES=(
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
 # these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
 # interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
-# Shared uses the Cortex-M's interrupt masking (CriticalSection).
-NOT_RISCV=" Blink Interrupts Spi Shared "
+# Shared uses the Cortex-M's interrupt masking (CriticalSection); Ticks needs
+# a timer, which QEMU's empty machine hasn't (the RISC-V ticks run only on a board).
+NOT_RISCV=" Blink Interrupts Spi Shared Ticks "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
 # formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
@@ -437,6 +439,7 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    Ticks
     Shared
 )
 

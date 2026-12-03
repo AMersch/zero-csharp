@@ -116,12 +116,10 @@ if [ "${1:-}" = --win-arm64 ]; then
         echo "Usage: ./run.sh --win-arm64 <Sample> [args...]" >&2
         exit 1
     fi
-    # PROCESSOR_ARCHITEW6432: what Windows is, when this shell runs emulated.
-    case "$(uname -s) ${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
-        MINGW*\ ARM64 | MSYS*\ ARM64 | CYGWIN*\ ARM64) ;;
-        *) echo "Error: Windows arm64 programs run only on Windows on arm64 here (CI's windows-arm64-native job)." >&2
-           exit 1 ;;
-    esac
+    if ! is_windows_arm64; then
+        echo "Error: Windows arm64 programs run only on Windows on arm64 here (CI's windows-arm64-native job); this is $(windows_arch_seen)." >&2
+        exit 1
+    fi
     name=$1
     shift
     # Git Bash turns arguments that start with "/" into Windows paths when it

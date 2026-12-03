@@ -1110,12 +1110,10 @@ test_win() {
 # already in bin/win-arm64: bflat can't run there, and arm64 Wine can't run
 # them elsewhere. Build them with ./build.sh --win-arm64 on Linux or macOS.
 test_win_arm64() {
-    # PROCESSOR_ARCHITEW6432: what Windows is, when this shell runs emulated.
-    case "$(uname -s) ${PROCESSOR_ARCHITEW6432:-${PROCESSOR_ARCHITECTURE:-}}" in
-        MINGW*\ ARM64 | MSYS*\ ARM64 | CYGWIN*\ ARM64) ;;
-        *) echo "Error: ./test.sh --win-arm64 runs on Windows on arm64, with bin/win-arm64 built by ./build.sh --win-arm64 elsewhere." >&2
-           exit 1 ;;
-    esac
+    if ! is_windows_arm64; then
+        echo "Error: ./test.sh --win-arm64 runs on Windows on arm64, with bin/win-arm64 built by ./build.sh --win-arm64 elsewhere; this is $(windows_arch_seen)." >&2
+        exit 1
+    fi
     run_all "Windows arm64" win-arm64 check
 }
 

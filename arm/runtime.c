@@ -217,18 +217,32 @@ static void irq_unattached(void)
 // VTOR wants the table aligned to its size, rounded up to a power of 2.
 static void (*ram_vectors[16 + ZERO_IRQ_COUNT])(void) __attribute__((aligned(512)));
 
+// The table is filled once, by whichever core comes first, and each core
+// then points its own VTOR at it: the Pico 2's two cores each have a VTOR
+// but share the table, and a core that took "my VTOR isn't there yet" for
+// "the table is empty" filled it again, wiping the handlers the other core
+// had attached. The other core waits while the first fills it.
+static volatile int ram_vectors_state; // 0: empty, 1: being filled, 2: filled
+
 static void use_ram_vectors(void)
 {
-    if (SCB_VTOR != (uint32_t)ram_vectors) {
+    if (SCB_VTOR == (uint32_t)ram_vectors)
+        return;
+    int empty = 0;
+    if (__atomic_compare_exchange_n(&ram_vectors_state, &empty, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         void (**flash)(void) = (void (**)(void))__interrupt_vector;
         for (int i = 0; i < 16; i++)
             ram_vectors[i] = flash[i];
         for (int i = 16; i < 16 + ZERO_IRQ_COUNT; i++)
             ram_vectors[i] = irq_unattached;
-        __asm__ volatile("dsb" ::: "memory");
-        SCB_VTOR = (uint32_t)ram_vectors;
-        __asm__ volatile("dsb\n\tisb" ::: "memory");
+        __atomic_store_n(&ram_vectors_state, 2, __ATOMIC_RELEASE);
     }
+    while (__atomic_load_n(&ram_vectors_state, __ATOMIC_ACQUIRE) != 2) {
+        // the other core is filling it
+    }
+    __asm__ volatile("dsb" ::: "memory");
+    SCB_VTOR = (uint32_t)ram_vectors;
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
 }
 
 // 0, or -1 if there is no such line.

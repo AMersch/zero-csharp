@@ -835,8 +835,9 @@ static class ProcessNative
                 if (state == 0)
                     return false;
                 exitCode = state < 0 ? -1 : code;
-                Close(exitFd);
-                exitFd = -1;
+                // Taken out first: two threads that both see the end (one in
+                // WaitForExit, one asking HasExited) close it once.
+                Close(Interlocked.Exchange(ref exitFd, -1));
                 return true;
             }
             int status;
@@ -855,27 +856,27 @@ static class ProcessNative
                 signalNumber = status & 0x7F;
                 exitCode = 128 + signalNumber;
             }
-            Close(exitFd);
-            exitFd = -1;
+            Close(Interlocked.Exchange(ref exitFd, -1));
             return true;
         }
     }
 
-    // Waits for the child to end: true once it has (reaped, as TryReap),
+    // Waits for the child to end: true once it has (reaped by handle.Poll),
     // false at the deadline or when the token is canceled.
-    internal static bool WaitForExit(int pid, ref int exitFd, long deadline, CancellationToken token, out int exitCode, out int signalNumber)
+    internal static bool WaitForExit(Microsoft.Win32.SafeHandles.SafeProcessHandle handle, long deadline, CancellationToken token)
     {
         for (int nap = 1; ; nap = nap < 50 ? nap * 2 : 50)
         {
-            if (TryReap(pid, ref exitFd, out exitCode, out signalNumber))
+            if (handle.Poll() != null)
                 return true;
             if (token.IsCancellationRequested)
                 return false;
+            int exitFd = handle.ExitFd;
             if (exitFd >= 0)
             {
                 // A pidfd or a Windows process handle: poll says when.
                 if (Wait(exitFd, POLLIN, deadline, token) < 0)
-                    return TryReap(pid, ref exitFd, out exitCode, out signalNumber);
+                    return handle.Poll() != null;
                 continue;
             }
             // Nothing to wait on (macOS, an old Linux): look again soon.
@@ -889,7 +890,7 @@ static class ProcessNative
                     sleep = left;
             }
             if (!Fiber.Sleep(sleep, token))
-                return TryReap(pid, ref exitFd, out exitCode, out signalNumber);
+                return handle.Poll() != null;
         }
     }
 

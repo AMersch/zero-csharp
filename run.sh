@@ -123,7 +123,9 @@ if [ "${1:-}" = --win-arm64 ]; then
     esac
     name=$1
     shift
-    exec "./bin/win-arm64/$name.exe" "$@"
+    # Git Bash turns arguments that start with "/" into Windows paths when it
+    # starts a Windows program; the program gets them as given.
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec "./bin/win-arm64/$name.exe" "$@"
 fi
 
 if [ "${1:-}" = --win ]; then

@@ -105,7 +105,7 @@ exit with their number of failed checks), and those whose output doesn't vary mu
 ./test.sh --c64      # Commodore 64, in VICE: the samples that fit in it
 ./test.sh --mac      # macOS
 ./test.sh --win      # Windows, under Wine
-./test.sh --win-arm64  # Windows arm64, on Windows on arm64 (WIN_PREBUILT=1 with programs built elsewhere)
+./test.sh --win-arm64  # Windows arm64, on Windows on arm64, with bin/win-arm64 built elsewhere
 ./test.sh --uefi     # UEFI, in QEMU on OVMF, for BFLAT_ARCH (x64 or arm64)
 ./test.sh --all      # all but UEFI, plus the other Linux architecture under emulation
 ./test.sh --update   # rewrite tests/expected after an intended change in output

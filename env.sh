@@ -102,13 +102,14 @@ DOS_MOUSE=$DOS_TOOLS/CTMOUSE.EXE   # FreeDOS's mouse driver, taken from its imag
 # Prints the first clang that can compile for 32-bit x86. (/usr/bin/clang on
 # macOS is skipped when the Xcode license hasn't been accepted: it only prints
 # a notice. The toolchain's own binary works regardless.)
+# $1: the target to probe for (default i386-pc-windows-gnu, DOS's).
 find_dos_clang() {
-    local candidate
+    local candidate target=${1:-i386-pc-windows-gnu}
     for candidate in "${DOS_CLANG:-}" \
         "$(xcode-select -p 2>/dev/null)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang" \
         /Library/Developer/CommandLineTools/usr/bin/clang clang; do
         [ -n "$candidate" ] || continue
-        if echo 'int x;' | "$candidate" -target i386-pc-windows-gnu -x c -c - -o /dev/null 2>/dev/null; then
+        if echo 'int x;' | "$candidate" -target "$target" -x c -c - -o /dev/null 2>/dev/null; then
             echo "$candidate"
             return 0
         fi

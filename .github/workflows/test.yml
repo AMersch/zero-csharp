@@ -425,8 +425,6 @@ jobs:
       - name: Test on Windows arm64
         shell: bash
         timeout-minutes: 90
-        env:
-          WIN_PREBUILT: '1'
         run: ./test.sh --win-arm64
 
   uefi:

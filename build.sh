@@ -1321,7 +1321,9 @@ print_arm_sizes() {
 #   zerocore/native/win-<arch>.S  x64.S or arm64.S for the Windows calling
 #                               convention
 # clang compiles both on the host (Xcode's on macOS), like dos/runtime.c.
-WIN_ARCH=${WIN_ARCH:-x64}
+# Not from the environment: --win and --sdk-payload are always x64, and
+# --win-arm64 / --native-win-arm64 choose arm64 themselves.
+WIN_ARCH=x64
 win_dirs() {
     if [ "$WIN_ARCH" = arm64 ]; then
         WIN_BIN=bin/win-arm64
@@ -2282,7 +2284,7 @@ case "$TARGET" in
         fi
         ;;
     win | win-arm64)
-        if ! WIN_CLANG=$(find_dos_clang); then
+        if ! WIN_CLANG=$(find_dos_clang "${WIN_TARGET[1]}"); then
             echo "Error: no clang that can compile for Windows. Install clang (Xcode's works)." >&2
             exit 1
         fi

@@ -25,7 +25,7 @@
 #                              samples that fit in it
 #         ./test.sh --riscv    RISC-V (the Pico 2's Hazard3 cores), in QEMU (needs Docker)
 #         ./test.sh --win      Windows x64, under Wine in a container
-#         ./test.sh --win-arm64  Windows arm64, on Windows on arm64 only (CI)
+#         ./test.sh --win-arm64  Windows arm64, on Windows on arm64, programs built elsewhere (CI)
 #         ./test.sh --mac      macOS, natively (on a Mac with Apple Silicon)
 #         ./test.sh --ios      iOS, in the simulator (on a Mac with Apple Silicon and Xcode's iOS platform)
 #         ./test.sh --android  Android arm64, through adb (a phone, or Android Studio's emulator);
@@ -479,6 +479,7 @@ TEST_TIMEOUT=${ZERO_TEST_TIMEOUT:-900}
 # $1: a label for the report; $2: "native", "wasm", "dos", ...; $3: "check" or "update"
 run_all() {
     local label=$1 target=$2 mode=$3 name out status expected argument input line missing i
+    local timeout_status=142
     local fields=()
     local run=(./run.sh)
     local samples=("${SAMPLES[@]}")
@@ -545,7 +546,12 @@ run_all() {
         done
         samples=("${picked[@]}")
     fi
-    if [ "$TEST_TIMEOUT" != 0 ]; then
+    if [ "$TEST_TIMEOUT" != 0 ] && [ "$target" = win-arm64 ]; then
+        # On Windows the alarm stops only Git Bash's stand-in for the program,
+        # not the program itself: Git Bash's timeout stops that too.
+        run=(timeout "$TEST_TIMEOUT" "${run[@]}")
+        timeout_status=124
+    elif [ "$TEST_TIMEOUT" != 0 ]; then
         run=(perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$TEST_TIMEOUT" "${run[@]}")
     fi
 
@@ -586,7 +592,7 @@ run_all() {
             grep -v '^Arena used:' "$EXPECTED/$name.txt" > "$expected" || true
         fi
 
-        if [ "$status" = 142 ]; then
+        if [ "$status" = "$timeout_status" ]; then
             echo "FAIL $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
@@ -1094,10 +1100,15 @@ test_win() {
     run_all "Windows x64 (Wine)" win check
 }
 
-# On Windows on arm64 (CI's windows-arm64-native job), with the programs built
-# elsewhere: WIN_PREBUILT=1 skips the build, which needs bflat and Docker.
+# On Windows on arm64 only (CI's windows-arm64-native job), with the programs
+# already in bin/win-arm64: bflat can't run there, and arm64 Wine can't run
+# them elsewhere. Build them with ./build.sh --win-arm64 on Linux or macOS.
 test_win_arm64() {
-    [ -n "${WIN_PREBUILT:-}" ] || ./build.sh --win-arm64 > /dev/null
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) ;;
+        *) echo "Error: ./test.sh --win-arm64 runs on Windows on arm64, with bin/win-arm64 built by ./build.sh --win-arm64 elsewhere." >&2
+           exit 1 ;;
+    esac
     run_all "Windows arm64" win-arm64 check
 }
 

@@ -53,6 +53,14 @@ public static class Program
         foreach (var pair in squares)
             keys += pair.Key;
         Check("foreach", keys == 820 - 7);
+        // A key that is there gets its new value without growing the table,
+        // even one key short of it, as in .NET.
+        Dict<int, int> six = Dict<int, int>.Create(arena, 8);
+        for (int i = 0; i < 6; i++)
+            six.Set(i, i);
+        nuint used = arena.Used;
+        six.Set(3, 30);
+        Check("Set replaces without growing", arena.Used == used && six.Count == 6 && six.TryGet(3, out int thirty) && thirty == 30);
         Dict<int, int> none = default;
         Check("a dictionary that wasn't created", none.Count == 0 && !none.Set(1, 1) && !none.ContainsKey(1));
         End("Dict");

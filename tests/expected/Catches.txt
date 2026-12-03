@@ -2,6 +2,7 @@ ok   a callback that returns gives null
 ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
+ok   a throw out of a Sort's comparison leaves the list usable
 ok   throw null throws a NullReferenceException
 ok   ArgumentException.ThrowIfNullOrEmpty
 ok   ArgumentOutOfRangeException.ThrowIfGreaterThan
@@ -55,6 +56,7 @@ ok   scratch memory from the calls jumped out of is freed
 ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
+ok   a throw out of an object scope closes it
 ok   each fiber's throw comes back to its own Catch.Run
 ok   Average of no items throws
 ok   Average of a selector over no items throws

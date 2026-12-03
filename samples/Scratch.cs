@@ -124,6 +124,22 @@ public static class Program
     static int ScratchLength()
         => Arena.Scratch(static (scoped ScratchScope scratch) => scratch.AllocSpan<int>(10).Length);
 
+    // What doesn't fit in a format scope's buffer (F# printf's) goes where
+    // objects went before the scope: here calloc, as no allocator was set.
+    static bool BigInFormatScope(int count)
+    {
+        unsafe
+        {
+            using var scope = Arena.OpenFormatScope(); // SAFETY: nothing made inside is kept
+            int[] numbers = new int[count];
+            numbers[count - 1] = 7;
+            return numbers.Length == count && numbers[0] == 0 && numbers[count - 1] == 7;
+        }
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Opaque(int value) => value;
+
     public static int Main()
     {
         // docs:scratch
@@ -477,6 +493,26 @@ public static class Program
             return value;
         });
         Check("an outer key changed in a nested call", changed == 11);
+        // Changing a key that is there allocates nothing, even in a table one
+        // key short of growing: nothing of it lands in the memory the nested
+        // call frees, which the next one writes over.
+        int full = Arena.Scratch(static (scoped ScratchScope scratch) =>
+        {
+            var outer = new Outer { Counts = scratch.Dict<int, int>(32) };
+            for (int i = 0; i < 24; i++)
+                outer.Counts.Set(i, i);
+            Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref Outer state) =>
+            {
+                state.Counts.Set(5, 500);
+            });
+            Arena.Scratch(static (scoped ScratchScope inner) => { inner.AllocSpan<long>(64).Fill(-1); });
+            int sum = 0;
+            foreach (int value in outer.Counts.Values)
+                sum += value;
+            bool five = outer.Counts.TryGet(5, out int value5) && value5 == 500;
+            return five && outer.Counts.Count == 24 ? sum : -1;
+        });
+        Check("an outer key changed in a full table", full == 276 - 5 + 500);
         bool setWorks = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
             ScratchHashSet<long> set = scratch.HashSet<long>(4);
@@ -490,6 +526,9 @@ public static class Program
         });
         Check("a set", setWorks);
         Section("dictionaries and sets");
+
+        Check("an object too big for a format scope's buffer", BigInFormatScope(Opaque(4096)));
+        Section("format scopes");
 
         Console.WriteLine();
         if (s_failures == 0)

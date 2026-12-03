@@ -43,6 +43,7 @@ public static class Program
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
+            Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
@@ -62,6 +63,7 @@ public static class Program
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
+            Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
             Console.WriteLine("  null-string-query    a query over a null string");
             Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
             Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
@@ -135,6 +137,7 @@ public static class Program
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
+            case "copyout-after-close": CopyOutAfterClose(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
@@ -164,6 +167,13 @@ public static class Program
                 HashSet<int> seen = new() { 1, Opaque(2), 3 };
                 foreach (int item in seen.AsQuery().Where(static x => x > 1))
                     seen.Add(item * 10);
+                break;
+            case "set-grew-in-predicate":
+                // Full at 3: the Add moves the items to a new array, and
+                // RemoveWhere reads on in the old one, as .NET's does, until
+                // its index runs past the end: .NET throws this too.
+                HashSet<int> full = new() { 1, Opaque(2), 3 };
+                full.RemoveWhere(x => { if (x == 3) full.Add(103); return false; });
                 break;
             case "list-parallel-grown":
                 List<int> grown = new() { 1, Opaque(2), 3 };
@@ -452,6 +462,19 @@ public static class Program
             unsafe { frame.Destroy(); }
             Opaque(new int[4].Length);
         }
+    }
+
+    // `using (objects)` closes a copy: the variable's own copy still says
+    // open, but its scope isn't, and CopyOut would allocate with what was in
+    // effect before it.
+    static void CopyOutAfterClose()
+    {
+        Arena frame = Arena.Create(1024, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            Opaque(new int[4].Length);
+        Opaque(objects.CopyOut("kept").Length);
     }
 
     static void Throw()

@@ -87,35 +87,39 @@ public static class Program
         // goes on while the KERNAL's interrupt is off, and so does a sleep:
         // then it counts tenths of a second, on CIA 2's time-of-day clock.
         C64.KernalInterrupt = false;
-        long started = Environment.TickCount64;
+        // The clock counts a stop's first tenth late (it believes a stop only
+        // after two tenths with no jiffy, so that no time is counted twice),
+        // and a clock read just before that catch-up measures 100 or 200 ms
+        // too much (a sleep of 300 then reads 500) or too little (a window).
+        // Where the clock's tenths fall depends on the machine's start-up
+        // (VICE 3.7.1 under load: one run in six). Start when it has moved.
+        int settle = (int)Environment.TickCount64;
+        while ((int)Environment.TickCount64 == settle) { }
+        int started = (int)Environment.TickCount64;
         uint ticks = C64.Ticks;
         for (int i = 0; i < 15; i++)
             C64.WaitFrame();
-        long fifteenFrames = Environment.TickCount64 - started;
-        long slept = Environment.TickCount64;
+        int windowEnd = (int)Environment.TickCount64;
+        int sleepFrom = (int)Environment.TickCount64;
         Fiber.Sleep(300);
-        slept = Environment.TickCount64 - slept;
+        int sleepTo = (int)Environment.TickCount64;
         bool jiffiesStood = C64.Ticks == ticks;
         C64.KernalInterrupt = true;
-        // The clock counts tenths of a second, and a stop shows only after
-        // two of them with no jiffy (so that no time is counted twice): the
-        // first tenth counts late, and where the clock's tenths fall in a
-        // window depends on the machine's start-up. So the windows here have
-        // room for that, a tenth either way: fifteen frames are 300 ms on a
-        // PAL machine (50 a second), 250 on NTSC; a sleep of 300 ms ends on
-        // a tenth too.
-        Check("the clock runs with the KERNAL's interrupt off", fifteenFrames >= 100 && fifteenFrames <= 400);
-        Check("a sleep ends with it off", slept >= 300 && slept <= 500);
+        // Fifteen frames are 300 ms on a PAL machine (50 a second), 250 on NTSC.
+        Check("the clock runs with the KERNAL's interrupt off", windowEnd - started >= 100 && windowEnd - started <= 400);
+        Check("a sleep ends with it off", sleepTo - sleepFrom >= 300 && sleepTo - sleepFrom <= 450);
         Check("C64.Ticks, the KERNAL's count, stood still", jiffiesStood);
 
         // And with it on again, the sixtieths: no time is counted twice.
-        started = Environment.TickCount64;
+        int onFrom = (int)Environment.TickCount64;
         Fiber.Sleep(500);
-        long sleptOn = Environment.TickCount64 - started;
-        Check("a sleep with it on again", sleptOn >= 500 && sleptOn <= 540);
+        int onTo = (int)Environment.TickCount64;
+        Check("a sleep with it on again", onTo - onFrom >= 500 && onTo - onFrom <= 540);
 
         if (s_failures == 0)
             Console.WriteLine($"All {s_checks} checks passed.");
+        else
+            Console.WriteLine($"clock {started} {windowEnd} {sleepFrom} {sleepTo}");
         return s_failures;
     }
 }

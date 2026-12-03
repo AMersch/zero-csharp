@@ -106,6 +106,7 @@ public sealed class SafeProcessHandle : IDisposable
     int _pid;
     int _exitFd = -1;           // a pidfd or a Windows process number; -1: none (or reaped)
     ProcessExitStatus? _status;
+    int _reaping;               // 1 while a thread reaps it (Poll)
     bool _killed;               // by a timeout or a canceled token: the status says Canceled
     bool _disposed;
 
@@ -137,13 +138,27 @@ public sealed class SafeProcessHandle : IDisposable
         return Process.StartChild(startInfo, false, out _, out _, out _);
     }
 
-    // The status once it's known: reaped now if it has ended.
+    // The status once it's known: reaped now if it has ended. One thread
+    // at a time: two that saw the end together (WaitForExit in one, HasExited
+    // in another, as .NET allows) both reaped it, and the second's waitpid
+    // found nothing (ECHILD), so it reported -1, or closed the exit fd twice.
     internal ProcessExitStatus? Poll()
     {
-        if (_status == null && _pid > 0 && ProcessNative.TryReap(_pid, ref _exitFd, out int code, out int signal))
-            _status = MakeStatus(code, signal);
+        if (_status == null && _pid > 0)
+        {
+            while (Interlocked.CompareExchange(ref _reaping, 1, 0) != 0)
+            {
+                // another thread is reaping: TryReap doesn't wait
+            }
+            if (_status == null && ProcessNative.TryReap(_pid, ref _exitFd, out int code, out int signal))
+                _status = MakeStatus(code, signal);
+            Volatile.Write(ref _reaping, 0);
+        }
         return _status;
     }
+
+    // For ProcessNative.WaitForExit: what to wait on (-1: nothing).
+    internal int ExitFd => Volatile.Read(ref _exitFd);
 
     internal bool HasExited => Poll() != null;
 
@@ -159,10 +174,9 @@ public sealed class SafeProcessHandle : IDisposable
             return done;
         if (_pid <= 0)
             throw new InvalidOperationException("No process is associated with this object.");
-        // Another fiber may have reaped it meanwhile (HasExited, ExitCode,
-        // Kill): its status stands, not this wait's ECHILD.
-        if (ProcessNative.WaitForExit(_pid, ref _exitFd, deadline, token, out int code, out int signal))
-            _status ??= MakeStatus(code, signal);
+        // Reaps through Poll, so a status another thread or fiber reaped
+        // (HasExited, ExitCode, Kill) stands, not this wait's ECHILD.
+        ProcessNative.WaitForExit(this, deadline, token);
         return _status;
     }
 
@@ -270,10 +284,6 @@ public sealed class SafeProcessHandle : IDisposable
             return;
         _disposed = true;
         Poll();
-        if (_exitFd >= 0)
-        {
-            ProcessNative.Close(_exitFd);
-            _exitFd = -1;
-        }
+        ProcessNative.Close(Interlocked.Exchange(ref _exitFd, -1));
     }
 }

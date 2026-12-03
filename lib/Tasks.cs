@@ -1834,13 +1834,13 @@ namespace System.Runtime.CompilerServices
             tail = box;
         }
 
-        // 8 KB on a microcontroller, whose default fiber stack is 4 KB: each
+        // 10 KB on a microcontroller, whose default fiber stack is 4 KB: each
         // step of an async method runs as a Catch.Run, whose saved registers
         // take a few hundred bytes, and an async method that calls another
         // before its first await runs both on this stack. The C64 keeps its
         // 2 KB (its jmp_buf is small and its heap can't spare 2 KB more);
         // elsewhere the default (32 KB and up) has room.
-        static int DispatcherStackSize => Fiber.DefaultStackSize == 4 * 1024 ? 8 * 1024 : 0;
+        static int DispatcherStackSize => Fiber.DefaultStackSize == 4 * 1024 ? 10 * 1024 : 0;
 
         // Made by the static constructor, outside any object scope: a lambda the compiler caches on first use could be made inside one (scripts/static-stores).
         // In a class of its own: a static constructor on a type with

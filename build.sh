@@ -1171,9 +1171,10 @@ build_arm_programs() {
 
         # crt0-semihost: picolibc's startup code, which gets the command line
         # from the host; libsemihost: its file functions, done by the host.
-        # --wrap=read: arm/semihost.c reads piped standard input from a file.
+        # --wrap=read: arm/semihost.c reads piped standard input from a file;
+        # --wrap=_exit: it names a shadow stack overflow after a HardFault.
         "$clang" "${ARM_TARGET[@]}" -nostartfiles -lcrt0-semihost -lsemihost \
-            -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read \
+            -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read -Wl,--wrap=_exit \
             -o "bin/$board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/semihost.o" "$out"/*.o
 
         # The real Pico 2: picolibc's crt0-hosted (the plain crt0 never returns

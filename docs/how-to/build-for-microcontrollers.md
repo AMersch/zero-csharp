@@ -82,12 +82,13 @@ in the current folder, and `./run.sh --pico2 Pipe < file` reads `file`.
 Code and read-only data stay in flash; RAM holds the writable data, the stacks and the heap.
 
 - **Pico 2:** everything the other targets run except the SIMD benchmarks and the DOS game, Llama
-  included. A program needs 35 KB of RAM before its heap, most of it the stacks: 16 KB each for the
-  processor's stack and the stack managed code keeps its references on. Llama's 1.1 MB model stays in
+  included. A program needs about 41 KB of RAM before its heap (Hello does), most of it the stacks:
+  16 KB each for the processor's stack and the stack managed code keeps its references on, and a
+  1 KB guard after the second (see [The two stacks](#the-two-stacks)). Llama's 1.1 MB model stays in
   flash, and its key/value cache, sized for the 64 tokens it makes, is 82 KB of RAM.
 - **Uno R4:** 50 of the samples, those that don't need a big heap (`R4_SAMPLES` in `build.sh`). The
-  stacks are 4 KB each, so a program needs 11.5 to 15.5 KB of RAM before its heap and has 16 to
-  20 KB left. Arena (which allocates a 16 KB array), Collections, Files, Strings, Queries, Threads, Fibers,
+  stacks are 4 KB each (with a 256-byte guard), so a program needs 12 to 16 KB of RAM before its
+  heap and has 16 to 20 KB left. Arena (which allocates a 16 KB array), Collections, Files, Strings, Queries, Threads, Fibers,
   Patterns, Scratch, Links, Unicode, Cultures and Locales are among those that don't fit. `Arena.Scratch` starts each arena with a 2 KB block on a microcontroller instead
   of 16 KB, and so does each fiber's scratch arena. `Arena.ScratchSize` sets another size, and
   `Arena.ScratchMaxCapacity` a limit.
@@ -101,11 +102,44 @@ To decide how much of the RAM each part of a program gets, give an arena its own
 writable data, so `build.sh` counts it in the RAM the program takes before its heap. It costs as much
 flash too, because statics are stored as initialized data and copied to RAM at startup: a 4 KB buffer
 adds 4 KB to both figures. That arena never touches the heap and can't grow past its buffer. Keep
-`stackalloc` buffers small here: on the Uno R4 the whole stack is 4 KB, and running off a stack
-corrupts memory without a word. `ZERO_STACK_CHECK=1 ./test.sh --r4` (or `--pico2`) stops any program
-whose run left less than an eighth of a stack; `ZERO_STACK_CHECK=2` also says how much each used. An arena that does use the heap can still take a budget,
+`stackalloc` buffers small here: on the Uno R4 the whole stack is 4 KB (see
+[The two stacks](#the-two-stacks)). An arena that does use the heap can still take a budget,
 `Arena.Create(..., maxCapacity: n)`. See
 [An arena in a buffer of your own](../concepts/memory.html#an-arena-in-a-buffer-of-your-own).
+
+## The two stacks
+
+A desktop program has megabytes of stack. Here a program has two small ones, and a method can use
+up one of them without recursing at all:
+
+- the **processor's stack** (16 KB on the Pico 2, 4 KB on the Uno R4): return addresses and the
+  locals that are plain numbers;
+- the **shadow stack** (the same sizes): the locals that hold references, and structs that contain
+  one. NativeAOT-LLVM's code keeps them there so it can find them.
+
+A method takes room for all of its locals when it starts, not as it reaches them. A method with many
+queries is the usual way to run out: each query is a struct (see
+[Query data](query-data.html)), and one that holds a lambda goes on the shadow stack, so twenty
+queries in `Main` take twenty queries' room for as long as `Main` runs.
+
+Running off the end of the shadow stack would overwrite the data that follows it: a sum then comes
+out wrong, a check fails, and the program crashes somewhere else. So the shadow stack ends in a
+guard, a sixteenth of its size that the memory protection unit (on RISC-V, physical memory
+protection) faults on, and the program stops with a message instead:
+
+```text
+  shadow stack, grows up ->           guard: 1 KB (Pico 2), 256 bytes (R4)
+  +-------------------------------+---------+
+  | Main's frame | a call's | ... | / / / / |  <- a write here stops it:
+  +-------------------------------+---------+     "Stack overflow: the
+                                                   shadow stack ... ran out"
+```
+
+To stay inside it, give a method's queries a method of their own, not inlined, so their room is
+taken only while it runs (`[MethodImpl(MethodImplOptions.NoInlining)]`), and recurse less deeply.
+The processor's stack has no such guard: running off it still corrupts memory without a word.
+`ZERO_STACK_CHECK=1 ./test.sh --r4` (or `--pico2`, `--riscv`) stops any program whose run left
+less than an eighth of either stack, at exit; `ZERO_STACK_CHECK=2` also says how much each used.
 
 ## The LED, registers and interrupts
 

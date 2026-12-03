@@ -852,7 +852,33 @@ run_all() {
     # with QEMU taking one instruction at a time, a pair the ticks' handler
     # reads inside the lock is never half changed, while without the lock
     # it is (the control: interrupts really came in between).
+    # On the microcontrollers, running off the shadow stack's end must stop
+    # the program, saying so (the guard after it, arm/bare-metal.c), not
+    # overwrite what follows. Elsewhere there's no shadow stack.
+    if [[ " ${samples[*]} " == *" Guards "* ]] && { [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; }; then
+        status=0
+        out=$("${run[@]}" Guards shadow-overflow < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Stack overflow: the shadow stack"* ]]; then
+            echo "FAIL Guards shadow-overflow: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Guards shadow-overflow (stopped, as it must be)"
+        fi
+    fi
+
     if [[ " ${samples[*]} " == *" Shared "* ]]; then
+        # The same with interrupts held off, where the fault comes as a
+        # HardFault (arm/runtime.c: zero_escalated_guard_fault).
+        status=0
+        out=$("${run[@]}" Shared overflow < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Stack overflow: the shadow stack"* ]]; then
+            echo "FAIL Shared overflow: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared overflow (stopped, as it must be)"
+        fi
         status=0
         out=$("${run[@]}" Shared reenter < /dev/null 2>&1) || status=$?
         if [ "$status" = 0 ] || [[ "$out" != *"already inside the critical section"* ]]; then
@@ -1071,6 +1097,7 @@ test_uefi() {
 
 # build.sh --dos also checks every program for instructions newer than a 386.
 test_dos() {
+    tests/dos-clock/run.sh || failures=$((failures + 1))
     ./build.sh --dos > /dev/null
     local emulator cpu=486
     emulator=$(find_dos_emulator)
@@ -1148,6 +1175,7 @@ test_c64() {
 }
 
 test_pico2() {
+    tests/arm-vectors/run.sh || failures=$((failures + 1))
     ./build.sh --pico2 > /dev/null
     run_all "Raspberry Pi Pico 2, Cortex-M33 (QEMU mps2-an505)" pico2 check
 }

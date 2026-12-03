@@ -42,7 +42,7 @@ public static class Program
     // holds it.
     static void FillYieldCheck(scoped ScratchScope scratch, Turn t)
     {
-        Span<byte> mine = scratch.AllocSpan<byte>(32);
+        Span<byte> mine = scratch.AllocSpan<byte>(24);
         mine.Fill((byte)t.Id);
         Fiber.Yield();
         bool intact = true;
@@ -55,7 +55,9 @@ public static class Program
     public static int Main()
     {
         // Each thread and fiber that calls Arena.Scratch keeps a scratch
-        // arena of its own: 64 bytes here instead of 2 KB, fixed at that.
+        // arena of its own: 64 bytes here instead of 2 KB, fixed at that
+        // (Scratch's own record of the arena takes 24 of them on 64-bit
+        // targets, and alignment some more).
         // On a C64 the three arenas and the fibers' stacks come out of the
         // heap this program leaves, which has 1.5 KB to spare since build.sh
         // gives it a 512-byte shadow stack (it uses 112); before, a few
@@ -65,7 +67,7 @@ public static class Program
 
         int sum = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
-            Span<byte> bytes = scratch.AllocSpan<byte>(32);
+            Span<byte> bytes = scratch.AllocSpan<byte>(24);
             for (int i = 0; i < bytes.Length; i++)
                 bytes[i] = (byte)i;
             int total = 0;
@@ -73,7 +75,7 @@ public static class Program
                 total += b;
             return total;
         });
-        Check("scratch memory", sum == 31 * 32 / 2);
+        Check("scratch memory", sum == 23 * 24 / 2);
 
         var log = new Log();
         Turn[] turns = [new Turn(log, 1), new Turn(log, 2)];

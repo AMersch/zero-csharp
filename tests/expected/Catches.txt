@@ -56,6 +56,7 @@ ok   scratch memory from the calls jumped out of is freed
 ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
+ok   a throw out of an object scope closes it
 ok   each fiber's throw comes back to its own Catch.Run
 ok   Average of no items throws
 ok   Average of a selector over no items throws

@@ -224,8 +224,7 @@ namespace System.Runtime
         // check is what lets a string[] be passed as an object[] safely.
         private static void StelemRef(object[] array, nint index, object obj)
         {
-            ref object element = ref ElementAt(array, index);
-            if (obj != null && !Fits(obj.m_pEEType, array.m_pEEType->ElementType))
+            if (!TryStore(array, index, obj))
             {
                 // .NET stores a string[] in an object[][] (arrays are covariant
                 // one level down); that needs ArrayFits, which a program that
@@ -235,7 +234,6 @@ namespace System.Runtime
                         "covariant store into an array of arrays is not supported; use the exact element type");
                 ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
             }
-            element = obj;
         }
 
         // array[index] = obj as .NET's Array.Copy stores between arrays of
@@ -245,16 +243,28 @@ namespace System.Runtime
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void StoreCast(object[] array, int index, object obj)
         {
-            if (obj != null && !Fits(obj.m_pEEType, array.m_pEEType->ElementType))
+            if (!TryStore(array, index, obj))
                 ThrowInvalidCast();
-            array[index] = obj; // StelemRef, checked again: less code than a store of its own
         }
 
-        private static bool Fits(MethodTable* type, MethodTable* elementType)
-            => type == elementType ? true
-                : elementType->IsInterface ? Implements(type, elementType)
-                : elementType->IsParameterized ? false // not exactly its type: see StelemRef
-                : IsDerivedFrom(type, elementType);
+        // Stores obj if it's of the array's element type: exactly, or derived
+        // from it, or implementing it. Not by generic variance or covariance of
+        // arrays of arrays.
+        private static bool TryStore(object[] array, nint index, object obj)
+        {
+            ref object element = ref ElementAt(array, index);
+            if (obj != null)
+            {
+                MethodTable* elementType = array.m_pEEType->ElementType;
+                MethodTable* type = obj.m_pEEType;
+                if (type != elementType
+                    && !(elementType->IsInterface ? Implements(type, elementType)
+                        : !elementType->IsParameterized && IsDerivedFrom(type, elementType)))
+                    return false;
+            }
+            element = obj;
+            return true;
+        }
 
         // ref array[index], for arrays of reference types.
         private static ref object LdelemaRef(object[] array, nint index, MethodTable* elementType)

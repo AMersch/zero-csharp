@@ -239,6 +239,12 @@ public static class Program
         object rows = Opaque(new string[1][]);
         Check("array covariance, one level down", rows is object[][]
             && !(Opaque(new int[1][]) is object[][]));
+        // (The program makes an object[][] and an IComparable[][]: the fork loops
+        // on a test for an array type that nothing creates.)
+        object[][] jagged = (object[][])Opaque(new object[2][]);
+        jagged[0] = new object[2]; // exactly an object[]: the store needs no covariance
+        IComparable[][] comparables = (IComparable[][])Opaque(new IComparable[1][]);
+        Check("an array of arrays of interfaces", comparables.Length == 1 && jagged[0].Length == 2);
         // Generic variance isn't supported, but these need none: a string is
         // an IComparable<string>, which no variance makes an IComparable<int>.
         Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)

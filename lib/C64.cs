@@ -228,7 +228,12 @@ public static class C64
     /// <remarks>
     /// Clock, Stopwatch, Environment.TickCount64, Fiber.Sleep and the timers go on while it
     /// is off, a tenth of a second at a time, on CIA 2's time-of-day clock (switching it
-    /// off the first time starts that clock at 0; CIA 2's timers are left alone).
+    /// off the first time starts that clock at 0; CIA 2's timers are left alone). The clock
+    /// believes the interrupt is off only after two tenths pass with no jiffy (counting
+    /// every tenth at once would count a short stop twice, with the jiffies that resume):
+    /// so after switching it off the clock can stand still for up to 200 ms, then jumps
+    /// to catch up. A time measured across that start can read up to 200 ms too much or
+    /// too little; a measurement that starts after the clock has moved is exact to a tenth.
     /// </remarks>
     public static bool KernalInterrupt
     {

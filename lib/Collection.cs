@@ -37,7 +37,8 @@ public class Collection<T> : IEnumerable<T>
             throw new ArgumentOutOfRangeException(nameof(index));
         if (_count == _items.Length)
         {
-            T[] bigger = new T[_items.Length * 2];
+            // Doubling stops at Array.MaxLength (0x7FFFFFC7), as List's does.
+            T[] bigger = new T[_items.Length > 0x7FFFFFC7 / 2 ? 0x7FFFFFC7 : _items.Length * 2];
             new ReadOnlySpan<T>(_items, 0, _count).CopyTo(bigger);
             _items = bigger;
         }

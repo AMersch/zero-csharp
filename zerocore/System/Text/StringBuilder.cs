@@ -39,7 +39,11 @@ namespace System.Text
         {
             if (capacity > _chars.Length)
             {
-                char[] bigger = new char[Math.Max(capacity, _chars.Length * 2)];
+                // Doubling stops at Array.MaxLength, as List's does: only a
+                // capacity past it is more than an array can hold.
+                int doubled = _chars.Length > System.Runtime.RuntimeExports.ArrayMaxLength / 2
+                    ? System.Runtime.RuntimeExports.ArrayMaxLength : _chars.Length * 2;
+                char[] bigger = new char[Math.Max(capacity, doubled)];
                 for (int i = 0; i < _length; i++)
                     bigger[i] = _chars[i];
                 _chars = bigger;

@@ -85,3 +85,11 @@ pages-arena-after-destroy|Arena "short-lived":|Arena.GuardPages: an arena was us
 pages-overrun-pointer|Arena "frame":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-overrun-span|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+array-too-long|Out of memory
+string-builder-too-long|Out of memory
+wrap32-array-size|Out of memory
+wrap32-format-scope-array|Out of memory
+big-concat-too-long|Out of memory
+big-format-too-long|Unhandled exception: Specified argument was out of the range of valid values.
+big-date-too-long|Unhandled exception: Destination is too short.
+byte-count-too-large|Encoding.GetByteCount: the number of bytes doesn't fit in an int

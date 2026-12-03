@@ -645,6 +645,21 @@ run_all() {
                 wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
             esac
         fi
+        # The wrap32- cases make a size that only a 32-bit one wraps; a
+        # 64-bit target can give that much memory.
+        if [[ "$name" == wrap32-* ]]; then
+            case "$target" in
+                wasm|page|dos|pico2|r4|riscv) ;;
+                *) continue ;;
+            esac
+        fi
+        # The big- cases need up to 8 MB of memory: more than DOS and the
+        # microcontrollers have.
+        if [[ "$name" == big-* ]]; then
+            case "$target" in
+                dos|pico2|r4|riscv) continue ;;
+            esac
+        fi
         status=0
         out=$("${run[@]}" Guards "$name" < /dev/null 2>&1) || status=$?
         missing=

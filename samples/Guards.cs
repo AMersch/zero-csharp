@@ -108,6 +108,14 @@ public static class Program
             Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
             Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
             Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
+            Console.WriteLine("  array-too-long             an array longer than Array.MaxLength");
+            Console.WriteLine("  string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength");
+            Console.WriteLine("  wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)");
+            Console.WriteLine("  wrap32-format-scope-array  an array of nearly 4 GB inside a format scope (32-bit targets)");
+            Console.WriteLine("  big-concat-too-long        a string.Concat whose length is past 2^32 characters");
+            Console.WriteLine("  big-format-too-long        a number formatted to more than int.MaxValue characters");
+            Console.WriteLine("  big-date-too-long          a date formatted to more than int.MaxValue characters");
+            Console.WriteLine("  byte-count-too-large       Encoding.Unicode.GetByteCount of more bytes than an int holds");
             return 0;
         }
 
@@ -233,6 +241,14 @@ public static class Program
             case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
             case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
             case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
+            case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
+            case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
+            case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
+            case "wrap32-format-scope-array": FormatScopeArray(Opaque(0x3FFFFFFC)); break;
+            case "big-concat-too-long": ConcatTooLong(Opaque(1 << 17)); break;
+            case "big-format-too-long": FormatTooLong(Opaque(4_000_000)); break;
+            case "big-date-too-long": DateTooLong(Opaque(1 << 19)); break;
+            case "byte-count-too-large": ByteCountTooLarge(Opaque(0x40000000)); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -813,6 +829,102 @@ public static class Program
     {
         // More than half the address space: no system has that much to give.
         unsafe { System.Runtime.InteropServices.NativeMemory.Alloc((nuint)nint.MaxValue + 1); }
+    }
+
+    // .NET throws OutOfMemoryException for these three. The array ones write
+    // to the last element: with a size that wrapped, that lands past the
+    // small block the program got.
+    static void ArrayTooLong(int length)
+    {
+        char[] chars = new char[length];
+        chars[length - 1] = 'x';
+        Console.WriteLine("got " + chars.Length.ToString() + " characters");
+    }
+
+    static void StringBuilderTooLong(int capacity)
+    {
+        var builder = new System.Text.StringBuilder(capacity);
+        builder.Append('x', 64);
+        Console.WriteLine("got a capacity of " + builder.Capacity.ToString());
+    }
+
+    // 0x20000001 longs: 0x1_0000_0008 bytes, which a 32-bit size wraps to 8.
+    // A 64-bit target can give that much, so test.sh runs this on the
+    // 32-bit ones only.
+    static void ArraySizeWraps(int length)
+    {
+        long[] numbers = new long[length];
+        numbers[length - 1] = 1;
+        Console.WriteLine("got " + numbers.Length.ToString() + " longs");
+    }
+
+    // 0x3FFFFFFC ints: 0xFFFFFFFC bytes with the header, which fit a 32-bit
+    // size, but the format scope's allocator rounds sizes up to 8 bytes,
+    // which wrapped this one to 0: it "fitted", and zeroing it cleared all
+    // memory. 32-bit targets now refuse arrays past 2 GB.
+    static void FormatScopeArray(int length)
+    {
+        unsafe
+        {
+            using var scope = Arena.OpenFormatScope(); // SAFETY: nothing made inside is kept
+            int[] numbers = new int[length];
+            numbers[length - 1] = 1;
+            Console.WriteLine("got " + numbers.Length.ToString() + " ints");
+        }
+    }
+
+    // 32769 times one string of 2^17 characters: 2^32 + 2^17 in all, which
+    // an int wraps to 2^17. Takes about 400 KB, so not on microcontrollers.
+    static void ConcatTooLong(int length)
+    {
+        string part = new string('x', length);
+        string[] parts = new string[32769];
+        for (int i = 0; i < parts.Length; i++)
+            parts[i] = part;
+        Console.WriteLine("got " + string.Concat(parts).Length.ToString() + " characters");
+    }
+
+    // A group separator after every digit of double.MaxValue's 309, 4
+    // million characters each, and 999,999,999 zeros after the point: more
+    // characters than an int counts. .NET throws ArgumentOutOfRangeException.
+    // Takes 8 MB, so not on DOS or microcontrollers.
+    static void FormatTooLong(int separator)
+    {
+        var info = new System.Globalization.NumberFormatInfo
+        {
+            NumberGroupSizes = [1],
+            NumberGroupSeparator = new string(',', separator),
+        };
+        Console.WriteLine("got " + double.MaxValue.ToString("N999999999", info).Length.ToString() + " characters");
+    }
+
+    // A month name of 2^19 characters, 4097 times ("MMMM MMMM ...": run
+    // together, MMMMMMMM is one month name): past 2^31 characters in all.
+    // .NET throws ArgumentException ("Destination is too short.").
+    // Takes about 1 MB, so not on DOS or microcontrollers.
+    static void DateTooLong(int length)
+    {
+        string name = new string('m', length);
+        var info = new System.Globalization.DateTimeFormatInfo
+        {
+            MonthNames = [name, name, name, name, name, name, name, name, name, name, name, name, ""],
+        };
+        var format = new System.Text.StringBuilder();
+        for (int i = 0; i < 4097; i++)
+            format.Append("MMMM ");
+        Console.WriteLine("got " + new DateTime(2026, 12, 2).ToString(format.ToString(), info).Length.ToString() + " characters");
+    }
+
+    // 0x40000000 UTF-16 characters are 2^31 bytes, one more than an int
+    // holds: .NET throws ArgumentOutOfRangeException. The count is known
+    // without reading them, so one character of memory is enough.
+    static void ByteCountTooLarge(int count)
+    {
+        unsafe
+        {
+            char one = 'x';
+            Console.WriteLine("counted " + System.Text.Encoding.Unicode.GetByteCount(&one, count).ToString() + " bytes");
+        }
     }
 
     // .NET throws ArgumentException.

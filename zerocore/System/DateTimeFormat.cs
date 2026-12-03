@@ -150,20 +150,28 @@ namespace System
                 Info = null;
             }
 
-            public bool Fits => Length <= _buffer.Length;
+            // Length stops at int.MaxValue (names of your own can be long,
+            // and repeated): a count that wrapped negative would fit.
+            public bool Fits => (uint)Length <= (uint)_buffer.Length;
 
             public void Add(char c)
             {
-                if (Length < _buffer.Length)
+                if ((uint)Length < (uint)_buffer.Length)
                     _buffer[Length] = c;
-                Length++;
+                Grow(1);
                 _last = c;
             }
 
+            // What fits is written; the rest is only counted, all at once.
             public void Add(string s)
             {
-                for (int i = 0; i < s.Length; i++)
-                    Add(s[i]);
+                if (s.Length == 0)
+                    return;
+                int i = 0;
+                for (; i < s.Length && (uint)Length < (uint)_buffer.Length; i++)
+                    _buffer[Length++] = s[i];
+                Grow(s.Length - i);
+                _last = s[s.Length - 1];
             }
 
             // At least minDigits digits.
@@ -175,13 +183,34 @@ namespace System
                 for (int i = count; i < minDigits; i++)
                     Add('0');
                 int start = Length;
-                Length += count;
+                Grow(count);
                 _last = (char)('0' + (int)(value % 10));
                 for (int i = Length - 1; i >= start; i--, value /= 10)
                 {
                     if (i < _buffer.Length)
                         _buffer[i] = (char)('0' + (int)(value % 10));
                 }
+            }
+
+            // Both counts are at most int.MaxValue, so a sum past it is
+            // negative, never wrapped round to a positive one. .NET throws
+            // ArgumentException there ("Destination is too short.").
+            private void Grow(int count)
+            {
+                Length += count;
+                if (Length < 0)
+                    TooLong();
+            }
+
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            private static void TooLong()
+            {
+#if MOS6502
+                Environment.FailFast("Out of memory");
+#else
+                throw new ArgumentException("Destination is too short.", "destination");
+#endif
             }
 
             // The last character written, even past the end of the span.
@@ -254,17 +283,19 @@ namespace System
                 Write(ref w, what, value, offset, format, false);
             if (w.Fits)
                 return Number.FromChars(stack, w.Length);
-            // Longer: again, into a buffer of the length it needs.
-            char[] buffer = new char[w.Length];
-            fixed (char* p = buffer)
+            // Longer: again, straight into a string of the length it needs
+            // (which refuses one longer than a string can be before any of
+            // it is written).
+            string result = string.Allocate(w.Length);
+            fixed (char* p = &result.FirstChar)
             {
                 Writer again = new Writer(new Span<char>(p, w.Length)) { Info = info };
                 if (what == What.Interval)
                     WriteInterval(ref again, ticks, format);
                 else
                     Write(ref again, what, value, offset, format, false);
-                return Number.FromChars(p, w.Length);
             }
+            return result;
         }
 
         // ---- DateTime, DateTimeOffset, DateOnly, TimeOnly ----

@@ -1002,7 +1002,7 @@ build_c64_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$C64_CORE" -d WASM -d C64
+    build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
     build_lib
     for name in "$@"; do
         echo "[c64]   $name -> bitcode"
@@ -1059,7 +1059,7 @@ build_cx16_bitcode() {
     check_dos_ilc
     build_core "$CORE"
     # No [ModuleInitializer] support, as on the C64 (zerocore/Runtime/Startup.cs).
-    build_core "$CX16_CORE" -d WASM -d NO_MODULE_INITIALIZERS
+    build_core "$CX16_CORE" -d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[cx16]  $name -> bitcode"
@@ -1573,7 +1573,7 @@ build_sdk_payload() {
     # The C64: zerocore's build for bitcode targets (single-threaded, 32-bit:
     # the WebAssembly one), which NativeAOT-LLVM compiles against, and the
     # native half llvm-mos links in.
-    build_core "$dir/native/c64/System.Private.CoreLib.dll" -d WASM -d C64
+    build_core "$dir/native/c64/System.Private.CoreLib.dll" -d WASM -d C64 -d MOS6502
     cp c64/runtime.c "$dir/native/c64/"
     # musl's math functions, which the C64 link compiles beside runtime.c
     # (zero-bitcode c64-link's --libm defaults to this folder), with musl's
@@ -1750,14 +1750,14 @@ build_cuda_link() {
 #   bin/llp64/System.Private.CoreLib.dll Windows, UEFI (-d LLP64)
 #   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
 #   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
-#   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64)
+#   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64 -d MOS6502)
 build_il() {
     check_bflat
     build_core "$CORE"
     build_core "$LLP64_CORE" -d LLP64
     build_core "$WASM_CORE" -d WASM -d WASM_SIMD
     build_core "$DOS_CORE" -d WASM
-    build_core "$C64_CORE" -d WASM -d C64
+    build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
     build_lib
 }
 

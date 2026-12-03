@@ -46,32 +46,67 @@ namespace System
                 Info = null;
             }
 
-            public bool Fits => Length <= _capacity;
+            // Length stops at int.MaxValue: a symbol of your own can be
+            // millions of characters, and a count that wrapped negative would
+            // pass the compares below and write before the buffer.
+            public bool Fits => (uint)Length <= (uint)_capacity;
 
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             public void Add(char c)
             {
-                if (Length < _capacity)
+                if ((uint)Length < (uint)_capacity)
                     _chars[Length] = c;
-                Length++;
+                if (++Length < 0)
+                    TooLong();
             }
 
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             public void Add(char c, int count)
             {
-                while (count > 0 && Length < _capacity)
+                while (count > 0 && (uint)Length < (uint)_capacity)
                 {
                     _chars[Length++] = c;
                     count--;
                 }
                 if (count > 0)
-                    Length += count;
+                    Grow(count);
             }
 
+            // Past the buffer, text is only counted, all at once.
             public void Add(string text)
             {
+                if ((uint)Length >= (uint)_capacity)
+                {
+                    Grow(text.Length);
+                    return;
+                }
                 for (int i = 0; i < text.Length; i++)
                     Add(text[i]);
+            }
+
+            // Counts characters past the buffer. Both counts are at most
+            // int.MaxValue, so a sum past it is negative, never wrapped
+            // round to a positive one.
+            private void Grow(int count)
+            {
+                Length += count;
+                if (Length < 0)
+                    TooLong();
+            }
+
+            // More characters than an int counts. .NET throws
+            // ArgumentOutOfRangeException. The 6502s stop instead: the
+            // exception's class and message would cost them some 550 bytes,
+            // and the microcontrollers 90.
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            private static void TooLong()
+            {
+#if MOS6502 || INTERRUPTS
+                Environment.FailFast("Out of memory");
+#else
+                throw new ArgumentOutOfRangeException();
+#endif
             }
         }
 

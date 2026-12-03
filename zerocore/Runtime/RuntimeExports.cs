@@ -21,22 +21,45 @@ namespace System.Runtime
         }
 
         // Arrays and strings: the element count follows the method table.
+        //
+        // No longer than Array.MaxLength, where .NET throws OutOfMemoryException;
+        // and the size in bytes must fit (ArraySize).
         [RuntimeExport("RhpNewArray")]
         internal static object RhpNewArray(MethodTable* type, int length)
+#if MOS6502
         {
-            if (length < 0)
-                Environment.FailFast("Negative array length");
+            // ArraySize's own limit covers a negative length and a long one,
+            // and a second maximum argument would cost the C64 some 60 bytes.
             object array = Allocate(type, ArraySize(type, length));
             Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
             return array;
         }
+#else
+            => NewArray(type, length, ArrayMaxLength);
+
+        // One place that refuses a length, for arrays and (with its own,
+        // shorter maximum) strings: each call to FailFast costs some 30 bytes.
+        internal static object NewArray(MethodTable* type, int length, int maxLength)
+        {
+            // A negative length too (string.Concat passes a wrapped total). On
+            // 16-bit pointers ArraySize's own limit covers it.
+            if (sizeof(nuint) != 2 && (uint)length > (uint)maxLength)
+                Environment.FailFast("Out of memory");
+            object array = Allocate(type, ArraySize(type, length));
+            Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
+            return array;
+        }
+#endif
+
+        // Array.MaxLength.
+        internal const int ArrayMaxLength = 0x7FFFFFC7;
 
         // The header plus length elements, in bytes, or a stop as when memory
         // runs out if that doesn't fit in a nuint: with 32-bit or 16-bit
         // pointers, BaseSize + length * ComponentSize could wrap to a small
         // size ("x".PadLeft(int.MaxValue)) and the object be written past
         // its end. Each pointer size gets the check it needs, decided while
-        // compiling: none with 64 bits, a 64-bit product with 32, and with 16
+        // compiling: none with 64 bits, a 64-bit product with 32 (refused past 2 GB), and with 16
         // (the C64) a length limit first, so the product fits in 32 bits.
         private static nuint ArraySize(MethodTable* type, int length)
         {
@@ -46,7 +69,9 @@ namespace System.Runtime
             if (sizeof(nuint) == 4)
             {
                 ulong size = (ulong)type->BaseSize + (ulong)(uint)length * component;
-                if (size > uint.MaxValue)
+                // Past 2 GB, as .NET refuses there: an allocator that rounds
+                // a size up (by 8 for objects) would wrap one near 4 GB.
+                if (size > int.MaxValue)
                     Environment.FailFast("Out of memory");
                 return (nuint)size;
             }

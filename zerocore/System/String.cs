@@ -152,10 +152,14 @@ namespace System
             return result;
         }
 
+        // A total past int.MaxValue turns negative, which Allocate refuses;
+        // the loop stops there, before more parts wrap it round to a length
+        // that fits. Up to four parts (at most MaxLength each) can't wrap
+        // that far.
         public static string Concat(params string[] values)
         {
             int length = 0;
-            for (int i = 0; i < values.Length; i++)
+            for (int i = 0; i < values.Length && length >= 0; i++)
                 length += LengthOf(values[i]);
             string result = Allocate(length);
             int at = 0;
@@ -176,8 +180,23 @@ namespace System
         }
 
         // A string of `length` characters, all zero, for the caller to fill in.
+        // No longer than .NET's longest string, where it throws
+        // OutOfMemoryException.
+        // Inlined: as a call, it made the compiler inline other things differently
+        // in the small programs (some 500 bytes more in SmallGuids on the R4).
+        // Not on the C64, where each inlined copy adds some 25 bytes.
+#if !MOS6502
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+#endif
         internal static string Allocate(int length)
+#if MOS6502
             => Unsafe.As<string>(RuntimeExports.RhpNewArray(MethodTable.Of<string>(), length));
+#else
+            => Unsafe.As<string>(RuntimeExports.NewArray(MethodTable.Of<string>(), length, MaxLength));
+#endif
+
+        // .NET's longest string.
+        internal const int MaxLength = 0x3FFFFFDF;
 
         internal ref char FirstChar => ref _firstChar;
 

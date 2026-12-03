@@ -64,6 +64,7 @@
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
+#         ZERO_GUARDS (see bflat_flags),
 #         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -143,6 +144,7 @@ ALL_SAMPLES=(
     QuizStep3
     Quiz
     Guards
+    BuildGuards
     Queries
     CollectionQueries
     ScratchQueries
@@ -594,6 +596,9 @@ bflat_flags() {
     # BFLAT_EXTRA_FLAGS: more flags for every sample, e.g. -O0 to test the
     # unoptimized code that the SDK's Debug builds make.
     echo ${BFLAT_EXTRA_FLAGS:-}
+    # ZERO_GUARDS=1: Arena.DebugChecks and Arena.GuardPages on from the first
+    # arena, as in the SDK's Debug builds (lib/Arena.cs, GuardsFromBuild).
+    [ -z "${ZERO_GUARDS:-}" ] || echo --feature Zero.DebugChecks=true --feature Zero.GuardPages=true
     case "$1" in
         Tiny) echo -Os ;;
         # Sorting without the ideograph orders (zerocore's Switches).
@@ -2051,7 +2056,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         -e PICO2_CLOCK="${PICO2_CLOCK:-}" \
         "$IMAGE" ./build.sh "$@"
 }

@@ -329,7 +329,29 @@ static void shadow_stack_overflow(uint32_t sp)
 // managed code anywhere, and must leave that code's frames alone. Handlers
 // don't interrupt each other (they all have the same priority), so one is
 // enough. A quarter of the other.
-static char interrupt_shadow_stack[SHADOW_STACK_SIZE / 4] __attribute__((aligned(16)));
+//
+// Only a program with handlers pays for it: zero_interrupt_stack_make, which
+// the runtime calls before it sets zero_handlers_started, takes it from the
+// heap. (A static one was 1 KB of the Uno R4's 32 KB of RAM in every program.)
+#define INTERRUPT_SHADOW_SIZE (SHADOW_STACK_SIZE / 4)
+static char *interrupt_shadow_stack;
+#ifdef ZERO_STACK_CHECK
+static void stack_check_fill_interrupt(void);
+#endif
+
+// (RISC-V has no handlers: its runtime doesn't call this.)
+__attribute__((unused)) static void zero_interrupt_stack_make(void)
+{
+    if (interrupt_shadow_stack)
+        return;
+    char *block = malloc(INTERRUPT_SHADOW_SIZE + 16);
+    if (!block)
+        fatal("Out of memory: the interrupt handlers' shadow stack\n");
+    interrupt_shadow_stack = (char *)(((uintptr_t)block + 15) & ~(uintptr_t)15);
+#ifdef ZERO_STACK_CHECK
+    stack_check_fill_interrupt();
+#endif
+}
 
 // One shadow stack for every C# handler holds only while none interrupts
 // another. A processor's runtime that can tell (arm/runtime.c: ICSR's
@@ -382,6 +404,8 @@ static void *entry_shadow_stack(void)
         zero_nesting_check();
     if (zero_core1_stacks && *(volatile uint32_t *)0xd0000000 == 1)
         return exception ? zero_core1_stacks->interrupt_shadow : zero_core1_stacks->shadow;
+    if (exception && !interrupt_shadow_stack)
+        fatal("An interrupt came in a program that attached no handler\n");
     return exception ? interrupt_shadow_stack : shadow_stack;
 }
 
@@ -421,10 +445,11 @@ void exit(int code)
     close |= zero_stack_check("shadow stack",
         zero_stack_used_up((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + SHADOW_STACK_SIZE),
         SHADOW_STACK_SIZE);
-    close |= zero_stack_check("interrupt shadow stack",
-        zero_stack_used_up((unsigned char *)interrupt_shadow_stack,
-            (unsigned char *)interrupt_shadow_stack + sizeof interrupt_shadow_stack),
-        sizeof interrupt_shadow_stack);
+    if (interrupt_shadow_stack)
+        close |= zero_stack_check("interrupt shadow stack",
+            zero_stack_used_up((unsigned char *)interrupt_shadow_stack,
+                (unsigned char *)interrupt_shadow_stack + INTERRUPT_SHADOW_SIZE),
+            INTERRUPT_SHADOW_SIZE);
     _exit(close ? 134 : code);
 }
 
@@ -434,8 +459,13 @@ static void stack_check_start(void)
 {
     zero_stack_fill(__stack_bottom, (unsigned char *)__builtin_frame_address(0) - 64);
     zero_stack_fill((unsigned char *)shadow_stack, (unsigned char *)shadow_stack + SHADOW_STACK_SIZE);
+}
+
+// The same for the interrupt shadow stack, when it is made.
+static void stack_check_fill_interrupt(void)
+{
     zero_stack_fill((unsigned char *)interrupt_shadow_stack,
-        (unsigned char *)interrupt_shadow_stack + sizeof interrupt_shadow_stack);
+        (unsigned char *)interrupt_shadow_stack + INTERRUPT_SHADOW_SIZE);
 }
 #endif
 

@@ -191,7 +191,10 @@ public static class Program
                 break;
             case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
-            case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;
+            // The pattern is refused before the arena is used, so a small one
+            // does: the Uno R4's heap is small (the parser's scratch arena
+            // grows in it too).
+            case "bad-pattern": Regex.Create(Arena.Create(1024), "(abc"); break;
             case "scratch-outer-scope": ScratchOuterScope(); break;
             case "scratch-outer-list": ScratchOuterList(); break;
             case "scratch-outer-refs": ScratchOuterRefs(); break;

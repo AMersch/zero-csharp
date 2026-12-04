@@ -71,7 +71,8 @@ Run the narrowest set that covers the change while working; run the wider set be
 
 A new sample goes in the lists of both `build.sh` and `test.sh` (and the per-target `NOT_*` lists
 when a target can't run it), with `tests/expected/<Sample>.txt` and, if it reads input,
-`tests/input/<Sample>.txt`. Small samples must fit the C64: read inputs through a static field
+`tests/input/<Sample>.txt`. A sample's own C or assembly goes in `samples/native/<Sample>/`, with its
+feature switch in `build.sh`'s `native_feature`. Small samples must fit the C64: read inputs through a static field
 (`s_never`) and check with `llvm-nm bin/c64/<Sample>.prg.elf` that the tested routines are really
 in the program, not folded away at build time.
 

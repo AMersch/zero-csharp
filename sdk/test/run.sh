@@ -1143,6 +1143,12 @@ test_debug_guards() {
     if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true' "$LOG" || grep -q 'bflat arguments:.*Zero.GuardPages' "$LOG"; then
         fail "$name" "android-arm64: bflat wasn't given DebugChecks alone"; return
     fi
+    # Windows on arm64: both (CI runs Guards' pages- cases on windows-11-arm;
+    # the program isn't run here).
+    if ! run_in "$dir" guards-win-arm64 build -p:ZeroTarget=win-arm64 -v:n; then fail "$name" "win-arm64: dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true --feature Zero.GuardPages=true' "$LOG"; then
+        fail "$name" "win-arm64: bflat wasn't given both switches"; return
+    fi
     # On .NET the switch reaches lib/ through the runtimeconfig.json; guard
     # pages stay off there.
     if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then

@@ -60,6 +60,14 @@ namespace System
         public PlatformNotSupportedException(string message) : base(message) { }
     }
 
+    // A file or directory the program may not use (File.ReadAllText on a
+    // directory, or without permission).
+    public class UnauthorizedAccessException : Exception
+    {
+        public UnauthorizedAccessException() : base("Attempted to perform an unauthorized operation.") { }
+        public UnauthorizedAccessException(string message) : base(message) { }
+    }
+
     public class TimeoutException : Exception
     {
         public TimeoutException() : base("The operation has timed out.") { }

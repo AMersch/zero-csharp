@@ -11,40 +11,72 @@ and `In`. `samples/Files.cs` runs every example below.
 
 ## A whole file at once
 
-`WriteAllText` replaces a file, `AppendAllText` adds to its end, and `TryReadAllText` reads it back
-into a string in an arena:
+`File` has .NET's calls for a whole file, with .NET's names and answers: `WriteAllText` replaces a
+file, `AppendAllText` adds to its end, and `ReadAllText`, `ReadAllLines` and `ReadAllBytes` read it
+back:
 
 <!-- sample: samples/Files.cs whole -->
 ```csharp
 File.WriteAllText(Path, "naïve café\n");
 File.AppendAllText(Path, "snow ☃ and a clef 𝄞\n");
-if (File.TryReadAllText(arena, Path, out string text))
-{
-    foreach (ReadOnlySpan<char> line in text.AsSpan().EnumerateLines())
-        if (line.Length > 0)
-            Console.WriteLine(line);
-}
+foreach (string line in File.ReadAllLines(Path))
+    Console.WriteLine(line);
 ```
 
 <div class="fs-alt"></div>
 
 <!-- sample: samples/Files.fs whole -->
 ```fsharp no-check reason="a zero program: the SDK tests build and run it"
-File.WriteAllText(Name, "naïve café\n") |> ignore
-File.AppendAllText(Name, "snow ☃ and a clef 𝄞\n") |> ignore
-match File.TryReadAllText(arena, Name) with
-| true, text ->
-    for line in text.Split('\n') do
-        if line.Length > 0 then
-            Console.WriteLine(line)
-| false, _ -> printfn "couldn't read %s" Name
+File.WriteAllText(Name, "naïve café\n")
+File.AppendAllText(Name, "snow ☃ and a clef 𝄞\n")
+for line in File.ReadAllLines(Name) do
+    Console.WriteLine(line)
 ```
 
-The string lives in the arena you pass, like any string from `Str.Format`, so it goes away when the
-arena is reset. `TryReadAllBytes` does the same for bytes; it is `unsafe`, as `Arena.AllocSpan` is,
-because the span it gives you points into the arena. `WriteAllBytes`, `Exists` and `Delete` complete
-the set. `Exists` is true for a file, readable or not, and false for a directory. (On DOS, UEFI and
-microcontrollers it says whether the file can be opened for reading.)
+What they read is made with `new`, like any other object: on the heap, or in the arena of an
+[object scope](../concepts/memory.html#ordinary-objects-in-an-arena) you have open. `WriteAllText` and `AppendAllText`
+take a string or a `ReadOnlySpan<char>`, `WriteAllBytes` a `byte[]` or a `ReadOnlySpan<byte>`.
+
+When they fail they throw what .NET throws: `FileNotFoundException` for a file that isn't there,
+`DirectoryNotFoundException` when a directory on the way isn't, `UnauthorizedAccessException` for a
+directory or a file the program may not use, `IOException` for the rest, with .NET's messages. In
+zero mode a throw ends the program unless a [`Catch.Run`](recover-from-errors.html) is waiting for
+it. Where a failure is expected, the `Try` forms return false instead: `TryWriteAllText`,
+`TryAppendAllText`, `TryWriteAllBytes`, and `TryReadAllText` and `TryReadAllBytes`, which read into
+an arena you pass:
+
+<!-- sample: samples/Files.cs try -->
+```csharp
+// In an arena, and without throwing: false if it couldn't.
+if (File.TryReadAllText(arena, Path, out string text))
+    Console.WriteLine($"{text.Length} chars in the arena");
+if (!File.TryWriteAllText("nodir.tmp/x.tmp", "x"))
+    Console.WriteLine("no directory nodir.tmp to write in");
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Files.fs try -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// In an arena, and without throwing: false if it couldn't.
+match File.TryReadAllText(arena, Name) with
+| true, text -> printfn "%d chars in the arena" text.Length
+| false, _ -> ()
+if not (File.TryWriteAllText("nodir.tmp/x.tmp", "x")) then
+    printfn "no directory nodir.tmp to write in"
+```
+
+The string `TryReadAllText` gives lives in the arena you pass, like any string from `Str.Format`, so
+it goes away when the arena is reset. `TryReadAllBytes` does the same for bytes; it is `unsafe`, as
+`Arena.AllocSpan` is, because the span it gives you points into the arena. `Exists` and `Delete`
+complete the set. `Exists` is true for a file, readable or not, and false for a directory. (On DOS,
+UEFI and microcontrollers it says whether the file can be opened for reading, and there the system
+gives no reason for a failure: a file that isn't there throws `FileNotFoundException`, anything else
+`IOException`.)
+
+Text is read as .NET's `StreamReader` reads it: UTF-8, unless the file starts with a byte order mark
+for UTF-16 or UTF-32, and the mark isn't part of the text. `ReadAllLines` ends a line at `\n`, `\r`
+or `\r\n`. Text is written as UTF-8 without a mark.
 
 Bytes that aren't UTF-8 read as U+FFFD, the replacement character, as they do with `In`.
 
@@ -175,9 +207,9 @@ Some things differ from .NET:
 
 ## When something goes wrong
 
-Nothing in `File` ends the program. A file that can't be opened gives a handle whose `IsOpen` is false,
-and every method on it does nothing: `Read` returns 0, `Position` and `Length` return -1. The
-whole-file functions return false.
+Apart from .NET's whole-file calls above, nothing in `File` ends the program. A file that can't be
+opened gives a handle whose `IsOpen` is false, and every method on it does nothing: `Read` returns 0,
+`Position` and `Length` return -1. The `Try` whole-file functions return false.
 
 To find out why, use the forms that return a `FileError`: `None`, `NotFound`, `AccessDenied`,
 `AlreadyExists`, `NotEmpty`, `NotADirectory`, `IsADirectory`, `InvalidPath`, `NoSpace` or `Other`:

@@ -127,8 +127,24 @@
     <ZeroTargetFolder Condition="'$(ZeroTargetChosen)' == 'true' or '$(ZeroTarget)' != '$(ZeroHostRid)'">$(ZeroTarget)/</ZeroTargetFolder>
     <!-- The targets bflat doesn't compile for: it makes IL, NativeAOT-LLVM
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->
+    <!-- ZeroDebugChecks and ZeroGuardPages (Sdk.props): on in Debug builds,
+         unless the project says otherwise. DebugChecks for Linux, macOS,
+         Windows, the iOS simulator, Android and .NET, native libraries
+         included. GuardPages for Linux, macOS, Windows and the iOS
+         simulator, programs only: not for Android, where guard pages keep
+         the address space of freed memory for good and many phones give a
+         process 512 GB of it, which a busy program can use up; not for
+         native libraries, where their fault handler would replace the host
+         process's own. Neither for the small machines (C64, X16,
+         microcontrollers), where DebugChecks takes 2 to 3 KB. -->
+    <ZeroDebugChecks Condition="'$(ZeroDebugChecks)' == '' and '$(Configuration)' == 'Debug' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64' or '$(_ZeroDotnet)' == 'true')">true</ZeroDebugChecks>
+    <ZeroDebugChecks Condition="'$(ZeroDebugChecks)' == ''">false</ZeroDebugChecks>
+    <ZeroGuardPages Condition="'$(ZeroGuardPages)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64')">true</ZeroGuardPages>
+    <ZeroGuardPages Condition="'$(ZeroGuardPages)' == ''">false</ZeroGuardPages>
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
+    <_ZeroIlcFeatures Condition="'$(ZeroDebugChecks)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.DebugChecks=true</_ZeroIlcFeatures>
+    <_ZeroIlcFeatures Condition="'$(ZeroGuardPages)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.GuardPages=true</_ZeroIlcFeatures>
     <!-- Every ZeroTarget, between semicolons. -->
     <_ZeroKnownTargets>;linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4;</_ZeroKnownTargets>
     <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
@@ -864,6 +880,8 @@
       <_ZeroArg Include="-m $(ZeroInstructionSet)" Condition="'$(ZeroInstructionSet)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Feature switches (see zerocore's Switches): ILC drops what they guard. -->
       <_ZeroArg Include="--feature Zero.Globalization.IdeographOrders=false" Condition="'$(ZeroIdeographOrders)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroArg Include="--feature Zero.GuardPages=true" Condition="'$(ZeroGuardPages)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- For the [Comptime] check (ZeroNativeBuild): the methods compiled into
            the program, and ILC saying why it couldn't run a static
            constructor while compiling, which it tries only when optimizing. -->

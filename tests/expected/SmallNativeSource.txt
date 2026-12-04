@@ -1,0 +1,2 @@
+sum of 0..99: 4950
+sum of "zero": 448

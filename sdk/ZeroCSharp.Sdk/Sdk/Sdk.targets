@@ -114,6 +114,8 @@
          makes LLVM bitcode of that, and zero-bitcode takes it from there. -->
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
+    <!-- Every ZeroTarget, between semicolons. -->
+    <_ZeroKnownTargets>;linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4;</_ZeroKnownTargets>
     <_ZeroBitcodeTarget Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16' or '$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">true</_ZeroBitcodeTarget>
     <!-- Apple's platforms: bflat compiles a Mach-O object (as macOS), and the
          package's ld64.lld links it. The iOS simulator runs the same arm64
@@ -140,7 +142,7 @@
        FileWrites: dotnet clean then removes the native program too. -->
   <Target Name="ZeroNativeBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroGpuKernels"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeSources;ZeroNativeCommand;ZeroFSharpEntry;ZeroGpuKernels"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);@(ZeroResolvedLinkLibrary);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroLinkArgsInput);$(ZeroGpuObjects)"
           Outputs="$(ZeroNativeOutput);$(ZeroDebugObject)">
     <!-- NuGet doesn't keep the executable bit; a packages folder that's
@@ -270,34 +272,93 @@
     NativeAOT-LLVM and llvm-mos are downloaded on the first such build into a
     per-user cache (zero-bitcode's Tools.cs). Always optimized for size.
   -->
-  <!-- The C64 link's options, from the project: in a file that changes only
-       when they do, so that changing one links again (a property alone isn't
-       an input MSBuild compares). -->
-  <Target Name="ZeroC64LinkOptions" Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'c64'">
+  <!--
+    The project's own C and assembly (ZeroNativeSource, see Sdk.props): the
+    files for this target (ZeroTarget metadata: targets separated by
+    semicolons; none: every target), and their feature switches (Feature
+    metadata), true in this build only. The C# that calls the code checks
+    the switch, so a target without a file leaves the call, and the import,
+    out of the program, and runs the C# beside it instead.
+  -->
+  <Target Name="ZeroNativeSources" Condition="'$(ZeroBuildsNative)' == 'true'">
+    <!-- Each target an item names, in any case; a name that isn't a target
+         would leave the file out without a word. -->
+    <ItemGroup>
+      <_ZeroNativeTargetName Remove="@(_ZeroNativeTargetName)" />
+      <_ZeroNativeTargetName Include="%(ZeroNativeSource.ZeroTarget)" Source="%(ZeroNativeSource.Identity)" />
+    </ItemGroup>
+    <Error Code="ZERO021" Condition="'@(_ZeroNativeTargetName)' != '' and !$(_ZeroKnownTargets.Contains(';$([System.String]::Copy('%(_ZeroNativeTargetName.Identity)').Trim().ToLowerInvariant());'))"
+           Text="'%(_ZeroNativeTargetName.Identity)' (ZeroTarget of the ZeroNativeSource '%(_ZeroNativeTargetName.Source)') isn't a target. Use some of: $(_ZeroKnownTargets.Trim(';').Replace(';', ', '))." />
+    <ItemGroup>
+      <_ZeroNativeSourceHere Remove="@(_ZeroNativeSourceHere)" />
+      <_ZeroNativeSourceHere Include="@(ZeroNativeSource)"
+                             Condition="'%(ZeroNativeSource.ZeroTarget)' == '' or $([System.String]::Copy(';%(ZeroNativeSource.ZeroTarget);').Replace(' ', '').ToLowerInvariant().Contains(';$(ZeroTarget);'))" />
+      <_ZeroNativeFeature Remove="@(_ZeroNativeFeature)" />
+      <_ZeroNativeFeature Include="%(_ZeroNativeSourceHere.Feature)" Condition="'%(_ZeroNativeSourceHere.Feature)' != ''" KeepDuplicates="false" />
+    </ItemGroup>
+    <Error Code="ZERO021" Condition="'@(_ZeroNativeSourceHere)' != '' and '$(_ZeroBitcodeTarget)' != 'true'"
+           Text="ZeroNativeSource isn't supported for $(ZeroTarget) yet: so far only c64, cx16, pico2 and r4 compile a project's own C and assembly. Give the item a ZeroTarget, such as ZeroTarget=&quot;c64&quot;." />
+    <Error Code="ZERO021" Condition="'@(_ZeroNativeSourceHere)' != '' and !Exists('%(_ZeroNativeSourceHere.FullPath)')"
+           Text="The source '%(_ZeroNativeSourceHere.Identity)' (ZeroNativeSource) doesn't exist." />
+    <!-- ZeroNativeIncludePath: folders the sources' #include and .include
+         look in, besides each source's own. They and the project's folder
+         are mounted where the compiler runs in a container (a Mac). (No
+         trailing separator: on Windows, \" in a quoted argument is a quote.) -->
+    <ItemGroup Condition="'@(_ZeroNativeSourceHere)' != ''">
+      <_ZeroNativeInclude Remove="@(_ZeroNativeInclude)" />
+      <_ZeroNativeInclude Include="$(ZeroNativeIncludePath)" />
+      <_ZeroNativeInclude>
+        <Trimmed>$([System.IO.Path]::TrimEndingDirectorySeparator('%(FullPath)'))</Trimmed>
+      </_ZeroNativeInclude>
+    </ItemGroup>
+    <!-- What the sources included when they were last compiled (zero-bitcode
+         writes the list, from clang -M and the assembly's .include and
+         .incbin): changing any of those files builds again. -->
     <PropertyGroup>
-      <!-- ZeroC64Source: the program's own C (.c) or 6502 assembly (.s),
-           compiled by llvm-mos with the rest; a function cs_NAME in it is
-           what [DllImport("libc")] NAME calls. -->
-      <_ZeroC64LinkOptions>@(ZeroC64Source->'--source &quot;%(FullPath)&quot;', ' ')</_ZeroC64LinkOptions>
+      <ZeroNativeDependencyFile>$(ZeroBitcodeDir)native.deps</ZeroNativeDependencyFile>
+    </PropertyGroup>
+    <ReadLinesFromFile File="$(ZeroNativeDependencyFile)" Condition="'@(_ZeroNativeSourceHere)' != '' and Exists('$(ZeroNativeDependencyFile)')">
+      <Output TaskParameter="Lines" ItemName="ZeroNativeDependency" />
+    </ReadLinesFromFile>
+    <PropertyGroup>
+      <_ZeroIlcFeatures>$(_ZeroIlcFeatures) @(_ZeroNativeFeature->'--feature:%(Identity)=true', ' ')</_ZeroIlcFeatures>
+      <_ZeroNativeSourceOptions>@(_ZeroNativeSourceHere->'--source &quot;%(FullPath)&quot;', ' ')</_ZeroNativeSourceOptions>
+      <_ZeroNativeSourceOptions Condition="'@(_ZeroNativeSourceHere)' != ''">$(_ZeroNativeSourceOptions) --mount &quot;$(MSBuildProjectDirectory)&quot; @(_ZeroNativeInclude->'--include &quot;%(Trimmed)&quot;', ' ') --deps &quot;$([System.IO.Path]::GetFullPath('$(ZeroNativeDependencyFile)'))&quot;</_ZeroNativeSourceOptions>
+    </PropertyGroup>
+  </Target>
+
+  <!-- The bitcode targets' options, from the project: in a file that changes
+       only when they do, so that changing one builds again (a property alone
+       isn't an input MSBuild compares). -->
+  <Target Name="ZeroBitcodeOptions" Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' == 'true'"
+          DependsOnTargets="ZeroNativeSources">
+    <PropertyGroup>
+      <!-- The project's own C and assembly, compiled with the rest: by
+           llvm-mos for the C64 and the X16 (6502 assembly; a function
+           cs_NAME there is what [DllImport("libc")] NAME calls), by Arm's
+           clang for the microcontrollers (NAME itself). -->
+      <_ZeroC64LinkOptions>$(_ZeroNativeSourceOptions)</_ZeroC64LinkOptions>
+      <_ZeroArmLinkOptions>$(_ZeroNativeSourceOptions)</_ZeroArmLinkOptions>
       <!-- ZeroC64ShadowStack, ZeroC64StackReserve: bytes for the stack of
            object references (2048 by default) and for the 6502's soft stack
            below the heap (1024); the heap gets the rest. -->
-      <_ZeroC64LinkOptions Condition="'$(ZeroC64ShadowStack)' != ''">$(_ZeroC64LinkOptions) --shadow-stack $(ZeroC64ShadowStack)</_ZeroC64LinkOptions>
-      <_ZeroC64LinkOptions Condition="'$(ZeroC64StackReserve)' != ''">$(_ZeroC64LinkOptions) --stack-reserve $(ZeroC64StackReserve)</_ZeroC64LinkOptions>
+      <_ZeroC64LinkOptions Condition="'$(ZeroC64ShadowStack)' != '' and '$(ZeroTarget)' == 'c64'">$(_ZeroC64LinkOptions) --shadow-stack $(ZeroC64ShadowStack)</_ZeroC64LinkOptions>
+      <_ZeroC64LinkOptions Condition="'$(ZeroC64StackReserve)' != '' and '$(ZeroTarget)' == 'c64'">$(_ZeroC64LinkOptions) --stack-reserve $(ZeroC64StackReserve)</_ZeroC64LinkOptions>
       <!-- ZeroC64FastMultiply: 32-bit multiplication with a 1 KB table of
            quarter squares, about 700 cycles instead of 1,100 (c64/runtime.c,
            __mulsi3). -->
-      <_ZeroC64LinkOptions Condition="'$(ZeroC64FastMultiply)' == 'true'">$(_ZeroC64LinkOptions) --fast-multiply</_ZeroC64LinkOptions>
-      <ZeroC64LinkOptionsFile>$(ZeroBitcodeDir)c64-link.options</ZeroC64LinkOptionsFile>
+      <_ZeroC64LinkOptions Condition="'$(ZeroC64FastMultiply)' == 'true' and '$(ZeroTarget)' == 'c64'">$(_ZeroC64LinkOptions) --fast-multiply</_ZeroC64LinkOptions>
+      <ZeroBitcodeOptionsFile>$(ZeroBitcodeDir)options</ZeroBitcodeOptionsFile>
     </PropertyGroup>
     <MakeDir Directories="$(ZeroBitcodeDir)" />
-    <WriteLinesToFile File="$(ZeroC64LinkOptionsFile)" Lines="$(_ZeroC64LinkOptions)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- The feature switches too: turning one on compiles again. -->
+    <WriteLinesToFile File="$(ZeroBitcodeOptionsFile)" Lines="$(_ZeroC64LinkOptions);$(_ZeroArmLinkOptions);$(_ZeroIlcFeatures)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
   <Target Name="ZeroC64Build" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroC64LinkOptions"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroC64Source);$(ZeroC64LinkOptionsFile)"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
     <!-- zero-bitcode says why it failed ("doesn't fit in a C64's memory: too
          big by ...") on standard error, which Exec logs at normal
@@ -330,8 +391,8 @@
   -->
   <Target Name="ZeroArmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4')"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput)"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput);$(ZeroArmQemuOutput)">
     <PropertyGroup>
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
@@ -344,7 +405,7 @@
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; $(ZeroTarget) &quot;$(ZeroArmQemuOutput)&quot; $(_ZeroArmBoard)" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; $(ZeroTarget) &quot;$(ZeroArmQemuOutput)&quot; $(_ZeroArmBoard) $(_ZeroArmLinkOptions)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroArmQemuOutput) (for QEMU: dotnet run)" Condition="'$(ZeroTarget)' == 'pico2'" />
   </Target>
@@ -427,8 +488,8 @@
            Text="Zero C# builds on Apple Silicon Macs, not Intel ones; build on an Apple Silicon Mac, Linux (x64 or arm64) or Windows x64." />
     <Error Condition="'$(ZeroHostRid)' == '' and !$([MSBuild]::IsOSPlatform('OSX'))"
            Text="Zero C# can't make native programs on this machine yet; build on Linux (x64 or arm64), Windows x64 or an Apple Silicon Mac." />
-    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(_ZeroWindows)' != 'true' and '$(ZeroTarget)' != 'osx-arm64' and '$(ZeroTarget)' != 'iossimulator-arm64' and '$(ZeroTarget)' != 'android-arm64' and '$(ZeroTarget)' != 'uefi-x64' and '$(ZeroTarget)' != 'uefi-arm64' and '$(ZeroTarget)' != 'c64' and '$(ZeroTarget)' != 'cx16' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4'"
-           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: linux-x64, linux-arm64, win-x64, win-arm64, osx-arm64, iossimulator-arm64, android-arm64, uefi-x64, uefi-arm64, c64, cx16, pico2, r4." />
+    <Error Condition="!$(_ZeroKnownTargets.Contains(';$(ZeroTarget);'))"
+           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: $(_ZeroKnownTargets.Trim(';').Replace(';', ', '))." />
     <Error Condition="('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16') and '$(ZeroHostRid)' == 'linux-arm64'"
            Text="ZeroTarget $(ZeroTarget) builds on Linux x64, Windows x64 or an Apple Silicon Mac: llvm-mos, the compiler for the 6502, has no build for Linux arm64." />
     <Error Condition="'$(ZeroGpu)' != '' and '$(ZeroGpu)' != 'Metal' and '$(ZeroGpu)' != 'Cuda'"

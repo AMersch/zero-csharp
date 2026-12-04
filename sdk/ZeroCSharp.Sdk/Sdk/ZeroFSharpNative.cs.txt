@@ -554,7 +554,18 @@ public class ZeroFSharpNative : Task
         var compiled = new HashSet<string>();
         IEnumerable<string> names;
         if (!string.IsNullOrEmpty(ComptimeElf))
-            names = ElfSymbols(ComptimeElf);
+        {
+            List<string> symbols = ElfSymbols(ComptimeElf);
+            // A program without a symbol table (stripped, or not an ELF file)
+            // would pass every type: say it wasn't checked instead.
+            if (symbols.Count == 0)
+            {
+                Log.LogWarning(null, "ZERO017", null, ComptimeElf, 0, 0, 0, 0,
+                    "[Comptime] wasn't checked: " + Path.GetFileName(ComptimeElf) + " has no symbol table to read.");
+                return;
+            }
+            names = symbols;
+        }
         else
         {
             var mapNames = new List<string>();

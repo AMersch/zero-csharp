@@ -115,7 +115,7 @@ namespace System.Buffers
             {
                 newSize = (long)currentLength + sizeHint;
                 if (newSize > 0x7FFFFFC7)
-                    throw new InvalidOperationException("ArrayBufferWriter: more than an array can hold"); // .NET: OutOfMemoryException, which zerocore doesn't have
+                    System.Runtime.RuntimeExports.OutOfMemory(); // as .NET: OutOfMemoryException
             }
 
             T[] grown = new T[(int)newSize];

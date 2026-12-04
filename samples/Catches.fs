@@ -118,6 +118,33 @@ let retry (attempts: Arena) limit =
 // docs:end
 check "retried" (retry (Arena.Create()) 5 = 5)
 
+// A list of count numbers: count * 4 bytes, and more while it grows.
+let collect count =
+    let numbers = ResizeArray<int>()
+    for i in 0 .. count - 1 do
+        numbers.Add i
+    numbers.Count
+
+// docs:budget
+// Past the arena's 4 KB, the request's next allocation throws an
+// OutOfMemoryException; the Reset frees what the request made.
+[<Safety "nothing made in the scope is used after the Reset">]
+let handle (request: Arena) =
+    let result =
+        Catch.result (fun () ->
+            use _ = request.AllocateObjectsHere()
+            collect 100_000)    // a list of 400 KB
+    request.Reset()
+    result
+// docs:end
+let request = Arena.Create(1024un, maxCapacity = 4096un)
+check "over budget" (match handle request with
+                     | Error (:? OutOfMemoryException) -> request.Used = 0un
+                     | _ -> false)
+[<Safety "nothing from the arena is used after this">]
+let destroyRequest () = request.Destroy()
+destroyRequest ()
+
 // docs:state
 // What the code changed before it threw stays changed: here, a ref cell's
 // value, as C#'s state passed by ref.

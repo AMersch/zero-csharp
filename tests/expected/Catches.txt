@@ -74,6 +74,10 @@ ok   and File.WriteAllBytes
 ok   File.ReadAllText of a directory throws UnauthorizedAccessException
 ok   an empty path throws ArgumentException
 ok   null bytes throw ArgumentNullException
+ok   MemoryMarshal.Cast of a type with references throws
+ok   MemoryMarshal.Read from too few bytes throws
+ok   MemoryMarshal.Write into too few bytes throws
+ok   MemoryMarshal.AsRef of too few bytes throws
 ok   a file opened inside is closed after a throw
 ok   what was flushed is in it; what was still buffered isn't
 ok   using the stream afterwards throws, as for a disposed one

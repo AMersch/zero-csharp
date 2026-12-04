@@ -407,6 +407,20 @@ public static class Program
         e = Catch.Run(() => File.WriteAllBytes("x.tmp", (byte[])null));
         Check(e is ArgumentNullException, "null bytes throw ArgumentNullException");
 
+        // MemoryMarshal refuses types with references, and too few bytes.
+        unsafe
+        {
+            // SAFETY: each call is refused before it touches memory.
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.Cast<TornMemory, byte>(new TornMemory[1]));
+            Check(e is ArgumentException && e is not ArgumentOutOfRangeException, "MemoryMarshal.Cast of a type with references throws");
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.Read<int>(new byte[3]));
+            Check(e is ArgumentOutOfRangeException && e.Message.EndsWith("(Parameter 'length')"), "MemoryMarshal.Read from too few bytes throws");
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.Write(new byte[3].AsSpan(), 5));
+            Check(e is ArgumentOutOfRangeException, "MemoryMarshal.Write into too few bytes throws");
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.AsRef<long>(new byte[7].AsSpan()));
+            Check(e is ArgumentOutOfRangeException, "MemoryMarshal.AsRef of too few bytes throws");
+        }
+
         // A file opened inside and left open (the using block was jumped
         // over) is closed: the file, not the FileStream, whose Dispose never
         // runs. The object finds itself closed at its next use, and what it

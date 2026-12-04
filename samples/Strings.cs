@@ -5,6 +5,7 @@
 // Build: ./build.sh Strings
 
 using System;
+using System.Runtime.InteropServices;
 
 namespace StringsSample;
 
@@ -259,6 +260,48 @@ public static class Program
 
         End("spans: generic search");
 
+        // MemoryMarshal: a span's bytes seen as other types, in place.
+        // .NET 11 marks these unsafe: the types' bytes are taken on trust.
+        unsafe
+        {
+            // SAFETY: int, long, short and byte have no references, and every
+            // read and write stays inside its span; the C strings below are
+            // zero-terminated and on the stack while used.
+            byte[] raw = { 1, 0, 0, 0, 2, 0, 0, 0, 3 };
+            Span<int> asInts = MemoryMarshal.Cast<byte, int>(raw.AsSpan());
+            Check("Cast<byte, int>: whole ints only", asInts.Length == 2 && asInts[0] == MemoryMarshal.Read<int>(raw));
+            asInts[1] = 0x01020304;
+            Check("Cast: the same memory", MemoryMarshal.Read<int>(raw.AsSpan(4)) == 0x01020304);
+            Check("Cast lengths, as .NET's", MemoryMarshal.Cast<int, byte>(new int[3]).Length == 12
+                && MemoryMarshal.Cast<int, long>(new int[3]).Length == 1
+                && MemoryMarshal.Cast<long, short>((ReadOnlySpan<long>)new long[3]).Length == 12);
+            Span<short> shorts = stackalloc short[3];
+            Check("AsBytes", MemoryMarshal.AsBytes(shorts).Length == 6 && MemoryMarshal.AsBytes((ReadOnlySpan<short>)shorts).Length == 6);
+            Span<byte> buffer = stackalloc byte[11];
+            MemoryMarshal.Write(buffer.Slice(1), 0x1122334455667788L);
+            Check("Write and Read, unaligned", MemoryMarshal.Read<long>(buffer.Slice(1)) == 0x1122334455667788L);
+            Check("TryRead", MemoryMarshal.TryRead(buffer.Slice(3), out long whole) && whole == MemoryMarshal.Read<long>(buffer.Slice(3))
+                && !MemoryMarshal.TryRead(buffer.Slice(4), out long missing) && missing == 0);
+            Check("TryWrite", MemoryMarshal.TryWrite(buffer.Slice(7), 5) && MemoryMarshal.Read<int>(buffer.Slice(7)) == 5
+                && !MemoryMarshal.TryWrite(buffer.Slice(8), 5));
+            Span<byte> four = stackalloc byte[4];
+            MemoryMarshal.AsRef<int>(four) = 42;
+            Check("AsRef", MemoryMarshal.Read<int>(four) == 42 && MemoryMarshal.AsRef<int>((ReadOnlySpan<byte>)four) == 42);
+            {
+                byte* narrow = stackalloc byte[3];
+                narrow[0] = (byte)'h';
+                narrow[1] = (byte)'i';
+                narrow[2] = 0;
+                char* wide = stackalloc char[2];
+                wide[0] = 'x';
+                wide[1] = '\0';
+                Check("CreateReadOnlySpanFromNullTerminated", MemoryMarshal.CreateReadOnlySpanFromNullTerminated(narrow).Length == 2
+                    && MemoryMarshal.CreateReadOnlySpanFromNullTerminated(wide).Length == 1
+                    && MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)null).IsEmpty);
+            }
+        }
+
+        End("spans: MemoryMarshal");
 
         const string fields = "a,,b, c, , d ,e";
         Expect("Split", SplitOn(fields, 10, ','), "7:a||b| c| | d |e");

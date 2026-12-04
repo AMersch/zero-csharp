@@ -35,12 +35,12 @@
 // quotes ILC's own words (bflat --verbose). Within that, loops, calls, arrays
 // of numbers and structs, lambdas and string literals are fine.
 //
-// Checked in optimized SDK builds (Release; ILC runs nothing while
-// compiling unoptimized code, so Debug isn't checked), on every native
-// target: where bflat compiles, from its map and verbose output; on the C64
-// and the microcontrollers, which NativeAOT-LLVM compiles, from the linked
-// program's symbols and NativeAOT-LLVM's verbose output (zero-bitcode's
-// ilc.log). build.sh doesn't check it. In F# ([<Comptime>]) a type with
+// Checked in SDK builds on every native target: where bflat compiles, from
+// its map and verbose output, in optimized builds (Release; ILC runs nothing
+// while compiling unoptimized code, so Debug isn't checked there); on the
+// C64 and the microcontrollers, which NativeAOT-LLVM compiles always
+// optimized, in Debug too, from the linked program's symbols and
+// NativeAOT-LLVM's verbose output (zero-bitcode's ilc.log). build.sh doesn't check it. In F# ([<Comptime>]) a type with
 // static values always fails: fsc sets them from its file's startup class,
 // which stores into other types' statics, and ILC won't run that. On .NET
 // the attribute does nothing.

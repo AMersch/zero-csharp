@@ -3559,7 +3559,9 @@ test_comptime_bitcode() {
         if [ -e "$out/c64/comptime.prg" ] || [ -e "$out/c64/comptime.prg.elf" ]; then fail "$name" "the C64 program is still there"; return; fi
         if run_in "$dir" comptime-c64-again build -c Release -p:ZeroTarget=c64; then fail "$name" "the second C64 build passed"; return; fi
         if ! grep -q 'error ZERO017' "$LOG"; then fail "$name" "no ZERO017 in the second C64 build"; return; fi
-        if ! run_in "$dir" comptime-c64-debug build -p:ZeroTarget=c64; then fail "$name" "the C64 Debug build failed"; return; fi
+        # NativeAOT-LLVM always optimizes for the C64, so Debug is checked too.
+        if run_in "$dir" comptime-c64-debug build -p:ZeroTarget=c64; then fail "$name" "the C64 Debug build passed with a shift in a [Comptime] constructor"; return; fi
+        if ! grep -q "error ZERO017: Tables.Inside.Squares is marked" "$LOG"; then fail "$name" "no ZERO017 in the C64 Debug build"; return; fi
     fi
     if run_in "$dir" comptime-r4-shift build -c Release -p:ZeroTarget=r4; then fail "$name" "the r4 build passed with a shift in a [Comptime] constructor"; return; fi
     if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\].*(ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.)" "$LOG"; then fail "$name" "no ZERO017 with ILC's reason on the r4"; return; fi

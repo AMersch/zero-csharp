@@ -141,13 +141,14 @@ static class C64
         string errors = process.StandardError.ReadToEnd();
         process.WaitForExit();
         File.WriteAllText(log, output.Result + errors);
-        // Without ILC's --verbose lines ("ILC: Compiling 13 methods..."),
+        // With --verbose, without its lines ("ILC: Compiling 13 methods..."),
         // which are for the [Comptime] check, not for reading: errors and
-        // warnings stay.
-        string said = string.Join('\n', output.Result.Split('\n').Where(line => !line.StartsWith("ILC: ")
+        // warnings stay, and the log has the rest.
+        bool verbose = arguments.Contains("--verbose");
+        string said = !verbose ? output.Result : string.Join('\n', output.Result.Split('\n').Where(line => !line.StartsWith("ILC: ")
             || line.Contains("error", StringComparison.OrdinalIgnoreCase) || line.Contains("warning", StringComparison.OrdinalIgnoreCase)));
         if (process.ExitCode != 0)
-            throw Fail($"{what} failed:\n{said}{errors}");
+            throw Fail($"{what} failed (all it said: {log}):\n{said}{errors}");
     }
 
     // ---- llvm-mos -----------------------------------------------------------------

@@ -1258,9 +1258,10 @@ static class Squares
 
 </div>
 
-Debug builds aren't checked, since the compiler runs nothing while compiling unoptimized code. Release
-builds for the C64 and the microcontrollers are checked too: there the SDK looks for the static
-constructors in the linked program's symbols, and takes the reason from NativeAOT-LLVM's output.
+Debug builds aren't checked, since the compiler runs nothing while compiling unoptimized code. The
+C64 and the microcontrollers are the exception: NativeAOT-LLVM always optimizes for them, so their
+Debug builds are checked as well. There the SDK looks for the static constructors in the linked
+program's symbols, and takes the reason from NativeAOT-LLVM's output.
 
 <div class="lang-text" data-lang="fsharp">
 

@@ -317,11 +317,11 @@
     <!-- ZERO017 (see ZeroNativeBuild): NativeAOT-LLVM's map lists no
          methods, so the linked program's symbols say which static
          constructors are in it, and zero-bitcode's ilc.log (ILC with
-         verbose output) says why. Not in Debug, as on the other targets. -->
+         verbose output) says why. In Debug too: zero-bitcode always has ILC
+         optimize, so it runs static constructors while compiling there too. -->
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ComptimeElf="$(ZeroNativeOutput).elf"
                       ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLogFile="$(ZeroBitcodeDir)bitcode/ilc.log"
-                      ContinueOnError="ErrorAndContinue"
-                      Condition="'$(ZeroOptimizeFor)' != 'None'" />
+                      ContinueOnError="ErrorAndContinue" />
     <PropertyGroup>
       <_ZeroComptimeOk>$(MSBuildLastTaskResult)</_ZeroComptimeOk>
     </PropertyGroup>
@@ -361,11 +361,11 @@
     <!-- ZERO017 (see ZeroNativeBuild): NativeAOT-LLVM's map lists no
          methods, so the linked program's symbols say which static
          constructors are in it, and zero-bitcode's ilc.log (ILC with
-         verbose output) says why. Not in Debug, as on the other targets. -->
+         verbose output) says why. In Debug too: zero-bitcode always has ILC
+         optimize, so it runs static constructors while compiling there too. -->
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ComptimeElf="$(ZeroArmQemuOutput)"
                       ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLogFile="$(ZeroBitcodeDir)bitcode/ilc.log"
-                      ContinueOnError="ErrorAndContinue"
-                      Condition="'$(ZeroOptimizeFor)' != 'None'" />
+                      ContinueOnError="ErrorAndContinue" />
     <PropertyGroup>
       <_ZeroComptimeOk>$(MSBuildLastTaskResult)</_ZeroComptimeOk>
     </PropertyGroup>

@@ -130,13 +130,13 @@ fails when one grows by more than 256 bytes (`scripts/sizes.sh`). These are the 
 | `SmallStack`, `SmallDot`, `SmallNative`, `QuizStep2` | 17 to 18 KB | 32 to 33 KB |
 | `SmallKeys` | 20 KB | 30 KB |
 | `C64Reu`, `C64RomOut` | 23 to 24 KB | 26 to 27 KB |
-| `SmallEncoding`, `SmallStrings`, `SmallDicts` | 25 to 28 KB | 22 to 25 KB |
-| `SmallParsing`, `Paddles`, `Refs`, `SmallScratchBuffer`, `SmallStrDicts` | 31 to 33 KB | 17 to 19 KB |
-| `SmallDecimalFormats`, `SmallIntegers`, `SmallText`, `SmallObjects`, `SmallUnicode`, `C64Demo` | 34 to 36 KB | 14 to 16 KB |
+| `SmallEncoding`, `SmallDicts` | 25.5 to 29 KB | 21 to 24.5 KB |
+| `SmallParsing`, `Paddles`, `Refs`, `SmallScratchBuffer`, `SmallStrings` | 31.5 to 33.5 KB | 16.5 to 18.5 KB |
+| `SmallIntegers`, `SmallStrDicts`, `SmallDecimalFormats`, `SmallText`, `SmallUnicode`, `C64Demo`, `SmallObjects` | 34.5 to 37 KB | 13 to 15.5 KB |
 | `SmallArena` | 37 KB | 13 KB |
-| `SmallFibers`, `SmallLists`, `SmallBuilders`, `SmallCatches` | 40 KB | 10 KB |
-| `SmallChannels`, `SmallDoubleFormats` | 41.5 KB | 8.5 KB |
-| `SmallFloats`, `SmallScratch`, `SmallTrig` | 44 KB | 5.6 to 6.2 KB |
+| `SmallFibers`, `SmallBuilders` | 40 KB | 10 KB |
+| `SmallChannels`, `SmallDoubleFormats`, `SmallLists` | 41.5 to 42 KB | 8 to 8.5 KB |
+| `SmallCatches`, `SmallFloats`, `SmallTrig`, `SmallScratch` | 43.5 to 45 KB | 5.2 to 6.5 KB |
 | `SmallFormats`, `SmallMath` | 46 KB | 3.6 to 4.1 KB |
 | `SmallDoubles` | 47 KB | 2.7 KB |
 

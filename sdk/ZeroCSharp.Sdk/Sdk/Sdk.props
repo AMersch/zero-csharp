@@ -88,7 +88,7 @@
     <LangVersion Condition="'$(ZeroLanguage)' == 'CSharp'">preview</LangVersion>
     <Features Condition="'$(ZeroLanguage)' == 'CSharp'">$(Features);updated-memory-safety-rules</Features>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- The generators' files ([LibraryImport], [JsonSerializable]), for bflat, which runs no generators. -->
+    <!-- The source generators' files, the SDK's and the project's, for bflat, which runs no generators. -->
     <EmitCompilerGeneratedFiles Condition="'$(ZeroLanguage)' == 'CSharp'">true</EmitCompilerGeneratedFiles>
 
     <!-- F#: the payload's FSharp.Core (ref/fsharp/, see fsharp/build-core.sh),

@@ -122,6 +122,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   how it's built, and how to design its API for zero mode.
 - [Build a native library](build-a-native-library.html): a `.so`, `.dylib` or `.dll` that .NET
   (`[DllImport]`) and C programs call, its exports, and the limits that carry over.
+- [Generate code at build time](generate-code-at-build-time.html): a source generator of your own
+  that reads a file while the program builds and hands it over as constants, on every target.
 
 ## Debugging
 

@@ -180,8 +180,14 @@
            Text="ZeroDotnetTypes is '$(ZeroDotnetTypes)': use Zero (lib/'s own Task, streams and sockets, the default) or Net (.NET's own)." />
     <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(OutputType)' == 'Library'"
            Text="ZeroTarget=dotnet builds C# programs, not C# libraries: lib/ is compiled into a C# program, and a library of its own would get a second copy of its types. (With -p:ZeroDotnetTypes=Net, C# libraries work: lib/ is then one assembly, as for F#.)" />
-    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '@(ProjectReference)' != ''"
-           Text="ZeroTarget=dotnet doesn't build C# projects that reference zero libraries (@(ProjectReference->'%(Filename)', ', ')): lib/ is compiled into a C# program, and a library's lib/ types would be others. (With -p:ZeroDotnetTypes=Net they can.)" />
+    <!-- Only references whose code the program gets: a source generator's
+         project (OutputItemType="Analyzer", which Sdk.targets gives
+         ReferenceOutputAssembly=false) is no zero library. -->
+    <ItemGroup>
+      <_ZeroDotnetLibraryReference Include="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' != 'false'" />
+    </ItemGroup>
+    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '@(_ZeroDotnetLibraryReference)' != ''"
+           Text="ZeroTarget=dotnet doesn't build C# projects that reference zero libraries (@(_ZeroDotnetLibraryReference->'%(Filename)', ', ')): lib/ is compiled into a C# program, and a library's lib/ types would be others. (With -p:ZeroDotnetTypes=Net they can.)" />
     <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('Windows'))"
            Text="ZeroTarget=dotnet builds on macOS and Linux for now: on Windows, lib/'s calls to the C library need the functions win/runtime.c gives a zero-mode program, as a library for .NET to load." />
     <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('OSX')) and !Exists('$(ZeroDotnetDir)native/osx/libzerocompat.dylib')"

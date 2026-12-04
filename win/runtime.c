@@ -1869,7 +1869,8 @@ extern char __ImageBase[];
 int ZeroBacktrace(void **frames, int max)
 {
     backtrace_thread = GetCurrentThreadId();
-    int count = RtlCaptureStackBackTrace(0, (u32)max, frames, 0);
+    // 1: from the caller on, without this function's own frame.
+    int count = RtlCaptureStackBackTrace(1, (u32)max, frames, 0);
     backtrace_thread = 0;
     return count;
 }

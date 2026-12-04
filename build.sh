@@ -1352,8 +1352,11 @@ build_win_objects() {
     mkdir -p "$WIN_OBJ"
     local name
     echo "[clang] win/{start,runtime,library}.c, zerocore/native/win-$WIN_ARCH.S -> $WIN_OBJ"
+    # -funwind-tables: without it clang gives these functions no unwind data
+    # (.pdata), and the walk behind Environment.FailFast's trace can't step
+    # past a C function that has a frame (ZeroBacktrace's own, for one).
     for name in start runtime library; do
-        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
     done
     "$clang" "${WIN_TARGET[@]}" -c "zerocore/native/win-$WIN_ARCH.S" -o "$WIN_OBJ/zerocore.obj"
 }

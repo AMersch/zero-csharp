@@ -4,12 +4,17 @@
 //   zero-bitcode arm-bitcode IN.dll OUTDIR CORE.dll [REF.dll...]
 //       NativeAOT-LLVM, as for the C64 (C64.cs) but optimizing for speed.
 //
-//   zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2]
+//   zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--source FILE ...]
 //       Arm Toolchain for Embedded: the bitcode in OBJDIR -> QEMU.elf, the
 //       program for QEMU's stand-in board (arm/runtime.c and arm/semihost.c,
 //       from RUNTIMEDIR); for the pico2, also BOARD.elf and BOARD.uf2, the
 //       program for a real Raspberry Pi Pico 2 (arm/rp2350.c and rp2350.S).
-//       BOARD: pico2 or r4.
+//       BOARD: pico2 or r4. --source: the program's own C (.c) or assembly
+//       (.s, .S), in both programs; a function NAME there is what
+//       [DllImport("libc")] NAME calls. --include: a folder their #include
+//       and .include look in (after the source's own); --mount: a folder of
+//       the project's the compiler must see, when it runs in a container (a
+//       Mac); --deps: the file to list what the sources include in.
 //
 // The bitcode needs no rewriting: a Cortex-M is 32-bit and little-endian,
 // like WebAssembly. wasm2arm (Wasm2Arm.cs) writes its data as assembly. On a
@@ -48,15 +53,27 @@ static class ArmTarget
     {
         string? armFolder = null;
         var positional = new List<string>();
+        var mine = new List<string>();
+        string? deps = null;
+        var includes = new List<string>();
+        var seen = new List<string>();
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--arm" && i + 1 < args.Length)
                 armFolder = args[++i];
+            else if (args[i] == "--source" && i + 1 < args.Length)
+                mine.Add(Path.GetFullPath(args[++i]));
+            else if (args[i] == "--include" && i + 1 < args.Length)
+                includes.Add(Path.GetFullPath(args[++i]));
+            else if (args[i] == "--mount" && i + 1 < args.Length)
+                seen.Add(Path.GetFullPath(args[++i]));
+            else if (args[i] == "--deps" && i + 1 < args.Length)
+                deps = Path.GetFullPath(args[++i]);
             else
                 positional.Add(args[i]);
         }
         if (positional.Count != 5 && positional.Count != 7)
-            throw Fail("usage: zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR]");
+            throw Fail("usage: zero-bitcode arm-link OBJDIR NAME RUNTIMEDIR BOARD QEMU.elf [BOARD.elf BOARD.uf2] [--arm DIR] [--source FILE ...] [--include DIR ...] [--mount DIR ...] [--deps FILE]");
         string obj = Path.GetFullPath(positional[0]), name = positional[1];
         string runtime = Path.GetFullPath(positional[2]);
         Board board = Boards.FirstOrDefault(b => b.Name == positional[3])
@@ -80,7 +97,11 @@ static class ArmTarget
         var outputs = new[] { qemuElf, boardElf, boardUf2 }.Where(o => o != null).Select(o => Path.GetDirectoryName(o!)!).Distinct().ToList();
         foreach (string folder in outputs)
             Directory.CreateDirectory(folder);
-        var mounts = new[] { armFolder, obj, runtime }.Concat(outputs).Distinct(StringComparer.Ordinal).ToList();
+        foreach (string source in mine.Where(s => !File.Exists(s)))
+            throw Fail($"no source {source}");
+        var mounts = new[] { armFolder, obj, runtime }.Concat(outputs)
+            .Concat(mine.Select(s => Path.GetDirectoryName(s)!)).Concat(includes).Concat(seen)
+            .Where(Directory.Exists).Distinct(StringComparer.Ordinal).ToList();
 
         // Runs clang in `work`: here, or on a Mac in a Linux container with
         // every folder it uses mounted at the same path.
@@ -131,6 +152,19 @@ static class ArmTarget
         var sources = Directory.GetFiles(work, "*.ll").Concat(Directory.GetFiles(work, "*.s"))
             .Concat(Directory.GetFiles(work, "*.c")).Order(StringComparer.Ordinal).ToList();
         Step([.. board.Target, "-Os", "-ffunction-sections", "-fdata-sections", "-Wno-override-module", "-ffreestanding", "-c", .. sources], "compiling");
+
+        // The project's own sources, each to an object of its own: a section
+        // per function, so the link leaves out what nothing calls. Their
+        // #include and .include look in their own folder, then --include's.
+        var searched = mine.Select(s => Path.GetDirectoryName(s)!).Concat(includes).Distinct(StringComparer.Ordinal).ToList();
+        // (The dependency scan takes the same flags: -Os defines __OPTIMIZE__.)
+        string[] mineFlags = [.. board.Target, .. board.Defines, .. searched.Select(d => "-I" + d), "-Os", "-ffunction-sections", "-fdata-sections"];
+        if (deps != null)
+            NativeSources.WriteDependencies(deps, mine, work, searched, work,
+                (source, depFile) => Clang([.. mineFlags, "-M", "-MT", "x", "-MF", depFile, source]));
+        for (int i = 0; i < mine.Count; i++)
+            Step([.. mineFlags, "-c", mine[i], "-o", Path.Combine(work, $"own-{i}.o")],
+                $"compiling {Path.GetFileName(mine[i])}");
         var objects = Directory.GetFiles(work, "*.o").Order(StringComparer.Ordinal).ToList();
 
         // picolibc's linker script places everything; the board's says where
@@ -157,7 +191,8 @@ static class ArmTarget
                 throw Fail($"{name} doesn't fit in the {board.What}'s RAM ({what}):\n  too big by {tooBig.Groups[1].Value} bytes");
             var missing = Regex.Matches(log, @"undefined symbol: ([A-Za-z0-9_]+)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions the microcontroller's runtime (arm/) doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions the microcontroller's runtime (arm/) doesn't have:\n  {string.Join(" ", missing)}\n"
+                    + "  (a project's own C or assembly for this target, ZeroNativeSource, can define them)");
             throw Fail($"linking {name} ({what}) failed:\n{log}");
         }
 

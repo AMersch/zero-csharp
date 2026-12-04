@@ -131,7 +131,8 @@ RhpInitialDynamicInterfaceDispatch:
 // goes: Linux refuses to grow the stack for an access far below rsp.
 // r11: the lowest address of the frame being allocated (kept)
 // rsp: somewhere on the last page already touched
-    .text                   // ends RhpInitialDynamicInterfaceDispatch's section
+// This .text ends RhpInitialDynamicInterfaceDispatch's section.
+    .text
     .globl RhpStackProbe
 RhpStackProbe:
     push    rbp

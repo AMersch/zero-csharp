@@ -111,7 +111,8 @@ RhpInitialDynamicInterfaceDispatch:
 // platform's on macOS and Windows.
 // x0: where to store this stack's pointer
 // x1: the stack pointer to resume
-    .text                   // ends RhpInitialDynamicInterfaceDispatch's section
+// This .text ends RhpInitialDynamicInterfaceDispatch's section.
+    .text
     .globl ZeroFiberSwitch
     .type ZeroFiberSwitch, %function
 ZeroFiberSwitch:

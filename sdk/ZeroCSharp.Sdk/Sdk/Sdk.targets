@@ -119,6 +119,11 @@
          package's ld64.lld links it. The iOS simulator runs the same arm64
          code; its object is marked as built for it first (ZeroNativeBuild). -->
     <_ZeroApple Condition="'$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64'">true</_ZeroApple>
+    <!-- Windows, x64 or arm64: the same linker flags, file names and win/
+         objects (built for each); only the architecture differs. -->
+    <_ZeroWindows Condition="'$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64'">true</_ZeroWindows>
+    <_ZeroWindowsMachine>x64</_ZeroWindowsMachine>
+    <_ZeroWindowsMachine Condition="'$(ZeroTarget)' == 'win-arm64'">arm64</_ZeroWindowsMachine>
     <!-- The oldest iOS a simulator program starts on. -->
     <ZeroIosMinimum Condition="'$(ZeroIosMinimum)' == ''">17.0</ZeroIosMinimum>
   </PropertyGroup>
@@ -186,7 +191,7 @@
     <!-- F#: the program bflat wrote under its own name (and Windows' PDB). -->
     <Copy SourceFiles="$(ZeroBflatOutput)" DestinationFiles="$(ZeroNativeOutput)" Condition="'$(ZeroBflatOutput)' != '$(ZeroNativeOutput)' and '$(_ZeroApple)' != 'true'" />
     <Copy SourceFiles="$([System.IO.Path]::ChangeExtension('$(ZeroBflatOutput)', '.pdb'))" DestinationFiles="$([System.IO.Path]::ChangeExtension('$(ZeroNativeOutput)', '.pdb'))"
-          Condition="'$(ZeroBflatOutput)' != '$(ZeroNativeOutput)' and '$(ZeroTarget)' == 'win-x64' and Exists('$([System.IO.Path]::ChangeExtension($(ZeroBflatOutput), `.pdb`))')" />
+          Condition="'$(ZeroBflatOutput)' != '$(ZeroNativeOutput)' and '$(_ZeroWindows)' == 'true' and Exists('$([System.IO.Path]::ChangeExtension($(ZeroBflatOutput), `.pdb`))')" />
     <!-- macOS and the iOS simulator: bflat only compiles (it has no Mach-O
          linker); the package's lld links, as ld64.lld, against the payload's
          libSystem.tbd. bflat's object says it's for macOS, which ld64.lld won't
@@ -414,8 +419,8 @@
            Text="NativeLib '$(NativeLib)' isn't supported: Zero C# builds shared libraries (NativeLib=Shared)." />
     <Error Condition="'$(OutputType)' != 'Library'"
            Text="NativeLib=Shared builds a native library: set OutputType to Library (it's '$(OutputType)')." />
-    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64'"
-           Text="A native library (NativeLib=Shared) builds for linux-x64, linux-arm64, win-x64 or osx-arm64; ZeroTarget '$(ZeroTarget)' has no shared libraries." />
+    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(_ZeroWindows)' != 'true' and '$(ZeroTarget)' != 'osx-arm64'"
+           Text="A native library (NativeLib=Shared) builds for linux-x64, linux-arm64, win-x64, win-arm64 or osx-arm64; ZeroTarget '$(ZeroTarget)' has no shared libraries." />
   </Target>
 
   <!-- A native library is called through its exports, not compiled into
@@ -448,8 +453,8 @@
            Text="Zero C# builds on Apple Silicon Macs, not Intel ones; build on an Apple Silicon Mac, Linux (x64 or arm64) or Windows x64." />
     <Error Condition="'$(ZeroHostRid)' == '' and !$([MSBuild]::IsOSPlatform('OSX'))"
            Text="Zero C# can't make native programs on this machine yet; build on Linux (x64 or arm64), Windows x64 or an Apple Silicon Mac." />
-    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64' and '$(ZeroTarget)' != 'iossimulator-arm64' and '$(ZeroTarget)' != 'android-arm64' and '$(ZeroTarget)' != 'uefi-x64' and '$(ZeroTarget)' != 'uefi-arm64' and '$(ZeroTarget)' != 'c64' and '$(ZeroTarget)' != 'cx16' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4'"
-           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: linux-x64, linux-arm64, win-x64, osx-arm64, iossimulator-arm64, android-arm64, uefi-x64, uefi-arm64, c64, cx16, pico2, r4." />
+    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(_ZeroWindows)' != 'true' and '$(ZeroTarget)' != 'osx-arm64' and '$(ZeroTarget)' != 'iossimulator-arm64' and '$(ZeroTarget)' != 'android-arm64' and '$(ZeroTarget)' != 'uefi-x64' and '$(ZeroTarget)' != 'uefi-arm64' and '$(ZeroTarget)' != 'c64' and '$(ZeroTarget)' != 'cx16' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4'"
+           Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: linux-x64, linux-arm64, win-x64, win-arm64, osx-arm64, iossimulator-arm64, android-arm64, uefi-x64, uefi-arm64, c64, cx16, pico2, r4." />
     <Error Condition="('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16') and '$(ZeroHostRid)' == 'linux-arm64'"
            Text="ZeroTarget $(ZeroTarget) builds on Linux x64, Windows x64 or an Apple Silicon Mac: llvm-mos, the compiler for the 6502, has no build for Linux arm64." />
     <Error Condition="'$(ZeroGpu)' != '' and '$(ZeroGpu)' != 'Metal' and '$(ZeroGpu)' != 'Cuda'"
@@ -542,7 +547,7 @@
       <_ZeroLinkNow>%(_ZeroLinkName.Identity)</_ZeroLinkNow>
       <_ZeroLinkFiles>lib$(_ZeroLinkNow).so</_ZeroLinkFiles>
       <_ZeroLinkFiles Condition="'$(_ZeroApple)' == 'true'">lib$(_ZeroLinkNow).tbd or lib$(_ZeroLinkNow).dylib</_ZeroLinkFiles>
-      <_ZeroLinkFiles Condition="'$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(_ZeroLinkNow).lib</_ZeroLinkFiles>
+      <_ZeroLinkFiles Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(_ZeroLinkNow).lib</_ZeroLinkFiles>
     </PropertyGroup>
     <ItemGroup>
       <_ZeroLinkCandidate Remove="@(_ZeroLinkCandidate)" />
@@ -602,7 +607,7 @@
       <ZeroLldExe Condition="'$(OS)' == 'Windows_NT'">$(ZeroBflatDir)bin/lld.exe</ZeroLldExe>
       <ZeroNativeDir>$(ZeroSdkRoot)payload/native/$(ZeroTarget)/</ZeroNativeDir>
       <ZeroNativeOutput>$(OutDir)$(ZeroTargetFolder)$(AssemblyName)</ZeroNativeOutput>
-      <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'win-x64'">$(ZeroNativeOutput).exe</ZeroNativeOutput>
+      <ZeroNativeOutput Condition="'$(_ZeroWindows)' == 'true'">$(ZeroNativeOutput).exe</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroNativeOutput).efi</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).prg</ZeroNativeOutput>
       <!-- ZeroGpu: the kernels' bitcode, AIR, metallib and objects, in obj/. -->
@@ -629,7 +634,7 @@
       <ZeroBitcodeIl Condition="'$(ZeroLanguage)' == 'FSharp'">$(ZeroBitcodeDir)zero-native.dll</ZeroBitcodeIl>
       <!-- A native library: in native/, as NativeAOT puts it, which keeps a
            Windows .dll apart from the IL .dll of the same name. -->
-      <ZeroNativeLibraryExtension Condition="'$(ZeroTarget)' == 'win-x64'">.dll</ZeroNativeLibraryExtension>
+      <ZeroNativeLibraryExtension Condition="'$(_ZeroWindows)' == 'true'">.dll</ZeroNativeLibraryExtension>
       <ZeroNativeLibraryExtension Condition="'$(ZeroTarget)' == 'osx-arm64'">.dylib</ZeroNativeLibraryExtension>
       <ZeroNativeLibraryExtension Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64'">.so</ZeroNativeLibraryExtension>
       <ZeroNativeOutput Condition="'$(ZeroNativeLibrary)' == 'true'">$(OutDir)$(ZeroTargetFolder)native/$(AssemblyName)$(ZeroNativeLibraryExtension)</ZeroNativeOutput>
@@ -641,7 +646,7 @@
       <!-- F#: the C# that calls the F# entry point or exports (ZeroFSharpEntry),
            and for a Windows library the exports' .def and import library. -->
       <ZeroFSharpEntrySource>$(IntermediateOutputPath)zero-fsharp-entry.$(ZeroTarget).cs</ZeroFSharpEntrySource>
-      <ZeroFSharpDefFile Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroNativeLibrary)' == 'true' and '$(ZeroTarget)' == 'win-x64'">$(IntermediateOutputPath)zero-fsharp-exports.def</ZeroFSharpDefFile>
+      <ZeroFSharpDefFile Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroNativeLibrary)' == 'true' and '$(_ZeroWindows)' == 'true'">$(IntermediateOutputPath)zero-fsharp-exports.def</ZeroFSharpDefFile>
       <!-- bflat's map of the program (its map option), for the [Comptime] check. -->
       <ZeroComptimeMap>$(IntermediateOutputPath)zero-native.$(ZeroTarget).map.xml</ZeroComptimeMap>
       <_ZeroBflatOutputImportance>high</_ZeroBflatOutputImportance>
@@ -666,7 +671,7 @@
       <!-- The zerocore bflat compiles against: ref/'s, or on Windows and UEFI
            the one built with -d LLP64, where C's long (CLong) is 32 bits. -->
       <_ZeroNativeCoreLib>$(ZeroRefDir)System.Private.CoreLib.dll</_ZeroNativeCoreLib>
-      <_ZeroNativeCoreLib Condition="'$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroNativeCoreLib>
+      <_ZeroNativeCoreLib Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/native/llp64/System.Private.CoreLib.dll</_ZeroNativeCoreLib>
     </PropertyGroup>
     <ItemGroup>
       <!-- Zero libraries: every resolved reference that isn't zerocore or lib/
@@ -730,7 +735,7 @@
       <_ZeroArg Include="--os macos -c" Condition="'$(_ZeroApple)' == 'true'" />
       <_ZeroArg Include="--target Shared" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroNativeLibrary)' == 'true'" />
       <_ZeroArg Include="--arch x64" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'win-x64'" />
-      <_ZeroArg Include="--arch arm64" Condition="'$(ZeroTarget)' == 'linux-arm64' or '$(_ZeroApple)' == 'true'" />
+      <_ZeroArg Include="--arch arm64" Condition="'$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-arm64' or '$(_ZeroApple)' == 'true'" />
       <_ZeroArg Include="--ldflags &quot;$(ZeroNativeDir)zerocore.o&quot; --ldflags &quot;-z nostart-stop-gc&quot;" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64'" />
       <_ZeroArg Include="--ldflags &quot;-z max-page-size=4096&quot;" Condition="'$(ZeroTarget)' == 'linux-arm64'" />
       <!-- Android (arm64): a command-line program, the kind adb shell runs, linked
@@ -753,11 +758,11 @@
                 Condition="'$(ZeroNativeLibrary)' == 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')" />
       <_ZeroArg Include="--ldflags --soname=$(AssemblyName).so"
                 Condition="'$(ZeroNativeLibrary)' == 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64') and !$(AssemblyName.Contains(' '))" />
-      <_ZeroArg Include="--os windows --ldflags /entry:zero_start --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)start.obj&quot; --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(ZeroTarget)' == 'win-x64' and '$(ZeroNativeLibrary)' != 'true'" />
+      <_ZeroArg Include="--os windows --ldflags /entry:zero_start --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)start.obj&quot; --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(_ZeroWindows)' == 'true' and '$(ZeroNativeLibrary)' != 'true'" />
       <!-- A Windows native library: bflat links it /dll with a .def file of
            the entry points; zero_dll_start (win/library.c) sets up zerocore
            when it loads. -->
-      <_ZeroArg Include="--os windows --target Shared --ldflags /entry:zero_dll_start --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)library.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(ZeroTarget)' == 'win-x64' and '$(ZeroNativeLibrary)' == 'true'" />
+      <_ZeroArg Include="--os windows --target Shared --ldflags /entry:zero_dll_start --ldflags /wrap:getenv --ldflags /wrap:fopen --ldflags /wrap:remove --ldflags /wrap:mkdir --ldflags /wrap:rmdir --ldflags /wrap:rename --ldflags /wrap:getcwd --ldflags /wrap:chdir --ldflags /wrap:socket --ldflags /wrap:bind --ldflags /wrap:listen --ldflags /wrap:accept --ldflags /wrap:connect --ldflags /wrap:sendto --ldflags /wrap:recvfrom --ldflags /wrap:shutdown --ldflags /wrap:close --ldflags /wrap:setsockopt --ldflags /wrap:getsockopt --ldflags /wrap:getsockname --ldflags /wrap:getpeername --ldflags /wrap:getaddrinfo --ldflags /wrap:freeaddrinfo --ldflags /wrap:gethostname --ldflags &quot;$(ZeroNativeDir)runtime.obj&quot; --ldflags &quot;$(ZeroNativeDir)library.obj&quot; --ldflags &quot;$(ZeroNativeDir)zerocore.obj&quot;" Condition="'$(_ZeroWindows)' == 'true' and '$(ZeroNativeLibrary)' == 'true'" />
       <!-- UEFI: a program the firmware starts, with no operating system and no
            C library; the payload's efi/ objects and musl's libm stand in for it. -->
       <_ZeroArg Include="--os uefi --arch x64" Condition="'$(ZeroTarget)' == 'uefi-x64'" />
@@ -844,7 +849,7 @@
   <!-- Every target's program and command line that a build may have made. -->
   <Target Name="ZeroNativeFiles">
     <ItemGroup>
-      <_ZeroAnyTarget Include="linux-x64;linux-arm64;win-x64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4" />
+      <_ZeroAnyTarget Include="linux-x64;linux-arm64;win-x64;win-arm64;osx-arm64;iossimulator-arm64;android-arm64;uefi-x64;uefi-arm64;c64;cx16;pico2;r4" />
       <ZeroNativeFile Include="$(OutDir)$(AssemblyName);$(OutDir)$(AssemblyName).exe" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName)')" />
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(OutDir)%(Identity)/$(AssemblyName).exe')" />
@@ -885,7 +890,7 @@
   <!-- dotnet run runs the native program, when it's for this machine. -->
   <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != ''">
     <RunCommand>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)$(ZeroTargetFolder)', '$(AssemblyName)'))</RunCommand>
-    <RunCommand Condition="'$(ZeroTarget)' == 'win-x64'">$(RunCommand).exe</RunCommand>
+    <RunCommand Condition="'$(_ZeroWindows)' == 'true'">$(RunCommand).exe</RunCommand>
     <RunArguments>$(StartArguments)</RunArguments>
     <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
   </PropertyGroup>
@@ -1177,9 +1182,9 @@
        (zero-native.dll, see ZeroBflatOutput), so it's made again from the
        exports, naming the project's. lld as lib.exe: /lib first. -->
   <Target Name="ZeroFSharpImportLibrary" AfterTargets="ZeroNativeBuild"
-          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroNativeLibrary)' == 'true' and '$(ZeroTarget)' == 'win-x64'"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroNativeLibrary)' == 'true' and '$(_ZeroWindows)' == 'true'"
           Inputs="$(ZeroFSharpDefFile)" Outputs="$(ZeroFSharpImportLibrary)">
-    <Exec Command="&quot;$(ZeroLldExe)&quot; -flavor link /lib /machine:x64 /def:&quot;$(ZeroFSharpDefFile)&quot; /out:&quot;$(ZeroFSharpImportLibrary)&quot;" />
+    <Exec Command="&quot;$(ZeroLldExe)&quot; -flavor link /lib /machine:$(_ZeroWindowsMachine) /def:&quot;$(ZeroFSharpDefFile)&quot; /out:&quot;$(ZeroFSharpImportLibrary)&quot;" />
     <ItemGroup>
       <FileWrites Include="$(ZeroFSharpImportLibrary)" />
     </ItemGroup>

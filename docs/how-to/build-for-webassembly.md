@@ -49,8 +49,9 @@ Each module goes through three compilers:
    the transitions NativeAOT-LLVM's code calls. Allocation, casts and interface calls are zerocore's
    C#, the same code as on Linux.
 
-The modules are stripped. They range from about 16 KB (Tiny) to about 80 KB (Collections and Strings); `build.sh` prints
-each module's size when it finishes.
+The modules are stripped. They range from about 17 KB (Tiny) to about 180 KB (Collections) and 280 KB
+(Strings), and about 1 MB for the samples with culture and collation data; `build.sh` prints each
+module's size when it finishes.
 
 `build.sh` builds the programs listed in its `ALL_SAMPLES`. To build a new file in `samples/`, add its
 name there.

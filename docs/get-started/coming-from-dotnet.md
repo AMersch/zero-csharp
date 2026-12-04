@@ -232,14 +232,15 @@ Arenas and `lib/`'s collections aren't thread-safe, so give each thread its own;
 
 ## What no longer compiles
 
-Code here is built with C#'s updated memory safety rules, so `unsafe` means something else than in
-classic C#. It no longer opens a region where anything goes: it marks the one line that uses a
-pointer, and it makes a member's callers opt in. Classic C# meets three errors:
+Code here is built with C#'s updated memory safety rules, so `unsafe` means something different from
+what it means in classic C#. It no longer opens a region where anything goes: it marks the one line
+that uses a pointer, and it makes a member's callers opt in. Classic C# meets four errors:
 
 | Error | Why | Instead |
 |---|---|---|
-| CS9377: The 'unsafe' modifier does not have any effect here | `unsafe` on a class or struct | Remove it, and put `unsafe { }` around the lines that use pointers |
-| CS9360: This operation may only be used in an unsafe context | `*p`, `p->x`, `p[i]` or a function pointer call outside an `unsafe { }` block, even in an `unsafe` method | Wrap that line in `unsafe { }`, with a `// SAFETY:` comment saying why it's fine |
+| CS9389: 'extern' member must be marked 'unsafe' or 'safe' | A `[DllImport]` or other `extern` that doesn't say which it is | `safe extern` when calling it can't break memory safety (`getpid`, `malloc`), `unsafe extern` when it can (`free`, or a function that writes through a pointer it is given) |
+| CS9377: The 'unsafe' modifier does not have any effect here under the current memory safety rules | `unsafe` on a type: a class, struct, interface or delegate | Remove it, and put `unsafe { }` around the lines that use pointers |
+| CS9360: This operation may only be used in an unsafe context | `*p`, `p->x`, `p[i]`, a function pointer call or an element of a `fixed` buffer, outside an `unsafe { }` block, even in an `unsafe` method | Wrap that line in `unsafe { }`, with a `// SAFETY:` comment saying why it's fine |
 | CS9362: '...' must be used in an unsafe context because it is marked as 'unsafe' | A call to a member marked `unsafe`, such as an arena's `AllocSpan` or `Restore` | Call it inside `unsafe { }`, or mark the caller `unsafe` to pass the promise on to its callers |
 
 Taking an address (`&x`), `stackalloc`, `fixed` and pointer types are safe and need none of this.

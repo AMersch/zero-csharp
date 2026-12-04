@@ -162,7 +162,8 @@ itself, with its security rules.
 The programs print what the native build prints. `puts` ends lines with `\r\n`, as Windows programs
 do, and a program zerocore stops exits with code 3. Windows arm64 programs run only on Windows on
 arm64 itself (CI's `windows-11-arm` runner): arm64 Wine in a container on Apple Silicon crashes in its
-own startup. With the SDK, `-p:ZeroTarget=win-arm64` builds them from any host.
+own startup. With the SDK, `-p:ZeroTarget=win-arm64` builds them on Linux (x64 or arm64), Windows
+x64 or an Apple Silicon Mac; building on Windows arm64 itself isn't supported yet.
 
 ## WebAssembly
 

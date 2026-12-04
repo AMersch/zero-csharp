@@ -1321,8 +1321,8 @@ print_arm_sizes() {
 #   zerocore/native/win-<arch>.S  x64.S or arm64.S for the Windows calling
 #                               convention
 # clang compiles both on the host (Xcode's on macOS), like dos/runtime.c.
-# Not from the environment: --win and --sdk-payload are always x64, and
-# --win-arm64 / --native-win-arm64 choose arm64 themselves.
+# Not from the environment: --win is x64, --win-arm64 / --native-win-arm64
+# choose arm64, and --sdk-payload builds both in turn.
 WIN_ARCH=x64
 win_dirs() {
     if [ "$WIN_ARCH" = arm64 ]; then
@@ -1647,7 +1647,7 @@ build_sdk_payload() {
     build_lib
     mkdir -p "$dir/ref"
     cp "$CORE" "$LIB" "$dir/ref/"
-    # Windows and UEFI (win-x64, uefi-x64, uefi-arm64): zerocore with -d
+    # Windows and UEFI (win-x64, win-arm64, uefi-x64, uefi-arm64): zerocore with -d
     # LLP64, which bflat compiles them against in place of ref/'s.
     build_core "$dir/native/llp64/System.Private.CoreLib.dll" -d LLP64
     # The C64: zerocore's build for bitcode targets (single-threaded, 32-bit:

@@ -303,8 +303,8 @@ test_payload_complete() {
     if ! is_elf "$payload/native/linux-arm64/library.o" aarch64; then fail "payload complete" "linux-arm64 library.o isn't aarch64"; return; fi
     if ! is_elf "$payload/native/linux-x64/cuda.o" x86-64; then fail "payload complete" "linux-x64 cuda.o isn't x86-64"; return; fi
     if ! is_elf "$payload/native/linux-arm64/cuda.o" aarch64; then fail "payload complete" "linux-arm64 cuda.o isn't aarch64"; return; fi
-    for f in start.obj runtime.obj library.obj; do
-        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't COFF"; return; fi
+    for f in start.obj runtime.obj library.obj zerocore.obj; do
+        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't x64 COFF"; return; fi
     done
     for f in start.obj runtime.obj library.obj zerocore.obj; do
         if ! is_coff_arm64 "$payload/native/win-arm64/$f"; then fail "payload complete" "win-arm64/$f isn't arm64 COFF"; return; fi
@@ -348,6 +348,7 @@ test_trimmed_layout_builds() {
             $B --arch arm64 --ldflags $P/native/linux-arm64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-arm64
             $B --arch x64 --ldflags $P/native/linux-x64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-x64
             $B --os windows --arch x64 --ldflags "/entry:zero_start $P/native/win-x64/start.obj $P/native/win-x64/runtime.obj $P/native/win-x64/zerocore.obj" -o /tmp/s.exe
+            $B --os windows --arch arm64 --ldflags "/entry:zero_start $P/native/win-arm64/start.obj $P/native/win-arm64/runtime.obj $P/native/win-arm64/zerocore.obj" -o /tmp/s-arm64.exe
             /tmp/s-'"$HOST_ARCH_NAME"' > /dev/null' > "$LOG" 2>&1; then
         fail "trimmed layout builds" "building or running in ubuntu:24.04 failed"; return
     fi

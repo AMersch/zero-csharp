@@ -1302,6 +1302,21 @@ test_source_generator() {
     if ! run_in "$app" sourcegen-removed build -v:n; then fail "$name" "the build after an input was removed failed"; return; fi
     if [ -e "$generated/Day2Input.g.cs" ]; then fail "$name" "the removed input's generated file is still there"; return; fi
     if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "after an input was removed it printed '$("$program")'"; return; fi
+    # A compile that fails still writes the generated files. Here the
+    # input comes back with an error, then goes for good with the error
+    # fixed: the failed compile's Day2Input.g.cs must not reach bflat.
+    sleep 1
+    rm "$app/Day2.cs"
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'int broken = "x";' > "$app/Broken.cs"
+    if run_in "$app" sourcegen-broken build -v:n; then fail "$name" "a build with an error passed"; return; fi
+    if [ ! -f "$generated/Day2Input.g.cs" ]; then fail "$name" "the failed compile wrote no Day2Input.g.cs (the case this checks is gone)"; return; fi
+    sleep 1
+    rm "$app/day2.txt" "$app/Broken.cs"
+    echo 'static class Day2Input { public const long Sum = 99; }' > "$app/Day2.cs"
+    if ! run_in "$app" sourcegen-fixed build -v:n; then fail "$name" "the build after a failed one failed"; return; fi
+    if [ -e "$generated/Day2Input.g.cs" ]; then fail "$name" "the failed compile's generated file is still there"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "after a failed build it printed '$("$program")'"; return; fi
     # Only the native step runs again: the compile is up to date, and its files are still wanted.
     rm "$program"
     if ! run_in "$app" sourcegen-native-only build -v:n || ! ran_bflat; then fail "$name" "the build without the program failed"; return; fi

@@ -583,15 +583,12 @@
     the generators' names (the compiler names each one's folder after its
     assembly, which needn't be its file's name).
 
-    The compiler writes every generated file again on each compile and never
-    deletes one, so a file whose reason is gone (an input file removed, a class
-    renamed, a generator dropped) would stay and reach bflat.
-    ZeroPruneGeneratedFiles deletes them: after a compile, the files older than
-    the end of the compile before it, which is when zero-generated.stamp was
-    written. A build whose compile was up to date has IL older than the stamp,
-    and deletes nothing. The stamp is in no list of the build's files, so
-    dotnet clean leaves it, as it leaves the generated files: the next compile
-    then still knows the old ones.
+    The compiler writes every generated file again on each compile, even one
+    that fails, and never deletes one, so a file whose reason is gone (an
+    input file removed, a class renamed, a generator dropped) would stay and
+    reach bflat. ZeroPruneGeneratedFiles deletes them: when the compile ran,
+    the files older than its start, which it didn't write. A build whose
+    compile was up to date has IL older than that, and deletes nothing.
   -->
   <Target Name="ZeroGeneratedFiles">
     <PropertyGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(CompilerGeneratedFilesOutputPath)' != ''">
@@ -599,27 +596,32 @@
       <_ZeroGeneratedGlobs>$(_ZeroGeneratedFilesDir)**/*.cs</_ZeroGeneratedGlobs>
     </PropertyGroup>
   </Target>
-  <Target Name="ZeroPruneGeneratedFiles" AfterTargets="CoreCompile" DependsOnTargets="ZeroGeneratedFiles"
-          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true'"
-          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-generated.stamp">
+  <Target Name="ZeroGeneratedFilesStart" BeforeTargets="CoreCompile"
+          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true'">
     <PropertyGroup>
-      <_ZeroGeneratedStamp>$(IntermediateOutputPath)zero-generated.stamp</_ZeroGeneratedStamp>
-      <_ZeroGeneratedStampTicks></_ZeroGeneratedStampTicks>
-      <_ZeroGeneratedStampTicks Condition="Exists('$(_ZeroGeneratedStamp)')">$([System.IO.File]::GetLastWriteTime('$(_ZeroGeneratedStamp)').ToUniversalTime().Ticks)</_ZeroGeneratedStampTicks>
+      <_ZeroCompileStartTicks>$([System.DateTime]::UtcNow.Ticks)</_ZeroCompileStartTicks>
     </PropertyGroup>
+  </Target>
+  <Target Name="ZeroPruneGeneratedFiles" AfterTargets="CoreCompile" DependsOnTargets="ZeroGeneratedFiles"
+          Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroBuildsNative)' == 'true' and '$(_ZeroCompileStartTicks)' != ''">
     <!-- UTC: GetLastWriteTimeUtc isn't a property function the .NET 10 SDK's
          MSBuild allows, and the local time File gives keeps which side of a
          daylight-saving change it is on, so ToUniversalTime is exact in the
          hour that repeats too. Whole numbers (Subtract), not a comparison of
          the two: conditions compare as floating point, which can't tell such
          large numbers apart. -->
-    <ItemGroup Condition="'$(_ZeroGeneratedStampTicks)' != '' and '$(_ZeroGeneratedGlobs)' != ''">
+    <PropertyGroup>
+      <!-- A plain value first: items aren't expanded in a function's arguments. -->
+      <_ZeroCompiledIl>@(IntermediateAssembly->'%(FullPath)')</_ZeroCompiledIl>
+      <_ZeroCompileRan>false</_ZeroCompileRan>
+      <_ZeroCompileRan Condition="Exists('$(_ZeroCompiledIl)') and $([MSBuild]::Subtract($([System.IO.File]::GetLastWriteTime('$(_ZeroCompiledIl)').ToUniversalTime().Ticks), $(_ZeroCompileStartTicks))) &gt;= 0">true</_ZeroCompileRan>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_ZeroCompileRan)' == 'true' and '$(_ZeroGeneratedGlobs)' != ''">
       <_ZeroGeneratedOnDisk Include="$(_ZeroGeneratedGlobs)" />
       <_ZeroGeneratedLeftover Include="@(_ZeroGeneratedOnDisk)"
-                              Condition="$([MSBuild]::Subtract($([System.IO.File]::GetLastWriteTime('%(FullPath)').ToUniversalTime().Ticks), $(_ZeroGeneratedStampTicks))) &lt; 0" />
+                              Condition="$([MSBuild]::Subtract($([System.IO.File]::GetLastWriteTime('%(FullPath)').ToUniversalTime().Ticks), $(_ZeroCompileStartTicks))) &lt; 0" />
     </ItemGroup>
     <Delete Files="@(_ZeroGeneratedLeftover)" />
-    <Touch Files="$(_ZeroGeneratedStamp)" AlwaysCreate="true" />
   </Target>
 
   <Target Name="ZeroNativeCommand" DependsOnTargets="ZeroNativeFiles;ZeroResolveLinkLibraries;_ZeroGpuMacSdk;ZeroGeneratedFiles">

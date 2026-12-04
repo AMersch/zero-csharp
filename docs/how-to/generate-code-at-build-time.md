@@ -169,7 +169,8 @@ Open the file under `obj/` to see what a generator wrote. Three things follow fr
   `Day2Input`.
 - Removing `day2.txt` removes `Day2Input`: after each compile the SDK deletes the generated files
   that the compile didn't write again.
-- A generator the project no longer references is ignored, although its folder stays in `obj/`.
+- A generator the project no longer references stops reaching the program the same way: its
+  files are deleted, though its empty folder stays in `obj/`.
 
 ## A generator from a NuGet package
 

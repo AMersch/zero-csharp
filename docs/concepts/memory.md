@@ -1068,8 +1068,10 @@ can send its objects to an arena of its own.
 ## Running out of memory
 
 By default, out of memory is a value you check: null from an allocation, false from `Add`. Where the
-program couldn't carry on anyway, create the arena with `stopOnOutOfMemory: true`. It then ends the
-program with a message instead, so nothing built on that arena has to check. That matters most on DOS
+code couldn't carry on anyway, create the arena with `throwOnOutOfMemory: true`. It then throws an
+`OutOfMemoryException` instead, so nothing built on that arena has to check: a `Catch.Run` can get it
+back ([Out of memory](../how-to/recover-from-errors.html#out-of-memory)), and with none waiting the
+program ends with a message. That matters most on DOS
 and WebAssembly, where memory really does run out.
 
 On Linux and macOS it rarely does: malloc promises memory the system doesn't have, and a runaway loop

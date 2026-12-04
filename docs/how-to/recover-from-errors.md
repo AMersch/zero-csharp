@@ -319,6 +319,96 @@ callback, as here, not around `Catch.Run`: a lambda's delegate is made the first
 one first used while objects go to the arena would be freed with it (see
 [Ordinary objects in an arena](../concepts/memory.html#ordinary-objects-in-an-arena)).
 
+## Out of memory
+
+A server that parses what it's sent can be made to build something huge: a list of a million items,
+a string of a gigabyte. Without a limit, the program grows until the system kills it, and every
+other request goes down with it. Give each request an arena with a budget, send its objects there,
+and run it inside `Catch.Run`. Past the budget, the request's next `new` throws an
+`OutOfMemoryException`, `Catch.Run` returns it, and the `Reset` after it frees what the request made:
+
+```text
+request arena, maxCapacity 4 KB
++------------------------------------+
+| the list's arrays ...   | no room  |  the next `new` throws
++------------------------------------+
+         | Catch.Run returns OutOfMemoryException
+         v
++------------------------------------+
+| (empty)                            |  after Reset: ready for the next request
++------------------------------------+
+```
+
+<!-- sample: samples/Catches.cs budget -->
+```csharp
+Arena request = Arena.Create(1024, maxCapacity: 4096);
+Exception tooBig = Catch.Run(ref request, static (ref Arena a) =>
+{
+    // SAFETY: nothing made in the scope is used after the Reset
+    unsafe
+    {
+        using (a.AllocateObjectsHere())
+            Collect(100_000);   // a List<int> of 400 KB
+    }
+});
+unsafe { request.Reset(); } // SAFETY: nothing from the arena is kept
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Catches.fs budget -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// Past the arena's 4 KB, the request's next allocation throws an
+// OutOfMemoryException; the Reset frees what the request made.
+[<Safety "nothing made in the scope is used after the Reset">]
+let handle (request: Arena) =
+    let result =
+        Catch.result (fun () ->
+            use _ = request.AllocateObjectsHere()
+            collect 100_000)    // a list of 400 KB
+    request.Reset()
+    result
+```
+
+On the [.NET target](build-for-dotnet.html) objects go to the garbage collector whatever the scope, so
+this budget doesn't hold there: only what is allocated in the arena itself counts against it.
+
+Open the object scope inside the callback, as here. `Catch.Run` puts back the allocator from before it,
+so with a scope around it, the full arena would still get the objects, and the first `new` after
+`Catch.Run` would fail again.
+
+These throw `OutOfMemoryException`, which comes back to a `Catch.Run`, or with none waiting, ends the
+program with a message, as before:
+
+- **`new` when there's no memory for the object**: an object scope's arena that reached its
+  `maxCapacity` or the end of its buffer, or the system out of memory.
+- **An arena created with `throwOnOutOfMemory: true`**, and with it `Arena.Scratch` over
+  `Arena.ScratchMaxCapacity` or past the end of its buffer
+  ([Catch arena mistakes](catch-arena-mistakes.html#throw-instead-of-checking-for-null)).
+- **An array or string longer than any can be**, such as `new byte[int.MaxValue]` or
+  `"x".PadLeft(int.MaxValue)`, as in .NET on x64 (.NET 11 on arm64 throws
+  `OverflowException` for the string). A negative array length is a bug instead, and throws
+  `OverflowException`, as in .NET.
+- **`NativeMemory.Alloc` and `Realloc`** when the system has no memory to give.
+
+Every one throws the same exception object, made by the first `Catch.Run`: making one when memory has
+run out could fail too. So its message is always .NET's ("Insufficient memory to continue the execution
+of the program."), not the arena's name, and a loop that keeps running out leaves nothing behind.
+
+Some memory is still needed to carry on, and running out of it ends the program even inside
+`Catch.Run`: a fiber's stack (`Fiber.Spawn`), a thread's own records, a static constructor's objects,
+`lock`'s table of locked objects, and the library's own work under a lock every thread shares (the
+names `XName` and `XNamespace` keep), where jumping out would leave the lock taken for good.
+
+When the heap itself is full, rather than an arena's budget, a caught `OutOfMemoryException` gets you a
+message, not memory back: what `new` made outside arenas is never freed. On Linux and macOS that hardly
+ever happens anyway, as malloc promises memory the system doesn't have; a budget is what makes running
+out something a program sees.
+
+Out of memory can happen in the middle of any code that allocates, so treat what the callback was
+building as lost: let it live in the request's arena, and `Reset` that. Like every throw here, it jumps
+over `finally` blocks, so a `lock` taken inside the callback and not left stays taken.
+
 ## State without a closure
 
 Changes the callback made before the `throw` stay. With a state passed by `ref` and a `static` lambda,

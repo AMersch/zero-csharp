@@ -343,7 +343,7 @@ public struct Regex
 
     /// <summary>The same, appended to <paramref name="output"/>, inside Arena.Scratch.</summary>
     public void Replace(ScratchText output, ReadOnlySpan<char> input, ReadOnlySpan<char> replacement, int count = -1)
-        => Replace(output.BuilderToAppendTo(), input, replacement, count); // the scratch arena stops the program rather than fail
+        => Replace(output.BuilderToAppendTo(), input, replacement, count); // the scratch arena throws rather than fail
 
     /// <summary>
     /// <paramref name="input"/> with each match replaced by what

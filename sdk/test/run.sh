@@ -1787,7 +1787,8 @@ test_failure_keeps_output() {
     if ! run_in "$dir" failfast build; then fail "$name" "dotnet build failed"; return; fi
     run_limited 30 "$WORK/failfast.out" "$(exe "$dir/bin/Debug/$TFM/failfast")"
     status=$?
-    out=$(tr -d '\r' < "$WORK/failfast.out")
+    # Debug builds add a trace ("at +0x...") under the message; not checked here.
+    out=$(tr -d '\r' < "$WORK/failfast.out" | grep -v '^at +0x')
     if [ "$status" -eq 0 ]; then fail "$name" "exit 0: $out"; return; fi
     if [ "$out" != "a b c IndexOutOfRangeException" ]; then fail "$name" "printed '$out'"; return; fi
     pass "$name"

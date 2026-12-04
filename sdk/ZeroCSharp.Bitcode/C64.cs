@@ -275,7 +275,7 @@ static class C64
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
         string[] mos = ["--config", $"mos-{target.Name}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
         if (deps != null)
-            NativeSources.WriteDependencies(deps, sources, searched.Distinct(StringComparer.Ordinal).ToList(), outDir,
+            NativeSources.WriteDependencies(deps, sources, Environment.CurrentDirectory, searched, outDir,
                 (source, depFile) => Capture(clang, [.. mos, "-M", "-MT", "x", "-MF", depFile, source]));
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start

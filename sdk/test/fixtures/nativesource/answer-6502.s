@@ -10,3 +10,7 @@ cs_zn_answer:
     stx __rc2
     stx __rc3
     rts
+
+; Data after a label: changing payload.bin builds the program again.
+    .section .rodata.zn_payload,"a",@progbits
+zn_payload: .incbin "payload.bin"

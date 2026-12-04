@@ -651,6 +651,10 @@ test_native_source() {
     echo '#define OFFSET 11' > "$dir/include/answer.h"
     if ! run_in "$dir" nativesource-header build -p:ZeroTarget=r4 -v:n; then fail "$name" "the build after changing a header failed"; return; fi
     if ! grep -q "arm-link" "$LOG"; then fail "$name" "changing include/answer.h didn't build the r4 program again"; return; fi
+    # Only the file an .incbin reads, in a file the preprocessor included, changes.
+    printf 'v2' > "$dir/native/table.bin"
+    if ! run_in "$dir" nativesource-incbin build -p:ZeroTarget=r4 -v:n; then fail "$name" "the build after changing table.bin failed"; return; fi
+    if ! grep -q "arm-link" "$LOG"; then fail "$name" "changing native/table.bin didn't build the r4 program again"; return; fi
     if command -v qemu-system-arm > /dev/null 2>&1; then
         if ! run_in "$dir" nativesource-header-run run -p:ZeroTarget=r4 < /dev/null; then fail "$name" "dotnet run after changing a header failed"; return; fi
         if ! grep -q "answer: 91" "$LOG"; then fail "$name" "the r4 program didn't answer 91 after its header changed"; return; fi
@@ -671,6 +675,10 @@ test_native_source() {
     echo 'ANSWER = 91' > "$dir/answer.inc"
     if ! run_in "$dir" nativesource-inc build -p:ZeroTarget=c64 -v:n; then fail "$name" "the build after changing answer.inc failed"; return; fi
     if ! grep -q "c64-link" "$LOG"; then fail "$name" "changing answer.inc didn't build the C64 program again"; return; fi
+    # Only the file a labelled .incbin reads changes.
+    printf 'v2' > "$dir/payload.bin"
+    if ! run_in "$dir" nativesource-payload build -p:ZeroTarget=c64 -v:n; then fail "$name" "the build after changing payload.bin failed"; return; fi
+    if ! grep -q "c64-link" "$LOG"; then fail "$name" "changing payload.bin didn't build the C64 program again"; return; fi
     # The C64's in VICE, where it is (c64/run.sh runs bin/c64/<name>.prg).
     if bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
         mkdir -p bin/c64

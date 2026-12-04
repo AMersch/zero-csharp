@@ -157,12 +157,13 @@ static class ArmTarget
         // per function, so the link leaves out what nothing calls. Their
         // #include and .include look in their own folder, then --include's.
         var searched = mine.Select(s => Path.GetDirectoryName(s)!).Concat(includes).Distinct(StringComparer.Ordinal).ToList();
-        string[] mineFlags = [.. board.Target, .. board.Defines, .. searched.Select(d => "-I" + d)];
+        // (The dependency scan takes the same flags: -Os defines __OPTIMIZE__.)
+        string[] mineFlags = [.. board.Target, .. board.Defines, .. searched.Select(d => "-I" + d), "-Os", "-ffunction-sections", "-fdata-sections"];
         if (deps != null)
-            NativeSources.WriteDependencies(deps, mine, searched, work,
+            NativeSources.WriteDependencies(deps, mine, work, searched, work,
                 (source, depFile) => Clang([.. mineFlags, "-M", "-MT", "x", "-MF", depFile, source]));
         for (int i = 0; i < mine.Count; i++)
-            Step([.. mineFlags, "-Os", "-ffunction-sections", "-fdata-sections", "-c", mine[i], "-o", Path.Combine(work, $"own-{i}.o")],
+            Step([.. mineFlags, "-c", mine[i], "-o", Path.Combine(work, $"own-{i}.o")],
                 $"compiling {Path.GetFileName(mine[i])}");
         var objects = Directory.GetFiles(work, "*.o").Order(StringComparer.Ordinal).ToList();
 

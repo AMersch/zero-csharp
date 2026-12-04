@@ -162,7 +162,7 @@ or not: see [Make a game window](../how-to/make-a-game-window.html), which uses 
 
 | Property | Values | Default |
 |---|---|---|
-| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4`, `dotnet` | the build machine's |
+| `ZeroTarget` | `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64`, `osx-arm64`, `iossimulator-arm64`, `android-arm64`, `uefi-x64`, `uefi-arm64`, `c64`, `pico2`, `r4`, `dotnet` | the build machine's |
 | `ZeroTargets` | several of those, built by one `dotnet build` ([Build for several targets](../how-to/build-for-several-targets.html)) | none |
 | `ZeroIosMinimum` | the oldest iOS an `iossimulator-arm64` program starts on | `17.0` |
 | `ZeroIosSimulator` | the simulator `dotnet run` runs an `iossimulator-arm64` program in, by name (`iPhone 16`) or UDID | the booted one, else the first iPhone |

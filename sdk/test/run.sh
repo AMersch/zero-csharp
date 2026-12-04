@@ -997,6 +997,18 @@ test_strip_symbols() {
         kept=$(wc -c < "$out")
         if [ "$kept" -le "$stripped" ]; then fail "$name" "$t: ZeroStripSymbols=false didn't relink with symbols ($stripped, then $kept bytes)"; return; fi
     done
+    # Linux: the stripped program has no section headers (e_shoff, at 40, is
+    # 0) and ends with its last segment; with the crash trace asked for
+    # (StackTraceSupport=true) it keeps its unwind tables, so it's larger.
+    t=linux-x64
+    dir=$(fixture native "strip-trim")
+    out="$dir/bin/Release/$TFM/$t/native"
+    if ! run_in "$dir" strip-trim build -c Release -p:ZeroTarget=$t; then fail "$name" "trim: dotnet build -c Release failed"; return; fi
+    stripped=$(wc -c < "$out")
+    if [ "$(od -An -t u8 -j 40 -N 8 "$out" | tr -d ' ')" != 0 ]; then fail "$name" "the Linux Release program still has section headers"; return; fi
+    if ! run_in "$dir" strip-trim-unwind build -c Release -p:ZeroTarget=$t -p:StackTraceSupport=true; then fail "$name" "trim: the build with StackTraceSupport=true failed"; return; fi
+    kept=$(wc -c < "$out")
+    if [ "$kept" -le "$stripped" ]; then fail "$name" "StackTraceSupport=true didn't keep the unwind tables ($stripped, then $kept bytes)"; return; fi
     pass "$name"
 }
 

@@ -596,7 +596,7 @@ bflat_flags() {
     # unoptimized code that the SDK's Debug builds make.
     echo ${BFLAT_EXTRA_FLAGS:-}
     case "$1" in
-        Tiny) echo -Os ;;
+        Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
         # Sorting without the ideograph orders (zerocore's Switches).
         SortingRoot) echo --feature Zero.Globalization.IdeographOrders=false ;;
         # Zero mode has no runtime CPU detection, so SIMD extensions must be part of
@@ -624,11 +624,48 @@ fi
 # Linux programs are built as releases: without debug information and with no
 # symbol table (the linker drops it, so this works whatever the architecture),
 # and not position-independent, which leaves out the relocations ASLR needs.
-# Together that is 55 to 70% of a program. KEEP_SYMBOLS=1 keeps all three,
-# for gdb or perf.
+# Together that is 55 to 70% of a program. They also leave out the section
+# headers (about 2.5 KB: the table and the sections' names, which only tools
+# that take a program apart read; trim_elf cuts what lld leaves in their
+# place). KEEP_SYMBOLS=1 keeps all of it, for gdb or perf.
 if [ -z "${KEEP_SYMBOLS:-}" ]; then
-    LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all)
+    LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all --ldflags "-z nosectionheader")
 fi
+
+# unwind_flags SAMPLE: a sample built without the crash trace leaves out the
+# unwind tables too, 15 to 20% of a program: nothing else reads them
+# (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why).
+unwind_flags() {
+    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ " $(bflat_flags "$1") " == *" Zero.Diagnostics.CrashTrace=false "* ]]; then
+        echo --ldflags -T --ldflags sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld
+    fi
+}
+
+# trim_elf FILE: cuts a 64-bit ELF program after the end of its last segment.
+# lld's -z nosectionheader leaves the space where the section headers would
+# have been, as zeros; nothing that runs the program reads past the segments.
+# Refuses a program that still has section headers, which this would cut.
+trim_elf() {
+    local file=$1 phoff phentsize phnum shoff i at offset size end=0
+    if [ "$(od -An -c -N 5 "$file" | tr -d ' ')" != '177ELF002' ]; then
+        echo "Error: $file isn't a 64-bit ELF program" >&2
+        return 1
+    fi
+    read -r phoff < <(od -An -t u8 -j 32 -N 8 "$file")
+    read -r shoff < <(od -An -t u8 -j 40 -N 8 "$file")
+    read -r phentsize phnum < <(od -An -t u2 -j 54 -N 4 "$file")
+    if [ "$shoff" != 0 ]; then
+        echo "Error: $file still has section headers" >&2
+        return 1
+    fi
+    for ((i = 0; i < phnum; i++)); do
+        at=$((phoff + i * phentsize))
+        read -r offset < <(od -An -t u8 -j $((at + 8)) -N 8 "$file")
+        read -r size < <(od -An -t u8 -j $((at + 32)) -N 8 "$file")
+        if ((offset + size > end)); then end=$((offset + size)); fi
+    done
+    truncate -s "$end" "$file"
+}
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
 # TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
@@ -748,13 +785,14 @@ build_native() {
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
             "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
-                | preinit_log "$name"
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
+                -o "bin/$name" --verbose 2>&1 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
             "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") -o "bin/$name"
         fi
+        if [ -z "${KEEP_SYMBOLS:-}" ]; then trim_elf "bin/$name"; fi
     done
 }
 

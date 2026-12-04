@@ -16,6 +16,8 @@
 //   zero-bitcode cuda-kernels, cuda-clang       the same for NVIDIA GPUs (Cuda.cs)
 //   zero-bitcode macho-platform OBJ PLATFORM MINOS  a macOS object marked as built
 //                                               for the iOS simulator (MachO.cs)
+//   zero-bitcode elf-trim PROGRAM               a Linux program cut after its last
+//                                               segment (Elf.cs)
 //
 // They began as Python scripts (c64/ll2mos.py, c64/wasm2mos.py,
 // dos/wasm2i386.py, removed after the port was checked to write the same
@@ -66,6 +68,7 @@ static class Program
                zero-bitcode cuda-kernels BITCODEDIR NAME ARCH OUTDIR [CLANG] [SM]
                zero-bitcode cuda-clang [CLANG]
                zero-bitcode macho-platform OBJECT macos|ios|ios-simulator MINOS
+               zero-bitcode elf-trim PROGRAM
         """;
 
     static int Main(string[] args)
@@ -136,6 +139,9 @@ static class Program
                     return 0;
                 case "macho-platform":
                     MachO.Platform(args[1..]);
+                    return 0;
+                case "elf-trim":
+                    Elf.Trim(args[1..]);
                     return 0;
                 default:
                     Console.Error.WriteLine(Usage);

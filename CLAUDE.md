@@ -117,9 +117,10 @@ The site is `docs/`, built by `scripts/build-docs.py` into `output/`, deployed f
 - Commit subjects start with the area: `[lib]`, `[zerocore]`, `[docs]`, `[dotnet]`, `[sdk]`,
   `[fsharp]`, `[ci]`, `[c64]`, `[test]`, `[samples]`, then a sentence in plain words.
 - Branch off `master`; one topic per pull request.
-- `master` merges through a merge queue: `gh pr merge N --merge` queues the pull request, and
-  `test.yml` runs again (without macOS) on it merged with `master` and anything queued ahead. A
-  failure there takes it out of the queue; two pull requests that pass alone can fail together.
+- `master` needs a pull request that is up to date with it and whose "all tests" check passed
+  there. When `master` moves, `gh pr update-branch N` and wait for CI again before
+  `gh pr merge N --merge`, which merges at once. There is no merge queue: GitHub has them only for
+  repositories an organization owns, and this one is a personal account's.
 - Stacked pull requests: merge bottom-up one at a time, or retarget each to `master` first.
   Before pushing more to a PR branch, check it isn't already merged (`gh pr view N --json state`).
 - CI (`test.yml`) covers Linux x64/arm64, Wine, real Windows, UEFI, macOS/iOS, WebAssembly, the

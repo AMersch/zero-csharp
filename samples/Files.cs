@@ -122,6 +122,22 @@ public static class Program
         Check("UTF-32 big-endian", File.ReadAllText(Path) == "A");
         File.WriteAllBytes(Path, new byte[] { 0xFF, 0xFE });
         Check("only a mark", File.ReadAllText(Path) == "" && File.ReadAllLines(Path).Length == 0);
+        // As .NET: a sequence that fails at its second byte (overlong E0 80,
+        // surrogate ED A0) is one U+FFFD per byte, not one for all three.
+        File.WriteAllBytes(Path, new byte[] { 0xE0, 0x80, 0x80, (byte)'a', 0xED, 0xA0, 0x80, 0xF4, 0x90, 0x80, 0x80 });
+        Check("UTF-8: invalid at the second byte", File.ReadAllText(Path)
+            == "���a�������");
+        // As .NET: the path is made full before it's opened, so a directory
+        // that isn't there can be stepped out of.
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows())
+        {
+            File.WriteAllText("nodir.tmp/../" + Path, "up");
+            Check("a path through a missing directory", File.ReadAllText(Path) == "up");
+        }
+        else
+        {
+            Check("a path through a missing directory", true);
+        }
         Section("whole files: lines and byte order marks");
     }
 

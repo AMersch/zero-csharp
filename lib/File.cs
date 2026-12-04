@@ -616,17 +616,26 @@ public partial struct File
         byte[] result;
         if (length > 0)
         {
+            // As .NET: the file ending before its length is an error, not a
+            // shorter answer.
             result = new byte[(int)length];
-            int total = 0, n;
-            while (total < result.Length && (n = file.Read(result.AsSpan(total))) > 0)
+            for (int total = 0; total < result.Length; )
+            {
+                int n = ReadChecked(file, result.AsSpan(total));
+                if (n < 0)
+                    ReadFailed(file, path);
+                if (n == 0)
+                {
+                    unsafe { file.Close(); } // SAFETY: file is local and not used again.
+                    throw new System.IO.EndOfStreamException();
+                }
                 total += n;
-            if (total < result.Length)
-                result = result.AsSpan(0, total).ToArray();
+            }
         }
         else
         {
             // Some files say 0 and have more (Linux's /proc): read until the end.
-            byte* data = ReadRest(file, out int count);
+            byte* data = ReadRest(file, path, out int count);
             unsafe
             {
                 // SAFETY: data holds count bytes, and is freed once, after the copy.
@@ -756,13 +765,16 @@ public partial struct File
             throw Failure(path, error, true);
     }
 
-    // .NET's checks of a path, before anything else.
+    // .NET's checks of a path, before anything else, and the full path it
+    // opens: "missing/../out.tmp" is out.tmp, whether missing is there or not.
+    // Where there's no current directory (DOS, UEFI, microcontrollers), the
+    // path as it is.
     static string CheckPath(string path)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.AsSpan().IndexOf('\0') >= 0)
             throw new ArgumentException("Null character in path.", nameof(path));
-        return path;
+        return FileSystem.HasCalls ? Path.GetFullPath(path) : path;
     }
 
     // The file, open for reading, or the exception .NET throws.
@@ -778,13 +790,15 @@ public partial struct File
     static byte* ReadWhole(string path, out int count)
     {
         File file = OpenToRead(path);
-        byte* data = ReadRest(file, out count);
+        byte* data = ReadRest(file, path, out count);
         unsafe { file.Close(); } // SAFETY: file is local and not used again.
         return data;
     }
 
-    // What's left of the file, in memory from NativeMemory.Alloc.
-    static byte* ReadRest(File file, out int count)
+    // What's left of the file, in memory from NativeMemory.Alloc. A file of
+    // the length it says takes exactly that much: the buffer grows only when
+    // a byte past it is there.
+    static byte* ReadRest(File file, string path, out int count)
     {
         long length = file.Length;
         if (length > int.MaxValue)
@@ -793,25 +807,61 @@ public partial struct File
         byte* data;
         unsafe { data = (byte*)NativeMemory.Alloc((nuint)capacity); } // SAFETY: freed by the caller, or here before a throw.
         count = 0;
+        Span<byte> one = stackalloc byte[1];
         while (true)
         {
+            int n;
             if (count == capacity)
             {
-                if (capacity == int.MaxValue)
+                n = ReadChecked(file, one);
+                if (n == 0)
+                    return data;
+                if (n > 0 && capacity == int.MaxValue)
                 {
                     unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
                     TooLong(file);
                 }
-                // One more byte at least, to see the end.
-                capacity = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
-                unsafe { data = (byte*)NativeMemory.Realloc(data, (nuint)capacity); } // SAFETY: the old block isn't used after this.
+                if (n > 0)
+                {
+                    capacity = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
+                    unsafe
+                    {
+                        // SAFETY: the old block isn't used after this, and
+                        // the new one has room for count + 1 bytes.
+                        data = (byte*)NativeMemory.Realloc(data, (nuint)capacity);
+                        data[count] = one[0];
+                    }
+                }
             }
-            int n;
-            unsafe { n = file.Read(new Span<byte>(data + count, capacity - count)); } // SAFETY: data has room for capacity bytes.
+            else
+            {
+                unsafe { n = ReadChecked(file, new Span<byte>(data + count, capacity - count)); } // SAFETY: data has room for capacity bytes.
+            }
+            if (n < 0)
+            {
+                unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
+                ReadFailed(file, path);
+            }
             if (n == 0)
                 return data;
             count += n;
         }
+    }
+
+    // File.Read, or -1 if the system says the read failed: fread gives 0
+    // both at the end of the file and for an error.
+    static int ReadChecked(File file, Span<byte> into)
+    {
+        FileSystem.ClearError();
+        int n = file.Read(into);
+        return n == 0 && FileSystem.ErrorSet ? -1 : n;
+    }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    static void ReadFailed(File file, string path)
+    {
+        unsafe { file.Close(); } // SAFETY: the caller's local file, not used again.
+        throw Failure(path, FileError.Other, false);
     }
 
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
@@ -961,24 +1011,40 @@ static class Utf8
             }
             else
             {
-                int need, min;
-                if (lead >= 0xC2 && lead <= 0xDF) { need = 1; min = 0x80; codePoint = lead & 0x1F; }
-                else if (lead >= 0xE0 && lead <= 0xEF) { need = 2; min = 0x800; codePoint = lead & 0x0F; }
-                else if (lead >= 0xF0 && lead <= 0xF4) { need = 3; min = 0x10000; codePoint = lead & 0x07; }
-                else { need = 0; min = 0; codePoint = 0xFFFD; }
+                // The second byte's range depends on the lead, so that an
+                // overlong form, a surrogate or a code point past U+10FFFF
+                // fails at its second byte: as .NET (and Unicode's "maximal
+                // subpart"), E0 80 80 is three U+FFFD, not one.
+                int need, low = 0x80, high = 0xBF;
+                if (lead >= 0xC2 && lead <= 0xDF) { need = 1; codePoint = lead & 0x1F; }
+                else if (lead >= 0xE0 && lead <= 0xEF)
+                {
+                    need = 2;
+                    codePoint = lead & 0x0F;
+                    if (lead == 0xE0) low = 0xA0;
+                    else if (lead == 0xED) high = 0x9F;
+                }
+                else if (lead >= 0xF0 && lead <= 0xF4)
+                {
+                    need = 3;
+                    codePoint = lead & 0x07;
+                    if (lead == 0xF0) low = 0x90;
+                    else if (lead == 0xF4) high = 0x8F;
+                }
+                else { need = 0; codePoint = 0xFFFD; }
 
                 for (; need > 0; need--)
                 {
                     // A byte that can't continue the sequence is left for the next character.
-                    if (i == bytes.Length || (bytes[i] & 0xC0) != 0x80)
+                    if (i == bytes.Length || bytes[i] < low || bytes[i] > high)
                     {
                         codePoint = 0xFFFD;
                         break;
                     }
                     codePoint = (codePoint << 6) | (bytes[i++] & 0x3F);
+                    low = 0x80;
+                    high = 0xBF;
                 }
-                if (codePoint < min || codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
-                    codePoint = 0xFFFD;
             }
 
             count = Put(chars, count, codePoint, write);

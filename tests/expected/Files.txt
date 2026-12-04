@@ -3,7 +3,7 @@ snow ☃ and a clef 𝄞
 32 chars in the arena
 no directory nodir.tmp to write in
 PASS whole files (14 checks)
-PASS whole files: lines and byte order marks (9 checks)
+PASS whole files: lines and byte order marks (11 checks)
 Wrote 16 bytes
 6 bytes at 0
 6 bytes at 6

@@ -230,6 +230,21 @@ Parallel.For(0, 2000, squares,
 Arenas and `lib/`'s collections aren't thread-safe, so give each thread its own;
 [Run a loop in parallel](../how-to/run-in-parallel.html) shows how.
 
+## What no longer compiles
+
+Code here is built with C#'s updated memory safety rules, so `unsafe` means something else than in
+classic C#. It no longer opens a region where anything goes: it marks the one line that uses a
+pointer, and it makes a member's callers opt in. Classic C# meets three errors:
+
+| Error | Why | Instead |
+|---|---|---|
+| CS9377: The 'unsafe' modifier does not have any effect here | `unsafe` on a class or struct | Remove it, and put `unsafe { }` around the lines that use pointers |
+| CS9360: This operation may only be used in an unsafe context | `*p`, `p->x`, `p[i]` or a function pointer call outside an `unsafe { }` block, even in an `unsafe` method | Wrap that line in `unsafe { }`, with a `// SAFETY:` comment saying why it's fine |
+| CS9362: '...' must be used in an unsafe context because it is marked as 'unsafe' | A call to a member marked `unsafe`, such as an arena's `AllocSpan` or `Restore` | Call it inside `unsafe { }`, or mark the caller `unsafe` to pass the promise on to its callers |
+
+Taking an address (`&x`), `stackalloc`, `fixed` and pointer types are safe and need none of this.
+[The memory safety rules](../concepts/safety-rules.html) explains them.
+
 ## What compiles but behaves differently
 
 - **A `catch` block never runs**, and a `throw` skips the `finally` blocks on its way out (above);

@@ -38,6 +38,17 @@ RhpByRefAssignRefArm64:
 // Fast path: after its first call, the cell's second word points at a cache
 // of four entries, each a class and the method it resolved to. If the object's
 // class is among them, jump. x9, x10 and x12 are free to use here.
+//
+// The whole stub, fast and slow path, is in a section of its own, which lld
+// drops (--gc-sections) from a program that makes no interface call. Its slow
+// path calls RhpResolveInterfaceMethod, which the bflat fork compiles in only
+// for programs that make interface calls (export-roots-on-demand; without this
+// section, a program with no interface call fails to link). ELF only: lld-link and
+// ld64 report undefined names even in what they drop, so the fork keeps the
+// resolver on PE and Mach-O. The stub stays last in its section: the .text
+// below ends it.
+    .section .text.RhpInitialDynamicInterfaceDispatch, "ax", %progbits
+    .p2align 2
     .global RhpInitialDynamicInterfaceDispatch
     .type RhpInitialDynamicInterfaceDispatch, %function
 RhpInitialDynamicInterfaceDispatch:
@@ -100,6 +111,7 @@ RhpInitialDynamicInterfaceDispatch:
 // platform's on macOS and Windows.
 // x0: where to store this stack's pointer
 // x1: the stack pointer to resume
+    .text                   // ends RhpInitialDynamicInterfaceDispatch's section
     .globl ZeroFiberSwitch
     .type ZeroFiberSwitch, %function
 ZeroFiberSwitch:

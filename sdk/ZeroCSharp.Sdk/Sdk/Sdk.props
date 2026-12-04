@@ -143,6 +143,13 @@
          is a .pdb file beside the program; it isn't written.) -->
     <ZeroStripSymbols Condition="'$(ZeroStripSymbols)' == '' and '$(Configuration)' == 'Debug'">false</ZeroStripSymbols>
     <ZeroStripSymbols Condition="'$(ZeroStripSymbols)' == ''">true</ZeroStripSymbols>
+    <!-- StackTraceSupport, .NET's property: true prints, under the message of a
+         program that stops on a mistake, the line of addresses saying where
+         it was (Environment.FailFast). On in Debug builds; off in the others,
+         where it would add about 1.4 KB to a Linux program (600 bytes on
+         macOS) that a program doesn't ask for. -->
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == '' and '$(Configuration)' == 'Debug'">true</StackTraceSupport>
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == ''">false</StackTraceSupport>
     <!-- false: leave out Chinese's, Japanese's and Korean's own orders of
          ideographs (pinyin, strokes, Japan's, hanja with their reading),
          about 300 KB of a program that compares with those cultures; they

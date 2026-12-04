@@ -1842,3 +1842,33 @@ i64 syscall(i64 number, i64 a, i64 b, i64 c) { (void)number; (void)a; (void)b; (
 int dup2(int fd, int to) { (void)fd; (void)to; return no_such_call(); }
 int access(const char *path, int mode) { (void)path; (void)mode; return no_such_call(); }
 int getrlimit(int resource, i64 *limits) { (void)resource; (void)limits; return no_such_call(); }
+
+// ---- the trace Environment.FailFast prints ----------------------------------
+//
+// ZeroBacktrace(frames, max) fills frames with the return addresses of the
+// calls the thread is in, innermost first, and returns how many. Windows
+// walks them with the unwind tables (.pdata) every function has, so methods
+// without a frame pointer are found too. ZeroImageStart and ZeroImageEnd
+// bound this program (or DLL), so the trace prints offsets into it and leaves
+// out ntdll's and kernel32's frames.
+
+IMPORT unsigned short RtlCaptureStackBackTrace(u32 skip, u32 count, void **frames, u32 *hash);
+extern char __ImageBase[];
+
+int ZeroBacktrace(void **frames, int max)
+{
+    return RtlCaptureStackBackTrace(0, (u32)max, frames, 0);
+}
+
+void *ZeroImageStart(void)
+{
+    return __ImageBase;
+}
+
+// The PE header's SizeOfImage: e_lfanew at 0x3C, then 4 bytes of signature,
+// 20 of file header and 56 into the optional header.
+void *ZeroImageEnd(void)
+{
+    u32 header = *(u32 *)(__ImageBase + 0x3C);
+    return __ImageBase + *(u32 *)(__ImageBase + header + 4 + 20 + 56);
+}

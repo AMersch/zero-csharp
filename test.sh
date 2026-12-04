@@ -700,6 +700,45 @@ run_all() {
         fi
     done < "$EXPECTED/Guards.fail"
 
+    # A program stopped by a mistake prints where it was, and run.sh names the
+    # methods from the symbols the build kept (Environment.FailFast,
+    # scripts/symbolize.py): Guards' "throw" case throws in Throw, which Main
+    # called. (The other targets print no trace, or the C64's own.)
+    # Naming needs python3 and an nm that reads the program (a Linux x64
+    # host's GNU nm may not read arm64 programs: NM=llvm-nm then); without
+    # them run.sh shows the offsets only, and the check is skipped.
+    local symbols= why=
+    case "$target" in
+        native) symbols=bin/sym/Guards ;;
+        mac|ios|android) symbols=bin/$target/sym/Guards ;;
+        win) symbols=bin/win/Guards.map ;;
+    esac
+    if [ -n "$symbols" ]; then
+        if ! command -v python3 > /dev/null; then
+            why="no python3"
+        elif [ ! -e "$symbols" ]; then
+            why="no $symbols"
+        elif [[ "$symbols" != *.map ]] && ! "${NM:-nm}" "$symbols" > /dev/null 2>&1; then
+            why="${NM:-nm} can't read $symbols (set NM=llvm-nm)"
+        fi
+    fi
+    case "$target" in
+        native|mac|win|ios|android)
+            status=0
+            if [ -n "$why" ]; then
+                echo "skip Guards throw names Throw and Main in its trace ($why)"
+            elif out=$("${run[@]}" Guards throw < /dev/null 2>&1) || status=$?; \
+                [ "$status" != 0 ] && [[ "$out" == *"at Guards_GuardsSample_Program__Throw +0x"* ]] \
+                && [[ "$out" == *"at Guards_GuardsSample_Program__Main +0x"* ]]; then
+                echo "ok   Guards throw names Throw and Main in its trace"
+            else
+                echo "FAIL Guards throw: no trace naming Throw and Main (exit code $status)"
+                echo "$out" | tail -5 | sed 's/^/       /'
+                failures=$((failures + 1))
+            fi
+            ;;
+    esac
+
     # Console.Error writes to standard error, not standard output: with it
     # thrown away, only SmallConsoleError's "out" lines are left. (Where the
     # runner joins the two, or the system has no standard error, as DOS and

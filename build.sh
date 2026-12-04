@@ -595,7 +595,8 @@ bflat_flags() {
     # unoptimized code that the SDK's Debug builds make.
     echo ${BFLAT_EXTRA_FLAGS:-}
     case "$1" in
-        Tiny) echo -Os ;;
+        # The smallest program: no trace when it fails (Environment.FailFast).
+        Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
         # Sorting without the ideograph orders (zerocore's Switches).
         SortingRoot) echo --feature Zero.Globalization.IdeographOrders=false ;;
         # Zero mode has no runtime CPU detection, so SIMD extensions must be part of
@@ -621,13 +622,26 @@ if [ "$BFLAT_ARCH" = arm64 ]; then
     LINK_FLAGS+=(--ldflags "-z max-page-size=$ARM64_MAX_PAGE_SIZE")
 fi
 # Linux programs are built as releases: without debug information and with no
-# symbol table (the linker drops it, so this works whatever the architecture),
-# and not position-independent, which leaves out the relocations ASLR needs.
-# Together that is 55 to 70% of a program. KEEP_SYMBOLS=1 keeps all three,
-# for gdb or perf.
+# symbol table, and not position-independent, which leaves out the
+# relocations ASLR needs. Together that is 55 to 70% of a program.
+# KEEP_SYMBOLS=1 keeps all three, for gdb or perf. The symbol table is
+# dropped after linking (strip_keeping_symbols), not by the linker, so a copy
+# with it stays in bin/sym/: scripts/symbolize.py names the methods in the
+# trace a failing program prints (Environment.FailFast).
 if [ -z "${KEEP_SYMBOLS:-}" ]; then
-    LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all)
+    LINK_FLAGS+=(--no-debug-info --no-pie)
 fi
+
+# $1: a program just linked. Copies it to bin/sym/ (the directory for the
+# target's programs, then sym/) and, without KEEP_SYMBOLS, takes its symbol
+# table out.
+strip_keeping_symbols() {
+    local program=$1 sym
+    sym=$(dirname "$program")/sym/$(basename "$program")
+    mkdir -p "$(dirname "$sym")"
+    cp "$program" "$sym"
+    [ -n "${KEEP_SYMBOLS:-}" ] || "$BFLAT_DIR/bin/llvm-objcopy" --strip-all "$program"
+}
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
 # TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
@@ -754,6 +768,7 @@ build_native() {
             "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
         fi
+        strip_keeping_symbols "bin/$name"
     done
 }
 
@@ -1346,7 +1361,7 @@ build_win() {
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch x64 $(BFLAT_ARCH=x64 bflat_flags "$name") \
-            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj" -o "bin/win/$name.exe"
+            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:bin/win/$name.map" -o "bin/win/$name.exe"
         rm -f "bin/win/$name.pdb"
     done
 }
@@ -1393,7 +1408,10 @@ build_mac_link() {
         # into a table in mac-arm64.S (lld, which the SDK uses, can't -alias).
         "$clang" -arch arm64 -o "bin/mac/$name" "$MAC_OBJ/$name.o" "$MAC_OBJ/start.o" "$MAC_OBJ/runtime.o" "$MAC_OBJ/zerocore.o" \
             -Wl,-dead_strip
-        # Stripped like the Linux programs, unless KEEP_SYMBOLS is set.
+        # Stripped like the Linux programs, unless KEEP_SYMBOLS is set; a copy
+        # with the symbols stays in bin/mac/sym/ (scripts/symbolize.py).
+        mkdir -p bin/mac/sym
+        cp "bin/mac/$name" "bin/mac/sym/$name"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/mac/$name"; fi
     done
 }
@@ -1429,6 +1447,8 @@ build_ios_link() {
         echo "[ld]    $name -> bin/ios/$name"
         "$clang" -target "$target" -isysroot "$sdk" -o "bin/ios/$name" \
             "$IOS_OBJ/$name.o" "$IOS_OBJ/start.o" "$IOS_OBJ/runtime.o" "$IOS_OBJ/zerocore.o" -Wl,-dead_strip
+        mkdir -p bin/ios/sym
+        cp "bin/ios/$name" "bin/ios/sym/$name"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/ios/$name"; fi
     done
 }
@@ -1455,9 +1475,9 @@ build_android() {
     build_core "$CORE"
     BFLAT_ARCH=arm64 CORE_NATIVE=$ANDROID_OBJ/zerocore.o build_core_native
     build_lib
-    # Stripped as the Linux programs are, but position-independent: Android
-    # runs nothing else.
-    [ -z "${KEEP_SYMBOLS:-}" ] && strip=(--no-debug-info --ldflags --strip-all)
+    # Stripped as the Linux programs are (strip_keeping_symbols), but
+    # position-independent: Android runs nothing else.
+    [ -z "${KEEP_SYMBOLS:-}" ] && strip=(--no-debug-info)
     for name in "$@"; do
         echo "[bflat] $name -> bin/android/$name"
         # 16 KB pages: Android 15 and later run on phones with them, and
@@ -1467,6 +1487,7 @@ build_android() {
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os linux --arch arm64 --libc bionic \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") "${strip[@]}" \
             --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" -o "bin/android/$name"
+        strip_keeping_symbols "bin/android/$name"
     done
 }
 
@@ -1800,6 +1821,7 @@ build_cuda_link() {
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
             "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" \
             --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl -o "bin/cuda/$name"
+        strip_keeping_symbols "bin/cuda/$name"
     done
 }
 

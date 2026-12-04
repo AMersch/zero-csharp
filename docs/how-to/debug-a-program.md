@@ -115,6 +115,48 @@ the first element and a length.
 On Windows, `zero.natvis` does the same for Microsoft's debugger, showing a span as its text and
 length (`"Ann" length=3`) and a string as its text.
 
+## When a program stops
+
+A program that stops on a mistake prints why on stderr: an exception nothing caught, an index out of
+range, a guard in the library. Without a debugger attached, that message is often all there is, so
+on Linux, macOS, Windows, iOS and Android a Debug build also prints where it was, one line under the
+message:
+
+```text
+Unhandled exception: the queue is empty
+at +0x1487c +0x14b60 +0x2a0c +0x2002c
+```
+
+Each number is a call the program was in, innermost first: a return address, as an offset from the
+start of the program, so it is the same however the system placed the program in memory. The first
+ones are inside the code that stopped the program (`FailFast` and the helpers that call it). The
+program has no names to print: a Release build has no symbol table, and keeping one would double its
+size.
+
+To find a method, you need the same build with its symbol table. A Debug build has one already. For a
+Release build, build the same code again in Release with `ZeroStripSymbols` set to `false`: a Debug
+build won't do, as it isn't optimized and its code lies elsewhere. `nm -n` lists its functions by address. Add the offset to the
+address the program starts at (`__ehdr_start` in that list on Linux, `0x100000000` on macOS),
+subtract one, and the method is the last one in the list at or below that address. (On Windows there is no symbol table
+for `nm` to read: a Debug build's names are in the `.pdb` beside the program, which Microsoft's
+debugger reads, but no tool here turns the offsets into names yet.) In this repository,
+`run.sh` does that for you, with the copy that `build.sh` keeps of each program before stripping it:
+
+```text
+Unhandled exception: the queue is empty
+   at Guards_GuardsSample_Program__Throw +0x24
+   at Guards_GuardsSample_Program__Main +0x2344
+```
+
+Methods the compiler inlined don't have a line of their own: they show as the method they were inlined
+into. On Windows, generic methods whose code came out the same for two types are one function, under
+one of the two names.
+
+The trace costs about 1.4 KB of a Linux program and 600 bytes of a macOS one, so Release builds leave
+it out unless you ask for it: `StackTraceSupport` set to `true`, as in .NET (`false` leaves it out of
+Debug builds too). It isn't printed on WebAssembly, DOS, UEFI or the microcontrollers. The Commodore 64 prints its
+own (`at $0DE4 $1DD9`), which the repository's `c64/run.sh` names.
+
 ## What to expect
 
 - **Names are compiler names.** In the call stack, `Main` is `Hello_Program___Main__` on Linux and

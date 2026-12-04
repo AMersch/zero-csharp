@@ -85,6 +85,18 @@ is_efi_app() {
     esac
     [ "$(od -An -tu2 -j$((pe + 92)) -N2 "$1" | tr -d ' ')" = 10 ]
 }
+# is_pe_for <file> <x64|arm64>: a Windows PE file for that processor.
+is_pe_for() {
+    local pe machine
+    is_pe "$1" || return 1
+    pe=$(od -An -tu4 -j60 -N4 "$1" | tr -d ' ')
+    machine=$(od -An -tu2 -j$((pe + 4)) -N2 "$1" | tr -d ' ')
+    case "$2" in
+        x64)   [ "$machine" = 34404 ] ;;
+        arm64) [ "$machine" = 43620 ] ;;
+        *) return 1 ;;
+    esac
+}
 # is_macho_arm64 <file>: 64-bit Mach-O (cf fa ed fe) for arm64 (CPU type 0x0100000c).
 is_macho_arm64() {
     [ "$(byte_at "$1" 0)" = 207 ] && [ "$(byte_at "$1" 1)" = 250 ] && [ "$(byte_at "$1" 2)" = 237 ] && [ "$(byte_at "$1" 3)" = 254 ] &&
@@ -259,6 +271,7 @@ test_payload_complete() {
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
              native/win-x64/start.obj native/win-x64/runtime.obj native/win-x64/library.obj native/win-x64/zerocore.obj \
+             native/win-arm64/start.obj native/win-arm64/runtime.obj native/win-arm64/library.obj native/win-arm64/zerocore.obj \
              native/osx-arm64/start.o native/osx-arm64/runtime.o native/osx-arm64/library.o native/osx-arm64/zerocore.o \
              native/osx-arm64/libSystem.tbd VERSIONS.txt \
              native/iossimulator-arm64/{start,runtime,zerocore,launch}.o native/iossimulator-arm64/{libSystem.tbd,boot.sh} \
@@ -290,8 +303,11 @@ test_payload_complete() {
     if ! is_elf "$payload/native/linux-arm64/library.o" aarch64; then fail "payload complete" "linux-arm64 library.o isn't aarch64"; return; fi
     if ! is_elf "$payload/native/linux-x64/cuda.o" x86-64; then fail "payload complete" "linux-x64 cuda.o isn't x86-64"; return; fi
     if ! is_elf "$payload/native/linux-arm64/cuda.o" aarch64; then fail "payload complete" "linux-arm64 cuda.o isn't aarch64"; return; fi
-    for f in start.obj runtime.obj library.obj; do
-        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't COFF"; return; fi
+    for f in start.obj runtime.obj library.obj zerocore.obj; do
+        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't x64 COFF"; return; fi
+    done
+    for f in start.obj runtime.obj library.obj zerocore.obj; do
+        if ! is_coff_arm64 "$payload/native/win-arm64/$f"; then fail "payload complete" "win-arm64/$f isn't arm64 COFF"; return; fi
     done
     for f in start runtime machine stack zerocore; do
         if ! is_coff_x64 "$payload/native/uefi-x64/$f.obj"; then fail "payload complete" "uefi-x64/$f.obj isn't x64 COFF"; return; fi
@@ -332,6 +348,7 @@ test_trimmed_layout_builds() {
             $B --arch arm64 --ldflags $P/native/linux-arm64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-arm64
             $B --arch x64 --ldflags $P/native/linux-x64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-x64
             $B --os windows --arch x64 --ldflags "/entry:zero_start $P/native/win-x64/start.obj $P/native/win-x64/runtime.obj $P/native/win-x64/zerocore.obj" -o /tmp/s.exe
+            $B --os windows --arch arm64 --ldflags "/entry:zero_start $P/native/win-arm64/start.obj $P/native/win-arm64/runtime.obj $P/native/win-arm64/zerocore.obj" -o /tmp/s-arm64.exe
             /tmp/s-'"$HOST_ARCH_NAME"' > /dev/null' > "$LOG" 2>&1; then
         fail "trimmed layout builds" "building or running in ubuntu:24.04 failed"; return
     fi
@@ -382,6 +399,8 @@ test_cross_targets() {
     dir=$(fixture native cross)
     if ! run_in "$dir" cross-win build -p:ZeroTarget=win-x64; then fail "$name" "win-x64 build failed"; return; fi
     if ! is_pe "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe isn't a Windows program"; return; fi
+    if ! run_in "$dir" cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
+    if ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native.exe" arm64; then fail "$name" "native.exe isn't a Windows arm64 program"; return; fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
     if ! run_in "$dir" cross-linux build -p:ZeroTarget=$other; then fail "$name" "$other build failed"; return; fi
     if ! is_elf "$dir/bin/Debug/$TFM/$other/native" "$other_arch"; then fail "$name" "not an ELF for $other_arch"; return; fi
@@ -606,6 +625,93 @@ test_cuda_errors() {
     if run_in "$dir" cuda-clang build -p:ZeroGpu=Cuda -p:ZeroTarget=linux-x64 -p:ZeroCudaClang=no-such-clang; then fail "$name" "built with no clang"; return; fi
     if ! grep -q "ZeroCudaClang no-such-clang: not found" "$LOG"; then fail "$name" "no message about the clang"; return; fi
     if grep -q "gpu-bitcode" "$LOG"; then fail "$name" "NativeAOT-LLVM ran before the clang was checked"; return; fi
+    pass "$name"
+}
+
+# ZeroNativeSource: a project's own C and assembly for some targets, behind a
+# feature switch. The host has none, so the C# answers (42) and the import is
+# left out; the C64, the X16 and the microcontrollers link their file (whose
+# function answers 90), and run it where an emulator is. The 6502 file
+# .includes a file beside it; the microcontrollers' C includes a header from
+# a sibling folder and one through ZeroNativeIncludePath (both mounted where
+# clang runs in Docker), and its unused function is left out. Changing only
+# an included file builds again. A source for a target that can't compile
+# one yet, a target name that isn't one, and a missing file are ZERO021.
+test_native_source() {
+    local name="native source" dir out exe target
+    can_build "$name" || return
+    dir=$(fixture nativesource)
+    if ! run_in "$dir" nativesource build; then fail "$name" "the host build failed"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/nativesource")
+    if [ "$("$exe")" != "answer: 42" ]; then fail "$name" "the host program didn't answer from C#: $("$exe")"; return; fi
+    if run_in "$dir" nativesource-every build -p:EveryTarget=true; then fail "$name" "a source for the host's target built"; return; fi
+    if ! grep -q "ZERO021: ZeroNativeSource isn't supported for $HOST_RID yet" "$LOG"; then fail "$name" "no ZERO021 for the host's target"; return; fi
+    if run_in "$dir" nativesource-badtarget build -p:BadTarget=true; then fail "$name" "a source for target 'pico' built"; return; fi
+    if ! grep -q "ZERO021: 'pico' (ZeroTarget of the ZeroNativeSource 'native/answer.c') isn't a target" "$LOG"; then fail "$name" "no ZERO021 for target 'pico'"; return; fi
+    if run_in "$dir" nativesource-missing build -p:Missing=true -p:ZeroTarget=pico2; then fail "$name" "a missing source built"; return; fi
+    if ! grep -q "ZERO021: The source 'no-such-file.s' (ZeroNativeSource) doesn't exist" "$LOG"; then fail "$name" "no ZERO021 for a missing source"; return; fi
+
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        echo "     (no Docker: the bitcode targets not built)"
+        pass "$name"
+        return
+    fi
+    for target in pico2 r4; do
+        if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
+        out=$(ls "$dir/bin/Debug/$TFM/$target"/*.elf | head -1)
+        if ! grep -q zn_answer "$out"; then fail "$name" "the $target program has no zn_answer"; return; fi
+        if grep -q zn_unused "$out"; then fail "$name" "the $target program kept zn_unused, which nothing calls"; return; fi
+        if command -v qemu-system-arm > /dev/null 2>&1; then
+            if ! run_in "$dir" nativesource-run-$target run -p:ZeroTarget=$target < /dev/null; then fail "$name" "dotnet run in QEMU ($target) failed"; return; fi
+            if ! grep -q "answer: 90" "$LOG"; then fail "$name" "the $target program didn't answer from its C"; return; fi
+        fi
+    done
+    # Only a header of the C changes: the r4 program is built again.
+    echo '#define OFFSET 11' > "$dir/include/answer.h"
+    if ! run_in "$dir" nativesource-header build -p:ZeroTarget=r4 -v:n; then fail "$name" "the build after changing a header failed"; return; fi
+    if ! grep -q "arm-link" "$LOG"; then fail "$name" "changing include/answer.h didn't build the r4 program again"; return; fi
+    # Only the file an .incbin reads, in a file the preprocessor included, changes.
+    printf 'v2' > "$dir/native/table.bin"
+    if ! run_in "$dir" nativesource-incbin build -p:ZeroTarget=r4 -v:n; then fail "$name" "the build after changing table.bin failed"; return; fi
+    if ! grep -q "arm-link" "$LOG"; then fail "$name" "changing native/table.bin didn't build the r4 program again"; return; fi
+    if command -v qemu-system-arm > /dev/null 2>&1; then
+        if ! run_in "$dir" nativesource-header-run run -p:ZeroTarget=r4 < /dev/null; then fail "$name" "dotnet run after changing a header failed"; return; fi
+        if ! grep -q "answer: 91" "$LOG"; then fail "$name" "the r4 program didn't answer 91 after its header changed"; return; fi
+    else
+        echo "     (no qemu-system-arm: the microcontroller programs built, not run)"
+    fi
+    if ! c64_usable; then
+        echo "     (this host doesn't build for the C64 and the X16)"
+        pass "$name"
+        return
+    fi
+    for target in c64 cx16; do
+        if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
+        out=$dir/bin/Debug/$TFM/$target/nativesource.prg
+        if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
+    done
+    # Only the file the assembly .includes changes: the C64 program is built again.
+    echo 'ANSWER = 91' > "$dir/answer.inc"
+    if ! run_in "$dir" nativesource-inc build -p:ZeroTarget=c64 -v:n; then fail "$name" "the build after changing answer.inc failed"; return; fi
+    if ! grep -q "c64-link" "$LOG"; then fail "$name" "changing answer.inc didn't build the C64 program again"; return; fi
+    # Only the file a labelled .incbin reads changes.
+    printf 'v2' > "$dir/payload.bin"
+    if ! run_in "$dir" nativesource-payload build -p:ZeroTarget=c64 -v:n; then fail "$name" "the build after changing payload.bin failed"; return; fi
+    if ! grep -q "c64-link" "$LOG"; then fail "$name" "changing payload.bin didn't build the C64 program again"; return; fi
+    # The C64's in VICE, where it is (c64/run.sh runs bin/c64/<name>.prg).
+    if bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
+        mkdir -p bin/c64
+        cp "$dir/bin/Debug/$TFM/c64/nativesource.prg" bin/c64/SdkNativeSource.prg
+        cp "$dir/bin/Debug/$TFM/c64/nativesource.prg.elf" bin/c64/SdkNativeSource.prg.elf
+        LOG=$WORK/nativesource-c64-run.log
+        c64/run.sh SdkNativeSource < /dev/null > "$WORK/nativesource-c64.out" 2> "$LOG"
+        local status=$?
+        rm -f bin/c64/SdkNativeSource.prg bin/c64/SdkNativeSource.prg.elf
+        if [ "$status" != 0 ]; then fail "$name" "the C64 program failed in VICE: $(tail -3 "$WORK/nativesource-c64.out" | tr '\n' ' ')"; return; fi
+        if [ "$(cat "$WORK/nativesource-c64.out")" != "answer: 91" ]; then fail "$name" "the C64 program printed: $(cat "$WORK/nativesource-c64.out")"; return; fi
+    else
+        echo "     (no VICE or llvm-mos tools: the C64 program built, not run)"
+    fi
     pass "$name"
 }
 
@@ -1265,6 +1371,135 @@ test_library_import() {
     done
     # A method ZERO013 refuses still gets a body, so it isn't also CS8795 (no implementation).
     if grep -q "CS8795: Partial method 'Bad.puts" "$LOG"; then fail "$name" "a refused import was also CS8795"; return; fi
+    pass "$name"
+}
+
+# A source generator of the project's own, as a project (a ProjectReference
+# with OutputItemType="Analyzer" and nothing else): bflat gets what it wrote,
+# for each target, and the same project builds for .NET. A file the generator
+# no longer writes is deleted instead of compiled, and so is a generator the
+# project no longer has: both would define a class twice here.
+source_generator_prints() {
+    [ "$("$1" | tr -d '\r' | tr '\n' ' ')" = "$2" ]
+}
+test_source_generator() {
+    local name="source generator" dir app generated program
+    can_build "$name" || return
+    dir=$(fixture sourcegen)
+    app=$dir/App
+    generated=$app/obj/Debug/$TFM/generated/InputGen/InputGen.InputGenerator
+    program=$(exe "$app/bin/Debug/$TFM/App")
+    if ! run_in "$app" sourcegen build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    # Nothing changed: no compile, no bflat, and the generated files stay.
+    if ! run_in "$app" sourcegen-unchanged build -v:n || ran_bflat; then fail "$name" "an unchanged project ran bflat again"; return; fi
+    if [ ! -f "$generated/Day1Input.g.cs" ]; then fail "$name" "an unchanged build deleted the generated file"; return; fi
+    # A second input: a second class, which the program uses.
+    sleep 1
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'Console.WriteLine(Day2Input.Sum);' >> "$app/Program.cs"
+    if ! run_in "$app" sourcegen-added build -v:n; then fail "$name" "the build with a second input failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 30 "; then fail "$name" "with a second input it printed '$("$program")'"; return; fi
+    # The input is gone and the class is the project's own.
+    sleep 1
+    rm "$app/day2.txt"
+    echo 'static class Day2Input { public const long Sum = 99; }' > "$app/Day2.cs"
+    if ! run_in "$app" sourcegen-removed build -v:n; then fail "$name" "the build after an input was removed failed"; return; fi
+    if [ -e "$generated/Day2Input.g.cs" ]; then fail "$name" "the removed input's generated file is still there"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "after an input was removed it printed '$("$program")'"; return; fi
+    # A compile that fails still writes the generated files. Here the
+    # input comes back with an error, then goes for good with the error
+    # fixed: the failed compile's Day2Input.g.cs must not reach bflat.
+    sleep 1
+    rm "$app/Day2.cs"
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'int broken = "x";' > "$app/Broken.cs"
+    if run_in "$app" sourcegen-broken build -v:n; then fail "$name" "a build with an error passed"; return; fi
+    if [ ! -f "$generated/Day2Input.g.cs" ]; then fail "$name" "the failed compile wrote no Day2Input.g.cs (the case this checks is gone)"; return; fi
+    sleep 1
+    rm "$app/day2.txt" "$app/Broken.cs"
+    echo 'static class Day2Input { public const long Sum = 99; }' > "$app/Day2.cs"
+    if ! run_in "$app" sourcegen-fixed build -v:n; then fail "$name" "the build after a failed one failed"; return; fi
+    if [ -e "$generated/Day2Input.g.cs" ]; then fail "$name" "the failed compile's generated file is still there"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "after a failed build it printed '$("$program")'"; return; fi
+    # Only the native step runs again: the compile is up to date, and its files are still wanted.
+    rm "$program"
+    if ! run_in "$app" sourcegen-native-only build -v:n || ! ran_bflat; then fail "$name" "the build without the program failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "built again, it printed '$("$program")'"; return; fi
+    if c64_usable; then
+        if ! run_in "$app" sourcegen-c64 build -p:ZeroTarget=c64; then fail "$name" "the build for the C64 failed"; return; fi
+        if [ "$(head -c 2 "$app/bin/Debug/$TFM/c64/App.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then fail "$name" "no C64 program"; return; fi
+    fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$app" sourcegen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/App.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 99 " ]; then fail "$name" "on .NET it printed something else"; return; fi
+    fi
+    # The project drops the generator and has the class itself: the
+    # generator's folder is still in obj/, and bflat doesn't get it.
+    sleep 1
+    sed -i.bak -e '/InputGen/d' -e '/AdditionalFiles/d' "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    echo 'static class Day1Input { public const long Sum = 1; public static System.ReadOnlySpan<int> Numbers => [2]; }' > "$app/Day1.cs"
+    if ! run_in "$app" sourcegen-dropped build -v:n; then fail "$name" "the build without the generator failed"; return; fi
+    if grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat got the dropped generator's file"; return; fi
+    if ! source_generator_prints "$program" "1 4 99 "; then fail "$name" "without the generator it printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# The generator's reference in Directory.Build.targets, in a project that
+# builds several targets, .NET's among them (two frameworks): the generator
+# builds for its own framework, whatever the program's. An input whose name
+# can't be a class gets the generator's error, not broken code.
+test_source_generator_elsewhere() {
+    local name="source generator elsewhere" dir app targets
+    can_build "$name" || return
+    dir=$(fixture sourcegen sourcegen-elsewhere)
+    app=$dir/App
+    targets=$HOST_RID
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        targets="$targets;dotnet"
+    fi
+    sed -i.bak -e '/InputGen/d' -e "s|<OutputType>Exe</OutputType>|<OutputType>Exe</OutputType><ZeroTargets>$targets</ZeroTargets>|" "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    cat > "$app/Directory.Build.targets" <<'EOF2'
+<Project>
+  <ItemGroup>
+    <ProjectReference Include="../InputGen/InputGen.csproj" OutputItemType="Analyzer" />
+  </ItemGroup>
+</Project>
+EOF2
+    if ! run_in "$app" sourcegen-elsewhere build; then fail "$name" "dotnet build ($targets) failed"; return; fi
+    if ! source_generator_prints "$(exe "$app/bin/Debug/$TFM/$HOST_RID/App")" "12 50 "; then fail "$name" "printed '$("$(exe "$app/bin/Debug/$TFM/$HOST_RID/App")")'"; return; fi
+    case "$targets" in *dotnet*)
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/App.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 " ]; then fail "$name" "on .NET it printed something else"; return; fi ;;
+    esac
+    echo 7 > "$app/day-2.txt"
+    if run_in "$app" sourcegen-bad-name build; then fail "$name" "an input named day-2.txt built"; return; fi
+    if ! grep -q "INPUT001: 'day-2.txt' would make the class 'Day-2Input'" "$LOG"; then fail "$name" "no INPUT001 for day-2.txt"; return; fi
+    pass "$name"
+}
+
+# The same generator from a NuGet package (analyzers/dotnet/cs), with its
+# project gone: the compiler gets it from the restored package, and bflat its
+# file, also from a Roslyn version's folder of the package.
+test_source_generator_package() {
+    local name="source generator package" dir app program
+    can_build "$name" || return
+    dir=$(fixture sourcegen sourcegen-package)
+    app=$dir/App
+    program=$(exe "$app/bin/Debug/$TFM/App")
+    rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.inputgen"
+    # In a Roslyn version's folder, as packages that ship one generator per
+    # Roslyn version do: the compiler picks it, and names its output folder
+    # after the assembly, not the package.
+    sed -i.bak 's|PackagePath="analyzers/dotnet/cs"|PackagePath="analyzers/dotnet/roslyn4.8/cs"|' "$dir/InputGen/InputGen.csproj" && rm -f "$dir/InputGen/InputGen.csproj.bak"
+    if ! run_in "$dir/InputGen" sourcegen-pack pack -o "$dir/feed"; then fail "$name" "the generator didn't pack"; return; fi
+    if ! zip_list "$dir/feed/ZeroTest.InputGen.1.0.0.nupkg" | grep -q '^analyzers/dotnet/roslyn4.8/cs/InputGen.dll$'; then fail "$name" "the package has no analyzers/dotnet/roslyn4.8/cs/InputGen.dll"; return; fi
+    rm -rf "$dir/InputGen"
+    add_source "$dir/nuget.config" generator "$dir/feed"
+    sed -i.bak 's|<ProjectReference .*/>|<PackageReference Include="ZeroTest.InputGen" Version="1.0.0" PrivateAssets="all" />|' "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    if ! run_in "$app" sourcegen-package build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
     pass "$name"
 }
 
@@ -2185,23 +2420,23 @@ test_sdl3() {
     pass "$name"
 }
 
-# Every host builds the library for all four targets. CI runs the results on
+# Every host builds the library for all five targets. CI runs the results on
 # their own systems with sdk/test/call-native-lib.sh (sdk.yml: mac-programs,
 # windows-built-linux, macos-built), from the folders these are copied to.
 test_native_library_cross() {
     local name="native library cross" dir t f
     can_build "$name" || return
     dir=$(fixture nativelib nativelib-cross)
-    for t in linux-x64 linux-arm64 win-x64 osx-arm64; do
+    for t in linux-x64 linux-arm64 win-x64 win-arm64 osx-arm64; do
         if ! run_in "$dir" "nativelib-cross-$t" build -p:ZeroTarget=$t; then fail "$name" "the $t build failed"; return; fi
         case "$t" in
             linux-*)   f=$dir/bin/Debug/$TFM/$t/native/nativelib.so; is_elf_shared "$f" ;;
-            win-x64)   f=$dir/bin/Debug/$TFM/$t/native/nativelib.dll; is_pe_dll "$f" ;;
+            win-*)     f=$dir/bin/Debug/$TFM/$t/native/nativelib.dll; is_pe_dll "$f" && is_pe_for "$f" "${t#win-}" ;;
             osx-arm64) f=$dir/bin/Debug/$TFM/$t/native/nativelib.dylib; is_macho_dylib "$f" ;;
         esac || { fail "$name" "$t's library isn't a $t shared library"; return; }
         case "$HOST_OS:$t" in
             Windows:linux-*)  mkdir -p "$WORK/windows-built/$t" && cp "$f" "$WORK/windows-built/$t/" ;;
-            Darwin:linux-* | Darwin:win-x64) mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/" ;;
+            Darwin:linux-* | Darwin:win-*) mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/" ;;
             *:osx-arm64)      [ "$HOST_OS" != Darwin ] && mkdir -p "$WORK/mac-built/$HOST_RID" && cp "$f" "$WORK/mac-built/$HOST_RID/" ;;
         esac
     done
@@ -2805,6 +3040,14 @@ test_fsharp_native_library_cross() {
     if ! LC_ALL=C grep -aq 'fsnativelib\.dll' "$dir/bin/Debug/$TFM/win-x64/native/fsnativelib.lib"; then
         fail "$name" "the import library doesn't name fsnativelib.dll"; return
     fi
+    # arm64: the import library is made for its machine (/machine:arm64).
+    if ! run_in "$dir" fsnativelib-cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
+    if ! is_pe_dll "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.dll" || ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.dll" arm64; then
+        fail "$name" "no Windows arm64 DLL"; return
+    fi
+    if ! LC_ALL=C grep -aq 'fsnativelib\.dll' "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.lib"; then
+        fail "$name" "the arm64 import library doesn't name fsnativelib.dll"; return
+    fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
     if ! run_in "$dir" fsnativelib-cross-linux build -p:ZeroTarget=$other; then fail "$name" "$other build failed"; return; fi
     if ! is_elf_shared "$dir/bin/Debug/$TFM/$other/native/fsnativelib.so"; then fail "$name" "no shared library for $other"; return; fi
@@ -2870,10 +3113,10 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    native_hello_runs cross_targets android_target c64_target cx16_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
-    custom_packages_folder dotnet_run publish extra_dll_imports library_import json_context xml_serializer inherited_settings clean_and_rebuild
+    custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input
@@ -3238,7 +3481,7 @@ STUB
 }
 
 # On an Apple Silicon Mac: the Mac's own program, signed ad hoc and run, and
-# the other three targets. They're kept in $WORK/macos-built/<rid>/ for CI,
+# the other four targets. They're kept in $WORK/macos-built/<rid>/ for CI,
 # which runs them on their own systems (sdk.yml, macos-built-*).
 test_mac_host_builds_all_targets() {
     local name="mac host builds all targets" dir out t f
@@ -3247,13 +3490,14 @@ test_mac_host_builds_all_targets() {
     if ! run_in "$dir" machost build; then fail "$name" "dotnet build failed"; return; fi
     if ! codesign -v "$dir/bin/Debug/$TFM/native" 2> /dev/null; then fail "$name" "the program isn't signed"; return; fi
     out=$("$dir/bin/Debug/$TFM/native"); if [ "$out" != hi ]; then fail "$name" "printed '$out'"; return; fi
-    for t in linux-x64 linux-arm64 win-x64; do
+    for t in linux-x64 linux-arm64 win-x64 win-arm64; do
         if ! run_in "$dir" "machost-$t" build -p:ZeroTarget=$t; then fail "$name" "the $t build failed"; return; fi
-        f=$dir/bin/Debug/$TFM/$t/native; [ "$t" = win-x64 ] && f=$f.exe
+        f=$dir/bin/Debug/$TFM/$t/native; [[ "$t" = win-* ]] && f=$f.exe
         case "$t" in
             linux-x64)   is_elf "$f" x86-64 ;;
             linux-arm64) is_elf "$f" aarch64 ;;
-            win-x64)     is_pe "$f" ;;
+            win-x64)     is_pe_for "$f" x64 ;;
+            win-arm64)   is_pe_for "$f" arm64 ;;
         esac || { fail "$name" "$t/native isn't a $t program"; return; }
         mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/"
     done

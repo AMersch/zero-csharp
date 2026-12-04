@@ -88,7 +88,7 @@
     <LangVersion Condition="'$(ZeroLanguage)' == 'CSharp'">preview</LangVersion>
     <Features Condition="'$(ZeroLanguage)' == 'CSharp'">$(Features);updated-memory-safety-rules</Features>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- The generators' files ([LibraryImport], [JsonSerializable]), for bflat, which runs no generators. -->
+    <!-- The source generators' files, the SDK's and the project's, for bflat, which runs no generators. -->
     <EmitCompilerGeneratedFiles Condition="'$(ZeroLanguage)' == 'CSharp'">true</EmitCompilerGeneratedFiles>
 
     <!-- F#: the payload's FSharp.Core (ref/fsharp/, see fsharp/build-core.sh),
@@ -118,7 +118,7 @@
     <ZeroHostRid Condition="$([MSBuild]::IsOSPlatform('Linux')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">linux-arm64</ZeroHostRid>
     <ZeroHostRid Condition="$([MSBuild]::IsOSPlatform('Windows')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'X64'">win-x64</ZeroHostRid>
     <ZeroHostRid Condition="$([MSBuild]::IsOSPlatform('OSX')) and '$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)' == 'Arm64'">osx-arm64</ZeroHostRid>
-    <!-- linux-x64, linux-arm64, win-x64, osx-arm64, iossimulator-arm64 (the
+    <!-- linux-x64, linux-arm64, win-x64, win-arm64, osx-arm64, iossimulator-arm64 (the
          iOS simulator on an Apple Silicon Mac: a console program, no app
          bundle; ZeroIosMinimum, default 17.0, is the oldest iOS it starts on,
          and dotnet run runs it in ZeroIosSimulator, a simulator's name or
@@ -159,6 +159,15 @@
          packages pass it on. ZeroLibraryPath: folders searched for names
          first; building for the machine's own system, its usual library
          folders follow (Homebrew's on macOS). -->
+    <!-- ZeroNativeSource (item): the project's own C (.c) or assembly (.s,
+         .S), compiled into the program for the targets in its ZeroTarget
+         metadata (separated by semicolons; none: every target). Feature: a
+         feature switch ([FeatureSwitchDefinition]) that is true in those
+         builds only; the C# that calls the code checks it, and the other
+         targets run the C# beside the call. [DllImport("libc")] NAME calls
+         NAME (cs_NAME on the C64 and the X16). So far for c64, cx16, pico2
+         and r4 (ZERO021 elsewhere). ZeroNativeIncludePath: more folders
+         their #include and .include look in. -->
     <!-- ZeroInstructionSet: passed to bflat as -m (x86-64-v3, dotprod, ...). -->
     <!-- ZeroGpu: Metal compiles the program's [RuntimeExport("Name")] methods
          for the GPU as well, as kernels lib/Gpu.cs launches (Gpu.Run("Name", ...)).

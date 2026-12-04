@@ -25,6 +25,7 @@
 #                              samples that fit in it
 #         ./test.sh --riscv    RISC-V (the Pico 2's Hazard3 cores), in QEMU (needs Docker)
 #         ./test.sh --win      Windows x64, under Wine in a container
+#         ./test.sh --win-arm64  Windows arm64, on Windows on arm64, programs built elsewhere (CI)
 #         ./test.sh --mac      macOS, natively (on a Mac with Apple Silicon)
 #         ./test.sh --ios      iOS, in the simulator (on a Mac with Apple Silicon and Xcode's iOS platform)
 #         ./test.sh --android  Android arm64, through adb (a phone, or Android Studio's emulator);
@@ -478,6 +479,7 @@ TEST_TIMEOUT=${ZERO_TEST_TIMEOUT:-900}
 # $1: a label for the report; $2: "native", "wasm", "dos", ...; $3: "check" or "update"
 run_all() {
     local label=$1 target=$2 mode=$3 name out status expected argument input line missing i
+    local timeout_status=142
     local fields=()
     local run=(./run.sh)
     local samples=("${SAMPLES[@]}")
@@ -497,6 +499,7 @@ run_all() {
         done
     fi
     [ "$target" = win ] && run+=(--win)
+    [ "$target" = win-arm64 ] && run+=(--win-arm64)
     [ "$target" = mac ] && run+=(--mac)
     [ "$target" = ios ] && run+=(--ios)
     [ "$target" = android ] && run+=(--android)
@@ -543,7 +546,12 @@ run_all() {
         done
         samples=("${picked[@]}")
     fi
-    if [ "$TEST_TIMEOUT" != 0 ]; then
+    if [ "$TEST_TIMEOUT" != 0 ] && [ "$target" = win-arm64 ]; then
+        # On Windows the alarm stops only Git Bash's stand-in for the program,
+        # not the program itself: Git Bash's timeout stops that too.
+        run=(timeout "$TEST_TIMEOUT" "${run[@]}")
+        timeout_status=124
+    elif [ "$TEST_TIMEOUT" != 0 ]; then
         run=(perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$TEST_TIMEOUT" "${run[@]}")
     fi
 
@@ -565,7 +573,7 @@ run_all() {
         # shellcheck disable=SC2086
         out=$("${run[@]}" "$name" $argument < "$input" 2>&1) || status=$?
         # The C library's puts ends lines with "\r\n" on Windows, as it should.
-        [ "$target" = win ] && out=${out//$'\r'/}
+        [[ "$target" = win* ]] && out=${out//$'\r'/}
         expected=$EXPECTED/$name.txt
         # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
         # nothing grows in place, so the bytes an arena used differ: those
@@ -584,7 +592,7 @@ run_all() {
             grep -v '^Arena used:' "$EXPECTED/$name.txt" > "$expected" || true
         fi
 
-        if [ "$status" = 142 ]; then
+        if [ "$status" = "$timeout_status" ]; then
             echo "FAIL $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
@@ -691,6 +699,9 @@ run_all() {
         if [ "$status" = 0 ]; then
             echo "FAIL Guards $name: the program wasn't stopped"
             failures=$((failures + 1))
+        elif [ "$status" = "$timeout_status" ]; then
+            echo "FAIL Guards $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+            failures=$((failures + 1))
         elif [ -n "$missing" ]; then
             echo "FAIL Guards $name: stopped (exit code $status) without the message \"$missing\""
             echo "$out" | tail -3 | sed 's/^/       /'
@@ -706,10 +717,10 @@ run_all() {
     # the C64, the sample's expected output above is the whole check.)
     if [[ " ${samples[*]} " == *" SmallConsoleError "* ]]; then
         case "$target" in
-            native|mac|win|wasm)
+            native|mac|win|win-arm64|wasm)
                 status=0
                 out=$("${run[@]}" SmallConsoleError < /dev/null 2> /dev/null) || status=$?
-                [ "$target" = win ] && out=${out//$'\r'/}
+                [[ "$target" = win* ]] && out=${out//$'\r'/}
                 expected=$(grep '^out ' "$EXPECTED/SmallConsoleError.txt")
                 if [ "$status" != 0 ] || [ "$out" != "$expected" ]; then
                     echo "FAIL SmallConsoleError without standard error (exit code $status)"
@@ -758,6 +769,9 @@ run_all() {
         out=$("${run[@]}" Fibers overflow < /dev/null 2>&1) || status=$?
         if [ "$status" = 0 ]; then
             echo "FAIL Fibers overflow: the program wasn't stopped"
+            failures=$((failures + 1))
+        elif [ "$status" = "$timeout_status" ]; then
+            echo "FAIL Fibers overflow: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
             failures=$((failures + 1))
         elif { [ "$target" = uefi ] || [ "$target" = dos ]; } && [[ "$out" != *"Fiber 1 overflowed its stack"* ]]; then
             echo "FAIL Fibers overflow: stopped (exit code $status) without the message"
@@ -1092,6 +1106,17 @@ test_win() {
     run_all "Windows x64 (Wine)" win check
 }
 
+# On Windows on arm64 only (CI's windows-arm64-native job), with the programs
+# already in bin/win-arm64: bflat can't run there, and arm64 Wine can't run
+# them elsewhere. Build them with ./build.sh --win-arm64 on Linux or macOS.
+test_win_arm64() {
+    if ! is_windows_arm64; then
+        echo "Error: ./test.sh --win-arm64 runs on Windows on arm64, with bin/win-arm64 built by ./build.sh --win-arm64 elsewhere; this is $(windows_arch_seen)." >&2
+        exit 1
+    fi
+    run_all "Windows arm64" win-arm64 check
+}
+
 # Each program boots the firmware in QEMU: about 11 s each on an arm64 host
 # without KVM, so the samples run in ZERO_UEFI_JOBS processes at once
 # (default: the processors, at most 4), each with its own work folder, and
@@ -1232,6 +1257,7 @@ case "${1:-}" in
     --r4)     test_r4 ;;
     --riscv)  test_riscv ;;
     --win)    test_win ;;
+    --win-arm64) test_win_arm64 ;;
     --mac)    test_mac ;;
     --ios)    test_ios ;;
     --android) test_android ;;
@@ -1299,7 +1325,7 @@ case "${1:-}" in
             echo "(skipping the microcontrollers: run ./setup.sh --arm first)"
         fi
         ;;
-    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --cx16-audio | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
+    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --cx16-audio | --pico2 | --r4 | --win | --win-arm64 | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
 esac
 
 echo

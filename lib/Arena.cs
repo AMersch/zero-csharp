@@ -436,7 +436,17 @@ public partial struct Arena
             return default;
         GCHandle pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         Arena arena;
-        unsafe { arena = FromBuffer((void*)pin.AddrOfPinnedObject(), (nuint)buffer.Length, name, throwOnOutOfMemory); } // SAFETY: pinned for as long as the arena lives
+        try
+        {
+            unsafe { arena = FromBuffer((void*)pin.AddrOfPinnedObject(), (nuint)buffer.Length, name, throwOnOutOfMemory); } // SAFETY: pinned for as long as the arena lives
+        }
+        catch
+        {
+            // A buffer too small throws with throwOnOutOfMemory: the pin
+            // would keep the array for good.
+            unsafe { pin.Free(); } // SAFETY: made above, and nothing kept it
+            throw;
+        }
         if (arena._state == null)
             unsafe { pin.Free(); } // SAFETY: made above, and nothing kept it
         else
@@ -1564,13 +1574,14 @@ public partial struct Arena
         State* state = _state;
         if (state == null)
             return;
-        // Under DebugChecks: no other thread may be inside. Not released:
-        // the state is freed below.
+        // Under DebugChecks: no other thread may be inside. Not released,
+        // as the state is freed below, but off the list of held claims: a
+        // later throw would give back a busy word in freed memory.
         unsafe
         {
             // SAFETY: a non-null state is live.
-            if (ThreadsChecked && state->Poison)
-                Claim(&state->Busy, state, ArenaTwoThreads);
+            if (ThreadsChecked && state->Poison && Claim(&state->Busy, state, ArenaTwoThreads))
+                Forget(&state->Busy);
         }
 
         unsafe
@@ -1980,8 +1991,20 @@ public partial struct Arena
     {
         unsafe
         {
-            // SAFETY: as in Claim; the list is this thread's own.
+            // SAFETY: as in Claim.
             System.Threading.Volatile.Write(ref *busy, 0);
+        }
+        Forget(busy);
+    }
+
+    // Takes busy off this thread's (or fiber's) list of held claims, if it
+    // is there, without giving the claim up: Unclaim, and Destroy, whose
+    // claim ends with the state it is in.
+    static void Forget(nint* busy)
+    {
+        unsafe
+        {
+            // SAFETY: the list is this thread's own; busy is only compared.
             if (!System.Threading.Volatile.Read(ref HeldList.s_any))
                 return;
             HeldClaims* held = Held(make: false);
@@ -2004,8 +2027,10 @@ public partial struct Arena
     // Unclaim after an operation (no finally block runs), so Catch.Run gives
     // back what the operations it jumped out of held (ReleaseClaims), or the
     // next thread to use that arena or collection would find two threads.
-    // More than MaxHeld at once (operations don't nest that deep) aren't
-    // listed. Only where ThreadsChecked: one thread elsewhere.
+    // More than MaxHeld at once (operations nested that deep, as through a
+    // comparer that sets in another Dict) stops the program. Only where
+    // ThreadsChecked: one thread elsewhere. Each fiber has its own list, as
+    // it has its own Catch.Run marks, whose counts index it (SwapClaims).
     struct HeldClaims
     {
         public const int MaxHeld = 16;
@@ -2024,19 +2049,51 @@ public partial struct Arena
 #endif
     }
 
+    // Where this thread keeps its list (the running fiber's, between
+    // switches).
+    static void** HeldSlot()
+    {
+        unsafe
+        {
+#if ZERO_DOTNET
+            fixed (HeldClaims** own = &HeldList.t_held)
+                return (void**)own; // SAFETY: a thread static's address, which doesn't move
+#else
+            // SAFETY: the thread's record (zerocore's), never freed.
+            return System.Runtime.ObjectAllocator.ClaimsOf(System.Runtime.ObjectAllocator.CurrentThreadRecord());
+#endif
+        }
+    }
+
+    // For Fibers, on every switch: puts list (a fiber's, or null for none
+    // yet) in place of the thread's and returns what was there. Nothing to
+    // do until some thread lists a claim, nor where claims don't exist.
+    internal static void* SwapClaims(void* list)
+    {
+        if (!ThreadsChecked || (list == null && !System.Threading.Volatile.Read(ref HeldList.s_any)))
+            return null;
+        unsafe
+        {
+            void** slot = HeldSlot(); // SAFETY: this thread's own
+            void* previous = *slot;
+            *slot = list;
+            return previous;
+        }
+    }
+
+    // A finished fiber's list.
+    internal static void FreeClaims(void* list)
+    {
+        if (list != null)
+            unsafe { free(list); } // SAFETY: from calloc in Held, the fiber's alone
+    }
+
     // This thread's list, made by the first claim; null if it has none.
     static HeldClaims* Held(bool make)
     {
         unsafe
         {
-#if ZERO_DOTNET
-            void** slot;
-            fixed (HeldClaims** own = &HeldList.t_held)
-                slot = (void**)own; // SAFETY: a static's address, which doesn't move
-#else
-            // SAFETY: the thread's record (zerocore's), never freed.
-            void** slot = System.Runtime.ObjectAllocator.ClaimsOf(System.Runtime.ObjectAllocator.CurrentThreadRecord());
-#endif
+            void** slot = HeldSlot(); // SAFETY: this thread's own
             if (*slot == null && make)
             {
                 *slot = calloc(1, (nuint)sizeof(HeldClaims));
@@ -2058,9 +2115,15 @@ public partial struct Arena
         unsafe
         {
             // SAFETY: the list is this thread's own.
+            // A claim not listed would stay held after a throw, and the
+            // next thread to use its arena or collection would stop on it:
+            // stop now instead, saying why.
             HeldClaims* held = Held(make: true);
-            if (held != null && held->Count < HeldClaims.MaxHeld)
-                held->Busy[held->Count++] = (long)busy;
+            if (held == null)
+                Environment.FailFast("Arena.DebugChecks: out of memory for the list of held claims");
+            if (held->Count == HeldClaims.MaxHeld)
+                Environment.FailFast("Arena.DebugChecks: more than 16 arena or collection operations inside each other");
+            held->Busy[held->Count++] = (long)busy;
         }
     }
 

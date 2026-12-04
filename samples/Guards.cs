@@ -52,6 +52,7 @@ public static class Program
             Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
             Console.WriteLine("  threads-arena        one arena allocated from by every thread of a Parallel.For (DebugChecks)");
             Console.WriteLine("  threads-dict         one Dict added to from every thread of a Parallel.For (DebugChecks)");
+            Console.WriteLine("  threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)");
             Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
@@ -154,6 +155,7 @@ public static class Program
             case "threads-list": ThreadsList(); break;
             case "threads-arena": ThreadsArena(); break;
             case "threads-dict": ThreadsDict(); break;
+            case "threads-claims-deep": ThreadsClaimsDeep(); break;
             case "union-no-case": UnionNoCase(); break;
             case "debug-assert": DebugAssert(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
@@ -592,6 +594,33 @@ public static class Program
         Arena shared = Arena.Create(4096, "shared");
         Dict<int, int> squares = Dict<int, int>.Create(shared);
         Parallel.For(0, 1_000_000, squares, static (map, i) => map.Set(i & 1023, i));
+        Console.WriteLine("not caught");
+    }
+
+    // Under DebugChecks, inside a Catch.Run, each thread lists the claims
+    // it holds (a throw gives them back); 17 at once is more than it lists.
+    // A comparer that adds to the next Dict makes them.
+    internal static Dict<int, int, NestedSet>[] s_nested;
+
+    internal struct NestedSet : IEqualityComparer<int>
+    {
+        public bool Equals(int a, int b) => a == b;
+        public int GetHashCode(int depth)
+        {
+            if (depth + 1 < s_nested.Length)
+                s_nested[depth + 1].Set(depth + 1, 0);
+            return depth;
+        }
+    }
+
+    static void ThreadsClaimsDeep()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(4096, "nested");
+        s_nested = new Dict<int, int, NestedSet>[17];
+        for (int i = 0; i < s_nested.Length; i++)
+            s_nested[i] = Dict<int, int, NestedSet>.Create(arena);
+        Catch.Run(static () => s_nested[0].Set(0, 0));
         Console.WriteLine("not caught");
     }
 

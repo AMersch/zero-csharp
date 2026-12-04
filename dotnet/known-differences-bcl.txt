@@ -19,6 +19,8 @@ Catches|a file in use on the I/O thread is closed once its write is done|Catch.R
 Catches|1000 failed attempts in an arena leave nothing behind|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect)
 Catches|an object scope past its arena's maxCapacity throws OutOfMemoryException|objects go to the GC's heap, not to arenas (AllocateObjectsHere has no effect), so no budget runs out
 Catches|100 requests over budget throw the same exception and leave nothing behind|as above: each request's list is made on the GC's heap
+SmallOutOfMemory|the same exception each time|.NET makes an OutOfMemoryException for each throw (lib/'s shim, and the runtime's own for an array too long); zero mode has one, made by the first Catch.Run, so running out never allocates
+SmallOutOfMemory|100 more leave nothing behind|as above: each throw allocates a new exception on .NET
 Core|?AlignedAlloc, AlignedFree|the check expects NativeMemory.AlignedAlloc's memory zeroed, which zerocore's is; .NET's is whatever was there, zero or not
 Strings|scratch: only the result is kept|an arena string takes one more word on .NET: the header every .NET object has in front, which zero mode's objects don't
 Numerics|?Cbrt|.NET's Math.Cbrt is the C library's cbrt: glibc's answer isn't the one the check expects, macOS's is

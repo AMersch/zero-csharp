@@ -113,7 +113,11 @@ namespace System.Runtime
                         *(MethodTable**)memory = type;
                         Exception.MessageOf(Unsafe.As<nint, Exception>(ref memory)) = OutOfMemoryException.DefaultMessage;
                         // Before s_outOfMemory, for threads already running.
-                        System.Threading.Volatile.Write(ref s_outOfMemoryException, memory);
+                        // Threads making their first Catch.Run at once: one
+                        // wins, and the others free theirs, so every throw
+                        // has the same exception.
+                        if (System.Threading.Interlocked.CompareExchange(ref s_outOfMemoryException, memory, 0) != 0)
+                            Platform.free((void*)memory);
                     }
                 }
                 if (s_outOfMemoryException != 0)

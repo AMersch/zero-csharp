@@ -38,7 +38,12 @@ namespace System
             result._type = type;
             Entry* entry = (Entry*)Platform.calloc(1, (nuint)sizeof(Entry));
             if (entry == null)
-                RuntimeExports.OutOfMemory(); // nothing changed yet: safe to throw
+            {
+                // Nothing has the Type yet: freed before the throw, or each
+                // retry in a Catch.Run would leave one behind.
+                Platform.free((void*)System.Runtime.CompilerServices.Unsafe.As<Type, nint>(ref result));
+                RuntimeExports.OutOfMemory();
+            }
             entry->Key = type;
             entry->Value = result;
             // Two threads may add the same type; == compares the method tables,

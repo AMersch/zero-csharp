@@ -685,6 +685,23 @@ public static class Program
             "and an ArenaList that grew past it is unchanged, and usable from another thread");
         unsafe { listArena.Destroy(); } // SAFETY: nothing from it is used after this
 
+        // Destroy under DebugChecks claims the arena and frees the claim with
+        // it: off the list of held claims, or a throw later in the same
+        // Catch.Run would give back a busy word in freed memory (a crash
+        // with guard pages), and 17 of them would fill the list.
+        Arena.DebugChecks = true;
+        e = Catch.Run(static () =>
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                Arena brief = Arena.Create(256);
+                unsafe { brief.Destroy(); } // SAFETY: nothing from it is used
+            }
+            throw new InvalidOperationException("after the arenas");
+        });
+        Arena.DebugChecks = false;
+        Check(e is InvalidOperationException, "20 arenas destroyed in a Catch.Run under DebugChecks, then a throw");
+
         // What .NET throws OutOfMemoryException for without running out:
         // an array or a string longer than any can be.
         e = Catch.Run(() => Opaque(new byte[Opaque(0x7FFFFFFA)].Length));

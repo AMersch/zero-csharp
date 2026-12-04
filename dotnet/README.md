@@ -78,6 +78,7 @@ and output, and the TLS cases. In short:
 
 - **Objects are the garbage collector's.** `Arena.AllocateObjectsHere` has no effect, so nothing
   measures "0 bytes on the heap", and the checks for objects used after their scope find nothing.
+  Nor does an arena's `maxCapacity` limit a request's objects: the budget checks fail.
 - **A throw unwinds.** Catch and finally blocks and `using` disposals between the throw and
   `Catch.Run` run on .NET; zero mode jumps over them.
 - **`Catch.Run` catches more.** .NET turns a null dereference into a NullReferenceException,

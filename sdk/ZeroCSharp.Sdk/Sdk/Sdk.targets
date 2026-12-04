@@ -449,7 +449,7 @@
            Text="NativeLib '$(NativeLib)' isn't supported: Zero C# builds shared libraries (NativeLib=Shared)." />
     <Error Condition="'$(OutputType)' != 'Library'"
            Text="NativeLib=Shared builds a native library: set OutputType to Library (it's '$(OutputType)')." />
-    <Error Condition="!$(_ZeroKnownTargets.Contains(';$(ZeroTarget);'))"
+    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64'"
            Text="A native library (NativeLib=Shared) builds for linux-x64, linux-arm64, win-x64 or osx-arm64; ZeroTarget '$(ZeroTarget)' has no shared libraries." />
   </Target>
 
@@ -483,7 +483,7 @@
            Text="Zero C# builds on Apple Silicon Macs, not Intel ones; build on an Apple Silicon Mac, Linux (x64 or arm64) or Windows x64." />
     <Error Condition="'$(ZeroHostRid)' == '' and !$([MSBuild]::IsOSPlatform('OSX'))"
            Text="Zero C# can't make native programs on this machine yet; build on Linux (x64 or arm64), Windows x64 or an Apple Silicon Mac." />
-    <Error Condition="'$(ZeroTarget)' != 'linux-x64' and '$(ZeroTarget)' != 'linux-arm64' and '$(ZeroTarget)' != 'win-x64' and '$(ZeroTarget)' != 'osx-arm64' and '$(ZeroTarget)' != 'iossimulator-arm64' and '$(ZeroTarget)' != 'android-arm64' and '$(ZeroTarget)' != 'uefi-x64' and '$(ZeroTarget)' != 'uefi-arm64' and '$(ZeroTarget)' != 'c64' and '$(ZeroTarget)' != 'cx16' and '$(ZeroTarget)' != 'pico2' and '$(ZeroTarget)' != 'r4'"
+    <Error Condition="!$(_ZeroKnownTargets.Contains(';$(ZeroTarget);'))"
            Text="ZeroTarget '$(ZeroTarget)' isn't supported. Use one of: $(_ZeroKnownTargets.Trim(';').Replace(';', ', '))." />
     <Error Condition="('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16') and '$(ZeroHostRid)' == 'linux-arm64'"
            Text="ZeroTarget $(ZeroTarget) builds on Linux x64, Windows x64 or an Apple Silicon Mac: llvm-mos, the compiler for the 6502, has no build for Linux arm64." />

@@ -140,7 +140,8 @@ address the program starts at (`__ehdr_start` in that list on Linux, `0x10000000
 subtract one, and the method is the last one in the list at or below that address. (On Windows there is no symbol table
 for `nm` to read: a Debug build's names are in the `.pdb` beside the program, which Microsoft's
 debugger reads, but no tool here turns the offsets into names yet.) In this repository,
-`run.sh` does that for you, with the copy that `build.sh` keeps of each program before stripping it:
+`run.sh` does that for you, with the symbols `build.sh` keeps for each program (the linker's map, or a
+copy from before stripping):
 
 ```text
 Unhandled exception: the queue is empty

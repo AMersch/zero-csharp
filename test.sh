@@ -704,13 +704,13 @@ run_all() {
     # methods from the symbols the build kept (Environment.FailFast,
     # scripts/symbolize.py): Guards' "throw" case throws in Throw, which Main
     # called. (The other targets print no trace, or the C64's own.)
-    # Naming needs python3 and an nm that reads the program (a Linux x64
-    # host's GNU nm may not read arm64 programs: NM=llvm-nm then); without
-    # them run.sh shows the offsets only, and the check is skipped.
+    # Naming needs python3, and on macOS and iOS nm (Xcode's); without them
+    # run.sh shows the offsets only, and the check is skipped.
     local symbols= why=
     case "$target" in
-        native) symbols=bin/sym/Guards ;;
-        mac|ios|android) symbols=bin/$target/sym/Guards ;;
+        native) symbols=bin/sym/Guards.map ;;
+        android) symbols=bin/android/sym/Guards.map ;;
+        mac|ios) symbols=bin/$target/sym/Guards ;;
         win) symbols=bin/win/Guards.map ;;
     esac
     if [ -n "$symbols" ]; then

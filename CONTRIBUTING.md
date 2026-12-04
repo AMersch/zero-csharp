@@ -140,9 +140,10 @@ case in `tests/expected/Guards.fail` and requires a non-zero exit code and the m
 new guard needs a case in the sample and a line in that file.
 
 A program stopped that way also prints where it was: `at +0x13cc +0x1445c ...`, offsets of the calls
-it was in (`Environment.FailFast`; Linux, macOS, Windows, iOS, Android). `build.sh` keeps a copy of
-each program with its symbols (`bin/sym/`, `bin/mac/sym/`, `bin/ios/sym/`, `bin/android/sym/`, and
-`bin/win/<Sample>.map`), and `run.sh` turns the line into method names with
+it was in (`Environment.FailFast`; Linux, macOS, Windows, iOS, Android). `build.sh` keeps each program's
+symbols: the linker's map on Linux, Android and Windows (`bin/sym/<Sample>.map`,
+`bin/android/sym/`, `bin/win/<Sample>.map`), a copy from before `strip` on macOS and iOS
+(`bin/mac/sym/`, `bin/ios/sym/`). `run.sh` turns the line into method names with
 `scripts/symbolize.py`. `test.sh` checks that `Guards throw` names `Throw` and `Main`.
 
 On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.

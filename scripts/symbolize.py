@@ -6,7 +6,7 @@ the return addresses of the calls the program was in, innermost first, as
 offsets from the start of the program. Programs are built without their
 symbols, so this script reads them from what the build kept:
 
-    bin/sym/<Sample>        Linux (an unstripped copy; bin/android/sym too)
+    bin/sym/<Sample>.map    Linux (lld's link map; bin/android/sym too)
     bin/mac/sym/<Sample>    macOS (an unstripped copy; bin/ios/sym too)
     bin/win/<Sample>.map    Windows (lld-link's map)
 
@@ -72,7 +72,42 @@ def read_nm(path):
     return addresses, names, start
 
 
+def read_elf_map(path):
+    """The same from lld's map of an ELF program: "VMA LMA Size Align" and a
+    name, indented by what it is: an output section (".text"), an input
+    section in it, or a symbol. Only symbols in code sections count. The map
+    doesn't list __ehdr_start, but the first section follows the headers at
+    the start of the image, in its first page."""
+    addresses, names, start, code = [], [], None, False
+    line_re = re.compile(r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+[0-9a-f]+\s+\d+ ( *)(\S+)")
+    with open(path, errors="replace") as f:
+        for line in f:
+            m = line_re.match(line)
+            if not m:
+                continue
+            value, depth, name = int(m.group(1), 16), len(m.group(2)), m.group(3)
+            if depth == 0:  # an output section
+                if start is None and value != 0:
+                    start = value & ~0xFFF
+                code = name in (".text", "__managedcode", "__unbox", ".init", ".fini", ".plt") \
+                    or name.startswith(".text.")
+            elif depth >= 16 and code:  # a symbol
+                addresses.append(value)
+                names.append(name)
+    pairs = sorted(zip(addresses, names))
+    return [a for a, _ in pairs], [n for _, n in pairs], start
+
+
 def read_map(path):
+    """lld's map of an ELF program, or lld-link's of a Windows one."""
+    with open(path, errors="replace") as f:
+        first = f.readline()
+    if "VMA" in first and "LMA" in first:
+        return read_elf_map(path)
+    return read_coff_map(path)
+
+
+def read_coff_map(path):
     """The same from lld-link's map: its sections ("0001:00000000 00001950H
     .text  CODE"), then its symbols ("0001:0000e210  name  000000014000f210
     obj"). Only symbols in code sections count."""

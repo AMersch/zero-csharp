@@ -234,8 +234,9 @@ namespace System
         // come first), as offsets from the start of the program, so they mean
         // the same whatever address it was loaded at. Programs are built
         // without their symbols, so the names come from outside: run.sh and
-        // test.sh turn the line into method names with a copy that kept them
-        // (scripts/symbolize.py). Frames outside the program (the C library's,
+        // test.sh turn the line into method names with the symbols build.sh
+        // kept (a link map, or a copy from before stripping;
+        // scripts/symbolize.py). Frames outside the program (the C library's,
         // the loader's) are left out. This code allocates nothing, as the
         // program may be out of memory; but on Linux glibc's backtrace loads
         // its unwinder (libgcc_s) the first time, which allocates. If that

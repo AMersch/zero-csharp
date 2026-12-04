@@ -622,25 +622,21 @@ if [ "$BFLAT_ARCH" = arm64 ]; then
     LINK_FLAGS+=(--ldflags "-z max-page-size=$ARM64_MAX_PAGE_SIZE")
 fi
 # Linux programs are built as releases: without debug information and with no
-# symbol table, and not position-independent, which leaves out the
-# relocations ASLR needs. Together that is 55 to 70% of a program.
-# KEEP_SYMBOLS=1 keeps all three, for gdb or perf. The symbol table is
-# dropped after linking (strip_keeping_symbols), not by the linker, so a copy
-# with it stays in bin/sym/: scripts/symbolize.py names the methods in the
-# trace a failing program prints (Environment.FailFast).
+# symbol table (the linker drops it, so this works whatever the architecture),
+# and not position-independent, which leaves out the relocations ASLR needs.
+# Together that is 55 to 70% of a program. KEEP_SYMBOLS=1 keeps all three,
+# for gdb or perf.
 if [ -z "${KEEP_SYMBOLS:-}" ]; then
-    LINK_FLAGS+=(--no-debug-info --no-pie)
+    LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all)
 fi
 
-# $1: a program just linked. Copies it to bin/sym/ (the directory for the
-# target's programs, then sym/) and, without KEEP_SYMBOLS, takes its symbol
-# table out.
-strip_keeping_symbols() {
-    local program=$1 sym
-    sym=$(dirname "$program")/sym/$(basename "$program")
-    mkdir -p "$(dirname "$sym")"
-    cp "$program" "$sym"
-    [ -n "${KEEP_SYMBOLS:-}" ] || "$BFLAT_DIR/bin/llvm-objcopy" --strip-all "$program"
+# $1: a program to link. The flags that make the linker write its map next to
+# it, in sym/<name>.map (bin/sym/Guards.map): every symbol's address, which
+# scripts/symbolize.py names the methods in the trace a failing program
+# prints with (Environment.FailFast), though the program has no symbols.
+link_map() {
+    mkdir -p "$(dirname "$1")/sym"
+    echo --ldflags "-Map=$(dirname "$1")/sym/$(basename "$1").map"
 }
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
@@ -761,14 +757,13 @@ build_native() {
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
             "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(link_map "bin/$name") -o "bin/$name" --verbose 2>&1 \
                 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
             "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(link_map "bin/$name") -o "bin/$name"
         fi
-        strip_keeping_symbols "bin/$name"
     done
 }
 
@@ -1475,9 +1470,9 @@ build_android() {
     build_core "$CORE"
     BFLAT_ARCH=arm64 CORE_NATIVE=$ANDROID_OBJ/zerocore.o build_core_native
     build_lib
-    # Stripped as the Linux programs are (strip_keeping_symbols), but
-    # position-independent: Android runs nothing else.
-    [ -z "${KEEP_SYMBOLS:-}" ] && strip=(--no-debug-info)
+    # Stripped as the Linux programs are, but position-independent: Android
+    # runs nothing else. A link map in bin/android/sym (link_map).
+    [ -z "${KEEP_SYMBOLS:-}" ] && strip=(--no-debug-info --ldflags --strip-all)
     for name in "$@"; do
         echo "[bflat] $name -> bin/android/$name"
         # 16 KB pages: Android 15 and later run on phones with them, and
@@ -1486,8 +1481,7 @@ build_android() {
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os linux --arch arm64 --libc bionic \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") "${strip[@]}" \
-            --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" -o "bin/android/$name"
-        strip_keeping_symbols "bin/android/$name"
+            --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" $(link_map "bin/android/$name") -o "bin/android/$name"
     done
 }
 
@@ -1820,8 +1814,7 @@ build_cuda_link() {
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
             "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" \
-            --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl -o "bin/cuda/$name"
-        strip_keeping_symbols "bin/cuda/$name"
+            --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl $(link_map "bin/cuda/$name") -o "bin/cuda/$name"
     done
 }
 

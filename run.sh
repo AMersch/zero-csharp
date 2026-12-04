@@ -34,7 +34,7 @@ if [ /dev/stdout -ef /dev/stderr ]; then
     joined=(sh -c 'exec "$@" 2>&1' sh)
 fi
 
-# $1: the symbols the build kept for the program (bin/sym/<Sample>,
+# $1: the symbols the build kept for the program (bin/sym/<Sample>.map,
 # bin/mac/sym/<Sample>, bin/win/<Sample>.map); the rest: the command. Runs it
 # with the trace a failing program prints ("at +0x13cc ...", see
 # Environment.FailFast) turned into method names by scripts/symbolize.py,
@@ -50,7 +50,7 @@ fi
 with_names() {
     local symbols=$1 fifo program filter status
     shift
-    if [ ! -e "$symbols" ] || ! command -v python3 > /dev/null; then
+    if [ ! -e "$symbols" ] || ! command -v python3 > /dev/null || ! command -v perl > /dev/null; then
         exec "$@"
     fi
     if [[ "$symbols" != *.map ]] && ! command -v "${NM:-nm}" > /dev/null; then
@@ -59,16 +59,18 @@ with_names() {
     fifo=$(mktemp -u "${TMPDIR:-/tmp}/zero-run.XXXXXX")
     mkfifo "$fifo"
     trap 'rm -f "$fifo"' EXIT
-    # Explicit redirections: a background job of a script would otherwise
-    # read /dev/null instead of run.sh's standard input.
+    # A script's background job reads /dev/null and ignores Ctrl-C (SIGINT),
+    # which bash can't undo there: the explicit redirection keeps run.sh's
+    # standard input, and perl gives the program SIGINT's default back.
+    local default_int=(perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "$ARGV[0]: $!\n"')
     if [ ${#joined[@]} -gt 0 ] && [ ! -t 1 ]; then
         python3 scripts/symbolize.py "$symbols" < "$fifo" &
         filter=$!
-        "$@" < /dev/stdin > "$fifo" 2>&1 &
+        "${default_int[@]}" "$@" < /dev/stdin > "$fifo" 2>&1 &
     else
         python3 scripts/symbolize.py "$symbols" < "$fifo" >&2 &
         filter=$!
-        "$@" < /dev/stdin 2> "$fifo" &
+        "${default_int[@]}" "$@" < /dev/stdin 2> "$fifo" &
     fi
     program=$!
     trap 'kill -ALRM "$program" 2> /dev/null' ALRM
@@ -145,7 +147,7 @@ fi
 
 if [ "${1:-}" = --android ]; then
     shift
-    with_names "bin/android/sym/${1:-}" android/run.sh "$@"
+    with_names "bin/android/sym/${1:-}.map" android/run.sh "$@"
 fi
 
 if [ "${1:-}" = --gpu ]; then
@@ -193,7 +195,7 @@ if [ "$wasm" = 1 ]; then
     symbols=none
 else
     command=("./bin/$name" "$@")
-    symbols=bin/sym/$name
+    symbols=bin/sym/$name.map
 fi
 
 if [ "$(uname -s)" = Darwin ]; then

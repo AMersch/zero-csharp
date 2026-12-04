@@ -68,12 +68,37 @@ namespace System.Runtime.CompilerServices
         public static void SkipInit<T>(out T value) => SkipInit(out value);
 
         // A T at any address, aligned or not: what BinaryPrimitives reads and
-        // writes file formats with.
+        // writes file formats with, and MemoryMarshal.Read and Write.
+#if WASM
+        // In the WASM build, which DOS, the C64 and the microcontrollers
+        // share, NativeAOT-LLVM gives the intrinsics the type's natural
+        // alignment, so LLVM is free to use instructions that need it: on a
+        // Cortex-M a long at an odd address became an LDRD/STRD, and a float
+        // a VLDR/VSTR, which fault. Copying bytes tells LLVM the alignment is
+        // 1; it still loads whole words where that's safe.
+        public static T ReadUnaligned<T>(ref readonly byte source)
+        {
+            T value;
+            SkipInit(out value);
+            ref byte to = ref As<T, byte>(ref value);
+            for (int i = 0; i < sizeof(T); i++)
+                Add(ref to, i) = Add(ref AsRef(in source), i);
+            return value;
+        }
+
+        public static void WriteUnaligned<T>(ref byte destination, T value)
+        {
+            ref byte from = ref As<T, byte>(ref value);
+            for (int i = 0; i < sizeof(T); i++)
+                Add(ref destination, i) = Add(ref from, i);
+        }
+#else
         [Intrinsic]
         public static T ReadUnaligned<T>(ref readonly byte source) => ReadUnaligned<T>(in source);
 
         [Intrinsic]
         public static void WriteUnaligned<T>(ref byte destination, T value) => WriteUnaligned(ref destination, value);
+#endif
     }
 
     public static unsafe partial class RuntimeHelpers

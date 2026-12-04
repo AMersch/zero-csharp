@@ -262,9 +262,9 @@ repository:
 | `scratch-outer-scope` | an outer `Arena.Scratch` scope allocated from inside a nested one | no |
 | `list-index` | a list index out of range | no |
 | `builder-index` | a `StrBuilder` index out of range | no |
-| `out-of-memory` | an allocation the system can't satisfy, in a `stopOnOutOfMemory` arena | no |
-| `arena-limit` | an allocation past a `stopOnOutOfMemory` arena's `maxCapacity` | no |
-| `buffer-full` | an allocation that doesn't fit in a `stopOnOutOfMemory` arena from `FromBuffer` | no |
+| `out-of-memory` | an allocation the system can't satisfy, in a `throwOnOutOfMemory` arena | no |
+| `arena-limit` | an allocation past a `throwOnOutOfMemory` arena's `maxCapacity` | no |
+| `buffer-full` | an allocation that doesn't fit in a `throwOnOutOfMemory` arena from `FromBuffer` | no |
 | `scratch-limit` | an `Arena.Scratch` callback that allocates past `Arena.ScratchMaxCapacity` | no |
 | `scratch-buffer-full` | an `Arena.Scratch` callback that allocates past the end of the buffer it was given | no |
 | `scratch-stack-full` | an `Arena.ScratchOnStack` callback that allocates more than the size it asked for | no |
@@ -312,32 +312,34 @@ That check can miss an ended mark once enough has been allocated again to cover 
 block by any path, early returns included, restores the mark. The `grew-in-place` excerpt above shows
 the pattern. `OpenScope` is `unsafe` because everything allocated inside the block dangles after it.
 
-## Stop instead of checking for null
+## Throw instead of checking for null
 
 By default a failed allocation returns null, and `Add` or `Set` on a collection returns false. An arena
-created with `stopOnOutOfMemory: true` ends the program with a message instead, so nothing built on it
-has to check:
+created with `throwOnOutOfMemory: true` throws an `OutOfMemoryException` instead, so nothing built on it
+has to check. With no [`Catch.Run`](recover-from-errors.html#out-of-memory) waiting, that ends the
+program with a message:
 
 <!-- sample: samples/Guards.cs out-of-memory -->
 ```csharp
-Arena arena = Arena.Create(256, "small", stopOnOutOfMemory: true);
+Arena arena = Arena.Create(256, "small", throwOnOutOfMemory: true);
 // Half the address space: no system has that much to give.
 arena.Alloc(~(nuint)0 / 2);
 ```
 
-Use it wherever the program couldn't carry on anyway. It matters most on DOS and WebAssembly, where
+Use it wherever the code couldn't carry on anyway. It matters most on DOS and WebAssembly, where
 memory really does run out. Requests that are wrong in themselves, such as a bad alignment or a
 negative count, still return null.
 
 ## Stop at a budget
 
-On Linux and macOS, memory almost never runs out the way `stopOnOutOfMemory` can see: malloc says yes,
+On Linux and macOS, memory almost never runs out the way `throwOnOutOfMemory` can see: malloc says yes,
 and a runaway loop grows the arena until the system kills the program, with no message. Give the arena
-a `maxCapacity` and it stops there instead, saying which arena and why:
+a `maxCapacity` and it stops there instead, saying which arena and why (or, inside `Catch.Run`, throws
+an `OutOfMemoryException` you can [recover from](recover-from-errors.html#out-of-memory)):
 
 <!-- sample: samples/Guards.cs arena-limit -->
 ```csharp
-Arena arena = Arena.Create(256, "budget", stopOnOutOfMemory: true,
+Arena arena = Arena.Create(256, "budget", throwOnOutOfMemory: true,
     maxCapacity: 1024);
 arena.Alloc(600);  // fits
 arena.Alloc(600);  // 1200 bytes in all: past the limit
@@ -347,7 +349,8 @@ The message is `Arena: out of memory (it reached its maxCapacity)`. An arena fro
 same way when its buffer is full, with `Arena: out of memory (its buffer is full)`. See
 [Running out of memory](../concepts/memory.html#running-out-of-memory).
 
-`Arena.Scratch` arenas always stop the program when memory runs out. `Arena.ScratchMaxCapacity` gives
+`Arena.Scratch` arenas always throw when memory runs out, which ends the program unless a `Catch.Run`
+is waiting. `Arena.ScratchMaxCapacity` gives
 them a budget too, and the message names the arena `"scratch"`:
 
 <!-- sample: samples/Guards.cs scratch-limit -->

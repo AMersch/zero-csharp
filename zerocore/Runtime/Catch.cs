@@ -33,6 +33,7 @@
 using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Internal.Runtime;
 
 namespace System.Runtime
 {
@@ -45,6 +46,7 @@ namespace System.Runtime
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
         public bool Inner;           // one of zerocore's own (Lazy's): it has no Handles
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
+        public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
     }
 
     internal static unsafe class CatchFrames
@@ -77,6 +79,11 @@ namespace System.Runtime
         internal static delegate*<object, void> s_throw;                              // Throw
         internal static delegate*<void*, void*> s_swap;                               // Swap
         internal static delegate*<RuntimeFailure, string, void> s_fail;               // Fail
+        internal static delegate*<void> s_outOfMemory;                                // ThrowOutOfMemory
+        // lib/Arena.cs's, set once a thread holds a DebugChecks claim: how
+        // many this thread holds, and give back those past a count.
+        internal static delegate*<int> s_claimCount;
+        internal static delegate*<int, void> s_releaseClaims;
         private static delegate*<CatchFrame*, void> s_freeOwned;                      // FreeOwned, set by Own
 
         [RuntimeImport("*", "ZeroCatchCall"), MethodImpl(MethodImplOptions.InternalCall)]
@@ -93,6 +100,24 @@ namespace System.Runtime
         {
             if (s_throw == null)
             {
+                // Straight from calloc, whatever allocator is set, with no
+                // constructor to run: a few bytes of code, where `new` under
+                // Lasting() cost a C64 800. Without memory even for that,
+                // running out goes on ending the program.
+                if (s_outOfMemoryException == 0)
+                {
+                    MethodTable* type = MethodTable.Of<OutOfMemoryException>();
+                    nint memory = (nint)Platform.calloc(1, type->BaseSize);
+                    if (memory != 0)
+                    {
+                        *(MethodTable**)memory = type;
+                        Exception.MessageOf(Unsafe.As<nint, Exception>(ref memory)) = OutOfMemoryException.DefaultMessage;
+                        // Before s_outOfMemory, for threads already running.
+                        System.Threading.Volatile.Write(ref s_outOfMemoryException, memory);
+                    }
+                }
+                if (s_outOfMemoryException != 0)
+                    s_outOfMemory = &ThrowOutOfMemory;
                 s_swap = &Swap;
                 s_fail = &Fail;
                 s_throw = &Throw;
@@ -107,6 +132,13 @@ namespace System.Runtime
         {
             frame->Exception = null;
             frame->Natives = null;
+            // Claims exist only with 64-bit pointers (lib's ThreadsChecked):
+            // elsewhere this is left out while compiling (240 bytes on the C64).
+            if (sizeof(nuint) == 8)
+            {
+                delegate*<int> claimCount = s_claimCount;
+                frame->Claims = claimCount != null ? claimCount() : 0;
+            }
             frame->Outer = t_innermost;
             t_innermost = frame;
             ZeroCatchCall(&frame->Saved, body, argument);
@@ -168,8 +200,36 @@ namespace System.Runtime
             if (frame == null)
                 return;
             frame->Exception = exception as Exception ?? new NullReferenceException();
+            // Before the jump, while the frames it leaves are still there:
+            // an arena in a stackalloc'd buffer keeps its busy word in them.
+            if (sizeof(nuint) == 8)
+            {
+                delegate*<int, void> releaseClaims = s_releaseClaims;
+                if (releaseClaims != null)
+                    releaseClaims(frame->Claims);
+            }
             t_innermost = frame->Outer;
             ZeroCatchJump(frame->Saved);
+        }
+
+        // The one OutOfMemoryException every out-of-memory throws, made by
+        // the first Run: making one when memory has run out could fail too.
+        // It holds nothing that changes, so threads can share it.
+        // Its address: an object reference would be the class's first GC
+        // static, whose access code cost a C64 some 300 bytes.
+        private static nint s_outOfMemoryException;
+
+        // From the places that run out of memory (RuntimeExports' allocation,
+        // an arena made with throwOnOutOfMemory): back to the innermost mark
+        // with s_outOfMemoryException, or return if there's none, and the
+        // caller stops the program with its own message, as it always did.
+        // Not through RhpThrowEx: with no mark that makes a message, which
+        // would allocate where nothing can.
+        private static void ThrowOutOfMemory()
+        {
+            nint made = System.Threading.Volatile.Read(ref s_outOfMemoryException);
+            if (made != 0) // 0 only on a thread that saw s_outOfMemory first: its caller stops
+                Throw(Unsafe.As<nint, Exception>(ref made));
         }
 
         // From ThrowHelpers.Fail (Runtime/Startup.cs): the exception .NET

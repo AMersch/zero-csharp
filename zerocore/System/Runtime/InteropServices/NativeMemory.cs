@@ -106,7 +106,12 @@ namespace System.Runtime.InteropServices
             // crash on such a request instead of returning null.
             void* block = byteCount > (nuint)nint.MaxValue ? null : Platform.calloc(byteCount == 0 ? 1 : byteCount, 1);
             if (block == null)
+            {
+                // .NET throws OutOfMemoryException: so does a waiting Catch.Run
+                // get one (realloc's block is still the caller's).
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 Environment.FailFast("NativeMemory: out of memory");
+            }
             return block;
         }
 
@@ -115,7 +120,12 @@ namespace System.Runtime.InteropServices
             // Never 0: realloc(p, 0) may free p and return null (glibc does).
             void* block = byteCount > (nuint)nint.MaxValue ? null : Platform.realloc(ptr, byteCount == 0 ? 1 : byteCount);
             if (block == null)
+            {
+                // .NET throws OutOfMemoryException: so does a waiting Catch.Run
+                // get one (realloc's block is still the caller's).
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 Environment.FailFast("NativeMemory: out of memory");
+            }
             return block;
         }
     }

@@ -25,9 +25,14 @@ namespace System.Runtime
         // No longer than Array.MaxLength, where .NET throws OutOfMemoryException;
         // and the size in bytes must fit (ArraySize).
         [RuntimeExport("RhpNewArray")]
+        //
+        // A negative length is the program's bug, not memory running out:
+        // OverflowException, as in .NET (ThrowHelpers.Fail).
         internal static object RhpNewArray(MethodTable* type, int length)
 #if MOS6502
         {
+            if (length < 0)
+                ThrowHelpers.ThrowOverflowException();
             // ArraySize's own limit covers a negative length and a long one,
             // and a second maximum argument would cost the C64 some 60 bytes.
             object array = Allocate(type, ArraySize(type, length));
@@ -35,16 +40,28 @@ namespace System.Runtime
             return array;
         }
 #else
-            => NewArray(type, length, ArrayMaxLength);
+        {
+            if (length < 0)
+                ThrowHelpers.ThrowOverflowException();
+            return NewArray(type, length, ArrayMaxLength);
+        }
 
         // One place that refuses a length, for arrays and (with its own,
         // shorter maximum) strings: each call to FailFast costs some 30 bytes.
         internal static object NewArray(MethodTable* type, int length, int maxLength)
         {
-            // A negative length too (string.Concat passes a wrapped total). On
-            // 16-bit pointers ArraySize's own limit covers it.
+            // A negative length too, for strings (string.Concat passes a
+            // wrapped total: too long, not a bug). On 16-bit pointers
+            // ArraySize's own limit covers it.
             if (sizeof(nuint) != 2 && (uint)length > (uint)maxLength)
-                Environment.FailFast("Out of memory");
+            {
+                // As .NET 11: a string longer than the longest is
+                // OverflowException ("x".PadLeft(int.MaxValue)); an array
+                // past Array.MaxLength, or a wrapped total, OutOfMemoryException.
+                if (length > 0 && maxLength != ArrayMaxLength)
+                    ThrowHelpers.ThrowOverflowException();
+                OutOfMemory();
+            }
             object array = Allocate(type, ArraySize(type, length));
             Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
             return array;
@@ -72,14 +89,14 @@ namespace System.Runtime
                 // Past 2 GB, as .NET refuses there: an allocator that rounds
                 // a size up (by 8 for objects) would wrap one near 4 GB.
                 if (size > int.MaxValue)
-                    Environment.FailFast("Out of memory");
+                    OutOfMemory();
                 return (nuint)size;
             }
             if ((uint)length > 0xFFFF)
-                Environment.FailFast("Out of memory");
+                OutOfMemory();
             uint small = (uint)type->BaseSize + (uint)length * component;
             if (small > 0xFFFF)
-                Environment.FailFast("Out of memory");
+                OutOfMemory();
             return (nuint)small;
         }
 
@@ -198,9 +215,31 @@ namespace System.Runtime
             System.Threading.Interlocked.Add(ref s_allocatedBytes, (long)type->BaseSize);
             nint memory = (nint)Platform.calloc(1, type->BaseSize);
             if (memory == 0)
-                Environment.FailFast("Out of memory");
+                OutOfMemory();
             *(MethodTable**)memory = type;
             return Unsafe.As<nint, object>(ref memory);
+        }
+
+        // Memory ran out, or an object would be longer than any can be (.NET
+        // throws OutOfMemoryException for both): back to the innermost
+        // Catch.Run with an OutOfMemoryException, or with none, the end of
+        // the program. One function, so each place costs a call, not a
+        // message and FailFast's arguments.
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void OutOfMemory()
+        {
+            ThrowOutOfMemoryIfCaught();
+            Environment.FailFast("Out of memory");
+        }
+
+        // The first half of that, for a place with a message of its own to
+        // stop with when no Catch.Run is waiting (lib/Arena.cs).
+        internal static void ThrowOutOfMemoryIfCaught()
+        {
+            delegate*<void> toCatch = CatchFrames.s_outOfMemory;
+            if (toCatch != null)
+                toCatch(); // returns only if no Catch.Run is waiting
         }
 
         // Every byte allocated with calloc so far, for GC.GetTotalAllocatedBytes.
@@ -232,7 +271,7 @@ namespace System.Runtime
                 memory = (nint)Platform.calloc(1, size);
             }
             if (memory == 0)
-                Environment.FailFast("Out of memory");
+                OutOfMemory();
             return memory;
         }
     }

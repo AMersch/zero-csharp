@@ -37,9 +37,9 @@ public static class Program
             Console.WriteLine("  span-index           a span index out of range");
             Console.WriteLine("  span-slice           a span slice that ends past the span");
             Console.WriteLine("  copy-too-short       a span copied into a shorter one");
-            Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)");
-            Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)");
-            Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)");
+            Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)");
+            Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)");
+            Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)");
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
@@ -428,7 +428,7 @@ public static class Program
     static void OutOfMemory()
     {
         // docs:out-of-memory
-        Arena arena = Arena.Create(256, "small", stopOnOutOfMemory: true);
+        Arena arena = Arena.Create(256, "small", throwOnOutOfMemory: true);
         // Half the address space: no system has that much to give.
         arena.Alloc(~(nuint)0 / 2);
         // docs:end
@@ -437,7 +437,7 @@ public static class Program
     static void ArenaLimit()
     {
         // docs:arena-limit
-        Arena arena = Arena.Create(256, "budget", stopOnOutOfMemory: true,
+        Arena arena = Arena.Create(256, "budget", throwOnOutOfMemory: true,
             maxCapacity: 1024);
         arena.Alloc(600);  // fits
         arena.Alloc(600);  // 1200 bytes in all: past the limit
@@ -449,7 +449,7 @@ public static class Program
         Span<byte> memory = stackalloc byte[512];
         Arena arena;
         // SAFETY: the arena isn't used after this method returns.
-        unsafe { arena = Arena.FromBuffer(memory, "buffer", stopOnOutOfMemory: true); }
+        unsafe { arena = Arena.FromBuffer(memory, "buffer", throwOnOutOfMemory: true); }
         arena.Alloc(1000);
     }
 

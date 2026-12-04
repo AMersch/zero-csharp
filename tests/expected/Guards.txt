@@ -13,9 +13,9 @@ Usage: Guards <case>, where the case is one of:
   span-index           a span index out of range
   span-slice           a span slice that ends past the span
   copy-too-short       a span copied into a shorter one
-  out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)
-  arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)
-  buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)
+  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)
+  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)
+  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)
   lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
   lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
   scope-not-created    AllocateObjectsHere on an arena that was never created

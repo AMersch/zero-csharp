@@ -38,7 +38,7 @@ namespace System
             result._type = type;
             Entry* entry = (Entry*)Platform.calloc(1, (nuint)sizeof(Entry));
             if (entry == null)
-                Environment.FailFast("Out of memory");
+                RuntimeExports.OutOfMemory(); // nothing changed yet: safe to throw
             entry->Key = type;
             entry->Value = result;
             // Two threads may add the same type; == compares the method tables,

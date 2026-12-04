@@ -559,8 +559,9 @@ run_all() {
         # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.GuardPages
         # on. These two use freed memory on purpose, to show what a stale
         # pointer reads, so with it they are stopped, as they must be.
-        # ZERO_GUARDS=1 (build.sh) turns guard pages on at the first arena too.
-        if { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && { [ "$name" = Arena ] || [ "$name" = Refs ]; }; then
+        # (With ZERO_GUARDS they turn guard pages off before their first
+        # arena, which that build allows.)
+        if [ -n "${ZERO_GUARD_PAGES:-}" ] && { [ "$name" = Arena ] || [ "$name" = Refs ]; }; then
             echo "skip $name (uses freed memory on purpose)"
             continue
         fi

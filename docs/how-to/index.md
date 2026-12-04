@@ -113,6 +113,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   Metal (or, newer, an NVIDIA GPU through CUDA), threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
 - [Run a language model](run-a-language-model.html): a small Llama-style model, compiled into the
   program, telling stories on every target, DOS and UEFI included.
+- [Write C and assembly](write-c-and-assembly.html): a routine in C or assembly for the targets that
+  need it, C# for the rest, picked at build time by a feature switch.
 
 ## Organizing code
 

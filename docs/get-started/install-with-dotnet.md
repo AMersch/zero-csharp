@@ -308,10 +308,23 @@ On a Claude Code older than 2.1.275, add the marketplace first:
 ```
 
 From a shell, the same is `claude plugin marketplace add OnurGumus/zero-csharp`, then
-`claude plugin install zero-csharp@zero-csharp`. Add `--scope project` to the install to record
-the plugin in the project's `.claude/settings.json`, so everyone who clones the project is offered
-it. In the Claude desktop app, **Customize > Plugins > Add marketplace** takes the same
-`OnurGumus/zero-csharp`.
+`claude plugin install zero-csharp@zero-csharp`. In the Claude desktop app,
+**Customize > Plugins > Add marketplace** takes the same `OnurGumus/zero-csharp`.
+
+To offer the plugin to everyone who clones your project, put both the marketplace and the plugin
+in the project's `.claude/settings.json`. Claude Code asks each of them to install it once they
+trust the folder:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "zero-csharp": {
+      "source": { "source": "github", "repo": "OnurGumus/zero-csharp" }
+    }
+  },
+  "enabledPlugins": { "zero-csharp@zero-csharp": true }
+}
+```
 
 Claude Code uses the skill by itself when a project uses `ZeroCSharp.Sdk` or you ask for a
 zero-mode program, and `/zero-csharp:zero-csharp` starts it by name. It needs `git` to fetch the

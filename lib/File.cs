@@ -36,6 +36,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Mos;
 
 /// <summary>
 /// An open file, or a file that couldn't be opened (IsOpen is false). A handle: copies
@@ -539,8 +540,8 @@ public partial struct File
     }
 
     /// <summary>
-    /// Reads a whole UTF-8 file into a string in <paramref name="arena"/>. Bytes that
-    /// aren't UTF-8 become U+FFFD. Returns false, and null, if the file can't be opened or
+    /// Reads a whole file into a string in <paramref name="arena"/>: UTF-8, or UTF-16 or
+    /// UTF-32 when it starts with that byte order mark. Bytes that aren't valid become U+FFFD. Returns false, and null, if the file can't be opened or
     /// read, or the arena is out of memory.
     /// </summary>
     public static bool TryReadAllText(Arena arena, ReadOnlySpan<char> path, out string text)
@@ -653,11 +654,18 @@ public partial struct File
         byte* data = ReadWhole(path, out int count);
         ReadOnlySpan<byte> bytes;
         unsafe { bytes = new ReadOnlySpan<byte>(data, count); } // SAFETY: data holds count bytes until freed below.
-        int length = Utf8.DecodeText(bytes, default);
-        string text = length == 0 ? "" : string.Allocate(length);
-        if (length != 0)
-            unsafe { Utf8.DecodeText(bytes, MemoryMarshal.CreateSpan(ref text.FirstChar, length)); } // SAFETY: the string is new, nothing else has it yet, and the span covers its length chars.
-        unsafe { NativeMemory.Free(data); } // SAFETY: from ReadWhole; bytes isn't used after this.
+        string text;
+        try
+        {
+            int length = Utf8.DecodeText(bytes, default);
+            text = length == 0 ? "" : string.Allocate(length);
+            if (length != 0)
+                unsafe { Utf8.DecodeText(bytes, MemoryMarshal.CreateSpan(ref text.FirstChar, length)); } // SAFETY: the string is new, nothing else has it yet, and the span covers its length chars.
+        }
+        finally
+        {
+            unsafe { NativeMemory.Free(data); } // SAFETY: from ReadWhole; bytes isn't used after this.
+        }
         return text;
     }
 
@@ -682,17 +690,24 @@ public partial struct File
             Utf8.DecodeText(bytes, chars);
             NativeMemory.Free(data);
         }
-        int lines = 0;
-        for (int at = 0; at < chars.Length; lines++)
-            at = LineEnd(chars, at, out _);
-        string[] result = new string[lines];
-        for (int i = 0, at = 0; i < lines; i++)
+        string[] result;
+        try
         {
-            int next = LineEnd(chars, at, out int end);
-            result[i] = string.FromChars(chars.Slice(at, end - at));
-            at = next;
+            int lines = 0;
+            for (int at = 0; at < chars.Length; lines++)
+                at = LineEnd(chars, at, out _);
+            result = new string[lines];
+            for (int i = 0, at = 0; i < lines; i++)
+            {
+                int next = LineEnd(chars, at, out int end);
+                result[i] = string.FromChars(chars.Slice(at, end - at));
+                at = next;
+            }
         }
-        unsafe { NativeMemory.Free(buffer); } // SAFETY: chars isn't used after this.
+        finally
+        {
+            unsafe { NativeMemory.Free(buffer); } // SAFETY: chars isn't used after this.
+        }
         return result;
     }
 
@@ -712,6 +727,7 @@ public partial struct File
     /// <summary>Writes bytes to a file, replacing it if it exists.</summary>
     public static void WriteAllBytes(string path, byte[] bytes)
     {
+        CheckPath(path); // as .NET: the path's checks come first
         if (bytes == null)
             throw new ArgumentNullException(nameof(bytes));
         WriteAllBytes(path, new ReadOnlySpan<byte>(bytes));
@@ -774,8 +790,14 @@ public partial struct File
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (path.AsSpan().IndexOf('\0') >= 0)
             throw new ArgumentException("Null character in path.", nameof(path));
-        return FileSystem.HasCalls ? Path.GetFullPath(path) : path;
+        return FullPaths ? Path.GetFullPath(path) : path;
     }
+
+    // Whether paths are made full, as .NET does. Not on the Commander X16:
+    // CBM DOS's "#9:name" (a device) and "//folder/:name" (from the root)
+    // would lose their meaning. Mos6502.IsProcessor is a constant, so on the
+    // 6502 Path.GetFullPath (9 KB there) isn't in the program at all.
+    static bool FullPaths => !Mos6502.IsProcessor && FileSystem.HasCalls;
 
     // The file, open for reading, or the exception .NET throws.
     static File OpenToRead(string path)
@@ -878,7 +900,7 @@ public partial struct File
     static Exception Failure(string path, FileError error, bool creating)
     {
         bool hasCalls = FileSystem.HasCalls;
-        string full = hasCalls ? Path.GetFullPath(path) : path;
+        string full = FullPaths ? Path.GetFullPath(path) : path;
         if (error == FileError.Other && !hasCalls && !creating && !Exists(path))
             error = FileError.NotFound;
         switch (error)
@@ -898,7 +920,13 @@ public partial struct File
             case FileError.IsADirectory:
                 return new UnauthorizedAccessException(string.Concat("Access to the path '", full, "' is denied."));
             case FileError.InvalidPath:
-                return new System.IO.PathTooLongException(string.Concat("The path '", full, "' is too long, or a component of the specified path is too long."));
+                // The system says the same for a name too long and a name it
+                // refuses (Windows: "a?b"); .NET says IOException for that.
+                if (TooLongPath(full))
+                    return new System.IO.PathTooLongException(string.Concat("The path '", full, "' is too long, or a component of the specified path is too long."));
+                if (FileSystem.System == SystemKind.Windows)
+                    return new System.IO.IOException(string.Concat("The filename, directory name, or volume label syntax is incorrect. : '", full, "'"));
+                return new System.IO.IOException(string.Concat("The path '", full, "' isn't valid."));
             case FileError.AlreadyExists:
                 return new System.IO.IOException(string.Concat("The file '", full, "' already exists."));
             case FileError.NoSpace:
@@ -906,6 +934,23 @@ public partial struct File
             default:
                 return new System.IO.IOException(string.Concat("The file '", full, "' couldn't be read or written."));
         }
+    }
+
+    // Whether the path is past what the system takes: a name of more than 255
+    // characters, or the whole path at Windows' 260 or Unix's 4096.
+    static bool TooLongPath(string path)
+    {
+        if (path.Length >= (FileSystem.System == SystemKind.Windows ? 260 : 4096))
+            return true;
+        int start = 0;
+        for (int i = 0; i <= path.Length; i++)
+            if (i == path.Length || path[i] == '/' || path[i] == '\\')
+            {
+                if (i - start > 255)
+                    return true;
+                start = i + 1;
+            }
+        return false;
     }
 
     // A path as the C library takes it: UTF-8, null-terminated. False if it is

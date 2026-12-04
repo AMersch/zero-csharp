@@ -176,6 +176,10 @@ namespace System.Runtime.InteropServices
         }
 
         // The span's elements as TTo: as many whole TTo as its bytes hold.
+        // As on .NET, the memory must be aligned for TTo where the processor
+        // needs it: Cast and AsRef over bytes at an odd address fault on the
+        // microcontrollers (Cortex-M's LDRD/STRD), where desktop processors
+        // don't care. Read and Write take any address.
         public static Span<TTo> Cast<TFrom, TTo>(Span<TFrom> span)
             where TFrom : struct where TTo : struct
         {

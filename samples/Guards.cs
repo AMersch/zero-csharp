@@ -37,9 +37,9 @@ public static class Program
             Console.WriteLine("  span-index           a span index out of range");
             Console.WriteLine("  span-slice           a span slice that ends past the span");
             Console.WriteLine("  copy-too-short       a span copied into a shorter one");
-            Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)");
-            Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)");
-            Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)");
+            Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)");
+            Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)");
+            Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)");
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
@@ -52,6 +52,7 @@ public static class Program
             Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
             Console.WriteLine("  threads-arena        one arena allocated from by every thread of a Parallel.For (DebugChecks)");
             Console.WriteLine("  threads-dict         one Dict added to from every thread of a Parallel.For (DebugChecks)");
+            Console.WriteLine("  threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)");
             Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
@@ -154,6 +155,7 @@ public static class Program
             case "threads-list": ThreadsList(); break;
             case "threads-arena": ThreadsArena(); break;
             case "threads-dict": ThreadsDict(); break;
+            case "threads-claims-deep": ThreadsClaimsDeep(); break;
             case "union-no-case": UnionNoCase(); break;
             case "debug-assert": DebugAssert(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
@@ -428,7 +430,7 @@ public static class Program
     static void OutOfMemory()
     {
         // docs:out-of-memory
-        Arena arena = Arena.Create(256, "small", stopOnOutOfMemory: true);
+        Arena arena = Arena.Create(256, "small", throwOnOutOfMemory: true);
         // Half the address space: no system has that much to give.
         arena.Alloc(~(nuint)0 / 2);
         // docs:end
@@ -437,7 +439,7 @@ public static class Program
     static void ArenaLimit()
     {
         // docs:arena-limit
-        Arena arena = Arena.Create(256, "budget", stopOnOutOfMemory: true,
+        Arena arena = Arena.Create(256, "budget", throwOnOutOfMemory: true,
             maxCapacity: 1024);
         arena.Alloc(600);  // fits
         arena.Alloc(600);  // 1200 bytes in all: past the limit
@@ -449,7 +451,7 @@ public static class Program
         Span<byte> memory = stackalloc byte[512];
         Arena arena;
         // SAFETY: the arena isn't used after this method returns.
-        unsafe { arena = Arena.FromBuffer(memory, "buffer", stopOnOutOfMemory: true); }
+        unsafe { arena = Arena.FromBuffer(memory, "buffer", throwOnOutOfMemory: true); }
         arena.Alloc(1000);
     }
 
@@ -592,6 +594,33 @@ public static class Program
         Arena shared = Arena.Create(4096, "shared");
         Dict<int, int> squares = Dict<int, int>.Create(shared);
         Parallel.For(0, 1_000_000, squares, static (map, i) => map.Set(i & 1023, i));
+        Console.WriteLine("not caught");
+    }
+
+    // Under DebugChecks, inside a Catch.Run, each thread lists the claims
+    // it holds (a throw gives them back); 17 at once is more than it lists.
+    // A comparer that adds to the next Dict makes them.
+    internal static Dict<int, int, NestedSet>[] s_nested;
+
+    internal struct NestedSet : IEqualityComparer<int>
+    {
+        public bool Equals(int a, int b) => a == b;
+        public int GetHashCode(int depth)
+        {
+            if (depth + 1 < s_nested.Length)
+                s_nested[depth + 1].Set(depth + 1, 0);
+            return depth;
+        }
+    }
+
+    static void ThreadsClaimsDeep()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(4096, "nested");
+        s_nested = new Dict<int, int, NestedSet>[17];
+        for (int i = 0; i < s_nested.Length; i++)
+            s_nested[i] = Dict<int, int, NestedSet>.Create(arena);
+        Catch.Run(static () => s_nested[0].Set(0, 0));
         Console.WriteLine("not caught");
     }
 

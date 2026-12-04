@@ -214,6 +214,9 @@ A third writes the code of each `new XmlSerializer(typeof(T))` (see
 [Turn objects into XML and back](../how-to/serialize-xml.html)): a member it can't serialize is an
 error that names it, `ZERO020`, and a serializer whose type isn't a `typeof` is a warning.
 
+A source generator of your own runs the same way, from a project or a NuGet package: see
+[Generate code at build time](../how-to/generate-code-at-build-time.html).
+
 ## The iOS simulator
 
 An `iossimulator-arm64` program is built the same way as a macOS one, on any machine: iOS runs the

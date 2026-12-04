@@ -72,7 +72,7 @@ public static class Program
         }
 
         // docs:create
-        Arena arena = Arena.Create(64 * 1024, "llama", stopOnOutOfMemory: true);
+        Arena arena = Arena.Create(64 * 1024, "llama", throwOnOutOfMemory: true);
         // Room for the tokens this run makes: -n of them, or all the model
         // allows when taking turns.
         int positions = turns ? 0 : steps;

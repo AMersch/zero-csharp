@@ -13,9 +13,9 @@ Usage: Guards <case>, where the case is one of:
   span-index           a span index out of range
   span-slice           a span slice that ends past the span
   copy-too-short       a span copied into a shorter one
-  out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)
-  arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)
-  buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)
+  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)
+  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)
+  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)
   lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
   lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
   scope-not-created    AllocateObjectsHere on an arena that was never created
@@ -28,6 +28,7 @@ Usage: Guards <case>, where the case is one of:
   threads-list         one List added to from every thread of a Parallel.For (DebugChecks)
   threads-arena        one arena allocated from by every thread of a Parallel.For (DebugChecks)
   threads-dict         one Dict added to from every thread of a Parallel.For (DebugChecks)
+  threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)
   union-no-case        a switch on a union that holds none of its cases
   debug-assert         a Debug.Assert whose condition is false
   debug-fail           a Debug.Fail

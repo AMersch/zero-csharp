@@ -19,6 +19,12 @@ namespace System
     public class Exception
     {
         private readonly string _message;
+
+        // For Runtime/Catch.cs, which makes its one OutOfMemoryException
+        // without a constructor. The field stays readonly: ILC preinitializes
+        // no object with a reference field that isn't.
+        internal static ref string MessageOf(Exception exception)
+            => ref System.Runtime.CompilerServices.Unsafe.AsRef(in exception._message);
         private readonly Exception _innerException;
 
         public Exception() : this("Exception") { }
@@ -58,6 +64,16 @@ namespace System
     {
         public PlatformNotSupportedException() : base("Operation is not supported on this platform.") { }
         public PlatformNotSupportedException(string message) : base(message) { }
+    }
+
+    // Thrown into a Catch.Run when memory runs out (Runtime/Catch.cs). With
+    // no Catch.Run waiting, running out ends the program, as it always did.
+    public class OutOfMemoryException : Exception
+    {
+        internal const string DefaultMessage = "Insufficient memory to continue the execution of the program.";
+
+        public OutOfMemoryException() : base(DefaultMessage) { }
+        public OutOfMemoryException(string message) : base(message) { }
     }
 
     public class TimeoutException : Exception

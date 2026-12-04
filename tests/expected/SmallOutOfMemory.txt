@@ -1,0 +1,6 @@
+PASS an array longer than any throws OutOfMemoryException
+PASS and a short one doesn't
+PASS an arena past its maxCapacity throws it too
+PASS the same exception each time
+PASS and the arena works after
+PASS 100 more leave nothing behind

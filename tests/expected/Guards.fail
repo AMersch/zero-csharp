@@ -26,6 +26,7 @@ throw-in-parallel-for|Unhandled exception: thrown in a Parallel.For
 threads-list|Arena "shared":|Arena.DebugChecks: an ArenaList was used by two threads at once
 threads-arena|Arena "shared":|Arena.DebugChecks: the arena was used by two threads at once
 threads-dict|Arena "shared":|Arena.DebugChecks: a Dict was used by two threads at once
+threads-claims-deep|Arena.DebugChecks: more than 16 arena or collection operations inside each other
 union-no-case|Unhandled exception: InvalidOperationException
 debug-assert|Debug.Assert failed: count > 0: the queue is empty|  in DebugAssert at Guards.cs:
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:

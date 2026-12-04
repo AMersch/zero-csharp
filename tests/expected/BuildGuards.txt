@@ -1,0 +1,2 @@
+set off before the first arena: checks False, pages False
+checks set on after it: checks True

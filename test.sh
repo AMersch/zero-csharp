@@ -42,6 +42,11 @@ set -euo pipefail
 #   0 for none; see build.sh).
 # ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
 # processors, at most 4).
+# ZERO_GUARDS=1 (build.sh) runs every sample with Arena.DebugChecks and
+# Arena.GuardPages on from the first arena, as the SDK's Debug builds do: on
+# the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
+# The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
+# take it, as they don't take SortingRoot's switch.
 # ZERO_TEST_HOOKS=1 (build.sh) builds lib/ with the test hooks NetworkRaces
 # needs; without it that sample only says so, and just its exit code is checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
@@ -84,6 +89,7 @@ SMALL_SAMPLES=(
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallOutOfMemory
     SmallScratchBuffer
     SmallFormatScope
     SmallDot
@@ -124,6 +130,7 @@ SAMPLES=(
     QuizStep3
     Quiz
     Guards
+    BuildGuards
     Queries
     CollectionQueries
     ScratchQueries
@@ -180,7 +187,7 @@ SAMPLES=(
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes "
@@ -562,8 +569,16 @@ run_all() {
         # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.GuardPages
         # on. These two use freed memory on purpose, to show what a stale
         # pointer reads, so with it they are stopped, as they must be.
+        # (With ZERO_GUARDS they turn guard pages off before their first
+        # arena, which that build allows.)
         if [ -n "${ZERO_GUARD_PAGES:-}" ] && { [ "$name" = Arena ] || [ "$name" = Refs ]; }; then
             echo "skip $name (uses freed memory on purpose)"
+            continue
+        fi
+        # BuildGuards turns guard pages off, which a build with them on
+        # throughout (ZERO_GUARD_PAGES) doesn't allow.
+        if [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = BuildGuards ]; then
+            echo "skip $name (guard pages can't be turned off in this build)"
             continue
         fi
         status=0
@@ -660,7 +675,7 @@ run_all() {
         name=${fields[0]}
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
-        [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && [ "$name" = list-after-reset ] && continue
         # The threads- cases need threads: two of them inside a list at once.
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then

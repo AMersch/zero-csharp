@@ -504,6 +504,7 @@ jobs:
           - { rid: linux-x64, runner: ubuntu-24.04, exe: '', lib: .so }
           - { rid: linux-arm64, runner: ubuntu-24.04-arm, exe: '', lib: .so }
           - { rid: win-x64, runner: windows-latest, exe: '.exe', lib: .dll }
+          - { rid: win-arm64, runner: windows-11-arm, exe: '.exe', lib: .dll }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:

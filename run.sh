@@ -12,6 +12,9 @@
 # simulated one (arm/wokwi.sh).
 # With --win, runs bin/win/<Sample>.exe under Wine, in a container (see
 # docker/wine). On Windows itself, run the .exe directly.
+# With --win-arm64, runs bin/win-arm64/<Sample>.exe, on Windows on arm64 only
+# (as CI's windows-arm64-native job does): arm64 Wine in Docker on Apple Silicon
+# crashes in its own startup, before any program runs.
 # With --mac, runs bin/mac/<Sample>, directly (it's a macOS program).
 # With --ios, runs bin/ios/<Sample> in the iOS simulator (ios/run.sh).
 # With --android, runs bin/android/<Sample> on an Android phone or emulator,
@@ -19,7 +22,7 @@
 # With --gpu, runs bin/gpu/<Sample>, a macOS program whose kernels run on the GPU.
 # With --uefi, runs bin/uefi/<Sample>.efi in QEMU on UEFI firmware, x64 or
 # arm64; --uefi --window shows the screen. See efi/run.sh.
-# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
+# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
 # Standard input reaches the program on every target (on DOS, from a file or a pipe).
 # Env:   BFLAT_ARCH (see env.sh): on macOS, runs a cross-compiled binary under emulation
 set -euo pipefail
@@ -107,6 +110,23 @@ if [ "${1:-}" = --gpu ]; then
     exec "./bin/gpu/$name" "$@"
 fi
 
+if [ "${1:-}" = --win-arm64 ]; then
+    shift
+    if [ $# -lt 1 ]; then
+        echo "Usage: ./run.sh --win-arm64 <Sample> [args...]" >&2
+        exit 1
+    fi
+    if ! is_windows_arm64; then
+        echo "Error: Windows arm64 programs run only on Windows on arm64 here (CI's windows-arm64-native job); this is $(windows_arch_seen)." >&2
+        exit 1
+    fi
+    name=$1
+    shift
+    # Git Bash turns arguments that start with "/" into Windows paths when it
+    # starts a Windows program; the program gets them as given.
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec "./bin/win-arm64/$name.exe" "$@"
+fi
+
 if [ "${1:-}" = --win ]; then
     shift
     if [ $# -lt 1 ]; then
@@ -129,7 +149,7 @@ if [ "${1:-}" = --wasm ]; then
     shift
 fi
 if [ $# -lt 1 ]; then
-    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
+    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
     exit 1
 fi
 name=$1

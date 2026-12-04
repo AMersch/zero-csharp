@@ -2882,7 +2882,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime failure_keeps_output
+    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
@@ -3465,7 +3465,7 @@ test_comptime() {
     sed -i.bak 's|t\[i\] = i \* i;|t[i] = i >> 1;|' "$dir/Program.cs" && rm -f "$dir/Program.cs.bak"
     if run_in "$dir" comptime-shift build -c Release; then fail "$name" "built with a shift in a [Comptime] constructor"; return; fi
     if ! grep -q 'Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\]' "$LOG"; then fail "$name" "no ZERO017 for Squares at line 10"; return; fi
-    if ! grep -q "ZERO017: Tables.Inside.Squares.*ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.*no ^, >>, >>> or ~" "$LOG"; then fail "$name" "ZERO017 without ILC's reason and the hint"; return; fi
+    if ! grep -q "ZERO017: Tables.Inside.Squares.*no ^, >>, >>> or ~.*(ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.)" "$LOG"; then fail "$name" "ZERO017 without the hint and ILC's reason"; return; fi
     if grep -q 'ZERO017: Tables.Inside.Outer\|ZERO017: Tables.Inside.Sized' "$LOG"; then fail "$name" "ZERO017 for a type that folded"; return; fi
     if run_in "$dir" comptime-shift-again build -c Release; then fail "$name" "the second build passed"; return; fi
     if ! grep -q 'error ZERO017' "$LOG"; then fail "$name" "no ZERO017 in the second build"; return; fi
@@ -3482,8 +3482,61 @@ type Squares() =
 EOF
     printf 'printfn "%%d" Shapes.Squares.Table.[63]\n' > "$dir/Program.fs"
     if run_in "$dir" fscomptime build -c Release; then fail "$name" "the F# build with a static let passed"; return; fi
-    if ! grep -q "Shapes.fs([0-9]*,[0-9]*): error ZERO017: Shapes.Squares is marked \[Comptime\].*Store into other static.*F# sets" "$LOG"; then fail "$name" "no ZERO017 for F#'s static let"; return; fi
+    if ! grep -q "Shapes.fs([0-9]*,[0-9]*): error ZERO017: Shapes.Squares is marked \[Comptime\].*F# sets.*Store into other static" "$LOG"; then fail "$name" "no ZERO017 for F#'s static let"; return; fi
     pass "$name"
+}
+
+# [Comptime]'s limits a user found one build at a time: an element's address,
+# another type's static array (whose Length ILC reports only as "Invalid IL"),
+# and the 100,000-instruction count, which includes the static constructors
+# of the types read. Each ZERO017 says what stopped ILC and what to do, and
+# quotes ILC; the types that show the way around each are worked out.
+test_comptime_limits() {
+    local name="[Comptime] limits" dir type
+    can_build "$name" || return
+    dir=$(fixture comptime-limits)
+    if run_in "$dir" comptime-limits build -c Release; then fail "$name" "built with types ILC can't work out"; return; fi
+    if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: AddressFails is marked \[Comptime\].*can't take an array element's address.*Span<T>.*(ILC stopped at: Method 'AddressFails.Make()', opcode 'ldelema'.)" "$LOG"; then fail "$name" "no ZERO017 for an element's address"; return; fi
+    if ! grep -q "error ZERO017: OtherArrayFails is marked \[Comptime\].*gave up without saying where.*Other.Table.Length.*ReadOnlySpan<T> property.*(ILC stopped at: Method 'OtherArrayFails..cctor()': Invalid IL or CLR metadata.)" "$LOG"; then fail "$name" "no ZERO017 explaining Invalid IL"; return; fi
+    if ! grep -q "error ZERO017: BothFails is marked \[Comptime\].*100,000 IL instructions.*includes the static constructors of the other types it reads.*(ILC stopped at: Method 'Work.Loop(int32)': Instruction limit.)" "$LOG"; then fail "$name" "no ZERO017 for the shared instruction count"; return; fi
+    for type in ThroughSpan OtherSpan Half Alone; do
+        if grep -q "ZERO017: $type " "$LOG"; then fail "$name" "ZERO017 for $type, which ILC works out"; return; fi
+    done
+    pass "$name"
+}
+
+# [Comptime] on the targets NativeAOT-LLVM compiles: ZERO017 from the linked
+# program's symbols and NativeAOT-LLVM's verbose output (zero-bitcode's
+# ilc.log), on the C64 (where this host builds for it) and the Uno R4. The
+# program is deleted, so the next build checks again; Debug isn't checked.
+test_comptime_bitcode() {
+    local name="[Comptime] check on the C64 and the R4" dir out c64=yes
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the C64 and the microcontrollers need Docker, which isn't running"; return
+    fi
+    c64_usable || c64=
+    dir=$(fixture comptime comptime-bitcode)
+    out=$dir/bin/Release/$TFM
+    if [ -n "$c64" ]; then
+        if ! run_in "$dir" comptime-c64 build -c Release -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+        if [ ! -s "$out/c64/comptime.prg" ]; then fail "$name" "no c64/comptime.prg"; return; fi
+    fi
+    if ! run_in "$dir" comptime-r4 build -c Release -p:ZeroTarget=r4; then fail "$name" "the r4 build failed"; return; fi
+    sed -i.bak 's|t\[i\] = i \* i;|t[i] = i >> 1;|' "$dir/Program.cs" && rm -f "$dir/Program.cs.bak"
+    if [ -n "$c64" ]; then
+        if run_in "$dir" comptime-c64-shift build -c Release -p:ZeroTarget=c64; then fail "$name" "the C64 build passed with a shift in a [Comptime] constructor"; return; fi
+        if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\].*no ^, >>, >>> or ~.*(ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.)" "$LOG"; then fail "$name" "no ZERO017 with ILC's reason on the C64"; return; fi
+        if grep -q 'ZERO017: Tables.Inside.Outer\|ZERO017: Tables.Inside.Sized' "$LOG"; then fail "$name" "ZERO017 on the C64 for a type that folded"; return; fi
+        if [ -e "$out/c64/comptime.prg" ] || [ -e "$out/c64/comptime.prg.elf" ]; then fail "$name" "the C64 program is still there"; return; fi
+        if run_in "$dir" comptime-c64-again build -c Release -p:ZeroTarget=c64; then fail "$name" "the second C64 build passed"; return; fi
+        if ! grep -q 'error ZERO017' "$LOG"; then fail "$name" "no ZERO017 in the second C64 build"; return; fi
+        if ! run_in "$dir" comptime-c64-debug build -p:ZeroTarget=c64; then fail "$name" "the C64 Debug build failed"; return; fi
+    fi
+    if run_in "$dir" comptime-r4-shift build -c Release -p:ZeroTarget=r4; then fail "$name" "the r4 build passed with a shift in a [Comptime] constructor"; return; fi
+    if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\].*(ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.)" "$LOG"; then fail "$name" "no ZERO017 with ILC's reason on the r4"; return; fi
+    if [ -e "$out/r4/comptime.elf" ]; then fail "$name" "the r4 program is still there"; return; fi
+    if [ -n "$c64" ]; then pass "$name"; else pass "$name (r4 only: this host doesn't build for the C64)"; fi
 }
 
 # ---- Run ---------------------------------------------------------------------

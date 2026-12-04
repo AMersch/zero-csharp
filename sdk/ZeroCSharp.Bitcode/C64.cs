@@ -4,7 +4,12 @@
 //       NativeAOT-LLVM: IN.dll -> OUTDIR/<name>.bc (the data, a WebAssembly
 //       object file), OUTDIR/<name>.<n>.bc (the code) and maybe
 //       OUTDIR/<name>.external.o. CORE.dll is zerocore built for bitcode
-//       targets (-d WASM). On a Mac it runs in a Linux container.
+//       targets (-d WASM). On a Mac it runs in a Linux container. ILC's
+//       output goes to OUTDIR/ilc.log, with --verbose: it says why ILC
+//       couldn't run a static constructor while compiling, for the SDK's
+//       [Comptime] check (ZERO017), which finds the static constructors
+//       that are left in the linked program's symbols (ILC's map lists no
+//       methods when it compiles to bitcode).
 //
 //   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...]
 //                         [--libm DIR] [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply] [--stack-check 1|2]
@@ -76,6 +81,8 @@ static class C64
             "--directpinvoke:libc", "--directpinvoke:libm.so.6"]);
         if (entryPoints)
             ilcArgs.Add($"--generateunmanagedentrypoints:{name}");
+        else
+            ilcArgs.Add("--verbose");
         ilcArgs.AddRange(features);
         ilcArgs.Add($"-o:{Path.Combine(outDir, name + ".bc")}");
         if (OperatingSystem.IsMacOS())
@@ -134,8 +141,13 @@ static class C64
         string errors = process.StandardError.ReadToEnd();
         process.WaitForExit();
         File.WriteAllText(log, output.Result + errors);
+        // Without ILC's --verbose lines ("ILC: Compiling 13 methods..."),
+        // which are for the [Comptime] check, not for reading: errors and
+        // warnings stay.
+        string said = string.Join('\n', output.Result.Split('\n').Where(line => !line.StartsWith("ILC: ")
+            || line.Contains("error", StringComparison.OrdinalIgnoreCase) || line.Contains("warning", StringComparison.OrdinalIgnoreCase)));
         if (process.ExitCode != 0)
-            throw Fail($"{what} failed:\n{output.Result}{errors}");
+            throw Fail($"{what} failed:\n{said}{errors}");
     }
 
     // ---- llvm-mos -----------------------------------------------------------------

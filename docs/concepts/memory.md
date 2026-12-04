@@ -1214,15 +1214,24 @@ literals are fine. Some things stop it:
 - the operators `^`, `>>`, `>>>` and `~`
 - arrays of references, such as `string[]`
 - formatting (`ToString`), native calls (`Math.Sqrt`) and pointers
-- more than 100,000 IL instructions, or an array of more than 8,192 elements
+- an array element's address: `ref t[i]`, `&t[i]` or `fixed` (index the array, or use a `Span<T>`
+  over it, which works)
+- an array another type's static constructor made: `Other.Table[i]`, `Other.Table.Length` or a span
+  over it (make the other type's data a `ReadOnlySpan<T>` property, which it reads)
+- `try`/`finally` (and so `using`, `lock`, `foreach` over a collection) and methods that call themselves
+- more than 100,000 IL instructions, or an array of more than 8,192 elements. The count is per type
+  and includes the static constructors of the types it reads: the compiler runs them again as part of
+  this one, so two types that each fit can fail together
 
 Then the compiler says nothing and compiles the static constructor, which runs the first time the type
 is used. `[Comptime]` turns that silent fallback into a build error, ZERO017, at the type's first static
-initializer. The error quotes the compiler's reason:
+initializer. The error says what stopped the compiler and what to do, then quotes its own words:
 
 ```text
-Program.cs(10,9): error ZERO017: Squares is marked [Comptime], but the native compiler couldn't
-work out its statics while compiling, ... ILC stopped at: Method 'Squares.Make()', opcode 'shr'.
+Program.cs(10,9): error ZERO017: Squares is marked [Comptime], but the native
+compiler couldn't work out its statics while compiling, ... Its interpreter has
+no ^, >>, >>> or ~; for an unsigned value, x >> n is x / 2^n, which it runs.
+(ILC stopped at: Method 'Squares.Make()', opcode 'shr'.)
 ```
 
 <div class="lang-text" data-lang="csharp">
@@ -1249,8 +1258,9 @@ static class Squares
 
 </div>
 
-Debug builds aren't checked, since the compiler runs nothing while compiling unoptimized code. Neither
-are the C64 and the microcontrollers.
+Debug builds aren't checked, since the compiler runs nothing while compiling unoptimized code. Release
+builds for the C64 and the microcontrollers are checked too: there the SDK looks for the static
+constructors in the linked program's symbols, and takes the reason from NativeAOT-LLVM's output.
 
 <div class="lang-text" data-lang="fsharp">
 

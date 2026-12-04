@@ -692,11 +692,14 @@ native_ilc_flags() {
 # turn on, nothing calls them, the linker drops them, and the program passes
 # its test with the C#, which isn't what it is there to test.
 check_native_linked() {
-    local nm=$1 program=$2 file symbol
+    local nm=$1 program=$2 file symbol symbols
     shift 2
+    # Read once, not piped: grep -q stopping at a match would end llvm-nm with
+    # SIGPIPE, which pipefail counts as the check failing.
+    symbols=$("$nm" "$program")
     for file in "$@"; do
         for symbol in $(sed -n 's/^[[:space:]]*\.globl[[:space:]]\{1,\}\([A-Za-z_.$][A-Za-z0-9_.$]*\).*/\1/p' "$file"); do
-            if ! "$nm" "$program" | grep -qw "$symbol"; then
+            if ! grep -qw "$symbol" <<< "$symbols"; then
                 echo "Error: $program has no $symbol from $file: nothing calls it. Does the sample's [FeatureSwitchDefinition] name $(native_feature "$(basename "$(dirname "$file")")") (native_feature)?" >&2
                 exit 1
             fi
@@ -1224,8 +1227,12 @@ check_arm() {
     fi
 }
 
+# $1: the processor the bitcode is for, arm (Pico 2, R4) or riscv: a sample's
+# native routines (samples/native/<Sample>/*-<processor>.*) and the switch
+# that calls them come only with its own; the rest: samples.
 build_arm_bitcode() {
-    local name
+    local processor=$1 name
+    shift
     check_bflat
     check_dos_ilc
     build_core "$CORE"
@@ -1237,7 +1244,7 @@ build_arm_bitcode() {
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
-        compile_bitcode "$name" "bin/arm/obj/$name" "$ARM_CORE" -O $(native_ilc_flags arm "$name")
+        compile_bitcode "$name" "bin/arm/obj/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name")
     done
 }
 
@@ -2424,14 +2431,15 @@ case "$TARGET" in
     pico2 | r4)
         check_arm
         build_bitcode_tool
-        run arm-bitcode "$@"
+        run arm-bitcode arm "$@"
         build_arm_programs "$TARGET" "$@"
         print_arm_sizes "$TARGET" "$@"
         exit 0
         ;;
     riscv)
         build_bitcode_tool
-        run arm-bitcode "$@"
+        # No native routines for RISC-V yet: its samples keep their C#.
+        run arm-bitcode riscv "$@"
         build_riscv_programs "$@"
         print_riscv_sizes "$@"
         exit 0

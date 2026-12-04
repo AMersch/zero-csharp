@@ -6,7 +6,7 @@
 //       OUTDIR/<name>.external.o. CORE.dll is zerocore built for bitcode
 //       targets (-d WASM). On a Mac it runs in a Linux container.
 //
-//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...]
+//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...] [--include DIR ...]
 //                         [--libm DIR] [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply] [--stack-check 1|2]
 //       llvm-mos: the bitcode in OBJDIR -> OUT.prg, through ll2mos and
 //       wasm2mos, linked with RUNTIME.c (c64/runtime.c, zerocore's native
@@ -146,10 +146,12 @@ static class C64
         target ??= new MosTarget();
         string? llvmMos = null;
         var positional = new List<string>();
-        // The program's own C or assembly (ZeroC64Source in a project): 6502
+        // The program's own C or assembly (ZeroNativeSource in a project): 6502
         // code for what the IL is too big or too slow for, compiled and
         // optimized with the rest.
         var sources = new List<string>();
+        var searched = new List<string>();
+        string? deps = null;
         // The memory a program keeps for its two stacks, when it says how
         // much: its heap gets the rest.
         var sizes = new List<string>();
@@ -161,8 +163,30 @@ static class C64
                 llvmMos = args[++i];
             else if (args[i] == "--libm" && i + 1 < args.Length)
                 libm = Path.GetFullPath(args[++i]);
+            // Its .include looks in its own folder too (clang's assembler
+            // looks only in -I folders and where it runs).
             else if (args[i] == "--source" && i + 1 < args.Length)
-                sources.Add(Path.GetFullPath(args[++i]));
+            {
+                string source = Path.GetFullPath(args[++i]);
+                sources.Add(source);
+                sizes.Add($"-I{Path.GetDirectoryName(source)}");
+                searched.Add(Path.GetDirectoryName(source)!);
+            }
+            // A folder the sources' #include and .include look in.
+            else if (args[i] == "--include" && i + 1 < args.Length)
+            {
+                string folder = Path.GetFullPath(args[++i]);
+                sizes.Add($"-I{folder}");
+                searched.Add(folder);
+            }
+            // The file to list what the sources include in, for the SDK's
+            // incremental build.
+            else if (args[i] == "--deps" && i + 1 < args.Length)
+                deps = Path.GetFullPath(args[++i]);
+            // A folder of the project's that the compiler must see (only
+            // where it runs in a container, which the C64's doesn't).
+            else if (args[i] == "--mount" && i + 1 < args.Length)
+                i++;
             else if (args[i] == "--shadow-stack" && i + 1 < args.Length)
                 sizes.Add($"-DZERO_SHADOW_STACK={Bytes(args[++i])}");
             else if (args[i] == "--stack-reserve" && i + 1 < args.Length)
@@ -182,7 +206,7 @@ static class C64
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
+            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...] [--include DIR ...] [--deps FILE]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         if (stackCheck)
         {
@@ -250,6 +274,9 @@ static class C64
         // to C# as soon as its address was taken (a NullReferenceException
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
         string[] mos = ["--config", $"mos-{target.Name}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
+        if (deps != null)
+            NativeSources.WriteDependencies(deps, sources, Environment.CurrentDirectory, searched, outDir,
+                (source, depFile) => Capture(clang, [.. mos, "-M", "-MT", "x", "-MF", depFile, source]));
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
@@ -337,7 +364,8 @@ static class C64
             }
             var missing = Regex.Matches(log, @"undefined symbol: cs_([A-Za-z0-9_]*)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}\n"
+                    + "  (a project's own C or assembly for this target, ZeroNativeSource, can define them, as cs_NAME)");
             if (method != null)
                 throw Fail($"{method} is too complex for llvm-mos (the 6502 has three registers). Split it into smaller methods.\n{log}");
             throw Fail($"linking {name} failed:\n{log}");

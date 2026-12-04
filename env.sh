@@ -102,13 +102,36 @@ DOS_MOUSE=$DOS_TOOLS/CTMOUSE.EXE   # FreeDOS's mouse driver, taken from its imag
 # Prints the first clang that can compile for 32-bit x86. (/usr/bin/clang on
 # macOS is skipped when the Xcode license hasn't been accepted: it only prints
 # a notice. The toolchain's own binary works regardless.)
+# Whether this is Git Bash (or MSYS2, Cygwin) on Windows on arm64, where
+# bin/win-arm64's programs run. Not from the shell's own PROCESSOR_ARCHITECTURE:
+# Git Bash may be an x64 program, emulated, and then sees AMD64. The system's
+# value, in the registry, is the machine's.
+windows_arch_seen() {
+    case "$(uname -s)" in
+        MINGW* | MSYS* | CYGWIN*) ;;
+        *) echo "$(uname -s), not Windows"; return ;;
+    esac
+    local arch
+    arch=$(MSYS_NO_PATHCONV=1 reg query 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' /v PROCESSOR_ARCHITECTURE 2>/dev/null |
+        tr -d '\r' | awk '/PROCESSOR_ARCHITECTURE/ { print $NF }')
+    echo "Windows ${arch:-${PROCESSOR_ARCHITECTURE:-unknown}} (this shell: ${PROCESSOR_ARCHITECTURE:-unknown})"
+}
+
+is_windows_arm64() {
+    case "$(windows_arch_seen)" in
+        "Windows ARM64 "*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# $1: the target to probe for (default i386-pc-windows-gnu, DOS's).
 find_dos_clang() {
-    local candidate
+    local candidate target=${1:-i386-pc-windows-gnu}
     for candidate in "${DOS_CLANG:-}" \
         "$(xcode-select -p 2>/dev/null)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang" \
         /Library/Developer/CommandLineTools/usr/bin/clang clang; do
         [ -n "$candidate" ] || continue
-        if echo 'int x;' | "$candidate" -target i386-pc-windows-gnu -x c -c - -o /dev/null 2>/dev/null; then
+        if echo 'int x;' | "$candidate" -target "$target" -x c -c - -o /dev/null 2>/dev/null; then
             echo "$candidate"
             return 0
         fi

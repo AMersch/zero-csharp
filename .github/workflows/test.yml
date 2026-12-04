@@ -1,6 +1,6 @@
 # Builds the samples and runs ./test.sh on every target CI can run:
 # Linux x64 and arm64, Android arm64 (in a container), macOS on Apple Silicon,
-# the iOS simulator, Windows x64 (under Wine),
+# the iOS simulator, Windows x64 (under Wine, and on Windows), Windows arm64,
 # WebAssembly, UEFI x64 and arm64 (in QEMU, on OVMF), and .NET's own runtime on Linux x64 (dotnet/). DOS isn't here: it runs under an emulated 386 for 15 minutes
 # and more, so run ./test.sh --dos locally. The GPU's kernels are checked up to
 # Metal (./test.sh --gpu-air) and to CUDA's ptxas (./build.sh --cuda), not run:
@@ -17,12 +17,10 @@ on:
   # Every pull request starts it, as master requires its last job (all
   # tests); one that changes only what no job reads skips the rest (see
   # changes).
+  # Master's ruleset also wants a pull request up to date with master before
+  # it merges, so this has passed on master's latest commit. (No merge queue:
+  # GitHub has them only for repositories an organization owns.)
   pull_request:
-  # The merge queue (master's ruleset) runs it again on each pull request
-  # merged with master and the pull requests queued ahead of it: two that
-  # pass alone can fail together. changes finds no pull request there, so
-  # every job runs but macOS's (see mac-objects).
-  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -378,6 +376,55 @@ jobs:
           done
           exit 1
 
+  # Windows on arm64: built on Linux like the windows job (bflat's layout has
+  # the arm64 import libraries), then run on Windows itself, on GitHub's arm64
+  # runner. Not under Wine: arm64 Wine in a container on Apple Silicon crashes
+  # in its own startup, so this job is the only place they run.
+  windows-arm64:
+    needs: bflat
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            bflat/layouts/linux-glibc-x64
+            bflat/layouts/linux-glibc-arm64
+          key: ${{ needs.bflat.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install what bflat and the build need
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils clang
+      - name: Build for Windows arm64
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./build.sh --win-arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-arm64-programs
+          path: zero-csharp/bin/win-arm64/*.exe
+
+  windows-arm64-native:
+    needs: windows-arm64
+    runs-on: windows-11-arm
+    steps:
+      # tests/expected/ as committed, with "\n" line ends.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: win-arm64-programs
+          path: bin/win-arm64
+      - name: Test on Windows arm64
+        shell: bash
+        timeout-minutes: 90
+        run: ./test.sh --win-arm64
+
   uefi:
     needs: bflat
     strategy:
@@ -425,12 +472,8 @@ jobs:
 
   # macOS runners have no Docker to run bflat in, so bflat compiles the
   # samples to Mach-O object files here, and the macos job links and runs them.
-  # Not in the merge queue: macOS runners are scarce (a cancel would drop the
-  # pull request from the queue), the pull request's own run passed here, and
-  # master's run after the merge runs them again.
   mac-objects:
     needs: bflat
-    if: github.event_name != 'merge_group'
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
@@ -466,7 +509,6 @@ jobs:
 
   macos:
     needs: mac-objects
-    if: github.event_name != 'merge_group'
     runs-on: macos-latest # Apple Silicon
     steps:
       - uses: actions/checkout@v4
@@ -595,11 +637,10 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
-          # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request. The merge
-          # queue only records them too: it can't see size-ok, and it holds
-          # the growth of the pull requests queued ahead as well.
-          SIZE_CHECK: ${{ (github.event_name == 'push' || github.event_name == 'merge_group') && 'record' || 'check' }}
+          # Only a pull request checks sizes (with its size-ok label); master
+          # and a run started by hand record them, for pull requests to
+          # compare with.
+          SIZE_CHECK: ${{ github.event_name == 'pull_request' && 'check' || 'record' }}
         run: xvfb-run -a ./test.sh --c64
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -720,11 +761,10 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
-          # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request. The merge
-          # queue only records them too: it can't see size-ok, and it holds
-          # the growth of the pull requests queued ahead as well.
-          SIZE_CHECK: ${{ (github.event_name == 'push' || github.event_name == 'merge_group') && 'record' || 'check' }}
+          # Only a pull request checks sizes (with its size-ok label); master
+          # and a run started by hand record them, for pull requests to
+          # compare with.
+          SIZE_CHECK: ${{ github.event_name == 'pull_request' && 'check' || 'record' }}
         run: ./test.sh --r4
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -792,7 +832,7 @@ jobs:
   # failed or was cancelled, or when changes couldn't tell.
   all-tests:
     name: all tests
-    needs: [changes, bflat, linux, windows, windows-native, uefi, mac-objects, macos, wasm, c64, dotnet, harnesses, microcontrollers, riscv]
+    needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, c64, dotnet, harnesses, microcontrollers, riscv]
     if: always()
     runs-on: ubuntu-24.04
     steps:

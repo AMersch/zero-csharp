@@ -85,6 +85,18 @@ is_efi_app() {
     esac
     [ "$(od -An -tu2 -j$((pe + 92)) -N2 "$1" | tr -d ' ')" = 10 ]
 }
+# is_pe_for <file> <x64|arm64>: a Windows PE file for that processor.
+is_pe_for() {
+    local pe machine
+    is_pe "$1" || return 1
+    pe=$(od -An -tu4 -j60 -N4 "$1" | tr -d ' ')
+    machine=$(od -An -tu2 -j$((pe + 4)) -N2 "$1" | tr -d ' ')
+    case "$2" in
+        x64)   [ "$machine" = 34404 ] ;;
+        arm64) [ "$machine" = 43620 ] ;;
+        *) return 1 ;;
+    esac
+}
 # is_macho_arm64 <file>: 64-bit Mach-O (cf fa ed fe) for arm64 (CPU type 0x0100000c).
 is_macho_arm64() {
     [ "$(byte_at "$1" 0)" = 207 ] && [ "$(byte_at "$1" 1)" = 250 ] && [ "$(byte_at "$1" 2)" = 237 ] && [ "$(byte_at "$1" 3)" = 254 ] &&
@@ -259,6 +271,7 @@ test_payload_complete() {
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
              native/win-x64/start.obj native/win-x64/runtime.obj native/win-x64/library.obj native/win-x64/zerocore.obj \
+             native/win-arm64/start.obj native/win-arm64/runtime.obj native/win-arm64/library.obj native/win-arm64/zerocore.obj \
              native/osx-arm64/start.o native/osx-arm64/runtime.o native/osx-arm64/library.o native/osx-arm64/zerocore.o \
              native/osx-arm64/libSystem.tbd VERSIONS.txt \
              native/iossimulator-arm64/{start,runtime,zerocore,launch}.o native/iossimulator-arm64/{libSystem.tbd,boot.sh} \
@@ -290,8 +303,11 @@ test_payload_complete() {
     if ! is_elf "$payload/native/linux-arm64/library.o" aarch64; then fail "payload complete" "linux-arm64 library.o isn't aarch64"; return; fi
     if ! is_elf "$payload/native/linux-x64/cuda.o" x86-64; then fail "payload complete" "linux-x64 cuda.o isn't x86-64"; return; fi
     if ! is_elf "$payload/native/linux-arm64/cuda.o" aarch64; then fail "payload complete" "linux-arm64 cuda.o isn't aarch64"; return; fi
-    for f in start.obj runtime.obj library.obj; do
-        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't COFF"; return; fi
+    for f in start.obj runtime.obj library.obj zerocore.obj; do
+        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't x64 COFF"; return; fi
+    done
+    for f in start.obj runtime.obj library.obj zerocore.obj; do
+        if ! is_coff_arm64 "$payload/native/win-arm64/$f"; then fail "payload complete" "win-arm64/$f isn't arm64 COFF"; return; fi
     done
     for f in start runtime machine stack zerocore; do
         if ! is_coff_x64 "$payload/native/uefi-x64/$f.obj"; then fail "payload complete" "uefi-x64/$f.obj isn't x64 COFF"; return; fi
@@ -332,6 +348,7 @@ test_trimmed_layout_builds() {
             $B --arch arm64 --ldflags $P/native/linux-arm64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-arm64
             $B --arch x64 --ldflags $P/native/linux-x64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-x64
             $B --os windows --arch x64 --ldflags "/entry:zero_start $P/native/win-x64/start.obj $P/native/win-x64/runtime.obj $P/native/win-x64/zerocore.obj" -o /tmp/s.exe
+            $B --os windows --arch arm64 --ldflags "/entry:zero_start $P/native/win-arm64/start.obj $P/native/win-arm64/runtime.obj $P/native/win-arm64/zerocore.obj" -o /tmp/s-arm64.exe
             /tmp/s-'"$HOST_ARCH_NAME"' > /dev/null' > "$LOG" 2>&1; then
         fail "trimmed layout builds" "building or running in ubuntu:24.04 failed"; return
     fi
@@ -382,6 +399,8 @@ test_cross_targets() {
     dir=$(fixture native cross)
     if ! run_in "$dir" cross-win build -p:ZeroTarget=win-x64; then fail "$name" "win-x64 build failed"; return; fi
     if ! is_pe "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe isn't a Windows program"; return; fi
+    if ! run_in "$dir" cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
+    if ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native.exe" arm64; then fail "$name" "native.exe isn't a Windows arm64 program"; return; fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
     if ! run_in "$dir" cross-linux build -p:ZeroTarget=$other; then fail "$name" "$other build failed"; return; fi
     if ! is_elf "$dir/bin/Debug/$TFM/$other/native" "$other_arch"; then fail "$name" "not an ELF for $other_arch"; return; fi
@@ -2314,23 +2333,23 @@ test_sdl3() {
     pass "$name"
 }
 
-# Every host builds the library for all four targets. CI runs the results on
+# Every host builds the library for all five targets. CI runs the results on
 # their own systems with sdk/test/call-native-lib.sh (sdk.yml: mac-programs,
 # windows-built-linux, macos-built), from the folders these are copied to.
 test_native_library_cross() {
     local name="native library cross" dir t f
     can_build "$name" || return
     dir=$(fixture nativelib nativelib-cross)
-    for t in linux-x64 linux-arm64 win-x64 osx-arm64; do
+    for t in linux-x64 linux-arm64 win-x64 win-arm64 osx-arm64; do
         if ! run_in "$dir" "nativelib-cross-$t" build -p:ZeroTarget=$t; then fail "$name" "the $t build failed"; return; fi
         case "$t" in
             linux-*)   f=$dir/bin/Debug/$TFM/$t/native/nativelib.so; is_elf_shared "$f" ;;
-            win-x64)   f=$dir/bin/Debug/$TFM/$t/native/nativelib.dll; is_pe_dll "$f" ;;
+            win-*)     f=$dir/bin/Debug/$TFM/$t/native/nativelib.dll; is_pe_dll "$f" && is_pe_for "$f" "${t#win-}" ;;
             osx-arm64) f=$dir/bin/Debug/$TFM/$t/native/nativelib.dylib; is_macho_dylib "$f" ;;
         esac || { fail "$name" "$t's library isn't a $t shared library"; return; }
         case "$HOST_OS:$t" in
             Windows:linux-*)  mkdir -p "$WORK/windows-built/$t" && cp "$f" "$WORK/windows-built/$t/" ;;
-            Darwin:linux-* | Darwin:win-x64) mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/" ;;
+            Darwin:linux-* | Darwin:win-*) mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/" ;;
             *:osx-arm64)      [ "$HOST_OS" != Darwin ] && mkdir -p "$WORK/mac-built/$HOST_RID" && cp "$f" "$WORK/mac-built/$HOST_RID/" ;;
         esac
     done
@@ -2934,6 +2953,14 @@ test_fsharp_native_library_cross() {
     if ! LC_ALL=C grep -aq 'fsnativelib\.dll' "$dir/bin/Debug/$TFM/win-x64/native/fsnativelib.lib"; then
         fail "$name" "the import library doesn't name fsnativelib.dll"; return
     fi
+    # arm64: the import library is made for its machine (/machine:arm64).
+    if ! run_in "$dir" fsnativelib-cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
+    if ! is_pe_dll "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.dll" || ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.dll" arm64; then
+        fail "$name" "no Windows arm64 DLL"; return
+    fi
+    if ! LC_ALL=C grep -aq 'fsnativelib\.dll' "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.lib"; then
+        fail "$name" "the arm64 import library doesn't name fsnativelib.dll"; return
+    fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
     if ! run_in "$dir" fsnativelib-cross-linux build -p:ZeroTarget=$other; then fail "$name" "$other build failed"; return; fi
     if ! is_elf_shared "$dir/bin/Debug/$TFM/$other/native/fsnativelib.so"; then fail "$name" "no shared library for $other"; return; fi
@@ -3367,7 +3394,7 @@ STUB
 }
 
 # On an Apple Silicon Mac: the Mac's own program, signed ad hoc and run, and
-# the other three targets. They're kept in $WORK/macos-built/<rid>/ for CI,
+# the other four targets. They're kept in $WORK/macos-built/<rid>/ for CI,
 # which runs them on their own systems (sdk.yml, macos-built-*).
 test_mac_host_builds_all_targets() {
     local name="mac host builds all targets" dir out t f
@@ -3376,13 +3403,14 @@ test_mac_host_builds_all_targets() {
     if ! run_in "$dir" machost build; then fail "$name" "dotnet build failed"; return; fi
     if ! codesign -v "$dir/bin/Debug/$TFM/native" 2> /dev/null; then fail "$name" "the program isn't signed"; return; fi
     out=$("$dir/bin/Debug/$TFM/native"); if [ "$out" != hi ]; then fail "$name" "printed '$out'"; return; fi
-    for t in linux-x64 linux-arm64 win-x64; do
+    for t in linux-x64 linux-arm64 win-x64 win-arm64; do
         if ! run_in "$dir" "machost-$t" build -p:ZeroTarget=$t; then fail "$name" "the $t build failed"; return; fi
-        f=$dir/bin/Debug/$TFM/$t/native; [ "$t" = win-x64 ] && f=$f.exe
+        f=$dir/bin/Debug/$TFM/$t/native; [[ "$t" = win-* ]] && f=$f.exe
         case "$t" in
             linux-x64)   is_elf "$f" x86-64 ;;
             linux-arm64) is_elf "$f" aarch64 ;;
-            win-x64)     is_pe "$f" ;;
+            win-x64)     is_pe_for "$f" x64 ;;
+            win-arm64)   is_pe_for "$f" arm64 ;;
         esac || { fail "$name" "$t/native isn't a $t program"; return; }
         mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/"
     done

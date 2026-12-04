@@ -1,0 +1,9 @@
+{
+  "name": "zero-csharp",
+  "description": "Write, build and publish C# and F# programs with ZeroCSharp.Sdk: no .NET runtime, no GC, for Linux, Windows, macOS, iOS, Android, UEFI, WebAssembly, DOS, the C64, microcontrollers, GPUs and .NET.",
+  "author": { "name": "Onur Gumus" },
+  "homepage": "https://onurgumus.github.io/zero-csharp/",
+  "repository": "https://github.com/OnurGumus/zero-csharp",
+  "license": "MIT",
+  "keywords": ["csharp", "fsharp", "nativeaot", "bflat", "c64", "embedded"]
+}

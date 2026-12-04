@@ -1,0 +1,14 @@
+{
+  "name": "zero-csharp",
+  "owner": {
+    "name": "Onur Gumus"
+  },
+  "description": "The zero-csharp plugin: Claude Code writes, builds and publishes zero-mode C# and F# programs with ZeroCSharp.Sdk.",
+  "plugins": [
+    {
+      "name": "zero-csharp",
+      "source": "./plugins/zero-csharp",
+      "description": "Write, build and publish zero-mode C# and F# programs with ZeroCSharp.Sdk."
+    }
+  ]
+}

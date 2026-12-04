@@ -637,7 +637,7 @@ fi
 # unwind tables too, 15 to 20% of a program: nothing else reads them
 # (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why).
 unwind_flags() {
-    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ " $(bflat_flags "$1") " == *" Zero.Diagnostics.CrashTrace=false "* ]]; then
+    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ " $(bflat_flags "$1" | tr '\n' ' ') " == *" Zero.Diagnostics.CrashTrace=false "* ]]; then
         echo --ldflags -T --ldflags sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld
     fi
 }
@@ -648,8 +648,8 @@ unwind_flags() {
 # Refuses a program that still has section headers, which this would cut.
 trim_elf() {
     local file=$1 phoff phentsize phnum shoff i at offset size end=0
-    if [ "$(od -An -c -N 5 "$file" | tr -d ' ')" != '177ELF002' ]; then
-        echo "Error: $file isn't a 64-bit ELF program" >&2
+    if [ "$(od -An -c -N 6 "$file" | tr -d ' ')" != '177ELF002001' ]; then
+        echo "Error: $file isn't a 64-bit little-endian ELF program" >&2
         return 1
     fi
     read -r phoff < <(od -An -t u8 -j 32 -N 8 "$file")
@@ -665,6 +665,10 @@ trim_elf() {
         read -r size < <(od -An -t u8 -j $((at + 32)) -N 8 "$file")
         if ((offset + size > end)); then end=$((offset + size)); fi
     done
+    if ((end > $(wc -c < "$file"))); then
+        echo "Error: a segment of $file runs past the end of the file" >&2
+        return 1
+    fi
     truncate -s "$end" "$file"
 }
 
@@ -1860,6 +1864,7 @@ build_cuda_link() {
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
             "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" \
             --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl -o "bin/cuda/$name"
+        if [ -z "${KEEP_SYMBOLS:-}" ]; then trim_elf "bin/cuda/$name"; fi
     done
 }
 

@@ -35,6 +35,7 @@ built next to this repository. It has no release to download; the
 
 ./build.sh --mac              # macOS programs, bin/mac/
 ./build.sh --win              # Windows x64 programs, bin/win/; ./run.sh --win runs them under Wine
+./build.sh --win-arm64        # Windows arm64 programs, bin/win-arm64/; they run on Windows on arm64 only
 ./build.sh --wasm             # bin/wasm/; ./run.sh --wasm runs them with wasmtime
 ./build.sh --dos              # bin/dos/; ./run.sh --dos runs them under FreeDOS in an emulator
 ./run.sh --dos --window Vga   # the DOS game, on screen: arrow keys steer, Esc quits
@@ -104,6 +105,7 @@ exit with their number of failed checks), and those whose output doesn't vary mu
 ./test.sh --c64      # Commodore 64, in VICE: the samples that fit in it
 ./test.sh --mac      # macOS
 ./test.sh --win      # Windows, under Wine
+./test.sh --win-arm64  # Windows arm64, on Windows on arm64, with bin/win-arm64 built elsewhere
 ./test.sh --uefi     # UEFI, in QEMU on OVMF, for BFLAT_ARCH (x64 or arm64)
 ./test.sh --all      # all but UEFI, plus the other Linux architecture under emulation
 ./test.sh --update   # rewrite tests/expected after an intended change in output
@@ -151,7 +153,7 @@ The docs have their own checks: `scripts/check-doc-snippets.py` compares the exc
 the regions they quote from `samples/`, and `scripts/build-docs.py` builds the site into `output/`.
 
 For pushes to `master` and for pull requests, CI (`.github/workflows/test.yml`) runs `./test.sh` on
-Linux x64 and arm64, Windows under Wine, UEFI x64 and arm64 in QEMU, macOS (compiled on Linux, linked
+Linux x64 and arm64, Windows under Wine, Windows arm64 on an arm64 Windows runner, UEFI x64 and arm64 in QEMU, macOS (compiled on Linux, linked
 and run on an Apple Silicon runner) and WebAssembly. It runs the SDK's tests on every host
 (`sdk.yml`).
 

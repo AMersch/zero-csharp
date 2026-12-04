@@ -286,7 +286,8 @@ int __wrap_remove(const char *path)
 // rename, getcwd and chdir are linked with /wrap:, like fopen; the others
 // aren't in the Universal CRT.
 
-// Which system this is: zerocore/native/win-x64.S says (4, or 5 on UEFI).
+// Which system this is: zerocore/native/win-x64.S and win-arm64.S say (4, or
+// 5 on UEFI).
 
 int *__errno_location(void) { return _errno(); }
 

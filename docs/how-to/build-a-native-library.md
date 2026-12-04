@@ -324,7 +324,7 @@ These come from zero mode itself:
 - **No unloading.** `dlclose` or `FreeLibrary` doesn't give back the memory the library allocated.
 - **No `[ModuleInitializer]`.** It runs in a zero program, before `Main`, but not in a library.
 
-`NativeLib` works for `linux-x64`, `linux-arm64`, `win-x64` and `osx-arm64`. The other targets
+`NativeLib` works for `linux-x64`, `linux-arm64`, `win-x64`, `win-arm64` and `osx-arm64`. The other targets
 have no shared libraries of this kind: the build stops with an error for the iOS simulator, Android,
 UEFI, the C64 and the microcontrollers, and WebAssembly and DOS (built by the repository's
 `build.sh`, not the SDK) have none either.

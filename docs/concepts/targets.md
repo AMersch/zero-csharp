@@ -140,7 +140,7 @@ from). That is how CI runs the samples, on its arm64 Linux runner, without an em
 the programs and Bionic work together on a Linux kernel; the emulator also runs them on Android
 itself, with its security rules.
 
-## Windows x64
+## Windows x64 and arm64
 
 `./build.sh --win` uses the same bflat, with `--os windows --arch x64`, and the same zerocore and
 `lib/`. A few small files supply what is Windows-specific:
@@ -150,15 +150,19 @@ itself, with its security rules.
   `read` and `clock_gettime` on top of kernel32, and `fseeko` and `ftello`, which the Universal CRT
   calls `_fseeki64` and `_ftelli64`. The rest of the C library comes from the Universal CRT.
 - `zerocore/native/win-x64.S` is zerocore's assembly for the Windows calling convention, plus the stack
-  probe that Windows needs for frames larger than a page.
+  probe that Windows needs for frames larger than a page. `zerocore/native/win-arm64.S` is its arm64
+  twin, which also keeps the thread's stack bounds and FPCR for each fiber.
 
 ```bash
 ./build.sh --win Core     # bin/win/Core.exe
 ./run.sh --win Core       # runs it under Wine, in an x64 container
+./build.sh --win-arm64 Core   # bin/win-arm64/Core.exe, for Windows on arm64
 ```
 
 The programs print what the native build prints. `puts` ends lines with `\r\n`, as Windows programs
-do, and a program zerocore stops exits with code 3. Only x64 is supported.
+do, and a program zerocore stops exits with code 3. Windows arm64 programs run only on Windows on
+arm64 itself (CI's `windows-11-arm` runner): arm64 Wine in a container on Apple Silicon crashes in its
+own startup. With the SDK, `-p:ZeroTarget=win-arm64` builds them from any host.
 
 ## WebAssembly
 

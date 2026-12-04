@@ -2100,13 +2100,19 @@ case "$TARGET" in
             exit 1
         fi
         rm -rf "$PAYLOAD_DIR"
-        mkdir -p "$PAYLOAD_DIR/native/win-x64"
+        mkdir -p "$PAYLOAD_DIR/native/win-x64" "$PAYLOAD_DIR/native/win-arm64"
         run sdk-payload "$PAYLOAD_DIR"
         # F# projects: zerocore as fsc wants it, the BCL types fsc needs, and
         # FSharp.Core. Only the .NET SDK is needed, so it runs on the host.
         fsharp/build-core.sh "$PAYLOAD_DIR/ref/System.Private.CoreLib.dll" "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/ref/fsharp"
-        build_win_objects "$WIN_CLANG"
-        cp "$WIN_OBJ/start.obj" "$WIN_OBJ/runtime.obj" "$WIN_OBJ/library.obj" "$WIN_OBJ/zerocore.obj" "$PAYLOAD_DIR/native/win-x64/"
+        # Windows x64 and arm64: the same win/ files, for each architecture.
+        for WIN_ARCH in x64 arm64; do
+            win_dirs
+            build_win_objects "$WIN_CLANG"
+            cp "$WIN_OBJ/start.obj" "$WIN_OBJ/runtime.obj" "$WIN_OBJ/library.obj" "$WIN_OBJ/zerocore.obj" "$PAYLOAD_DIR/native/win-$WIN_ARCH/"
+        done
+        WIN_ARCH=x64
+        win_dirs
         # macOS: Mach-O objects from the same clang (no Apple headers needed),
         # and our libSystem stub, for ld64.lld to link osx-arm64 programs.
         mkdir -p "$PAYLOAD_DIR/native/osx-arm64"

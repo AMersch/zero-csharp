@@ -48,7 +48,7 @@ set -euo pipefail
 P='"$payload"'
 F="--stdlib:none --langversion preview --compiler-feature updated-memory-safety-rules --no-reflection -i libc -i libm.so.6"
 R="-r $P/ref/BflatLib.dll -r $P/ref/System.Private.CoreLib.dll"
-WIN="--os windows --arch x64 --ldflags /entry:zero_start --ldflags $P/native/win-x64/start.obj --ldflags $P/native/win-x64/runtime.obj --ldflags $P/native/win-x64/zerocore.obj"
+win() { local d=$P/native/win-$1; echo "--os windows --arch $1 --ldflags /entry:zero_start --ldflags $d/start.obj --ldflags $d/runtime.obj --ldflags $d/zerocore.obj"; }
 uefi() { local d=$P/native/uefi-$1; echo "--os uefi --arch $1 --ldflags $d/start.obj --ldflags $d/runtime.obj --ldflags $d/machine.obj --ldflags $d/stack.obj --ldflags $d/zerocore.obj --ldflags $d/libm.lib"; }
 n=0
 trace() {
@@ -59,7 +59,8 @@ trace() {
 for s in Minimal Strings Threads; do
     trace samples/$s.cs --arch arm64 --ldflags $P/native/linux-arm64/zerocore.o --ldflags "-z max-page-size=4096" --ldflags "-z nostart-stop-gc"
     trace samples/$s.cs --arch x64 --ldflags $P/native/linux-x64/zerocore.o --ldflags "-z nostart-stop-gc"
-    trace samples/$s.cs $WIN
+    trace samples/$s.cs $(win x64)
+    trace samples/$s.cs $(win arm64)
 done
 # Android: Bionic from the layout (lib/linux/arm64/bionic) instead of glibc.
 for s in Minimal Strings Threads; do

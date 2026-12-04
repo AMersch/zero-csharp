@@ -19,10 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, exe: '', targets: 'linux-arm64 win-x64 osx-arm64' }
-          - { runner: ubuntu-24.04-arm, exe: '', targets: 'linux-x64 win-x64 osx-arm64' }
-          - { runner: windows-latest, exe: '.exe', targets: 'linux-x64 linux-arm64 osx-arm64' }
-          - { runner: macos-latest, exe: '', targets: 'linux-x64 linux-arm64 win-x64' }
+          - { runner: ubuntu-24.04, exe: '', targets: 'linux-arm64 win-x64 win-arm64 osx-arm64' }
+          - { runner: ubuntu-24.04-arm, exe: '', targets: 'linux-x64 win-x64 win-arm64 osx-arm64' }
+          - { runner: windows-latest, exe: '.exe', targets: 'linux-x64 linux-arm64 win-arm64 osx-arm64' }
+          - { runner: macos-latest, exe: '', targets: 'linux-x64 linux-arm64 win-x64 win-arm64' }
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -54,7 +54,7 @@ jobs:
         run: |
           for t in $TARGETS; do
             dotnet build -p:ZeroTarget=$t
-            x=; [ "$t" = win-x64 ] && x=.exe
+            x=; [[ "$t" = win-* ]] && x=.exe
             ls -la "bin/Debug/$(ls bin/Debug)/$t/Hello$x"
           done
       # The storyteller: ZeroCSharp.Stories260K from nuget.org, and the story

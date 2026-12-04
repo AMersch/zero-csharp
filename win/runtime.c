@@ -728,10 +728,20 @@ typedef struct ExceptionRecord {
 } ExceptionRecord; // EXCEPTION_RECORD
 typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 
+// The thread ZeroBacktrace is walking, or 0. Wine's RtlCaptureStackBackTrace
+// can read a bad address while it unwinds a frame without unwind data, and
+// catches that fault itself; fault_filter runs first, so it leaves that
+// thread's faults alone. Otherwise each such fault would be a FailFast that
+// prints a trace, walks the stack again, faults again, and never ends.
+static volatile u32 backtrace_thread;
+IMPORT u32 GetCurrentThreadId(void);
+
 static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
+    if (backtrace_thread && backtrace_thread == GetCurrentThreadId())
+        return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
@@ -1858,7 +1868,10 @@ extern char __ImageBase[];
 
 int ZeroBacktrace(void **frames, int max)
 {
-    return RtlCaptureStackBackTrace(0, (u32)max, frames, 0);
+    backtrace_thread = GetCurrentThreadId();
+    int count = RtlCaptureStackBackTrace(0, (u32)max, frames, 0);
+    backtrace_thread = 0;
+    return count;
 }
 
 void *ZeroImageStart(void)

@@ -1268,6 +1268,120 @@ test_library_import() {
     pass "$name"
 }
 
+# A source generator of the project's own, as a project (a ProjectReference
+# with OutputItemType="Analyzer" and nothing else): bflat gets what it wrote,
+# for each target, and the same project builds for .NET. A file the generator
+# no longer writes is deleted instead of compiled, and so is a generator the
+# project no longer has: both would define a class twice here.
+source_generator_prints() {
+    [ "$("$1" | tr -d '\r' | tr '\n' ' ')" = "$2" ]
+}
+test_source_generator() {
+    local name="source generator" dir app generated program
+    can_build "$name" || return
+    dir=$(fixture sourcegen)
+    app=$dir/App
+    generated=$app/obj/Debug/$TFM/generated/InputGen/InputGen.InputGenerator
+    program=$(exe "$app/bin/Debug/$TFM/App")
+    if ! run_in "$app" sourcegen build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    # Nothing changed: no compile, no bflat, and the generated files stay.
+    if ! run_in "$app" sourcegen-unchanged build -v:n || ran_bflat; then fail "$name" "an unchanged project ran bflat again"; return; fi
+    if [ ! -f "$generated/Day1Input.g.cs" ]; then fail "$name" "an unchanged build deleted the generated file"; return; fi
+    # A second input: a second class, which the program uses.
+    sleep 1
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'Console.WriteLine(Day2Input.Sum);' >> "$app/Program.cs"
+    if ! run_in "$app" sourcegen-added build -v:n; then fail "$name" "the build with a second input failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 30 "; then fail "$name" "with a second input it printed '$("$program")'"; return; fi
+    # The input is gone and the class is the project's own.
+    sleep 1
+    rm "$app/day2.txt"
+    echo 'static class Day2Input { public const long Sum = 99; }' > "$app/Day2.cs"
+    if ! run_in "$app" sourcegen-removed build -v:n; then fail "$name" "the build after an input was removed failed"; return; fi
+    if [ -e "$generated/Day2Input.g.cs" ]; then fail "$name" "the removed input's generated file is still there"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "after an input was removed it printed '$("$program")'"; return; fi
+    # Only the native step runs again: the compile is up to date, and its files are still wanted.
+    rm "$program"
+    if ! run_in "$app" sourcegen-native-only build -v:n || ! ran_bflat; then fail "$name" "the build without the program failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "built again, it printed '$("$program")'"; return; fi
+    if c64_usable; then
+        if ! run_in "$app" sourcegen-c64 build -p:ZeroTarget=c64; then fail "$name" "the build for the C64 failed"; return; fi
+        if [ "$(head -c 2 "$app/bin/Debug/$TFM/c64/App.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then fail "$name" "no C64 program"; return; fi
+    fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$app" sourcegen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/App.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 99 " ]; then fail "$name" "on .NET it printed something else"; return; fi
+    fi
+    # The project drops the generator and has the class itself: the
+    # generator's folder is still in obj/, and bflat doesn't get it.
+    sleep 1
+    sed -i.bak -e '/InputGen/d' -e '/AdditionalFiles/d' "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    echo 'static class Day1Input { public const long Sum = 1; public static System.ReadOnlySpan<int> Numbers => [2]; }' > "$app/Day1.cs"
+    if ! run_in "$app" sourcegen-dropped build -v:n; then fail "$name" "the build without the generator failed"; return; fi
+    if grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat got the dropped generator's file"; return; fi
+    if ! source_generator_prints "$program" "1 4 99 "; then fail "$name" "without the generator it printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# The generator's reference in Directory.Build.targets, in a project that
+# builds several targets, .NET's among them (two frameworks): the generator
+# builds for its own framework, whatever the program's. An input whose name
+# can't be a class gets the generator's error, not broken code.
+test_source_generator_elsewhere() {
+    local name="source generator elsewhere" dir app targets
+    can_build "$name" || return
+    dir=$(fixture sourcegen sourcegen-elsewhere)
+    app=$dir/App
+    targets=$HOST_RID
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        targets="$targets;dotnet"
+    fi
+    sed -i.bak -e '/InputGen/d' -e "s|<OutputType>Exe</OutputType>|<OutputType>Exe</OutputType><ZeroTargets>$targets</ZeroTargets>|" "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    cat > "$app/Directory.Build.targets" <<'EOF2'
+<Project>
+  <ItemGroup>
+    <ProjectReference Include="../InputGen/InputGen.csproj" OutputItemType="Analyzer" />
+  </ItemGroup>
+</Project>
+EOF2
+    if ! run_in "$app" sourcegen-elsewhere build; then fail "$name" "dotnet build ($targets) failed"; return; fi
+    if ! source_generator_prints "$(exe "$app/bin/Debug/$TFM/$HOST_RID/App")" "12 50 "; then fail "$name" "printed '$("$(exe "$app/bin/Debug/$TFM/$HOST_RID/App")")'"; return; fi
+    case "$targets" in *dotnet*)
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/App.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 " ]; then fail "$name" "on .NET it printed something else"; return; fi ;;
+    esac
+    echo 7 > "$app/day-2.txt"
+    if run_in "$app" sourcegen-bad-name build; then fail "$name" "an input named day-2.txt built"; return; fi
+    if ! grep -q "INPUT001: 'day-2.txt' would make the class 'Day-2Input'" "$LOG"; then fail "$name" "no INPUT001 for day-2.txt"; return; fi
+    pass "$name"
+}
+
+# The same generator from a NuGet package (analyzers/dotnet/cs), with its
+# project gone: the compiler gets it from the restored package, and bflat its
+# file, also from a Roslyn version's folder of the package.
+test_source_generator_package() {
+    local name="source generator package" dir app program
+    can_build "$name" || return
+    dir=$(fixture sourcegen sourcegen-package)
+    app=$dir/App
+    program=$(exe "$app/bin/Debug/$TFM/App")
+    rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.inputgen"
+    # In a Roslyn version's folder, as packages that ship one generator per
+    # Roslyn version do: the compiler picks it, and names its output folder
+    # after the assembly, not the package.
+    sed -i.bak 's|PackagePath="analyzers/dotnet/cs"|PackagePath="analyzers/dotnet/roslyn4.8/cs"|' "$dir/InputGen/InputGen.csproj" && rm -f "$dir/InputGen/InputGen.csproj.bak"
+    if ! run_in "$dir/InputGen" sourcegen-pack pack -o "$dir/feed"; then fail "$name" "the generator didn't pack"; return; fi
+    if ! zip_list "$dir/feed/ZeroTest.InputGen.1.0.0.nupkg" | grep -q '^analyzers/dotnet/roslyn4.8/cs/InputGen.dll$'; then fail "$name" "the package has no analyzers/dotnet/roslyn4.8/cs/InputGen.dll"; return; fi
+    rm -rf "$dir/InputGen"
+    add_source "$dir/nuget.config" generator "$dir/feed"
+    sed -i.bak 's|<ProjectReference .*/>|<PackageReference Include="ZeroTest.InputGen" Version="1.0.0" PrivateAssets="all" />|' "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    if ! run_in "$app" sourcegen-package build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
 # [JsonSerializable] contexts: the SDK's generator writes their code and bflat
 # gets it; on ZeroTarget=dotnet the same program prints the same, with lib/'s
 # JsonSerializer (the SDK's generator) and with .NET's (.NET's generator).
@@ -2873,7 +2987,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
-    custom_packages_folder dotnet_run publish extra_dll_imports library_import json_context xml_serializer inherited_settings clean_and_rebuild
+    custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input

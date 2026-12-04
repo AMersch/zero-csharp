@@ -814,11 +814,15 @@ namespace System
         private static ReadOnlySpan<char> TextOf(string text) => text == null ? default : text.All;
 
         // A new string's length, checked: past int.MaxValue chars no string
-        // can be made, and zero mode stops on that as on running out of memory.
+        // can be made: .NET throws OutOfMemoryException, which a Catch.Run
+        // gets here too, and with none the program stops.
         internal static int ResultLength(long length)
         {
             if (length > int.MaxValue)
+            {
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 Environment.FailFast("String: the result would be longer than the longest string");
+            }
             return (int)length;
         }
 
@@ -868,7 +872,15 @@ namespace System
             int capacity = (int)Math.Min(int.MaxValue, Math.Max((long)_chars.Length * 2, needed));
             if (_native != null)
                 CatchFrames.Disown(_owner, _native);
-            void* block = NativeMemory.Realloc(_native, (nuint)sizeof(void*) + (nuint)capacity * sizeof(char));
+            // realloc itself: when it fails, the block is still ours, and goes
+            // back on the mark's list before the throw, or nothing frees it.
+            void* block = Platform.realloc(_native, (nuint)sizeof(void*) + (nuint)capacity * sizeof(char));
+            if (block == null)
+            {
+                if (_native != null)
+                    _owner = CatchFrames.Own(_native);
+                RuntimeExports.OutOfMemory();
+            }
             Span<char> chars = new Span<char>((byte*)block + sizeof(void*), capacity);
             if (_native == null)
                 _chars.Slice(0, _length).CopyTo(chars);

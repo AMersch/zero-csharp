@@ -105,6 +105,23 @@ public static class Program
         }
     }
 
+    // A buffer's scratch arena filled past its end: it throws an
+    // OutOfMemoryException, which a Catch.Run gets back.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void OverfillBuffer()
+    {
+        Span<byte> buffer = stackalloc byte[s_stackBytes];
+        // SAFETY: nothing but the call uses the buffer.
+        unsafe
+        {
+            Arena.Scratch(buffer, static (scoped ScratchScope scratch) =>
+            {
+                scratch.AllocSpan<int>(10).Fill(7);
+                scratch.AllocSpan<byte>(s_big);
+            });
+        }
+    }
+
     // Whether Arena.Scratch can allocate more than a scratch arena made now
     // could: true only if the thread already has its arena.
     static bool HasOwnArena()
@@ -137,6 +154,15 @@ public static class Program
         e = Catch.Run(ThrowInBuffer);
         Smash();
         Check("a buffer, outside Scratch", e == s_boom && ScratchWorks());
+        // Under DebugChecks the arena in the buffer is claimed while it
+        // allocates, by a word in the buffer: the throw gives the claim back
+        // before it jumps, while that stack is still the callback's.
+        if (IntPtr.Size == 8)
+            Arena.DebugChecks = true;
+        e = Catch.Run(OverfillBuffer);
+        Arena.DebugChecks = false;
+        Smash();
+        Check("a buffer filled past its end", e is OutOfMemoryException && ScratchWorks());
 
         // The Catch.Run inside an Arena.Scratch callback.
         bool inside = Arena.Scratch(static (scoped ScratchScope scratch) =>

@@ -13,6 +13,7 @@ public static class Program
     static int s_failures;
     static int s_sectionChecks;
     static int s_sectionFailures;
+    static int s_one = 1; // read at run time, so the compiler can't fold the comparisons
 
     static void End(string section)
     {
@@ -240,8 +241,20 @@ public static class Program
         Check("SequenceCompareTo<int>", ints.SequenceCompareTo(new int[] { 4, 7, 2 }) == -1
             && ints.SequenceCompareTo(new int[] { 4, 7 }) == 1 && ints.SequenceCompareTo(ints) == 0
             && new int[] { 1 }.AsSpan().SequenceCompareTo(new int[] { 1, 2, 3 }) == -1);
+        Check("SequenceCompareTo<char>: differences", "a".AsSpan().SequenceCompareTo("c") == -2
+            && "ab".AsSpan().SequenceCompareTo("abcd") == -2 && "abcd".AsSpan().SequenceCompareTo("ab") == 2);
+        Check("SequenceCompareTo<byte>: differences", new byte[] { 1 }.AsSpan().SequenceCompareTo(new byte[] { 5 }) == -4
+            && new byte[] { 1 }.AsSpan().SequenceCompareTo(new byte[] { 1, 2, 3 }) == -2);
         Check("SequenceCompareTo<string>: null first", new string[] { null }.AsSpan().SequenceCompareTo(new string[] { "a" }) == -1
             && new string[] { "a" }.AsSpan().SequenceCompareTo(new string[] { null }) == 1);
+        // SequenceCompareTo's answers are CompareTo's: as .NET's, the small
+        // integer types and char answer with the difference, others -1, 0 or 1.
+        int small = s_one;
+        Check("CompareTo: differences for the small types",
+            ((byte)small).CompareTo((byte)5) == -4 && ((sbyte)small).CompareTo((sbyte)-5) == 6
+            && ((short)small).CompareTo((short)5) == -4 && ((ushort)small).CompareTo((ushort)5) == -4
+            && ((char)(small + 'a')).CompareTo('a') == 1 && 'a'.CompareTo((char)(small + 'c')) == -3
+            && small.CompareTo(5) == -1);
         Check("char LastIndexOf span", "abcabc".AsSpan().LastIndexOf("bc") == 4 && "abc".AsSpan().LastIndexOf("") == 3);
 
         End("spans: generic search");

@@ -29,6 +29,7 @@
 #
 # With --win, builds 64-bit Windows programs (bin/win/*.exe), with bflat and
 # a clang that has the x86 target for the small C and assembly part.
+# With --win-arm64, the same for Windows on arm64 (bin/win-arm64/*.exe).
 #
 # With --uefi, builds UEFI programs (bin/uefi/*.efi), which the firmware
 # starts without an operating system, for BFLAT_ARCH (x64 or arm64).
@@ -51,7 +52,7 @@
 # (bin/android/*), with bflat and Android's C library from its layout, no NDK;
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
-# Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
+# Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] experimental: the kernels as PTX for NVIDIA GPUs, checked by ptxas
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
@@ -1321,26 +1322,46 @@ print_arm_sizes() {
     done
 }
 
-# Windows, x64 only. The same bflat compiles the samples, against zerocore
-# built with -d LLP64 (LLP64_CORE), with two Windows object files linked in:
+# Windows, x64 (--win, bin/win) or arm64 (--win-arm64, bin/win-arm64; WIN_ARCH
+# says which). The same bflat compiles the samples, against zerocore built with
+# -d LLP64 (LLP64_CORE), with two Windows object files linked in:
 #   win/start.c, win/runtime.c  the entry point; write/read/clock_gettime
 #                               on top of kernel32 (the rest of the C library
 #                               is Windows' own Universal CRT)
-#   zerocore/native/win-x64.S   x64.S for the Windows calling convention
+#   zerocore/native/win-<arch>.S  x64.S or arm64.S for the Windows calling
+#                               convention
 # clang compiles both on the host (Xcode's on macOS), like dos/runtime.c.
-WIN_OBJ=bin/win/obj
-WIN_TARGET=(-target x86_64-pc-windows-msvc)
+# Not from the environment: --win and --sdk-payload are always x64, and
+# --win-arm64 / --native-win-arm64 choose arm64 themselves.
+WIN_ARCH=x64
+win_dirs() {
+    if [ "$WIN_ARCH" = arm64 ]; then
+        WIN_BIN=bin/win-arm64
+        WIN_TARGET=(-target aarch64-pc-windows-msvc)
+    else
+        WIN_BIN=bin/win
+        WIN_TARGET=(-target x86_64-pc-windows-msvc)
+    fi
+    WIN_OBJ=$WIN_BIN/obj
+}
+win_dirs
 
 # $1: clang
 build_win_objects() {
     local clang=$1
     mkdir -p "$WIN_OBJ"
     local name
-    echo "[clang] win/{start,runtime,library}.c, zerocore/native/win-x64.S -> $WIN_OBJ"
+    echo "[clang] win/{start,runtime,library}.c, zerocore/native/win-$WIN_ARCH.S -> $WIN_OBJ"
     for name in start runtime library; do
         "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
     done
-    "$clang" "${WIN_TARGET[@]}" -c zerocore/native/win-x64.S -o "$WIN_OBJ/zerocore.obj"
+    "$clang" "${WIN_TARGET[@]}" -c "zerocore/native/win-$WIN_ARCH.S" -o "$WIN_OBJ/zerocore.obj"
+}
+
+build_win_arm64() {
+    WIN_ARCH=arm64
+    win_dirs
+    build_win "$@"
 }
 
 build_win() {
@@ -1350,14 +1371,14 @@ build_win() {
     build_core "$LLP64_CORE" -d LLP64
     build_lib
     for name in "$@"; do
-        echo "[bflat] $name -> bin/win/$name.exe"
+        echo "[bflat] $name -> $WIN_BIN/$name.exe"
         # /entry: bflat names __managed__Main, which expects argc and argv;
         # zero_start (win/start.c) makes them first. The later /entry wins.
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch x64 $(BFLAT_ARCH=x64 bflat_flags "$name") \
-            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:bin/win/$name.map" -o "bin/win/$name.exe"
-        rm -f "bin/win/$name.pdb"
+            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
+            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
+        rm -f "$WIN_BIN/$name.pdb"
     done
 }
 
@@ -1906,6 +1927,11 @@ if [ "${1:-}" = "--native-win" ]; then
     build_win "$@"
     exit 0
 fi
+if [ "${1:-}" = "--native-win-arm64" ]; then
+    shift
+    build_win_arm64 "$@"
+    exit 0
+fi
 if [ "${1:-}" = "--native-android" ]; then
     shift
     build_android "$@"
@@ -1942,6 +1968,7 @@ case "${1:-}" in
     --r4)   TARGET=r4; shift ;;
     --riscv) TARGET=riscv; shift ;;
     --win)  TARGET=win; shift ;;
+    --win-arm64) TARGET=win-arm64; WIN_ARCH=arm64; win_dirs; shift ;;
     --mac)  TARGET=mac; shift ;;
     --ios)  TARGET=ios; shift ;;
     --android) TARGET=android; shift ;;
@@ -2046,7 +2073,7 @@ case "$TARGET" in
     c64)    output() { echo "bin/c64/$1.prg"; } ;;
     cx16)   output() { echo "bin/cx16/$1.prg"; } ;;
     pico2 | r4 | riscv) output() { echo "bin/$TARGET/$1.elf"; } ;;
-    win)    output() { echo "bin/win/$1.exe"; } ;;
+    win | win-arm64) output() { echo "$WIN_BIN/$1.exe"; } ;;
     mac)    output() { echo "bin/mac/$1"; } ;;
     android) output() { echo "bin/android/$1"; } ;;
     ios)    output() { echo "bin/ios/$1"; } ;;
@@ -2271,13 +2298,13 @@ case "$TARGET" in
             run cuda-link "$@"
         fi
         ;;
-    win)
-        if ! WIN_CLANG=$(find_dos_clang); then
-            echo "Error: no clang that can compile for x86 Windows. Install clang (Xcode's works)." >&2
+    win | win-arm64)
+        if ! WIN_CLANG=$(find_dos_clang "${WIN_TARGET[1]}"); then
+            echo "Error: no clang that can compile for Windows. Install clang (Xcode's works)." >&2
             exit 1
         fi
         build_win_objects "$WIN_CLANG"
-        run win "$@"
+        run "$TARGET" "$@"
         ;;
     android)
         if ! ANDROID_CLANG=$(find_dos_clang); then

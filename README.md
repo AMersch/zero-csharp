@@ -56,6 +56,9 @@ More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/get-started/com
 [the tutorial](https://onurgumus.github.io/zero-csharp/tutorial/index.html),
 [Build a native library](https://onurgumus.github.io/zero-csharp/how-to/build-a-native-library.html),
 [Debug a program](https://onurgumus.github.io/zero-csharp/how-to/debug-a-program.html).
+For Claude Code, this repository is a plugin marketplace whose plugin teaches it zero mode's rules
+and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus/zero-csharp`
+([Write programs with Claude Code](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html#write-programs-with-claude-code)).
 
 ## Targets
 
@@ -67,6 +70,7 @@ More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/get-started/com
 | Android arm64 (command-line programs) | `./build.sh --android` | 13 KB (Tiny) to 94 KB (Collections) |
 | macOS with C# kernels on the GPU (Metal), experimental | `./build.sh --gpu`, on a Mac | 118 KB (the Gpu sample) |
 | Windows x64 | `./build.sh --win`, from Linux or macOS | 9 KB to 68 KB |
+| Windows arm64 | `./build.sh --win-arm64`, from Linux or macOS | 14 KB (Tiny) to 135 KB (Collections) |
 | WebAssembly (WASI) | `./build.sh --wasm` | 16 KB to 80 KB |
 | DOS, 386 with a 387 | `./build.sh --dos` | 16 KB to 93 KB |
 | UEFI x64 and arm64, no OS | `./build.sh --uefi` | 10 KB to 72 KB |
@@ -77,7 +81,7 @@ More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/get-started/com
 
 The sizes leave out Llama, which carries its model and is about 1.1 MB everywhere. Windows programs
 are built and tested under Wine, and CI then runs them again on Windows itself, with page heap
-checking every heap access. WebAssembly, DOS
+checking every heap access. Windows arm64 programs run only on Windows itself, on CI's arm64 runner. WebAssembly, DOS
 and the Commodore 64 go through [NativeAOT-LLVM](https://github.com/dotnet/runtimelab/tree/feature/NativeAOT-LLVM)
 instead of bflat's own code generator. The DOS build runs under the HX DOS extender and is tested on
 an emulated 386 with 4 MB. A UEFI program is started by the PC's firmware, from a USB stick or in QEMU,

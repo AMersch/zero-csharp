@@ -637,9 +637,10 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
-          # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request.
-          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
+          # Only a pull request checks sizes (with its size-ok label); master
+          # and a run started by hand record them, for pull requests to
+          # compare with.
+          SIZE_CHECK: ${{ github.event_name == 'pull_request' && 'check' || 'record' }}
         run: xvfb-run -a ./test.sh --c64
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -760,9 +761,10 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
-          # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request.
-          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
+          # Only a pull request checks sizes (with its size-ok label); master
+          # and a run started by hand record them, for pull requests to
+          # compare with.
+          SIZE_CHECK: ${{ github.event_name == 'pull_request' && 'check' || 'record' }}
         run: ./test.sh --r4
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'

@@ -6,8 +6,9 @@ namespace System.Runtime
     // arena that is later reset all at once (lib/Arena.cs: AllocateObjectsHere).
     //
     // The function gets the context it was set with and a size, and returns
-    // that many zeroed bytes, aligned to 8 bytes, or null (which ends the
-    // program: "Out of memory").
+    // that many zeroed bytes, aligned to 8 bytes, or null (out of memory: an
+    // OutOfMemoryException into a waiting Catch.Run, or with none, the end of
+    // the program with "Out of memory").
     //
     // The setting belongs to the thread that makes it: each thread allocates
     // with its own, and threads that never set one use calloc. It lives in a
@@ -23,6 +24,7 @@ namespace System.Runtime
             public delegate*<void*, nuint, void*> Allocate;
             public void* Context;
             public void* WaitingFor;
+            public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
         }
 
         private static nuint s_key;      // pthread_key_t, once s_keyState is Ready
@@ -100,6 +102,10 @@ namespace System.Runtime
         }
 
         internal static void* WaitingFor(void* record) => ((Setting*)record)->WaitingFor;
+
+        // Where lib/Arena.cs keeps the list of claims the thread whose record
+        // this is holds (see Arena.Held).
+        internal static void** ClaimsOf(void* record) => &((Setting*)record)->Claims;
 
         internal static void SetWaitingFor(void* record, void* context) => ((Setting*)record)->WaitingFor = context;
 

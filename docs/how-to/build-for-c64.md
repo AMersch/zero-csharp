@@ -240,7 +240,7 @@ call `Out.Flush()` where the text must show at once (the language model below do
 
 So keep to whole numbers where you can, and to `float` where you can't; share collection types, and
 keep arenas small: 1 KB blocks instead of the default 4 KB. Memory really does run out here;
-`Arena.Create(..., stopOnOutOfMemory: true)` says so when it does (see [Catch arena
+`Arena.Create(..., throwOnOutOfMemory: true)` says so when it does (see [Catch arena
 mistakes](catch-arena-mistakes.html)). `maxCapacity` caps an arena so it leaves the rest of the heap
 alone, and `Arena.FromBuffer` over a static buffer takes its memory out of the program's data instead,
 so the arena is sure to have it once the program has loaded (see [An arena in a buffer of your own](../concepts/memory.html#an-arena-in-a-buffer-of-your-own)).

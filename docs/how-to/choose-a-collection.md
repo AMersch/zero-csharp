@@ -81,7 +81,7 @@ The same rules hold for every arena collection:
 - **`default` is "not created".** Reads see an empty collection, lookups miss, and `Add` or `Set`
   return false. `IsCreated` tells you which you have.
 - **Out of memory returns false.** `Add`, and `Set` on a map, return false when the arena is full, unless the
-  arena was created with `stopOnOutOfMemory: true`.
+  arena was created with `throwOnOutOfMemory: true`.
 - **Out of range stops the program.** `Get` and `Set` on an `ArenaList` or `RefList` with a bad index end it
   with `ArenaList: index out of range`. `RemoveAt` returns false instead.
 - **Freed with the arena.** `Reset`, `Restore` or `Destroy` on the arena frees the collection.

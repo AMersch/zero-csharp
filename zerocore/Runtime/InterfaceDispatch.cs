@@ -108,7 +108,7 @@ namespace System.Runtime
 
             Cache* cache = (Cache*)Platform.calloc(1, (nuint)sizeof(Cache));
             if (cache == null)
-                Environment.FailFast("Out of memory");
+                RuntimeExports.OutOfMemory(); // nothing changed yet: safe to throw
             cache->Interface = InterfaceOf(cell, value);
             cache->Slot = (ushort)last[1];
 

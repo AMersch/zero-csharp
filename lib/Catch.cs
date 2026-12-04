@@ -42,6 +42,9 @@
 // - Arena.Scratch calls jumped out of free their memory.
 // - Objects go where they went when Run was called (AllocateObjectsHere
 //   scopes opened inside are over).
+// - Under Arena.DebugChecks, the arenas and collections the operations
+//   jumped out of had claimed are given back (by the throw, before it
+//   jumps: CatchFrames.Throw).
 //
 // Arena memory is the code around's to free, as always: what the callback
 // allocated in an arena stays until that arena's next Restore or Reset, an
@@ -310,6 +313,43 @@ public static class Catch
                 ref StateFrame<TState> f = ref Unsafe.AsRef<StateFrame<TState>>(frame);
                 f.Body(ref Unsafe.AsRef<TState>(f.State));
             }
+        }
+    }
+
+    // For code in lib/ that holds a lock shared by every thread while it
+    // allocates (XDocument's name tables): a throw there, out of memory
+    // included, would jump out with the lock still taken, and every later
+    // user of it would wait forever. Between HideMarks and ShowMarks this
+    // thread has no Catch.Run, so a throw ends the program instead, as
+    // Parallel.For does (Threads.cs). Both are nothing in a program that
+    // never calls Catch.Run.
+    internal static nint HideMarks()
+    {
+        unsafe
+        {
+            // SAFETY: s_swap is CatchFrames.Swap or null; the marks taken
+            // stay on this stack until ShowMarks puts them back.
+#if ZERO_DOTNET
+            return (nint)CatchFrames.SwapMarks(null);
+#else
+            delegate*<void*, void*> swap = CatchFrames.s_swap;
+            return swap != null ? (nint)swap(null) : 0;
+#endif
+        }
+    }
+
+    internal static void ShowMarks(nint marks)
+    {
+        unsafe
+        {
+            // SAFETY: marks is what HideMarks took, on this thread.
+#if ZERO_DOTNET
+            CatchFrames.SwapMarks((void*)marks);
+#else
+            delegate*<void*, void*> swap = CatchFrames.s_swap;
+            if (swap != null)
+                swap((void*)marks);
+#endif
         }
     }
 

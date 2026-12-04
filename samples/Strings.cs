@@ -218,6 +218,35 @@ public static class Program
 
         End("spans: search any, count, replace, trim chars");
 
+        // The generic single-value searches, for any T (lib/Str.cs has the
+        // char and byte ones, which C# picks for those).
+        ReadOnlySpan<int> ints = new int[] { 4, 7, 1, 7, 9 };
+        Check("IndexOf<int>", ints.IndexOf(7) == 1 && ints.IndexOf(5) == -1);
+        Check("LastIndexOf<int>", ints.LastIndexOf(7) == 3 && ints.LastIndexOf(5) == -1);
+        Check("Contains<int>", ints.Contains(9) && !ints.Contains(0));
+        Check("IndexOf<int> span", ints.IndexOf(new int[] { 7, 9 }) == 3 && ints.IndexOf(new int[] { 7, 8 }) == -1
+            && ints.IndexOf(ReadOnlySpan<int>.Empty) == 0 && ints.IndexOf(new int[6]) == -1);
+        Check("LastIndexOf<int> span", ints.LastIndexOf(new int[] { 7 }) == 3 && ints.LastIndexOf(ReadOnlySpan<int>.Empty) == 5
+            && ReadOnlySpan<int>.Empty.LastIndexOf(ReadOnlySpan<int>.Empty) == 0);
+        Check("StartsWith/EndsWith<int> span", ints.StartsWith(new int[] { 4, 7 }) && !ints.StartsWith(new int[] { 7 })
+            && ints.EndsWith(new int[] { 7, 9 }) && ints.EndsWith(ReadOnlySpan<int>.Empty) && !ints.EndsWith(new int[6]));
+        Span<int> mutableInts = new int[] { 3, 1, 3 };
+        Check("Span<int> twins", mutableInts.IndexOf(3) == 0 && mutableInts.LastIndexOf(3) == 2 && mutableInts.Contains(1)
+            && mutableInts.IndexOf(new int[] { 1, 3 }) == 1 && mutableInts.LastIndexOf(new int[] { 3 }) == 2
+            && mutableInts.StartsWith(new int[] { 3, 1 }) && mutableInts.EndsWith(new int[] { 1, 3 }));
+        ReadOnlySpan<string> maybeNames = new string[] { "a", null, "b" };
+        Check("IndexOf<string>, null too", maybeNames.IndexOf("b") == 2 && maybeNames.IndexOf((string)null) == 1 && maybeNames.Contains("a")
+            && maybeNames.IndexOf(new string[] { null, "b" }) == 1);
+        Check("SequenceCompareTo<int>", ints.SequenceCompareTo(new int[] { 4, 7, 2 }) == -1
+            && ints.SequenceCompareTo(new int[] { 4, 7 }) == 1 && ints.SequenceCompareTo(ints) == 0
+            && new int[] { 1 }.AsSpan().SequenceCompareTo(new int[] { 1, 2, 3 }) == -1);
+        Check("SequenceCompareTo<string>: null first", new string[] { null }.AsSpan().SequenceCompareTo(new string[] { "a" }) == -1
+            && new string[] { "a" }.AsSpan().SequenceCompareTo(new string[] { null }) == 1);
+        Check("char LastIndexOf span", "abcabc".AsSpan().LastIndexOf("bc") == 4 && "abc".AsSpan().LastIndexOf("") == 3);
+
+        End("spans: generic search");
+
+
         const string fields = "a,,b, c, , d ,e";
         Expect("Split", SplitOn(fields, 10, ','), "7:a||b| c| | d |e");
         Expect("Split RemoveEmptyEntries", SplitOn(fields, 10, ',', StringSplitOptions.RemoveEmptyEntries), "6:a|b| c| | d |e");

@@ -385,10 +385,10 @@ program with a message, as before:
 - **An arena created with `throwOnOutOfMemory: true`**, and with it `Arena.Scratch` over
   `Arena.ScratchMaxCapacity` or past the end of its buffer
   ([Catch arena mistakes](catch-arena-mistakes.html#throw-instead-of-checking-for-null)).
-- **An array longer than any can be**, such as `new byte[int.MaxValue]`, and a string
-  that `string.Concat` would make longer than `int.MaxValue` characters, as in .NET. A
-  negative array length is a bug instead, and so is asking for one string longer than the
-  longest (`"x".PadLeft(int.MaxValue)`): both throw `OverflowException`, as in .NET.
+- **An array or string longer than any can be**, such as `new byte[int.MaxValue]` or
+  `"x".PadLeft(int.MaxValue)`, as in .NET on x64 (.NET 11 on arm64 throws
+  `OverflowException` for the string). A negative array length is a bug instead, and throws
+  `OverflowException`, as in .NET.
 - **`NativeMemory.Alloc` and `Realloc`** when the system has no memory to give.
 
 Every one throws the same exception object, made by the first `Catch.Run`: making one when memory has

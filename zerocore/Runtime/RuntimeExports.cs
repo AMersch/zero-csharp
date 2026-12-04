@@ -54,14 +54,7 @@ namespace System.Runtime
             // wrapped total: too long, not a bug). On 16-bit pointers
             // ArraySize's own limit covers it.
             if (sizeof(nuint) != 2 && (uint)length > (uint)maxLength)
-            {
-                // As .NET 11: a string longer than the longest is
-                // OverflowException ("x".PadLeft(int.MaxValue)); an array
-                // past Array.MaxLength, or a wrapped total, OutOfMemoryException.
-                if (length > 0 && maxLength != ArrayMaxLength)
-                    ThrowHelpers.ThrowOverflowException();
                 OutOfMemory();
-            }
             object array = Allocate(type, ArraySize(type, length));
             Unsafe.As<byte, int>(ref Unsafe.As<RawData>(array).Data) = length;
             return array;

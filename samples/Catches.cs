@@ -690,7 +690,9 @@ public static class Program
         e = Catch.Run(() => Opaque(new byte[Opaque(0x7FFFFFFA)].Length));
         Check(e is OutOfMemoryException, "an array longer than Array.MaxLength throws OutOfMemoryException");
         e = Catch.Run(() => Opaque("x".PadLeft(Opaque(int.MaxValue)).Length));
-        Check(e is OverflowException, "a string longer than the longest: OverflowException, as .NET");
+        // .NET 11 itself differs here: OutOfMemoryException on x64, as zero
+        // mode on every target, and OverflowException on arm64.
+        Check(e is OutOfMemoryException || e is OverflowException, "and so does a string longer than the longest (arm64 .NET: OverflowException)");
         e = Catch.Run(() => Opaque(new int[Opaque(-1)].Length));
         Check(e is OverflowException, "but a negative length is a bug: OverflowException, as .NET");
 

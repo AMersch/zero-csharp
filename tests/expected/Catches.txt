@@ -91,7 +91,7 @@ ok   an arena made with throwOnOutOfMemory throws OutOfMemoryException, and stay
 ok   and under DebugChecks another thread can use it after
 ok   and an ArenaList that grew past it is unchanged, and usable from another thread
 ok   an array longer than Array.MaxLength throws OutOfMemoryException
-ok   a string longer than the longest: OverflowException, as .NET
+ok   and so does a string longer than the longest (arm64 .NET: OverflowException)
 ok   but a negative length is a bug: OverflowException, as .NET
 ok   a throw out of an object scope closes it
 ok   each fiber's throw comes back to its own Catch.Run

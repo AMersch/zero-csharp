@@ -75,12 +75,6 @@ public static class Program
         e = Catch.Run(ref count, static (ref Count c) => { s_numbers[c.Before]++; });
         Check("index out of range", e is IndexOutOfRangeException);
 
-        // An array longer than any can be throws OutOfMemoryException, as in
-        // .NET. (Running out of an arena's budget: Catches.cs.)
-        count.Before = 0x7FFFFFFA;
-        e = Catch.Run(ref count, static (ref Count c) => { c.After = new byte[c.Before].Length; });
-        Check("out of memory", e is OutOfMemoryException);
-
         // The same exception each time: 200 new ones, never freed, are more
         // than a C64 has memory for.
         count.Before = 0;

@@ -225,6 +225,31 @@ _ZeroSystem:
     mov     w0, #3
     ret
 
+// For Environment.FailFast's trace: ZeroBacktrace(frames, max) fills frames
+// with the return addresses of the calls the thread is in, innermost first,
+// and returns how many (libSystem's backtrace, which follows the frame
+// records every arm64 function keeps). ZeroImageStart and ZeroImageEnd bound
+// this program's code (or a library's: ___dso_handle is the image's own
+// header), so the trace prints offsets into it and leaves out dyld's frames.
+    .globl _ZeroBacktrace
+    .p2align 2
+_ZeroBacktrace:
+    b       _backtrace
+
+    .globl _ZeroImageStart
+    .p2align 2
+_ZeroImageStart:
+    adrp    x0, ___dso_handle@PAGE
+    add     x0, x0, ___dso_handle@PAGEOFF
+    ret
+
+    .globl _ZeroImageEnd
+    .p2align 2
+_ZeroImageEnd:
+    adrp    x0, "segment$end$__TEXT"@PAGE
+    add     x0, x0, "segment$end$__TEXT"@PAGEOFF
+    ret
+
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:
 // the system's trusted roots one at a time. X509Chain reads macOS's
 // /etc/ssl/cert.pem itself, so here there are none: null.

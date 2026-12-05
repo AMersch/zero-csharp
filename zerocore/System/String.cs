@@ -180,8 +180,9 @@ namespace System
         }
 
         // A string of `length` characters, all zero, for the caller to fill in.
-        // No longer than .NET's longest string, where it throws
-        // OutOfMemoryException.
+        // No longer than .NET's longest string, where .NET 11 on x64 throws
+        // OutOfMemoryException (on arm64, OverflowException: .NET itself
+        // differs, and zero mode answers as x64 does everywhere).
         // Inlined: as a call, it made the compiler inline other things differently
         // in the small programs (some 500 bytes more in SmallGuids on the R4).
         // Not on the C64, where each inlined copy adds some 25 bytes.

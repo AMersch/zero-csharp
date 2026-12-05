@@ -18,8 +18,10 @@
 //   block of its own and leaves that sequence alone.
 // - Every allocation picks its alignment (any power of two, default 16).
 // - Allocations fail by returning null; arena state is untouched on failure.
-//   An arena created with stopOnOutOfMemory: true ends the program instead
-//   when memory runs out, so nothing has to check for that.
+//   An arena created with throwOnOutOfMemory: true throws an
+//   OutOfMemoryException instead when memory runs out, so nothing has to
+//   check for that: it comes back to a Catch.Run, or with none, ends the
+//   program with a message.
 // - Create(maxCapacity: n) caps the arena at n bytes of blocks: past that,
 //   allocations fail as if memory had run out, even where malloc never
 //   says no (Linux and macOS promise memory they don't have). For input you
@@ -59,6 +61,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 // F#'s arena { } builder (fsharp/control/Arena.fs) uses OpenedObjects.
 [assembly: InternalsVisibleTo("FSharp.Control")]
@@ -90,7 +93,7 @@ public partial struct Arena
         public int BlockCount;
         public uint Generation;    // bumped by Reset, to catch marks from before it
         public bool Poison;        // DebugChecks was on when the arena was created
-        public bool StopOnOutOfMemory;
+        public bool ThrowOnOutOfMemory;
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
         public bool Guard;         // GuardPages was on when the arena was created
         public bool Overruns;      // and GuardOverruns: an allocation per block, a guard page after each
@@ -151,7 +154,10 @@ public partial struct Arena
     State* _state;
 
     /// <summary>
-    /// Debugging aid, off by default. While on:
+    /// Debugging aid, off by default, except in the SDK's Debug builds for
+    /// Linux, macOS, Windows, the iOS simulator, Android and .NET
+    /// (ZeroDebugChecks in a project), where it is on from the first arena
+    /// unless the program sets it first. While on:
     /// - Arenas created from then on fill memory with 0xDD bytes when it is freed
     ///   (Restore, Reset, Destroy) and when a block is first obtained. A stale
     ///   pointer then reads 0xDDDDDDDD instead of plausible old data, and so does
@@ -176,7 +182,105 @@ public partial struct Arena
     /// a stale pointer into it looks valid. And it costs time: a fill on every
     /// free, a check on every collection operation.
     /// </summary>
-    public static bool DebugChecks;
+    public static bool DebugChecks
+    {
+        get => s_debugChecks;
+        set
+        {
+            if (GuardsFromBuild)
+                BuildGuards.Chose(BuildGuards.Checks);
+            s_debugChecks = value;
+        }
+    }
+
+    static bool s_debugChecks;
+
+    // The build's switches, Zero.DebugChecks and Zero.GuardPages: the SDK's
+    // ZeroDebugChecks and ZeroGuardPages properties (both on in Debug builds
+    // for Linux, macOS, Windows and the iOS simulator; DebugChecks alone for
+    // Android, .NET and native libraries), or ZERO_GUARDS=1 for build.sh
+    // (both). With one, DebugChecks or GuardPages is on from the program's
+    // first arena, unless the program set it before. In zero mode ILC puts
+    // the switch's value in place of the property: without it the test is a
+    // constant false, and nothing below is linked. On .NET no ILC runs: the
+    // SDK puts the switch in the program's runtimeconfig.json, which
+    // AppContext reads (GuardPages stays off there, see its setter).
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.DebugChecks")]
+    internal static bool DebugChecksFromBuild =>
+#if ZERO_DOTNET
+        DotnetDebugChecks.s_on;
+#else
+        false;
+#endif
+
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.GuardPages")]
+    internal static bool GuardPagesFromBuild => false;
+
+    // Whether either switch is on.
+    internal static bool GuardsFromBuild => DebugChecksFromBuild || GuardPagesFromBuild;
+
+#if ZERO_DOTNET
+    static class DotnetDebugChecks
+    {
+        internal static readonly bool s_on = AppContext.TryGetSwitch("Zero.DebugChecks", out bool on) && on;
+    }
+#endif
+
+    // The switch's state. In a class of its own: a static of Arena would be
+    // laid out in every program that uses Arena (on the C64, in front of the
+    // heap); these are only in programs built with the switch.
+    static class BuildGuards
+    {
+        internal const int Checks = 1, Pages = 2;
+        // Which of DebugChecks and GuardPages the program set itself: those
+        // keep the program's value.
+        internal static int s_chosen;
+        // 0: not applied yet, 1: a thread is applying it, 2: applied.
+        internal static int s_state;
+
+        internal static void Chose(int which)
+        {
+            int chosen;
+            do chosen = Volatile.Read(ref s_chosen);
+            while (Interlocked.CompareExchange(ref s_chosen, chosen | which, chosen) != chosen);
+        }
+    }
+
+    // Before the program's first arena (Create and FromBuffer call it):
+    // DebugChecks and GuardPages on as the build's switches say, those the
+    // program hasn't set. Once; a
+    // thread that gets here while another applies it waits, so no arena is
+    // made before both are on.
+    static void ApplyBuildGuards()
+    {
+        if (Volatile.Read(ref BuildGuards.s_state) == 2)
+            return;
+        if (Interlocked.CompareExchange(ref BuildGuards.s_state, 1, 0) == 0)
+        {
+            int chosen = Volatile.Read(ref BuildGuards.s_chosen);
+            if (DebugChecksFromBuild && (chosen & BuildGuards.Checks) == 0)
+                s_debugChecks = true;
+            if (GuardPagesFromBuild && (chosen & BuildGuards.Pages) == 0)
+                SetGuardPages(true);
+            Volatile.Write(ref BuildGuards.s_state, 2);
+        }
+        while (Volatile.Read(ref BuildGuards.s_state) != 2)
+        {
+            // another thread is applying it: mmap, sigaction
+#if ZERO_DOTNET
+            Thread.Yield();
+#else
+            sched_yield();
+#endif
+        }
+    }
+
+#if !ZERO_DOTNET
+    // Every target's runtime has it (zerocore's static constructors wait
+    // with it too).
+    [DllImport("*"), SuppressGCTransition]
+    static safe extern int sched_yield();
+#endif
 
     const byte PoisonByte = 0xDD;
 
@@ -245,16 +349,21 @@ public partial struct Arena
     static unsafe extern void free(void* ptr);
 
     [DllImport("libc")]
+    static unsafe extern void* calloc(nuint count, nuint size);
+
+    [DllImport("libc")]
     static unsafe extern void* memset(void* destination, int value, nuint count);
 
     /// <summary>
     /// Returns a new arena with one block, or a not-created arena if malloc fails.
     /// <paramref name="name"/> is for Dump() and failure messages; the arena keeps
     /// the reference, so pass a string that outlives it, such as a literal.
-    /// With <paramref name="stopOnOutOfMemory"/>, running out of memory ends the
-    /// program with a message, here and in every later allocation, instead of
-    /// returning null (and instead of ArenaList.Add and the like returning false).
-    /// Use it wherever the program couldn't carry on anyway. Requests that are
+    /// With <paramref name="throwOnOutOfMemory"/>, running out of memory throws
+    /// an OutOfMemoryException, here and in every later allocation, instead of
+    /// returning null (and instead of ArenaList.Add and the like returning false):
+    /// it comes back to a Catch.Run if one is waiting, and otherwise ends the
+    /// program with a message. With <paramref name="maxCapacity"/>, that makes
+    /// a budget a Catch.Run can recover from: Reset the arena after it. Requests that are
     /// wrong in themselves (a bad alignment, a negative count) still return null.
     /// A nonzero <paramref name="maxCapacity"/> caps Capacity, the bytes of all
     /// blocks together (not counting a 32-byte header per block): an allocation
@@ -262,9 +371,11 @@ public partial struct Arena
     /// fit under the cap, so it fails only when the request itself doesn't fit
     /// in what is left. A first block bigger than the cap is cut down to it.
     /// </summary>
-    public static Arena Create(nuint blockSize = 4096, string name = null, bool stopOnOutOfMemory = false,
+    public static Arena Create(nuint blockSize = 4096, string name = null, bool throwOnOutOfMemory = false,
         nuint maxCapacity = 0)
     {
+        if (GuardsFromBuild)
+            ApplyBuildGuards();
 #if ZERO_GUARD_OVERRUNS
         // Built with ZERO_GUARD_OVERRUNS=1 (build.sh): on before the first arena.
         GuardOverruns = true;
@@ -284,8 +395,11 @@ public partial struct Arena
         }
         if (state == null)
         {
-            if (stopOnOutOfMemory)
+            if (throwOnOutOfMemory)
+            {
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 Environment.FailFast("Arena.Create: out of memory");
+            }
             return default;
         }
 
@@ -309,18 +423,40 @@ public partial struct Arena
 #else
             state->Name = Unsafe.As<string, nint>(ref name);
 #endif
-            state->StopOnOutOfMemory = stopOnOutOfMemory;
+            state->ThrowOnOutOfMemory = throwOnOutOfMemory;
 
             // With GuardOverruns every allocation gets a block of its own: the
             // first block is empty, so it takes nothing from maxCapacity.
             if (AddBlock(state, Overruns(state) ? 0 : state->InitialSize) == null)
             {
-                OutOfMemory(state);
-                FreeState(state);
+                CreateFailed(state);
                 return default;
             }
         }
         return new Arena { _state = state };
+    }
+
+    // Create's first block failed: frees the state first, as with
+    // throwOnOutOfMemory the throw goes to a waiting Catch.Run and nothing
+    // would free it after. Out of line: Create is inlined, and in
+    // CreateOwnScratch this cost 400 bytes on the C64.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static unsafe void CreateFailed(State* state)
+    {
+        bool throws;
+        string named;
+        unsafe
+        {
+            // SAFETY: Create's live state, freed here and not used after.
+            throws = state->ThrowOnOutOfMemory;
+            named = NameOf(state);
+            FreeState(state);
+        }
+        if (throws)
+        {
+            System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
+            FailNamed(named, "Arena: out of memory");
+        }
     }
 
     /// <summary>
@@ -331,7 +467,7 @@ public partial struct Arena
     /// on 64-bit targets), and Capacity says what is left for allocations. It
     /// can't grow: an allocation
     /// that doesn't fit in what is left fails, as out of memory does (null, or
-    /// the end of the program with <paramref name="stopOnOutOfMemory"/>).
+    /// an OutOfMemoryException with <paramref name="throwOnOutOfMemory"/>).
     /// Reset, Restore and Save work as usual; Destroy just ends the handle.
     /// Returns a not-created arena if the buffer is too small for the
     /// bookkeeping.
@@ -342,15 +478,22 @@ public partial struct Arena
     /// allocated from it. For stackalloc, that means the arena must not be used
     /// after the method that allocated the buffer returns.
     /// </safety>
-    public static unsafe Arena FromBuffer(void* memory, nuint size, string name = null, bool stopOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(void* memory, nuint size, string name = null, bool throwOnOutOfMemory = false)
     {
+        if (GuardsFromBuild)
+            ApplyBuildGuards();
         byte* start = (byte*)memory;
         byte* aligned = AlignUp(start, DefaultAlign);
         nuint header = (nuint)(aligned - start) + StateSize + (nuint)sizeof(Block);
         if (memory == null || aligned < start || size <= header)
         {
-            if (stopOnOutOfMemory)
+            if (throwOnOutOfMemory)
+            {
+                // Too little memory for the arena, as an allocation it can't
+                // hold: into a waiting Catch.Run too.
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 Environment.FailFast("Arena.FromBuffer: the buffer is too small for the arena's bookkeeping");
+            }
             return default;
         }
 
@@ -372,7 +515,7 @@ public partial struct Arena
 #else
             state->Name = Unsafe.As<string, nint>(ref name);
 #endif
-            state->StopOnOutOfMemory = stopOnOutOfMemory;
+            state->ThrowOnOutOfMemory = throwOnOutOfMemory;
 
             block->Next = null;
             block->Start = (byte*)block + sizeof(Block);
@@ -393,13 +536,23 @@ public partial struct Arena
 #if ZERO_DOTNET
     /// <summary>FromBuffer over an array, which real .NET's GC would move: pinned until Destroy.</summary>
     /// <safety>As for FromBuffer(void*, nuint), and the arena must be destroyed to let the array go.</safety>
-    public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool stopOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool throwOnOutOfMemory = false)
     {
         if (buffer == null)
             return default;
         GCHandle pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         Arena arena;
-        unsafe { arena = FromBuffer((void*)pin.AddrOfPinnedObject(), (nuint)buffer.Length, name, stopOnOutOfMemory); } // SAFETY: pinned for as long as the arena lives
+        try
+        {
+            unsafe { arena = FromBuffer((void*)pin.AddrOfPinnedObject(), (nuint)buffer.Length, name, throwOnOutOfMemory); } // SAFETY: pinned for as long as the arena lives
+        }
+        catch
+        {
+            // A buffer too small throws with throwOnOutOfMemory: the pin
+            // would keep the array for good.
+            unsafe { pin.Free(); } // SAFETY: made above, and nothing kept it
+            throw;
+        }
         if (arena._state == null)
             unsafe { pin.Free(); } // SAFETY: made above, and nothing kept it
         else
@@ -418,7 +571,7 @@ public partial struct Arena
     /// plain array is not: the GC moves the array and the arena keeps writing
     /// where it was.
     /// </safety>
-    public static unsafe Arena FromBuffer(Span<byte> buffer, string name = null, bool stopOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(Span<byte> buffer, string name = null, bool throwOnOutOfMemory = false)
     {
         unsafe
         {
@@ -426,7 +579,7 @@ public partial struct Arena
             // memory in zero mode, so the pointer stays valid after `fixed`,
             // for as long as the caller promised the memory lives.
             fixed (byte* p = buffer)
-                return FromBuffer(p, (nuint)buffer.Length, name, stopOnOutOfMemory);
+                return FromBuffer(p, (nuint)buffer.Length, name, throwOnOutOfMemory);
         }
     }
 
@@ -1527,13 +1680,14 @@ public partial struct Arena
         State* state = _state;
         if (state == null)
             return;
-        // Under DebugChecks: no other thread may be inside. Not released:
-        // the state is freed below.
+        // Under DebugChecks: no other thread may be inside. Not released,
+        // as the state is freed below, but off the list of held claims: a
+        // later throw would give back a busy word in freed memory.
         unsafe
         {
             // SAFETY: a non-null state is live.
-            if (ThreadsChecked && state->Poison)
-                Claim(&state->Busy, state, ArenaTwoThreads);
+            if (ThreadsChecked && state->Poison && Claim(&state->Busy, state, ArenaTwoThreads))
+                Forget(&state->Busy);
         }
 
         unsafe
@@ -1796,16 +1950,22 @@ public partial struct Arena
     }
 
     // What a failed allocation returns: null, unless the arena was created to
-    // end the program instead. block is the size of the block that couldn't
+    // throw instead (into a waiting Catch.Run, or with none, the end of the
+    // program). block is the size of the block that couldn't
     // be added, if any: the message blames maxCapacity only if that block
     // was over it, not when malloc said no.
+    // Out of line: inlined, it grew every Alloc caller on the C64.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     static unsafe void* OutOfMemory(State* state, nuint block = 0)
     {
         unsafe
         {
             // SAFETY: callers pass a live state.
-            if (state->StopOnOutOfMemory)
+            if (state->ThrowOnOutOfMemory)
             {
+                // Into a Catch.Run, if one is waiting: nothing changed in the
+                // arena (the claim under DebugChecks, Catch.Run gives back).
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 if (state->InBuffer)
                     Fail(state, "Arena: out of memory (its buffer is full)");
                 if (block != 0 && state->MaxCapacity != 0 && block > state->MaxCapacity - state->Capacity)
@@ -1832,7 +1992,10 @@ public partial struct Arena
         nint seen;
         unsafe { seen = System.Threading.Interlocked.CompareExchange(ref *busy, me, 0); } // SAFETY: busy points into live bookkeeping
         if (seen == 0)
+        {
+            unsafe { Hold(busy); } // SAFETY: as above
             return true;
+        }
         if (seen != me)
             unsafe { StopTwoThreads(state, message); } // SAFETY: as Claim's state
         return false;
@@ -1932,7 +2095,183 @@ public partial struct Arena
 
     internal static void Unclaim(nint* busy)
     {
-        unsafe { System.Threading.Volatile.Write(ref *busy, 0); } // SAFETY: as in Claim
+        unsafe
+        {
+            // SAFETY: as in Claim.
+            System.Threading.Volatile.Write(ref *busy, 0);
+        }
+        Forget(busy);
+    }
+
+    // Takes busy off this thread's (or fiber's) list of held claims, if it
+    // is there, without giving the claim up: Unclaim, and Destroy, whose
+    // claim ends with the state it is in.
+    static void Forget(nint* busy)
+    {
+        unsafe
+        {
+            // SAFETY: the list is this thread's own; busy is only compared.
+            if (!System.Threading.Volatile.Read(ref HeldList.s_any))
+                return;
+            HeldClaims* held = Held(make: false);
+            if (held == null)
+                return;
+            for (int i = held->Count - 1; i >= 0; i--)
+            {
+                if (held->Busy[i] == (long)busy)
+                {
+                    for (int j = i + 1; j < held->Count; j++)
+                        held->Busy[j - 1] = held->Busy[j];
+                    held->Count--;
+                    return;
+                }
+            }
+        }
+    }
+
+    // The claims a thread holds, oldest first: a throw jumps over the
+    // Unclaim after an operation (no finally block runs), so Catch.Run gives
+    // back what the operations it jumped out of held (ReleaseClaims), or the
+    // next thread to use that arena or collection would find two threads.
+    // More than MaxHeld at once (operations nested that deep, as through a
+    // comparer that sets in another Dict) stops the program. Only where
+    // ThreadsChecked: one thread elsewhere. Each fiber has its own list, as
+    // it has its own Catch.Run marks, whose counts index it (SwapClaims).
+    struct HeldClaims
+    {
+        public const int MaxHeld = 16;
+        public int Count;
+        public fixed long Busy[MaxHeld];
+    }
+
+    // In a class of its own, as ScopeRecords: programs that never claim
+    // don't lay out its statics.
+    static class HeldList
+    {
+        // Set once any thread lists a claim: until then Catch.Run reads nothing.
+        internal static bool s_any;
+#if ZERO_DOTNET
+        [ThreadStatic] internal static HeldClaims* t_held;
+#endif
+    }
+
+    // Where this thread keeps its list (the running fiber's, between
+    // switches).
+    static void** HeldSlot()
+    {
+        unsafe
+        {
+#if ZERO_DOTNET
+            fixed (HeldClaims** own = &HeldList.t_held)
+                return (void**)own; // SAFETY: a thread static's address, which doesn't move
+#else
+            // SAFETY: the thread's record (zerocore's), never freed.
+            return System.Runtime.ObjectAllocator.ClaimsOf(System.Runtime.ObjectAllocator.CurrentThreadRecord());
+#endif
+        }
+    }
+
+    // For Fibers, on every switch: puts list (a fiber's, or null for none
+    // yet) in place of the thread's and returns what was there. Nothing to
+    // do until some thread lists a claim, nor where claims don't exist.
+    internal static void* SwapClaims(void* list)
+    {
+        if (!ThreadsChecked || (list == null && !System.Threading.Volatile.Read(ref HeldList.s_any)))
+            return null;
+        unsafe
+        {
+            void** slot = HeldSlot(); // SAFETY: this thread's own
+            void* previous = *slot;
+            *slot = list;
+            return previous;
+        }
+    }
+
+    // A finished fiber's list.
+    internal static void FreeClaims(void* list)
+    {
+        if (list != null)
+            unsafe { free(list); } // SAFETY: from calloc in Held, the fiber's alone
+    }
+
+    // This thread's list, made by the first claim; null if it has none.
+    static HeldClaims* Held(bool make)
+    {
+        unsafe
+        {
+            void** slot = HeldSlot(); // SAFETY: this thread's own
+            if (*slot == null && make)
+            {
+                *slot = calloc(1, (nuint)sizeof(HeldClaims));
+                System.Runtime.CatchFrames.s_claimCount = &HeldClaimCount;
+                System.Runtime.CatchFrames.s_releaseClaims = &ReleaseClaims;
+                System.Threading.Volatile.Write(ref HeldList.s_any, true);
+            }
+            return (HeldClaims*)*slot;
+        }
+    }
+
+    static void Hold(nint* busy)
+    {
+#if ZERO_DOTNET
+        unsafe { if (System.Runtime.CatchFrames.Innermost == null) return; } // SAFETY: only compared
+#else
+        unsafe { if (System.Runtime.CatchFrames.s_throw == null) return; } // SAFETY: only compared. No Catch.Run yet: nothing to give claims back to
+#endif
+        unsafe
+        {
+            // SAFETY: the list is this thread's own.
+            // A claim not listed would stay held after a throw, and the
+            // next thread to use its arena or collection would stop on it:
+            // stop now instead, saying why.
+            HeldClaims* held = Held(make: true);
+            if (held == null)
+                Environment.FailFast("Arena.DebugChecks: out of memory for the list of held claims");
+            if (held->Count == HeldClaims.MaxHeld)
+                Environment.FailFast("Arena.DebugChecks: more than 16 arena or collection operations inside each other");
+            held->Busy[held->Count++] = (long)busy;
+        }
+    }
+
+    // For a Catch.Run mark (CatchFrames.RunInner): how many claims this
+    // thread holds now.
+    internal static int HeldClaimCount()
+    {
+        if (!ThreadsChecked || !System.Threading.Volatile.Read(ref HeldList.s_any))
+            return 0;
+        unsafe
+        {
+            HeldClaims* held = Held(make: false); // SAFETY: this thread's own
+            return held == null ? 0 : held->Count;
+        }
+    }
+
+    // For a throw, before it jumps to its Catch.Run (zerocore's Throw; on
+    // .NET the catch filter): gives back the claims taken since the mark had
+    // count, which the operations it jumps out of would have. Before the
+    // jump, so a busy word in a stackalloc'd arena is still where it was.
+    internal static void ReleaseClaims(int count)
+    {
+        if (!ThreadsChecked || !System.Threading.Volatile.Read(ref HeldList.s_any))
+            return;
+        unsafe
+        {
+            // SAFETY: the list is this thread's own; each busy word is in the
+            // bookkeeping of an arena or collection in use when the throw
+            // came, on a stack the jump hasn't left yet.
+            HeldClaims* held = Held(make: false);
+            if (held == null)
+                return;
+            nint me = ThreadIdentity();
+            for (int i = held->Count - 1; i >= count; i--)
+            {
+                nint* busy = (nint*)held->Busy[i];
+                if (System.Threading.Volatile.Read(ref *busy) == me)
+                    System.Threading.Volatile.Write(ref *busy, 0);
+            }
+            if (held->Count > count)
+                held->Count = count;
+        }
     }
 
     // Something different for each thread running, never 0, for Claim.
@@ -1956,6 +2295,14 @@ public partial struct Arena
     {
         string name;
         unsafe { name = NameOf(state); } // SAFETY: callers pass a live state.
+        FailNamed(name, message);
+    }
+
+    // The same with the name already read (the state may be gone). Out of
+    // line: each inlined copy cost the C64 some 150 bytes.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void FailNamed(string name, string message)
+    {
         if (name != null)
         {
             Out.Write("Arena \"");

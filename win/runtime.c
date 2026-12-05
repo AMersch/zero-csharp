@@ -728,10 +728,20 @@ typedef struct ExceptionRecord {
 } ExceptionRecord; // EXCEPTION_RECORD
 typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 
+// The thread ZeroBacktrace is walking, or 0. The system's unwinder can read
+// a bad address on a frame it misreads and catch that fault itself;
+// fault_filter runs first, so it leaves that thread's faults alone.
+// Otherwise each such fault would be a FailFast that prints a trace, walks
+// the stack again, faults again, and never ends.
+static volatile u32 backtrace_thread;
+IMPORT u32 GetCurrentThreadId(void);
+
 static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
+    if (backtrace_thread && backtrace_thread == GetCurrentThreadId())
+        return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
@@ -1843,3 +1853,105 @@ i64 syscall(i64 number, i64 a, i64 b, i64 c) { (void)number; (void)a; (void)b; (
 int dup2(int fd, int to) { (void)fd; (void)to; return no_such_call(); }
 int access(const char *path, int mode) { (void)path; (void)mode; return no_such_call(); }
 int getrlimit(int resource, i64 *limits) { (void)resource; (void)limits; return no_such_call(); }
+
+// ---- the trace Environment.FailFast prints ----------------------------------
+//
+// ZeroBacktrace(frames, max) fills frames with the return addresses of the
+// calls the thread is in, innermost first, and returns how many, without its
+// own. They are found with the unwind tables (.pdata) every function has, so
+// methods without a frame pointer are found too. ZeroImageStart and
+// ZeroImageEnd bound this program (or DLL), so the trace prints offsets into
+// it and leaves out ntdll's and kernel32's frames.
+//
+// On x64 the walk is this file's own, not RtlCaptureStackBackTrace: under
+// Wine that one never came back from some traces (an IndexOutOfRange thrown
+// by a runtime helper, for one). A call that never returns can be a
+// function's last instruction, so its return address is the next function's
+// first byte; the walk looks up the address before it (pc - 1), as debuggers
+// do. It reads only the thread's own stack, and stops when a frame isn't
+// above the one before it.
+
+extern char __ImageBase[];
+
+#if defined(__x86_64__)
+IMPORT void RtlCaptureContext(void *context);
+IMPORT void *RtlLookupFunctionEntry(u64 pc, u64 *image_base, void *history);
+IMPORT void *RtlVirtualUnwind(u32 type, u64 image_base, u64 pc, void *function,
+                              void *context, void **handler_data, u64 *frame, void *pointers);
+
+// CONTEXT on x64: 1232 bytes, 16-byte aligned, Rsp at 0x98 and Rip at 0xF8.
+#define CONTEXT_RSP(c) (*(u64 *)((c) + 0x98))
+#define CONTEXT_RIP(c) (*(u64 *)((c) + 0xF8))
+
+// Inlined, so its first step leaves ZeroBacktrace's frame for its caller's.
+static inline __attribute__((always_inline)) int walk_stack(void **frames, int max)
+{
+    __attribute__((aligned(16))) unsigned char context[1232];
+    // The stack's bounds from the thread information block: gs:[8] its top,
+    // gs:[16] its lowest committed page. Fibers (win-x64.S) switch both, so
+    // on a fiber these are the fiber's stack.
+    u64 low, high;
+    __asm__ volatile("mov %%gs:16, %0" : "=r"(low));
+    __asm__ volatile("mov %%gs:8, %0" : "=r"(high));
+    RtlCaptureContext(context);
+    int count = 0;
+    for (int step = 0; count < max && step < max + 16; step++)
+    {
+        u64 pc = CONTEXT_RIP(context), sp = CONTEXT_RSP(context);
+        // The first pc is in this function, at RtlCaptureContext's return;
+        // the others are return addresses, so the call is the byte before.
+        u64 call = step == 0 ? pc : pc - 1;
+        u64 image_base = 0;
+        void *function = RtlLookupFunctionEntry(call, &image_base, 0);
+        if (function)
+        {
+            void *handler_data;
+            u64 frame;
+            RtlVirtualUnwind(0, image_base, call, function, context, &handler_data, &frame, 0);
+        }
+        else
+        {
+            // A function without unwind data has no frame: the return
+            // address is on top of the stack.
+            if (sp < low || sp + 8 > high)
+                break;
+            CONTEXT_RIP(context) = *(u64 *)sp;
+            CONTEXT_RSP(context) = sp + 8;
+        }
+        u64 next_pc = CONTEXT_RIP(context), next_sp = CONTEXT_RSP(context);
+        if (next_pc == 0 || next_sp <= sp || next_sp < low || next_sp > high)
+            break;
+        frames[count++] = (void *)next_pc;
+    }
+    return count;
+}
+#else
+IMPORT unsigned short RtlCaptureStackBackTrace(u32 skip, u32 count, void **frames, u32 *hash);
+
+static inline __attribute__((always_inline)) int walk_stack(void **frames, int max)
+{
+    // 1: from the caller on, without this function's own frame.
+    return RtlCaptureStackBackTrace(1, (u32)max, frames, 0);
+}
+#endif
+
+int ZeroBacktrace(void **frames, int max)
+{
+    backtrace_thread = GetCurrentThreadId();
+    int count = walk_stack(frames, max);
+    backtrace_thread = 0;
+    return count;
+}
+
+void *ZeroImageStart(void)
+{
+    return __ImageBase;
+}
+
+// The PE header's SizeOfImage: e_lfanew at 0x3C, then 4 bytes of signature,
+// 20 of file header and 56 into the optional header.
+void *ZeroImageEnd(void)
+{
+    u32 header = *(u32 *)(__ImageBase + 0x3C);
+    return __ImageBase + *(u32 *)(__ImageBase + header + 4 + 20 + 56);
+}

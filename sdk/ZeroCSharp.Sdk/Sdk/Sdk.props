@@ -143,11 +143,28 @@
          is a .pdb file beside the program; it isn't written.) -->
     <ZeroStripSymbols Condition="'$(ZeroStripSymbols)' == '' and '$(Configuration)' == 'Debug'">false</ZeroStripSymbols>
     <ZeroStripSymbols Condition="'$(ZeroStripSymbols)' == ''">true</ZeroStripSymbols>
+    <!-- StackTraceSupport, .NET's property: true prints, under the message of a
+         program that stops on a mistake, the line of addresses saying where
+         it was (Environment.FailFast). On in Debug builds; off in the others,
+         where it would add about 1.4 KB to a Linux program (600 bytes on
+         macOS) that a program doesn't ask for. -->
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == '' and '$(Configuration)' == 'Debug'">true</StackTraceSupport>
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == ''">false</StackTraceSupport>
     <!-- false: leave out Chinese's, Japanese's and Korean's own orders of
          ideographs (pinyin, strokes, Japan's, hanja with their reading),
          about 300 KB of a program that compares with those cultures; they
          then sort ideographs by radical and strokes, as other cultures do. -->
     <ZeroIdeographOrders Condition="'$(ZeroIdeographOrders)' == ''">true</ZeroIdeographOrders>
+    <!-- ZeroDebugChecks, ZeroGuardPages: true turns Arena.DebugChecks or
+         Arena.GuardPages on from the program's first arena (unless it sets
+         it before), so a collection or memory used after it was freed stops
+         the program with a message instead of reading old data (docs: Catch
+         arena mistakes). Debug builds have DebugChecks for Linux, macOS,
+         Windows, the iOS simulator, Android and .NET, and GuardPages for
+         Linux, macOS, Windows and the iOS simulator, native libraries
+         excepted; Release builds and the small machines (C64, X16,
+         microcontrollers) have neither. Either can be set. The defaults are
+         set in Sdk.targets, where the project's own ZeroTarget is known. -->
     <!-- dotnet publish builds Release, as it does for .NET 8 and later (which
          decide by the target framework, and don't know this one). -->
     <PublishRelease Condition="'$(PublishRelease)' == ''">true</PublishRelease>

@@ -151,8 +151,8 @@ they are.
 ## Watch out for
 
 - **Check for null when memory can run out.** `Str.ToArenaString`, `Str.Format` and `Str.Concat` return
-  null if the arena isn't created or is full. An arena created with `stopOnOutOfMemory: true` ends the
-  program instead, so nothing needs checking (see
+  null if the arena isn't created or is full. An arena created with `throwOnOutOfMemory: true` throws
+  `OutOfMemoryException` instead, so nothing needs checking (see
   [Catch arena mistakes](catch-arena-mistakes.html)).
 - **`a + b` never frees.** `+` on strings allocates with calloc, and nothing is ever freed (unless
   it runs inside [`Arena.AllocateObjectsHere`](../concepts/memory.html#ordinary-objects-in-an-arena)).

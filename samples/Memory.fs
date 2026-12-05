@@ -8,6 +8,11 @@
 open System
 open Microsoft.FSharp.NativeInterop
 
+// The DebugChecks section reads freed memory on purpose, to show what a
+// stale pointer reads. Guard pages, on in the SDK's Debug builds, would stop
+// the program there: off, before the first arena.
+Arena.GuardPages <- false
+
 let mutable failures = 0
 let check (name: string) ok =
     if not ok then

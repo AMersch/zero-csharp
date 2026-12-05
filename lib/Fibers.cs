@@ -213,6 +213,7 @@ public static partial class Fiber
         public void* AllocateContext;
         public void* Scratch;       // its Arena.Scratch state, while switched out
         public void* Catch;         // its innermost Catch.Run, while switched out
+        public void* Claims;        // its held DebugChecks claims (Arena.SwapClaims), while switched out
         public void* Format;        // its F# printf buffer, while switched out
         public int Id;
         public bool Done;
@@ -457,6 +458,8 @@ public static partial class Fiber
                 // Null in a program that never calls Catch.Run (Catch.cs).
                 delegate*<void*, void*> swapCatch = System.Runtime.CatchFrames.s_swap;
                 void* mainCatch = swapCatch != null ? swapCatch(f->Catch) : null;
+                // Its own claims too, which its marks count (64-bit only).
+                void* mainClaims = Arena.ThreadsChecked ? Arena.SwapClaims(f->Claims) : null;
                 // Null in a program that never formats with F#'s printf (Scratch.cs).
                 delegate*<void*, void*> swapFormat = Arena.FormatBuffers.s_swap;
                 void* mainFormat = swapFormat != null ? swapFormat(f->Format) : null;
@@ -478,6 +481,8 @@ public static partial class Fiber
                     mainCatch = null;
                 if (swapCatch != null)
                     f->Catch = swapCatch(mainCatch);
+                if (Arena.ThreadsChecked)
+                    f->Claims = Arena.SwapClaims(mainClaims);
                 // Or to printf.
                 if (swapFormat == null && (swapFormat = Arena.FormatBuffers.s_swap) != null)
                     mainFormat = null;
@@ -490,6 +495,8 @@ public static partial class Fiber
                 if (f->Done)
                 {
                     Arena.FreeScratch(f->Scratch);
+                    if (Arena.ThreadsChecked)
+                        Arena.FreeClaims(f->Claims);
                     if (swapFormat != null)
                         Arena.FormatBuffers.Free(f->Format);
                     mprotect(f->Guard, f->GuardSize, ProtectReadWrite);

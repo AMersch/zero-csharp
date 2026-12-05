@@ -193,4 +193,11 @@
     <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('OSX')) and !Exists('$(ZeroDotnetDir)native/osx/libzerocompat.dylib')"
            Text="This build of ZeroCSharp.Sdk has no libzerocompat.dylib (payload/dotnet/native/osx), which ZeroTarget=dotnet needs on macOS: it was packed on a machine that couldn't build it." />
   </Target>
+  <!-- ZeroDebugChecks (Sdk.targets) on .NET: no ILC replaces the switch, so
+       lib/ reads it from the runtimeconfig.json (AppContext), C# programs
+       that compile lib/ as source and F# programs with the prebuilt one
+       alike. (Guard pages stay off on .NET.) -->
+  <ItemGroup Condition="'$(ZeroDebugChecks)' == 'true'">
+    <RuntimeHostConfigurationOption Include="Zero.DebugChecks" Value="true" />
+  </ItemGroup>
 </Project>

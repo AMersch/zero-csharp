@@ -3749,12 +3749,17 @@ namespace System.Xml.Linq
             {
                 if (_names.TryGetValue(name, out XName found))
                     return found;
+                // Out of memory here ends the program, even in a Catch.Run:
+                // a jump would leave s_lock taken (Catch.HideMarks).
+                nint marks = Catch.HideMarks();
+                XName created;
                 using (System.Runtime.ObjectAllocator.Lasting())
                 {
-                    var created = new XName(this, new string(name.AsSpan()));
+                    created = new XName(this, new string(name.AsSpan()));
                     _names[created.LocalName] = created;
-                    return created;
                 }
+                Catch.ShowMarks(marks);
+                return created;
             }
         }
 
@@ -3765,6 +3770,9 @@ namespace System.Xml.Linq
             {
                 if (s_namespaces != null && s_namespaces.TryGetValue(name, out XNamespace found))
                     return found;
+                // As in GetName: out of memory here ends the program.
+                nint marks = Catch.HideMarks();
+                XNamespace created;
                 using (System.Runtime.ObjectAllocator.Lasting())
                 {
                     s_namespaces ??= new Dictionary<string, XNamespace>();
@@ -3772,10 +3780,11 @@ namespace System.Xml.Linq
                     // compares those names by reference.
                     string kept = name.Length == 0 ? "" : name == xmlPrefixNamespace ? xmlPrefixNamespace
                         : name == xmlnsPrefixNamespace ? xmlnsPrefixNamespace : new string(name.AsSpan());
-                    var created = new XNamespace(kept);
+                    created = new XNamespace(kept);
                     s_namespaces[created.NamespaceName] = created;
-                    return created;
                 }
+                Catch.ShowMarks(marks);
+                return created;
             }
         }
     }

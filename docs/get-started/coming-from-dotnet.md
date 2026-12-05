@@ -230,6 +230,22 @@ Parallel.For(0, 2000, squares,
 Arenas and `lib/`'s collections aren't thread-safe, so give each thread its own;
 [Run a loop in parallel](../how-to/run-in-parallel.html) shows how.
 
+## What no longer compiles
+
+Code here is built with C#'s updated memory safety rules, so `unsafe` means something different from
+what it means in classic C#. It no longer opens a region where anything goes: it marks the one line
+that uses a pointer, and it makes a member's callers opt in. Classic C# meets four errors:
+
+| Error | Why | Instead |
+|---|---|---|
+| CS9389: 'extern' member must be marked 'unsafe' or 'safe' | A `[DllImport]` or other `extern` that doesn't say which it is | `safe extern` when calling it can't break memory safety (`getpid`, `malloc`), `unsafe extern` when it can (`free`, or a function that writes through a pointer it is given) |
+| CS9377: The 'unsafe' modifier does not have any effect here under the current memory safety rules | `unsafe` on a type: a class, struct, interface or delegate | Remove it, and put `unsafe { }` around the lines that use pointers |
+| CS9360: This operation may only be used in an unsafe context | `*p`, `p->x`, `p[i]`, a function pointer call or an element of a `fixed` buffer, outside an `unsafe { }` block, even in an `unsafe` method | Wrap that line in `unsafe { }`, with a `// SAFETY:` comment saying why it's fine |
+| CS9362: '...' must be used in an unsafe context because it is marked as 'unsafe' | A call to a member marked `unsafe`, such as an arena's `AllocSpan` or `Restore` | Call it inside `unsafe { }`. Marking the caller `unsafe` as well passes the promise on to its callers, but its body still needs the block |
+
+Taking an address (`&x`), `stackalloc`, `fixed` and pointer types are safe and need none of this.
+[The memory safety rules](../concepts/safety-rules.html) explains them.
+
 ## What compiles but behaves differently
 
 - **A `catch` block never runs**, and a `throw` skips the `finally` blocks on its way out (above);

@@ -72,14 +72,25 @@ if serial=$(find_serial); then
         exit 1
     fi
     output=$copies/console
+    ready=$copies/ready
     : > "$output"
-    (stty 115200 raw -echo && exec cat) < "$serial" >> "$output" &
+    # $ready appears once the port is open and set up: a live listener alone
+    # could still be waiting in open() (a FIFO, a port that never answers).
+    (stty 115200 raw -echo && : > "$ready" && exec cat) < "$serial" >> "$output" &
     listener=$!
     disown "$listener" # no "Terminated" line when it is stopped at the end
     cleanup() { kill "$listener" 2>/dev/null || true; rm -rf "$copies"; }
-    sleep 0.2
-    if ! kill -0 "$listener" 2>/dev/null; then
-        echo "Can't read $serial for its console (stty failed on it)" >&2
+    tick=0
+    while [ ! -e "$ready" ] && [ $tick -lt 20 ] && kill -0 "$listener" 2>/dev/null; do
+        sleep 0.1
+        tick=$((tick + 1))
+    done
+    if [ ! -e "$ready" ]; then
+        if kill -0 "$listener" 2>/dev/null; then
+            echo "Can't open $serial for its console (no answer in 2 seconds)" >&2
+        else
+            echo "Can't read $serial for its console (stty failed on it)" >&2
+        fi
         exit 1
     fi
 fi

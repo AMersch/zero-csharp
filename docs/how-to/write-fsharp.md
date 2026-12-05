@@ -947,10 +947,11 @@ The C64 has about 50 KB for a program and its memory, and some F# costs more the
   numbers, and about 11 KB when `compare` orders tuples or records. It is a merge sort, which needs
   a second array as big as the one it sorts, and `sort` and `sortWith` copy their input first: with
   no garbage collector, both arrays stay allocated. `Array.sortInPlaceWith` saves the copy.
-- **An array or list comprehension** (`[| for x in xs do ... |]`) adds about 2 KB, and collects
-  into an array that doubles as it fills, then copies it. That array and every one it outgrew stay
+- **An array comprehension** (`[| for x in xs do ... |]`) adds about 2 KB, and collects into an
+  array that doubles as it fills, then copies it. That array and every one it outgrew stay
   allocated too: up to four times the result's size, besides the result. A `for` loop filling an
-  `Array.zeroCreate` array costs neither.
+  `Array.zeroCreate` array costs neither. **A list comprehension** (`[ for x in xs do ... ]`) adds
+  about 5 KB, F#'s list type with it, and allocates one list cell per item, nothing more.
 - **A function defined inside another one** that uses its values is a closure, made when the outer
   one runs. The game's frame loop is a function of its own, so that playing allocates nothing.
 - **A module-level `let mutable`** keeps a static constructor in the program: the compiler can't

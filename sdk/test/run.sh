@@ -1072,6 +1072,21 @@ test_size() {
 # Release builds leave out debug information and the symbol table
 # (ZeroStripSymbols), and changing the setting relinks: on macOS too, where
 # ld64.lld's command line is a file of its own. Both targets build anywhere.
+# elf_segments_end <file>: where the last segment of a 64-bit ELF program ends
+# (the largest p_offset + p_filesz of its program headers).
+elf_segments_end() {
+    local phoff phentsize phnum i at offset size end=0
+    read -r phoff < <(od -An -t u8 -j 32 -N 8 "$1")
+    read -r phentsize phnum < <(od -An -t u2 -j 54 -N 4 "$1")
+    for ((i = 0; i < phnum; i++)); do
+        at=$((phoff + i * phentsize))
+        read -r offset < <(od -An -t u8 -j $((at + 8)) -N 8 "$1")
+        read -r size < <(od -An -t u8 -j $((at + 32)) -N 8 "$1")
+        if ((offset + size > end)); then end=$((offset + size)); fi
+    done
+    echo "$end"
+}
+
 test_strip_symbols() {
     local name="strip symbols" dir t out stripped kept
     can_build "$name" || return
@@ -1084,6 +1099,22 @@ test_strip_symbols() {
         kept=$(wc -c < "$out")
         if [ "$kept" -le "$stripped" ]; then fail "$name" "$t: ZeroStripSymbols=false didn't relink with symbols ($stripped, then $kept bytes)"; return; fi
     done
+    # Linux: the stripped program has no section headers (e_shoff, at 40, is
+    # 0), ends where its last segment does, and runs (on a Linux host, for
+    # that host); with the crash trace asked for (StackTraceSupport=true) it
+    # keeps its unwind tables, so it's larger.
+    t=linux-x64
+    if [ "$HOST_OS" = Linux ]; then t=$HOST_RID; fi
+    dir=$(fixture native "strip-trim")
+    out="$dir/bin/Release/$TFM/$t/native"
+    if ! run_in "$dir" strip-trim build -c Release -p:ZeroTarget=$t; then fail "$name" "trim: dotnet build -c Release failed"; return; fi
+    stripped=$(wc -c < "$out")
+    if [ "$(od -An -t u8 -j 40 -N 8 "$out" | tr -d ' ')" != 0 ]; then fail "$name" "the Linux Release program still has section headers"; return; fi
+    if [ "$(elf_segments_end "$out")" -ne "$stripped" ]; then fail "$name" "the Linux Release program ($stripped bytes) doesn't end where its last segment does ($(elf_segments_end "$out"))"; return; fi
+    if [ "$HOST_OS" = Linux ] && [ "$("$out")" != hi ]; then fail "$name" "the trimmed Linux Release program didn't print hi"; return; fi
+    if ! run_in "$dir" strip-trim-unwind build -c Release -p:ZeroTarget=$t -p:StackTraceSupport=true; then fail "$name" "trim: the build with StackTraceSupport=true failed"; return; fi
+    kept=$(wc -c < "$out")
+    if [ "$kept" -le "$stripped" ]; then fail "$name" "StackTraceSupport=true didn't keep the unwind tables ($stripped, then $kept bytes)"; return; fi
     pass "$name"
 }
 
@@ -2416,6 +2447,16 @@ test_link_library() {
     if ! run_in "$app" linklib-path build -v:n "-p:ZlinkPath=$(native_path "$implib")"; then fail "$name" "the build by path failed"; return; fi
     if ! grep -q -- "-i zlink" "$LOG"; then fail "$name" "bflat didn't get -i zlink"; return; fi
     out=$(run_app); if [ "$out" != "add 5" ]; then fail "$name" "by path, printed '$out'"; return; fi
+    # Linux Release: a program that links a C library keeps the unwind tables
+    # (lld would drop the library's too, and a static C++ one needs them to
+    # throw), unless ZeroUnwindTables=false says to leave them out anyway.
+    if [ "$HOST_OS" = Linux ]; then
+        if ! run_in "$app" linklib-release build -c Release -v:n "-p:ZlinkPath=$(native_path "$implib")"; then fail "$name" "the Release build failed"; return; fi
+        if grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then fail "$name" "Release: left out the unwind tables of a program that links a C library"; return; fi
+        if ! run_in "$app" linklib-release-nounwind build -c Release -v:n "-p:ZlinkPath=$(native_path "$implib")" -p:ZeroUnwindTables=false; then fail "$name" "the Release build with ZeroUnwindTables=false failed"; return; fi
+        if ! grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then fail "$name" "ZeroUnwindTables=false kept the unwind tables"; return; fi
+        out=$(LD_LIBRARY_PATH=$native "$app/bin/Release/$TFM/linklib-app"); if [ "$out" != "add 5" ]; then fail "$name" "Release without unwind tables printed '$out'"; return; fi
+    fi
     # By name: libzlink.so or .dylib in ZeroLibraryPath (Windows looks for zlink.lib).
     if [ "$HOST_OS" != Windows ]; then
         rm -rf "$app/bin" "$app/obj"

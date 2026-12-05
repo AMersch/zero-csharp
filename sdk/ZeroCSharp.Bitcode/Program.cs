@@ -16,6 +16,8 @@
 //   zero-bitcode cuda-kernels, cuda-clang       the same for NVIDIA GPUs (Cuda.cs)
 //   zero-bitcode macho-platform OBJ PLATFORM MINOS  a macOS object marked as built
 //                                               for the iOS simulator (MachO.cs)
+//   zero-bitcode elf-trim PROGRAM               a Linux program cut after its last
+//                                               segment (Elf.cs)
 //   zero-bitcode name-trace MAP [FILE]          a failing program's trace, named
 //                                               from its link map (NameTrace.cs)
 //   zero-bitcode run-named MAP PROGRAM [ARG...] runs a program, then names its trace
@@ -69,6 +71,7 @@ static class Program
                zero-bitcode cuda-kernels BITCODEDIR NAME ARCH OUTDIR [CLANG] [SM]
                zero-bitcode cuda-clang [CLANG]
                zero-bitcode macho-platform OBJECT macos|ios|ios-simulator MINOS
+               zero-bitcode elf-trim PROGRAM
                zero-bitcode name-trace MAP [FILE]
                zero-bitcode run-named MAP PROGRAM [ARG...]
         """;
@@ -141,6 +144,9 @@ static class Program
                     return 0;
                 case "macho-platform":
                     MachO.Platform(args[1..]);
+                    return 0;
+                case "elf-trim":
+                    Elf.Trim(args[1..]);
                     return 0;
                 case "name-trace":
                     return NameTrace.Run(args);

@@ -231,6 +231,15 @@
     </PropertyGroup>
     <Delete Files="$(ZeroBflatOutput);$(ZeroNativeObject)" Condition="'$(_ZeroComptimeOk)' == 'false'" />
     <Error Condition="'$(_ZeroComptimeOk)' == 'false'" Text="Types marked [Comptime] still have static constructors (ZERO017 above)." />
+    <!-- A program elf-trim refuses is deleted, so the next build doesn't
+         find it up to date and ship it untrimmed. -->
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) elf-trim &quot;$(ZeroBflatOutput)&quot;" Condition="'$(_ZeroTrimElf)' == 'true'"
+          ContinueOnError="ErrorAndContinue" />
+    <PropertyGroup>
+      <_ZeroTrimOk>$(MSBuildLastTaskResult)</_ZeroTrimOk>
+    </PropertyGroup>
+    <Delete Files="$(ZeroBflatOutput)" Condition="'$(_ZeroTrimElf)' == 'true' and '$(_ZeroTrimOk)' == 'false'" />
+    <Error Condition="'$(_ZeroTrimElf)' == 'true' and '$(_ZeroTrimOk)' == 'false'" Text="zero-bitcode elf-trim couldn't trim the program (above)." />
     <!-- F#: the program bflat wrote under its own name (and Windows' PDB). -->
     <Copy SourceFiles="$(ZeroBflatOutput)" DestinationFiles="$(ZeroNativeOutput)" Condition="'$(ZeroBflatOutput)' != '$(ZeroNativeOutput)' and '$(_ZeroApple)' != 'true'" />
     <Copy SourceFiles="$([System.IO.Path]::ChangeExtension('$(ZeroBflatOutput)', '.pdb'))" DestinationFiles="$([System.IO.Path]::ChangeExtension('$(ZeroNativeOutput)', '.pdb'))"
@@ -772,6 +781,15 @@
       <_ZeroDotnet>$(DOTNET_HOST_PATH)</_ZeroDotnet>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
       <_ZeroBitcode>&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot;</_ZeroBitcode>
+      <!-- A stripped Linux program (not a native library) leaves out its
+           section headers, and without the crash trace its unwind tables. -->
+      <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
+      <!-- The unwind tables go only without the crash trace (StackTraceSupport),
+           and not when the program links a C library (ZeroLinkLibrary): lld
+           discards .eh_frame from every input of the link, and a static C++
+           library needs its own to throw. ZeroUnwindTables=true keeps them,
+           false leaves them out even then. -->
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>
@@ -951,6 +969,14 @@
            leaves the symbol table out of Linux programs. -->
       <_ZeroArg Include="--no-debug-info" Condition="'$(ZeroStripSymbols)' == 'true' and '$(_ZeroApple)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--ldflags --strip-all" Condition="'$(ZeroStripSymbols)' == 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'android-arm64')" />
+      <!-- Linux programs also leave out the section headers (about 2.5 KB),
+           which only tools that take a program apart read; zero-bitcode
+           elf-trim then cuts the space lld leaves for them (ZeroNativeBuild).
+           A native library keeps them: linkers read its symbols through them. -->
+      <_ZeroArg Include="--ldflags &quot;-z nosectionheader&quot;" Condition="'$(_ZeroTrimElf)' == 'true'" />
+      <!-- Without the crash trace nothing reads the unwind tables, 15 to 20%
+           of a program (Sdk/no-unwind-tables.ld; _ZeroNoUnwindTables). -->
+      <_ZeroArg Include="--ldflags -T --ldflags &quot;$(MSBuildThisFileDirectory)no-unwind-tables.ld&quot;" Condition="'$(_ZeroNoUnwindTables)' == 'true'" />
       <_ZeroArg Include="-m $(ZeroInstructionSet)" Condition="'$(ZeroInstructionSet)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- Feature switches (see zerocore's Switches): ILC drops what they guard. -->
       <_ZeroArg Include="--feature Zero.Globalization.IdeographOrders=false" Condition="'$(ZeroIdeographOrders)' == 'false' and '$(_ZeroBitcodeTarget)' != 'true'" />

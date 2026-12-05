@@ -243,11 +243,13 @@ public static class Program
         // A file that isn't a program: .NET's errors are the system's, so
         // on Windows CreateProcessW's ERROR_BAD_EXE_FORMAT (193), which has
         // no errno of its own, and elsewhere EACCES (13): it can't be run.
-        string notProgram = s_self + "-not-a-program.exe";
-        File.WriteAllText(notProgram, "not a program");
+        // In the working directory: the program's own may be read-only
+        // (Android's container runs it from a read-only mount).
+        string notProgram = Path.Combine(Directory.GetCurrentDirectory(), "Processes-not-a-program.exe");
+        bool written = File.WriteAllText(notProgram, "not a program");
         Exception? bad = Catch.Run(() => Process.Run(notProgram));
         File.Delete(notProgram);
-        Check("not a program: the system's error",
+        Check("not a program: the system's error", written &&
             OperatingSystem.IsWindows()
                 ? bad is Win32Exception { NativeErrorCode: 193 } && bad.Message.EndsWith("Windows error 193")
                 : bad is Win32Exception { NativeErrorCode: 13 });

@@ -1,0 +1,5 @@
+# Methods in zerocore and lib/ with a catch block that is harmless although
+# it never runs in zero mode. One per line:
+#   Type::Method # why
+# scripts/dead-catches/check.sh fails on a catch block not listed here, and
+# on a line here that no longer matches one. See Program.cs.

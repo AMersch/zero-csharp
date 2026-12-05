@@ -227,6 +227,13 @@ jobs:
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/static-stores/check.sh
+      # Catch blocks zerocore and lib/ compile for zero mode, where a throw
+      # never reaches one: code that silently never runs, usually ported
+      # from .NET (scripts/dead-catches). Reads the IL ./test.sh built.
+      - name: Catch blocks that never run
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/dead-catches/check.sh
       # lib/Rp2350Registers.cs is what scripts/svd2cs/generate.sh writes from
       # the pinned SVD, and every block address, register offset and field
       # in it matches the pico-sdk's hardware/regs headers.

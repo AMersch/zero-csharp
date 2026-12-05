@@ -1074,10 +1074,39 @@ run_all() {
     fi
 }
 
+# zerocore/native puts the interface dispatch stub in a section of its own,
+# which lld drops from a program that makes no interface call (with the
+# resolver it calls), even when it uses the write barriers beside it, as
+# ModuleInitializers does. Checked on symbols, so built again with them and
+# then without, as the other tests expect.
+check_dispatch_stub() {
+    local status=0 symbols
+    KEEP_SYMBOLS=1 ./build.sh ModuleInitializers Casts > /dev/null
+    # nm's output read first: grep -q stopping at a match would end nm with
+    # SIGPIPE, which pipefail counts as the pipeline failing.
+    symbols=$(nm bin/ModuleInitializers)
+    if grep -q RhpInitialDynamicInterfaceDispatch <<< "$symbols"; then
+        echo "FAIL dispatch stub: ModuleInitializers, which makes no interface call, has it"
+        status=1
+    else
+        echo "ok   dispatch stub: left out of ModuleInitializers"
+    fi
+    symbols=$(nm bin/Casts)
+    if grep -q RhpInitialDynamicInterfaceDispatch <<< "$symbols"; then
+        echo "ok   dispatch stub: in Casts, which makes interface calls"
+    else
+        echo "FAIL dispatch stub: Casts makes interface calls but hasn't got it"
+        status=1
+    fi
+    ./build.sh ModuleInitializers Casts > /dev/null
+    return $status
+}
+
 test_native() {
     local status=0
     ./build.sh > /dev/null
     run_all "native $BFLAT_ARCH" native "${1:-check}"
+    check_dispatch_stub || failures=$((failures + 1))
     # What the compiler must refuse (tests/must-not-compile).
     ./build.sh --must-not-compile || status=$?
     failures=$((failures + status))

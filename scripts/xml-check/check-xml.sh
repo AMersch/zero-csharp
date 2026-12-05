@@ -50,6 +50,10 @@ static class Catch
         try { body(ref state); return null; }
         catch (System.Exception e) { return e; }
     }
+    // XDocument's name tables hide the marks around an allocation: no
+    // marks here.
+    public static nint HideMarks() => 0;
+    public static void ShowMarks(nint marks) { }
 }
 EOT
 # The serializer check's types, for .NET's serializer and for lib/'s, and

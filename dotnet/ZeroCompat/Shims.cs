@@ -223,6 +223,9 @@ namespace System.Runtime
     // - what the runtime throws for a bug (an index out of range, a failed
     //   cast, a null dereference) is caught too, where zero mode ends the
     //   program: .NET can't tell `throw null` from a null dereference.
+    // OutOfMemoryException is caught as zero mode catches it (an arena's
+    // budget, an array too long, the heap full), and as .NET's own
+    // catch (Exception) does; stack overflows aren't.
     internal struct CatchFrame
     {
         public unsafe void* Saved;
@@ -230,6 +233,7 @@ namespace System.Runtime
         public Exception Exception;
         public unsafe void* Handles;
         public bool Inner;
+        public int Claims;           // lib/Arena.cs's DebugChecks claims held when the mark was made
     }
 
     internal static class CatchFrames
@@ -241,6 +245,8 @@ namespace System.Runtime
         // by itself, and each fiber is a thread with its own marks.
         internal static unsafe delegate*<object, void> s_throw;
         internal static unsafe delegate*<void*, void*> s_swap;
+        internal static unsafe delegate*<int> s_claimCount;
+        internal static unsafe delegate*<int, void> s_releaseClaims;
 
         internal static unsafe void Run(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
@@ -248,13 +254,15 @@ namespace System.Runtime
             {
                 // SAFETY: frame is in the caller's stack frame, as zerocore's Run needs.
                 frame->Exception = null;
+                delegate*<int> claimCount = s_claimCount;
+                frame->Claims = claimCount != null ? claimCount() : 0;
                 frame->Outer = t_innermost;
                 t_innermost = frame;
                 try
                 {
                     body(argument);
                 }
-                catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException or InsufficientExecutionStackException))
+                catch (Exception e) when (e is not (StackOverflowException or InsufficientExecutionStackException) && ReleaseClaims(frame))
                 {
                     frame->Exception = e;
                 }
@@ -265,12 +273,56 @@ namespace System.Runtime
             }
         }
 
+        // In the filter, before .NET unwinds: the frames the throw leaves are
+        // still there (an arena in a stackalloc'd buffer keeps its busy word
+        // in them), as zero mode's Throw does before its jump.
+        static unsafe bool ReleaseClaims(CatchFrame* frame)
+        {
+            unsafe
+            {
+                // SAFETY: frame is the running Run's.
+                delegate*<int, void> releaseClaims = s_releaseClaims;
+                if (releaseClaims != null)
+                    releaseClaims(frame->Claims);
+            }
+            return true;
+        }
+
         internal static unsafe void RunInner(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
             unsafe { Run(frame, body, argument); } // SAFETY: as Run
         }
 
         internal static unsafe CatchFrame* Innermost { get { unsafe { return t_innermost; } } }
+
+        // For lib/Catch.cs's HideMarks: with no mark, ThrowOutOfMemoryIfCaught
+        // lets the caller stop the program, as zero mode's hidden marks do.
+        internal static unsafe void* SwapMarks(void* marks)
+        {
+            unsafe
+            {
+                // SAFETY: marks is null or what an earlier SwapMarks returned, on this thread.
+                CatchFrame* was = t_innermost;
+                t_innermost = (CatchFrame*)marks;
+                return was;
+            }
+        }
+    }
+
+    // zerocore/Runtime/RuntimeExports.cs's, for an arena made with
+    // throwOnOutOfMemory (lib/Arena.cs): an OutOfMemoryException into a
+    // waiting Catch.Run, or return and the arena stops the program, as zero
+    // mode does.
+    internal static class RuntimeExports
+    {
+        internal static void ThrowOutOfMemoryIfCaught()
+        {
+            unsafe
+            {
+                if (CatchFrames.Innermost != null)
+                    throw new OutOfMemoryException();
+            }
+        }
     }
 
     // zerocore's Platform, the part lib/ uses: pthread keys (Arena.Scratch's

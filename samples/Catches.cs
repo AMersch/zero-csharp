@@ -89,6 +89,31 @@ public static class Program
 
     static int s_after;
 
+    // A request that runs over its arena's budget: what it threw.
+    static Exception OverBudget(Arena request)
+    {
+        Exception error = Catch.Run(ref request, static (ref Arena a) =>
+        {
+            // SAFETY: nothing made in the scope is used after the Reset
+            unsafe
+            {
+                using (a.AllocateObjectsHere())
+                    Collect(100_000);
+            }
+        });
+        unsafe { request.Reset(); } // SAFETY: nothing from the arena is kept
+        return error;
+    }
+
+    // A list of count numbers: count * 4 bytes, and more while it grows.
+    static int Collect(int count)
+    {
+        var numbers = new List<int>();
+        for (int i = 0; i < count; i++)
+            numbers.Add(i);
+        return numbers.Count;
+    }
+
     // A throw three calls down: nothing after it, at any level, runs.
     static int Deep(int level, string message)
     {
@@ -642,6 +667,101 @@ public static class Program
         int failedAttempts = Retry(attempts, 1000);
         long left = GC.GetTotalAllocatedBytes() - bytesBefore;
         Check(failedAttempts == 1000 && left == 0, "1000 failed attempts in an arena leave nothing behind");
+
+        // Out of memory. An arena with a budget holds one request's objects;
+        // past the budget, the request's next `new` throws an
+        // OutOfMemoryException, and the Reset after Catch.Run frees what it
+        // made. (Opening the scope inside the callback matters: Catch.Run puts
+        // back the allocator from before it, and with the full arena still
+        // that, the code after it couldn't make anything.)
+        // docs:budget
+        Arena request = Arena.Create(1024, maxCapacity: 4096);
+        Exception tooBig = Catch.Run(ref request, static (ref Arena a) =>
+        {
+            // SAFETY: nothing made in the scope is used after the Reset
+            unsafe
+            {
+                using (a.AllocateObjectsHere())
+                    Collect(100_000);   // a List<int> of 400 KB
+            }
+        });
+        unsafe { request.Reset(); } // SAFETY: nothing from the arena is kept
+        // docs:end
+        Check(tooBig is OutOfMemoryException && request.Used == 0, "an object scope past its arena's maxCapacity throws OutOfMemoryException");
+        // (One request first: it makes the lambda's delegate.)
+        OverBudget(request);
+        bytesBefore = GC.GetTotalAllocatedBytes();
+        int outOfMemory = 0;
+        for (int i = 0; i < 100; i++)
+            if (OverBudget(request) == tooBig)
+                outOfMemory++;
+        left = GC.GetTotalAllocatedBytes() - bytesBefore;
+        Check(outOfMemory == 100 && left == 0, "100 requests over budget throw the same exception and leave nothing behind");
+        unsafe { request.Destroy(); } // SAFETY: nothing from it is used after this
+
+        // An arena made with throwOnOutOfMemory throws too, and is unchanged.
+        Arena budget = Arena.Create(256, throwOnOutOfMemory: true, maxCapacity: 1024);
+        e = Catch.Run(ref budget, static (ref Arena a) => { unsafe { a.Alloc(2048); } });
+        bool usable;
+        unsafe { usable = budget.Alloc(16) != null; }
+        Check(e is OutOfMemoryException && usable, "an arena made with throwOnOutOfMemory throws OutOfMemoryException, and stays usable");
+        unsafe { budget.Destroy(); } // SAFETY: nothing from it is used after this
+
+        // Under DebugChecks an allocation claims its arena; a throw out of
+        // one gives the claim back, or another thread's use would look like
+        // two threads at once.
+        Arena.DebugChecks = true;
+        Arena claimed = Arena.Create(256, throwOnOutOfMemory: true, maxCapacity: 1024);
+        Arena.DebugChecks = false;
+        e = Catch.Run(ref claimed, static (ref Arena a) => { unsafe { a.Alloc(2048); } });
+        bool fromThread = System.Threading.Tasks.Task.RunOnThread(() => { unsafe { return claimed.Alloc(16) != null; } }).Result;
+        Check(e is OutOfMemoryException && fromThread, "and under DebugChecks another thread can use it after");
+        unsafe { claimed.Destroy(); } // SAFETY: nothing from it is used after this
+
+        // The same for a collection, which claims itself around a grow while
+        // Arena.DebugChecks is on.
+        Arena.DebugChecks = true;
+        Arena listArena = Arena.Create(256, throwOnOutOfMemory: true, maxCapacity: 1024);
+        ArenaList<int> numbers = ArenaList<int>.Create(listArena, 4);
+        e = Catch.Run(ref numbers, static (ref ArenaList<int> list) =>
+        {
+            for (int i = 0; i < 1000; i++)
+                list.Add(i);
+        });
+        int countBefore = numbers.Count;
+        bool added = System.Threading.Tasks.Task.RunOnThread(() => numbers.RemoveAt(0)).Result;
+        Arena.DebugChecks = false; // on while the list claims itself
+        Check(e is OutOfMemoryException && added && numbers.Count == countBefore - 1,
+            "and an ArenaList that grew past it is unchanged, and usable from another thread");
+        unsafe { listArena.Destroy(); } // SAFETY: nothing from it is used after this
+
+        // Destroy under DebugChecks claims the arena and frees the claim with
+        // it: off the list of held claims, or a throw later in the same
+        // Catch.Run would give back a busy word in freed memory (a crash
+        // with guard pages), and 17 of them would fill the list.
+        Arena.DebugChecks = true;
+        e = Catch.Run(static () =>
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                Arena brief = Arena.Create(256);
+                unsafe { brief.Destroy(); } // SAFETY: nothing from it is used
+            }
+            throw new InvalidOperationException("after the arenas");
+        });
+        Arena.DebugChecks = false;
+        Check(e is InvalidOperationException, "20 arenas destroyed in a Catch.Run under DebugChecks, then a throw");
+
+        // What .NET throws OutOfMemoryException for without running out:
+        // an array or a string longer than any can be.
+        e = Catch.Run(() => Opaque(new byte[Opaque(0x7FFFFFFA)].Length));
+        Check(e is OutOfMemoryException, "an array longer than Array.MaxLength throws OutOfMemoryException");
+        e = Catch.Run(() => Opaque("x".PadLeft(Opaque(int.MaxValue)).Length));
+        // .NET 11 itself differs here: OutOfMemoryException on x64, as zero
+        // mode on every target, and OverflowException on arm64.
+        Check(e is OutOfMemoryException || e is OverflowException, "and so does a string longer than the longest (arm64 .NET: OverflowException)");
+        e = Catch.Run(() => Opaque(new int[Opaque(-1)].Length));
+        Check(e is OverflowException, "but a negative length is a bug: OverflowException, as .NET");
 
         // A throw out of an object scope: Catch.Run puts back the allocator
         // from before and closes the scope, giving its record back for the

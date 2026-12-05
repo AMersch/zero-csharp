@@ -355,7 +355,7 @@ namespace Internal.Runtime.CompilerHelpers
             => Fail(RuntimeFailure.NullReference, "NullReferenceException");
         private static void ThrowIndexOutOfRangeException()
             => Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
-        private static void ThrowOverflowException()
+        internal static void ThrowOverflowException()
             => Fail(RuntimeFailure.Overflow, "OverflowException");
         private static void ThrowDivideByZeroException()
             => Fail(RuntimeFailure.DivideByZero, "DivideByZeroException");

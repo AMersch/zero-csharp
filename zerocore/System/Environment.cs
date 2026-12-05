@@ -227,6 +227,78 @@ namespace System
             return c;
         }
 
+#if !WASM
+        // Where the program was when it stopped, one line on stderr:
+        // "at +0x13cc +0x1445c ...", the return addresses of the calls it was
+        // in, innermost first (FailFast's own and the helpers that called it
+        // come first), as offsets from the start of the program, so they mean
+        // the same whatever address it was loaded at. Programs are built
+        // without their symbols, so the names come from outside: run.sh and
+        // test.sh turn the line into method names with the symbols build.sh
+        // kept (a link map, or a copy from before stripping;
+        // scripts/symbolize.py). Frames outside the program (the C library's,
+        // the loader's) are left out. This code allocates nothing, as the
+        // program may be out of memory; but on Linux glibc's backtrace loads
+        // its unwinder (libgcc_s) the first time, which allocates. If that
+        // fails it finds no frames and no line is printed; from a signal
+        // handler (ArenaGuard's) that load is not async-signal-safe, a risk
+        // taken only when the program is already ending.
+        //
+        // The switch: false leaves the trace out, about 1.4 KB of a Linux
+        // program, 600 bytes of a macOS one. The SDK passes false except in
+        // Debug builds or with StackTraceSupport=true, .NET's property, so a
+        // Release program doesn't pay for it unasked; build.sh leaves it on
+        // for the samples (Tiny aside). (Not .NET's own switch name,
+        // System.Diagnostics.StackTrace.IsSupported: bflat sets that one false
+        // for every zero-mode program, as it is about the method names .NET
+        // keeps for its traces.)
+        [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.Diagnostics.CrashTrace")]
+        private static bool StackTraceSupported => true;
+
+        // afterLine: FailFast wrote a message line first. Without one (a null
+        // message) the trace starts a line of its own, so it isn't glued to
+        // what the program printed last and scripts still find it.
+        private static void WriteTrace(bool afterLine)
+        {
+            const int Max = 32;
+            void** frames = stackalloc void*[Max];
+            int count = Platform.ZeroBacktrace(frames, Max);
+            byte* start = Platform.ZeroImageStart();
+            byte* end = Platform.ZeroImageEnd();
+            byte* line = stackalloc byte[5 + Max * 20];
+            int length = 0;
+            if (!afterLine)
+                line[length++] = (byte)'\n';
+            line[length++] = (byte)'a';
+            line[length++] = (byte)'t';
+            int found = 0;
+            for (int i = 0; i < count; i++)
+            {
+                byte* address = (byte*)frames[i];
+                if (address < start || address >= end)
+                    continue;
+                ulong offset = (ulong)(address - start);
+                line[length++] = (byte)' ';
+                line[length++] = (byte)'+';
+                line[length++] = (byte)'0';
+                line[length++] = (byte)'x';
+                int digits = 1;
+                while (digits < 16 && (offset >> (digits * 4)) != 0)
+                    digits++;
+                for (int d = digits - 1; d >= 0; d--)
+                {
+                    int nibble = (int)(offset >> (d * 4)) & 15;
+                    line[length++] = (byte)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
+                }
+                found++;
+            }
+            line[length++] = (byte)'\n';
+            if (found > 0)
+                Platform.write(2, line, (nuint)length);
+        }
+
+#endif
+
         // Zero mode has no exceptions: anything that would throw ends the
         // process here, after printing the reason to stderr. What the program
         // printed before it (Out.Write without a newline holds it back)
@@ -250,6 +322,10 @@ namespace System
             WritePendingOutput();
             if (length > 0)
                 Platform.write(2, buffer, (nuint)length);
+#if !WASM
+            if (StackTraceSupported)
+                WriteTrace(length > 0);
+#endif
             Platform.abort();
             while (true) { }
         }

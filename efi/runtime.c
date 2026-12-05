@@ -792,3 +792,14 @@ int rmdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
 int rename(const char *from, const char *to) { (void)from; (void)to; file_system_errno = 38; return -1; }
 char *getcwd(char *buffer, usize size) { (void)buffer; (void)size; file_system_errno = 38; return 0; }
 int chdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
+
+// Environment.FailFast's trace: none on UEFI yet (zerocore's Windows build,
+// which UEFI shares, asks for it). Nothing found, so FailFast prints none.
+int ZeroBacktrace(void **frames, int max)
+{
+    (void)frames; (void)max;
+    return 0;
+}
+
+void *ZeroImageStart(void) { return 0; }
+void *ZeroImageEnd(void) { return 0; }

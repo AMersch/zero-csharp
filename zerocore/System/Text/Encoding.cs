@@ -58,8 +58,8 @@ namespace System.Text
 
         public static Encoding UTF32 => Utf32.Value;
 
-        // 65001, 20127, 28591, 1200, 1201, 12000 or 12001; anything else ends
-        // the program.
+        // 65001, 20127, 28591, 1200, 1201, 12000 or 12001; any other code page
+        // throws, as in .NET without an encoding provider.
         public static Encoding GetEncoding(int codepage)
         {
             switch (codepage)
@@ -72,13 +72,28 @@ namespace System.Text
                 case 12000: return UTF32;
                 case 12001: return Utf32BigEndian.Value;
             }
-            Environment.FailFast("Encoding.GetEncoding: only UTF-8, ASCII, Latin-1, UTF-16 and UTF-32 are available");
-            return null;
+            if ((uint)codepage > 65535)
+                throw new ArgumentOutOfRangeException(nameof(codepage), "Valid values are between 0 and 65535, inclusive.");
+            throw new NotSupportedException("No data is available for encoding " + codepage + "." + NoProvider);
         }
+
+        private const string NoProvider = " For information on defining a custom encoding, see the documentation for the Encoding.RegisterProvider method.";
 
         // By the names .NET knows these encodings by, ignoring case:
         // "utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16BE", "utf-32", ...
         public static Encoding GetEncoding(string name)
+        {
+            if (name == null)
+                throw new ArgumentNullException(nameof(name));
+            Encoding found = Find(name);
+            if (found == null)
+                throw new ArgumentException("'" + name + "' is not a supported encoding name." + NoProvider, nameof(name));
+            return found;
+        }
+
+        // GetEncoding(name) without the throw: null for a name zerocore
+        // doesn't have (lib/XDocument.cs keeps its default encoding then).
+        internal static Encoding Find(string name)
         {
             if (NameIs(name, "utf-8") || NameIs(name, "unicode-1-1-utf-8") || NameIs(name, "unicode-2-0-utf-8")
                 || NameIs(name, "x-unicode20utf8"))
@@ -99,8 +114,7 @@ namespace System.Text
             if (NameIs(name, "utf-32") || NameIs(name, "utf-32le") || NameIs(name, "ucs-4"))
                 return UTF32;
             if (NameIs(name, "utf-32be"))
-                return GetEncoding(12001);
-            Environment.FailFast("Encoding.GetEncoding: only UTF-8, ASCII, Latin-1, UTF-16 and UTF-32 are available");
+                return Utf32BigEndian.Value;
             return null;
         }
 

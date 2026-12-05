@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace CatchesSample;
 
@@ -328,6 +329,20 @@ public static class Program
         Words[0] = "a";
         e = Catch.Run(static () => { ((ICollection<object>)RealObjects()).CopyTo(Objects(), 0); });
         Check(e is InvalidCastException, "and copying an int[] into it throws InvalidCastException");
+
+        // Encodings .NET has no data for without an encoding provider.
+        e = Catch.Run(static () => { Words[0] = Encoding.GetEncoding(Words[0] + "windows-1252").WebName; });
+        Check(e is ArgumentException && e.Message == "'awindows-1252' is not a supported encoding name."
+            + " For information on defining a custom encoding, see the documentation for the"
+            + " Encoding.RegisterProvider method. (Parameter 'name')",
+            "Encoding.GetEncoding with a name it doesn't know throws ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding(Opaque(1252)).CodePage; });
+        Check(e is NotSupportedException && e.Message == "No data is available for encoding 1252."
+            + " For information on defining a custom encoding, see the documentation for the"
+            + " Encoding.RegisterProvider method.",
+            "and with a code page it has no data for, NotSupportedException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding(Opaque(-1)).CodePage; });
+        Check(e is ArgumentOutOfRangeException, "and with one outside 0 to 65535, ArgumentOutOfRangeException");
         e = Catch.Run(static () => { new List<object> { Boxed("c") }.CopyTo(Objects(), 0); });
         Check(e == null && Words[0] == "c", "and so is a List<object>'s CopyTo into it");
         e = Catch.Run(static () => { new List<object> { Boxed(Numbers) }.CopyTo(0, Objects(), 0, 1); });

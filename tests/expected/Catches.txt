@@ -38,6 +38,9 @@ ok   a ReadOnlySpan<object> over it is fine
 ok   and so is a Span<object> over an object[]
 ok   copying an object[] of strings into a string[] works, as in .NET
 ok   and copying an int[] into it throws InvalidCastException
+ok   Encoding.GetEncoding with a name it doesn't know throws ArgumentException
+ok   and with a code page it has no data for, NotSupportedException
+ok   and with one outside 0 to 65535, ArgumentOutOfRangeException
 ok   and so is a List<object>'s CopyTo into it
 ok   which throws InvalidCastException for an item that isn't a string
 ok   and a Queue<object>'s CopyTo into it

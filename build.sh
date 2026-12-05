@@ -695,12 +695,15 @@ native_ilc_flags() {
 check_native_linked() {
     local nm=$1 program=$2 file symbol symbols
     shift 2
-    # Read once, not piped: grep -q stopping at a match would end llvm-nm with
-    # SIGPIPE, which pipefail counts as the check failing.
-    symbols=$("$nm" "$program")
+    # The names the program defines, one per line, read once: piping llvm-nm
+    # into grep -q, which stops at a match, would end llvm-nm with SIGPIPE,
+    # which pipefail counts as the check failing. Whole names, compared as
+    # text: a name may hold . or $, and cell.zn_x (the import's cell) is not
+    # zn_x.
+    symbols=$("$nm" --defined-only "$program" | awk '{ print $NF }')
     for file in "$@"; do
         for symbol in $(sed -n 's/^[[:space:]]*\.globl[[:space:]]\{1,\}\([A-Za-z_.$][A-Za-z0-9_.$]*\).*/\1/p' "$file"); do
-            if ! grep -qw "$symbol" <<< "$symbols"; then
+            if ! grep -qxF -- "$symbol" <<< "$symbols"; then
                 echo "Error: $program has no $symbol from $file: nothing calls it. Does the sample's [FeatureSwitchDefinition] name $(native_feature "$(basename "$(dirname "$file")")") (native_feature)?" >&2
                 exit 1
             fi

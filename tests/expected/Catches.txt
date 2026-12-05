@@ -86,6 +86,7 @@ ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
 ok   an object scope past its arena's maxCapacity throws OutOfMemoryException
+ok   a Dictionary or HashSet out of memory between its first arrays is empty and usable after
 ok   100 requests over budget throw the same exception and leave nothing behind
 ok   an arena made with throwOnOutOfMemory throws OutOfMemoryException, and stays usable
 ok   and under DebugChecks another thread can use it after
@@ -95,7 +96,15 @@ ok   an array longer than Array.MaxLength throws OutOfMemoryException
 ok   and so does a string longer than the longest (arm64 .NET: OverflowException)
 ok   but a negative length is a bug: OverflowException, as .NET
 ok   a throw out of an object scope closes it
+ok   a throw inside lock (a Lock) leaves the lock
+ok   and inside lock on an object (Monitor)
+ok   a lock held before Catch.Run stays held, once
+ok   what a returned Catch.Run still held is left by the one around it
+ok   a lock left inside isn't left again after the throw
+ok   six locks held at the throw are all left
+ok   and six taken and left in a Catch.Run that returns, 100 times
 ok   each fiber's throw comes back to its own Catch.Run
+ok   a fiber's throw leaves its own locks, not another fiber's
 ok   Average of no items throws
 ok   Average of a selector over no items throws
 ok   MinBy of no ints throws

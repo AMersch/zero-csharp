@@ -130,24 +130,35 @@ at +0x1487c +0x14b60 +0x2a0c +0x2002c
 Each number is a call the program was in, innermost first: a return address, as an offset from the
 start of the program, so it is the same however the system placed the program in memory. The first
 ones are inside the code that stopped the program (`FailFast` and the helpers that call it). The
-program has no names to print: a Release build has no symbol table, and keeping one would double its
-size.
+program has no names to print: with them it would be twice the size.
 
-To find a method, you need the same build with its symbol table. A Debug build has one already. For a
-Release build, build the same code again in Release with `ZeroStripSymbols` set to `false`: a Debug
-build won't do, as it isn't optimized and its code lies elsewhere. `nm -n` lists its functions by address. Add the offset to the
-address the program starts at (`__ehdr_start` in that list on Linux, `0x100000000` on macOS),
-subtract one, and the method is the last one in the list at or below that address. (On Windows there is no symbol table
-for `nm` to read: a Debug build's names are in the `.pdb` beside the program, which Microsoft's
-debugger reads, but no tool here turns the offsets into names yet.) In this repository,
-`run.sh` does that for you, with the symbols `build.sh` keeps for each program (the linker's map, or a
-copy from before stripping):
+The names are in the linker's map, which the build writes next to the program whenever the trace is
+on (`bin/Debug/zero03/<project>.map`). `dotnet run` reads it: it runs the program as it is, and when
+the program stops with a trace, it prints the methods under it:
 
 ```text
 Unhandled exception: the queue is empty
-   at Guards_GuardsSample_Program__Throw +0x24
-   at Guards_GuardsSample_Program__Main +0x2344
+at +0x1487c +0x14b60 +0x2a0c +0x2002c
+   at Queues_Program__Take +0x24
+   at Queues_Program__Main +0x58
 ```
+
+The frames of `FailFast` and the helpers that call it are left out. For a trace you saved, from a run
+without `dotnet run` or from someone else's machine, give the file to the `ZeroNameTrace` target:
+
+```sh
+dotnet build -t:ZeroNameTrace -p:ZeroTrace=crash.txt
+```
+
+It needs the map of the very build that printed the trace: same code, same configuration, same
+target (`-p:ZeroTarget=...` for another one). Keep the map with a program you hand out. On iOS and
+Android, `dotnet run` prints only the line, so name it with `ZeroNameTrace`. In this repository,
+`run.sh` does the same for the samples, with the maps `build.sh` keeps.
+
+`dotnet run` names only the trace of the program it started: a program that one starts, or a native
+library it loads, prints its own line, left as offsets, since the map isn't theirs. On Linux, Android
+and Windows, an output folder whose path below the project has a space gets no map (the linker can't
+be given such a path): the trace keeps its offsets.
 
 Methods the compiler inlined don't have a line of their own: they show as the method they were inlined
 into. On Windows, generic methods whose code came out the same for two types are one function, under
@@ -155,7 +166,8 @@ one of the two names.
 
 The trace costs about 1.4 KB of a Linux program and 600 bytes of a macOS one, so Release builds leave
 it out unless you ask for it: `StackTraceSupport` set to `true`, as in .NET (`false` leaves it out of
-Debug builds too). It isn't printed on WebAssembly, DOS, UEFI or the microcontrollers. The Commodore 64 prints its
+Debug builds too). With it on, a Release build writes its map as well. `ZeroTraceNames` set to `false`
+has `dotnet run` start the program directly, without naming its trace. It isn't printed on WebAssembly, DOS, UEFI or the microcontrollers. The Commodore 64 prints its
 own (`at $0DE4 $1DD9`), which the repository's `c64/run.sh` names.
 
 ## What to expect

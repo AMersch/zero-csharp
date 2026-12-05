@@ -803,3 +803,7 @@ int ZeroBacktrace(void **frames, int max)
 
 void *ZeroImageStart(void) { return 0; }
 void *ZeroImageEnd(void) { return 0; }
+
+// For the ZERO_TRACE_FILE copy of a trace (Environment.WriteTrace), which
+// UEFI never makes: it has no trace. One process.
+int getpid(void) { return 1; }

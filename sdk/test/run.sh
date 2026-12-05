@@ -467,7 +467,10 @@ test_c64_target() {
     # The project's options for the C64's stacks and multiplication reach
     # the link, and changing them links again.
     if ! run_in "$dir" c64-options build -p:ZeroTarget=c64 -p:ZeroC64FastMultiply=true -p:ZeroC64ShadowStack=512 -p:ZeroC64StackReserve=768 -v:n; then fail "$name" "the build with C64 options failed"; return; fi
-    if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$LOG"; then fail "$name" "the C64 options didn't reach the link"; return; fi
+    # The link reads them from a response file (a long command line passes
+    # cmd.exe's 8191 characters on Windows).
+    if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
+    if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
     pass "$name"
 }
 
@@ -635,8 +638,11 @@ test_cuda_errors() {
 # .includes a file beside it; the microcontrollers' C includes a header from
 # a sibling folder and one through ZeroNativeIncludePath (both mounted where
 # clang runs in Docker), and its unused function is left out. Changing only
-# an included file builds again. A source for a target that can't compile
-# one yet, a target name that isn't one, and a missing file are ZERO021.
+# an included file builds again. With the C (EveryTarget) or x64/arm64
+# assembly (HostAssembly), the host's own program answers from them, compiled
+# by a clang found on the host (skipped without one), and so do Linux and
+# Windows x64 from it. A target name that isn't one and a missing file are
+# ZERO021; a ZeroClang that isn't there is an error.
 test_native_source() {
     local name="native source" dir out exe target
     can_build "$name" || return
@@ -644,8 +650,43 @@ test_native_source() {
     if ! run_in "$dir" nativesource build; then fail "$name" "the host build failed"; return; fi
     exe=$(exe "$dir/bin/Debug/$TFM/nativesource")
     if [ "$("$exe")" != "answer: 42" ]; then fail "$name" "the host program didn't answer from C#: $("$exe")"; return; fi
-    if run_in "$dir" nativesource-every build -p:EveryTarget=true; then fail "$name" "a source for the host's target built"; return; fi
-    if ! grep -q "ZERO021: ZeroNativeSource isn't supported for $HOST_RID yet" "$LOG"; then fail "$name" "no ZERO021 for the host's target"; return; fi
+    # The host's own target: its sources compiled by a clang found here.
+    if ! run_in "$dir" nativesource-every build -p:EveryTarget=true; then
+        if ! grep -q "needs clang" "$LOG"; then fail "$name" "the host build with C failed"; return; fi
+        echo "     (no clang: the host's C and assembly not built)"
+    else
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
+        # Only a header changes: the program is built again, with it.
+        cp "$dir/include/answer.h" "$WORK/nativesource-answer.h"
+        echo '#define OFFSET 12' > "$dir/include/answer.h"
+        if ! run_in "$dir" nativesource-every-header build -p:EveryTarget=true -v:n; then fail "$name" "the host build after changing a header failed"; return; fi
+        if ! grep -q "native-objects" "$LOG"; then fail "$name" "changing include/answer.h didn't compile the host's C again"; return; fi
+        if [ "$("$exe")" != "answer: 92" ]; then fail "$name" "the host program didn't answer 92 after its header changed: $("$exe")"; return; fi
+        cp "$WORK/nativesource-answer.h" "$dir/include/answer.h"
+        # An object gone (a partly restored obj/): compiled again.
+        if ! run_in "$dir" nativesource-every-restored build -p:EveryTarget=true; then fail "$name" "the host build after restoring the header failed"; return; fi
+        object=$(find "$dir/obj" -path "*/native/own-0.o" | head -1)
+        if [ -z "$object" ]; then fail "$name" "no obj/.../native/own-0.o after the host build with C"; return; fi
+        rm "$object"
+        if ! run_in "$dir" nativesource-every-object build -p:EveryTarget=true -v:n; then fail "$name" "the host build after deleting own-0.o failed"; return; fi
+        if ! grep -q "native-objects" "$LOG" || [ ! -f "$object" ]; then fail "$name" "deleting own-0.o didn't compile the host's C again"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer 90 after own-0.o was made again: $("$exe")"; return; fi
+        # dotnet clean takes the objects, their list and the dependency list.
+        if ! run_in "$dir" nativesource-every-clean clean -p:EveryTarget=true; then fail "$name" "dotnet clean failed"; return; fi
+        left=$(find "$dir/obj" \( -path "*/native/own-*" -o -path "*/native/objects" -o -name native.deps \) | head -3)
+        if [ -n "$left" ]; then fail "$name" "dotnet clean left $left"; return; fi
+        # Assembly: x64 or arm64, named as C names are on the host.
+        if ! run_in "$dir" nativesource-asm build -p:HostAssembly=true; then fail "$name" "the host build with assembly failed"; return; fi
+        if [ "$("$exe")" != "answer: 93" ]; then fail "$name" "the host program didn't answer from its assembly: $("$exe")"; return; fi
+        # A ZeroClang that isn't there.
+        if run_in "$dir" nativesource-noclang build -p:EveryTarget=true -p:ZeroClang=no-such-clang -p:IntermediateOutputPath=obj/noclang/; then fail "$name" "a build with ZeroClang=no-such-clang worked"; return; fi
+        if ! grep -q "ZeroClang no-such-clang: not found" "$LOG"; then fail "$name" "no error for ZeroClang=no-such-clang"; return; fi
+        # Other systems from this host (built, not run): ELF and COFF, x64.
+        for target in linux-x64 win-x64; do
+            [ "$target" = "$HOST_RID" ] && continue
+            if ! run_in "$dir" nativesource-asm-$target build -p:HostAssembly=true -p:ZeroTarget=$target; then fail "$name" "the $target build with assembly failed"; return; fi
+        done
+    fi
     if run_in "$dir" nativesource-badtarget build -p:BadTarget=true; then fail "$name" "a source for target 'pico' built"; return; fi
     if ! grep -q "ZERO021: 'pico' (ZeroTarget of the ZeroNativeSource 'native/answer.c') isn't a target" "$LOG"; then fail "$name" "no ZERO021 for target 'pico'"; return; fi
     if run_in "$dir" nativesource-missing build -p:Missing=true -p:ZeroTarget=pico2; then fail "$name" "a missing source built"; return; fi

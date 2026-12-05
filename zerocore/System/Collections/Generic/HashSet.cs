@@ -132,8 +132,12 @@ namespace System.Collections.Generic
         private int Initialize(int capacity)
         {
             int size = HashHelpers.GetPrime(capacity);
-            _buckets = CollectionMemory.NewArray<int>(size, _home);
-            _entries = CollectionMemory.NewArray<Entry>(size, _home);
+            // Both made before either is kept: running out of memory on the
+            // second (caught by a Catch.Run) leaves the set as it was.
+            int[] buckets = CollectionMemory.NewArray<int>(size, _home);
+            Entry[] entries = CollectionMemory.NewArray<Entry>(size, _home);
+            _buckets = buckets;
+            _entries = entries;
             _freeList = -1;
             _freeCount = 0;
             return size;
@@ -155,7 +159,8 @@ namespace System.Collections.Generic
         // comparer can call another such method on the same set); each saves
         // the one before and puts it back. A throw out of a comparer skips
         // Release: the held arrays then stay allocated for good (a leak, never
-        // memory used after it was freed).
+        // memory used after it was freed). Running out of memory while growing
+        // doesn't: an add gives them back before Resize.
         private Entry[] _held;
 
         private Entry[] Hold(Entry[] entries)
@@ -243,6 +248,7 @@ namespace System.Collections.Generic
             Entry[] held = entries;
             int[] heldBuckets = _buckets;
             Entry[] outer = Hold(held);
+            bool holding = true;
             uint hashCode = value == null ? 0 : (uint)_comparer.GetHashCode(value);
             ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
             int i = bucket - 1;
@@ -269,6 +275,11 @@ namespace System.Collections.Generic
                 int count = _count;
                 if (count == entries.Length)
                 {
+                    // Nothing reads the held arrays from here on: given back
+                    // before Resize, so running out of memory there (caught
+                    // by a Catch.Run) doesn't leave them held for good.
+                    Release(held, heldBuckets, outer);
+                    holding = false;
                     Resize(HashHelpers.ExpandPrime(count));
                     bucket = ref _buckets[hashCode % (uint)_buckets.Length];
                 }
@@ -284,7 +295,8 @@ namespace System.Collections.Generic
             bucket = index + 1;
             _version++;
             location = index;
-            Release(held, heldBuckets, outer);
+            if (holding)
+                Release(held, heldBuckets, outer);
             return true;
         }
 

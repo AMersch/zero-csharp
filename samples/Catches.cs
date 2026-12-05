@@ -24,6 +24,15 @@ public struct TornMemory
     public int Length;
 }
 
+// A Dictionary and a HashSet made in an arena with a budget, kept across
+// Catch.Runs.
+public struct HalfMade
+{
+    public Arena TableMemory, SetMemory;
+    public Dictionary<int, int> Table;
+    public HashSet<int> Set;
+}
+
 public struct Counter
 {
     public int Calls;
@@ -659,6 +668,37 @@ public static class Program
         unsafe { request.Reset(); } // SAFETY: nothing from the arena is kept
         // docs:end
         Check(tooBig is OutOfMemoryException && request.Used == 0, "an object scope past its arena's maxCapacity throws OutOfMemoryException");
+
+        // A Dictionary or HashSet that runs out between its first two arrays
+        // keeps neither: empty and usable after, not half made. Each has an
+        // arena of its own: 1,103 buckets (4.4 KB) fit its budget; 1,103
+        // entries (13-18 KB) don't.
+        var half = new HalfMade
+        {
+            TableMemory = Arena.Create(1024, maxCapacity: 8192),
+            SetMemory = Arena.Create(1024, maxCapacity: 8192),
+        };
+        unsafe
+        {
+            // SAFETY: the collections are used only until the Destroys below
+            using (half.TableMemory.AllocateObjectsHere())
+                half.Table = new Dictionary<int, int>();
+            using (half.SetMemory.AllocateObjectsHere())
+                half.Set = new HashSet<int>();
+        }
+        Exception tableOut = Catch.Run(ref half, static (ref HalfMade h) => h.Table.EnsureCapacity(1000));
+        Exception setOut = Catch.Run(ref half, static (ref HalfMade h) => h.Set.EnsureCapacity(1000));
+        bool halfUsable = false;
+        Exception afterHalf = Catch.Run(ref half, (ref HalfMade h) =>
+        {
+            bool empty = h.Table.Count == 0 && !h.Table.ContainsKey(1) && h.Set.Count == 0 && !h.Set.Contains(1);
+            h.Table.Add(1, 2);
+            h.Set.Add(3);
+            halfUsable = empty && h.Table[1] == 2 && h.Set.Contains(3);
+        });
+        unsafe { half.TableMemory.Destroy(); half.SetMemory.Destroy(); } // SAFETY: the collections aren't used after this
+        Check(tableOut is OutOfMemoryException && setOut is OutOfMemoryException && afterHalf == null && halfUsable,
+            "a Dictionary or HashSet out of memory between its first arrays is empty and usable after");
         // (One request first: it makes the lambda's delegate.)
         OverBudget(request);
         bytesBefore = GC.GetTotalAllocatedBytes();

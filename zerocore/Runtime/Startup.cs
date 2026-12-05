@@ -477,7 +477,8 @@ namespace System.Runtime.CompilerServices
         private static extern int zero_core_number();
 
         // The constructor each core waits for (its context), or 0.
-        private static nint s_core0Awaits, s_core1Awaits;
+        private struct Awaited { public nint Core0, Core1; }
+        private static Awaited s_awaits;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
@@ -485,6 +486,7 @@ namespace System.Runtime.CompilerServices
             uint saved = zero_cctor_begin();
             int core = zero_core_number();
             nint mine = 1 + core;
+            ref nint awaits = ref Unsafe.Add(ref s_awaits.Core0, core);
             while (true)
             {
                 nint seen = Volatile.Read(ref context->cctorMethodAddress);
@@ -495,21 +497,20 @@ namespace System.Runtime.CompilerServices
                     // Running on the other core: wait, unless it waits for
                     // a constructor this core runs. The exchange orders the
                     // note before the read of the other's.
-                    Interlocked.Exchange(ref core == 0 ? ref s_core0Awaits : ref s_core1Awaits, (nint)context);
-                    nint theirs = Volatile.Read(ref core == 0 ? ref s_core1Awaits : ref s_core0Awaits);
+                    Interlocked.Exchange(ref awaits, (nint)context);
+                    nint theirs = Volatile.Read(ref Unsafe.Add(ref s_awaits.Core0, 1 - core));
                     if (theirs != 0 && Volatile.Read(ref ((StaticClassConstructionContext*)theirs)->cctorMethodAddress) == mine)
                         break;
                     continue;
                 }
                 if (Interlocked.CompareExchange(ref context->cctorMethodAddress, mine, seen) == seen)
                 {
-                    Volatile.Write(ref core == 0 ? ref s_core0Awaits : ref s_core1Awaits, 0);
                     ObjectAllocator.RunStaticConstructor(seen, keepSetting: core != 0);
                     Volatile.Write(ref context->cctorMethodAddress, 0);
                     break;
                 }
             }
-            Volatile.Write(ref core == 0 ? ref s_core0Awaits : ref s_core1Awaits, 0);
+            Volatile.Write(ref awaits, 0);
             zero_cctor_end(saved);
         }
 #elif WASM

@@ -200,6 +200,17 @@ public static class Program
     static long ListQueries(List<int> items)
         => items.AsQuery().Where(static x => x > 2).Select(static x => (long)x * x).Sum() + items.AsQuery().Max();
 
+    // ParallelCollection's lambdas, made before Main. It runs inside an
+    // object scope: a lambda written there, which captures nothing, would be
+    // made the first time it runs, in the scope's arena, and cached in a
+    // static field the compiler adds, which the arena's Reset then leaves
+    // pointing at freed memory (Arena.DebugChecks stops the program for it).
+    static readonly Func<KeyValuePair<int, string>, bool> s_isEven = static p => p.Value == "even";
+    static readonly Func<KeyValuePair<int, string>, long> s_keyAsLong = static p => p.Key;
+    static readonly Func<KeyValuePair<int, string>, int> s_key = static p => p.Key;
+    static readonly Func<int, bool> s_isThird = static x => x % 3 == 0;
+    static readonly Func<int, int> s_negate = static x => -x;
+
     // AsParallel over a collection that can only be enumerated: the threads
     // pull batches of items in turn. 4096 items, two threads' worth, where
     // there are threads to share them out; elsewhere (the microcontrollers)
@@ -215,9 +226,9 @@ public static class Program
                 Dictionary<int, string> names = new(n);
                 for (int i = 0; i < n; i++)
                     names.Add(i, i % 2 == 0 ? "even" : "odd");
-                return names.AsQuery().AsParallel().Where(static p => p.Value == "even").Count() == n / 2
-                    && names.AsQuery().AsParallel().Select(static p => (long)p.Key).Sum() == (long)n * (n - 1) / 2
-                    && names.AsQuery().AsParallel().Select(static p => p.Key).Max() == n - 1;
+                return names.AsQuery().AsParallel().Where(s_isEven).Count() == n / 2
+                    && names.AsQuery().AsParallel().Select(s_keyAsLong).Sum() == (long)n * (n - 1) / 2
+                    && names.AsQuery().AsParallel().Select(s_key).Max() == n - 1;
             case 1:
                 Dictionary<int, int> values = new(n);
                 for (int i = 0; i < n; i++)
@@ -228,7 +239,7 @@ public static class Program
                 HashSet<int> set = new();
                 for (int i = 0; i < n; i++)
                     set.Add(i);
-                return set.AsQuery().AsParallel().Where(static x => x % 3 == 0).Count() == (n + 2) / 3
+                return set.AsQuery().AsParallel().Where(s_isThird).Count() == (n + 2) / 3
                     && set.AsQuery().AsParallel().Max() == n - 1;
             case 3:
                 // Wrapped around its array: the oldest items are at the end.
@@ -244,7 +255,7 @@ public static class Program
                 Stack<int> stack = new(n);
                 for (int i = 0; i < n; i++)
                     stack.Push(many[i]);
-                return stack.AsQuery().AsParallel().Select(static x => -x).Max() == -min && stack.AsQuery().AsParallel().Sum() == sum;
+                return stack.AsQuery().AsParallel().Select(s_negate).Max() == -min && stack.AsQuery().AsParallel().Sum() == sum;
         }
     }
 

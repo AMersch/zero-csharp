@@ -42,6 +42,11 @@ set -euo pipefail
 #   0 for none; see build.sh).
 # ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
 # processors, at most 4).
+# ZERO_GUARDS=1 (build.sh) runs every sample with Arena.DebugChecks and
+# Arena.GuardPages on from the first arena, as the SDK's Debug builds do: on
+# the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
+# The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
+# take it, as they don't take SortingRoot's switch.
 # ZERO_TEST_HOOKS=1 (build.sh) builds lib/ with the test hooks NetworkRaces
 # needs; without it that sample only says so, and just its exit code is checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
@@ -125,6 +130,7 @@ SAMPLES=(
     QuizStep3
     Quiz
     Guards
+    BuildGuards
     Queries
     CollectionQueries
     ScratchQueries
@@ -563,8 +569,16 @@ run_all() {
         # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.GuardPages
         # on. These two use freed memory on purpose, to show what a stale
         # pointer reads, so with it they are stopped, as they must be.
+        # (With ZERO_GUARDS they turn guard pages off before their first
+        # arena, which that build allows.)
         if [ -n "${ZERO_GUARD_PAGES:-}" ] && { [ "$name" = Arena ] || [ "$name" = Refs ]; }; then
             echo "skip $name (uses freed memory on purpose)"
+            continue
+        fi
+        # BuildGuards turns guard pages off, which a build with them on
+        # throughout (ZERO_GUARD_PAGES) doesn't allow.
+        if [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = BuildGuards ]; then
+            echo "skip $name (guard pages can't be turned off in this build)"
             continue
         fi
         status=0
@@ -661,7 +675,7 @@ run_all() {
         name=${fields[0]}
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
-        [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && [ "$name" = list-after-reset ] && continue
         # The threads- cases need threads: two of them inside a list at once.
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then
@@ -712,6 +726,45 @@ run_all() {
             echo "ok   Guards $name (stopped, as it must be)"
         fi
     done < "$EXPECTED/Guards.fail"
+
+    # A program stopped by a mistake prints where it was, and run.sh names the
+    # methods from the symbols the build kept (Environment.FailFast,
+    # scripts/symbolize.py): Guards' "throw" case throws in Throw, which Main
+    # called. (The other targets print no trace, or the C64's own.)
+    # Naming needs python3, and on macOS and iOS nm (Xcode's); without them
+    # run.sh shows the offsets only, and the check is skipped.
+    local symbols= why=
+    case "$target" in
+        native) symbols=bin/sym/Guards.map ;;
+        android) symbols=bin/android/sym/Guards.map ;;
+        mac|ios) symbols=bin/$target/sym/Guards ;;
+        win) symbols=bin/win/Guards.map ;;
+    esac
+    if [ -n "$symbols" ]; then
+        if ! command -v python3 > /dev/null; then
+            why="no python3"
+        elif [ ! -e "$symbols" ]; then
+            why="no $symbols"
+        elif [[ "$symbols" != *.map ]] && ! "${NM:-nm}" "$symbols" > /dev/null 2>&1; then
+            why="${NM:-nm} can't read $symbols (set NM=llvm-nm)"
+        fi
+    fi
+    case "$target" in
+        native|mac|win|ios|android)
+            status=0
+            if [ -n "$why" ]; then
+                echo "skip Guards throw names Throw and Main in its trace ($why)"
+            elif out=$("${run[@]}" Guards throw < /dev/null 2>&1) || status=$?; \
+                [ "$status" != 0 ] && [[ "$out" == *"at Guards_GuardsSample_Program__Throw +0x"* ]] \
+                && [[ "$out" == *"at Guards_GuardsSample_Program__Main +0x"* ]]; then
+                echo "ok   Guards throw names Throw and Main in its trace"
+            else
+                echo "FAIL Guards throw: no trace naming Throw and Main (exit code $status)"
+                echo "$out" | tail -5 | sed 's/^/       /'
+                failures=$((failures + 1))
+            fi
+            ;;
+    esac
 
     # Console.Error writes to standard error, not standard output: with it
     # thrown away, only SmallConsoleError's "out" lines are left. (Where the

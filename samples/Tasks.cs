@@ -484,9 +484,16 @@ public static class Program
     static byte[]? s_reusedFiller;
     static CancellationTokenSource? s_reusedTokens;
 
+    // Made before Main: a lambda written inside an object scope would be
+    // made there the first time it runs, and cached in a static field the
+    // compiler adds, which the arena's Reset leaves pointing at freed memory.
+    static readonly Action s_emptyTheArena = static () => EmptyTheArena();
+
     static void EmptyTheArena()
     {
         s_reusedTokens?.Cancel();
+        // Made in the arena: no static may point there when it is reset.
+        s_reusedTokens = null;
         unsafe { s_reused.Reset(); } // SAFETY: what was made in it isn't used after, by the program
         Arena.ObjectScope objects;
         unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: the filler lives until Destroy
@@ -536,7 +543,7 @@ public static class Program
         Arena.ObjectScope objects;
         unsafe { objects = s_reused.AllocateObjectsHere(); } // SAFETY: freed by EmptyTheArena, then unused
         using (objects)
-            Task.WhenAny(pending.Task, gate.Task).GetAwaiter().OnCompleted(static () => EmptyTheArena());
+            Task.WhenAny(pending.Task, gate.Task).GetAwaiter().OnCompleted(s_emptyTheArena);
         gate.SetResult();
         pending.SetResult(); // must find no observer of the freed WhenAny
         return ReusedArenaUntouched();

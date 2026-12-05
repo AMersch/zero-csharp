@@ -428,6 +428,19 @@
     <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
     <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode c64-bitcode exited with code $(_ZeroIlcExitCode)." />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) $(ZeroTarget)-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir)runtime.c&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroC64LinkOptions)" EnvironmentVariables="ZERO_CX16_HEAP=$(ZeroCx16Heap)" />
+    <!-- ZERO017 (see ZeroNativeBuild): NativeAOT-LLVM's map lists no
+         methods, so the linked program's symbols say which static
+         constructors are in it, and zero-bitcode's ilc.log (ILC with
+         verbose output) says why. In Debug too: zero-bitcode always has ILC
+         optimize, so it runs static constructors while compiling there too. -->
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ComptimeElf="$(ZeroNativeOutput).elf"
+                      ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLogFile="$(ZeroBitcodeDir)bitcode/ilc.log"
+                      ContinueOnError="ErrorAndContinue" />
+    <PropertyGroup>
+      <_ZeroComptimeOk>$(MSBuildLastTaskResult)</_ZeroComptimeOk>
+    </PropertyGroup>
+    <Delete Files="$(ZeroNativeOutput);$(ZeroNativeOutput).elf" Condition="'$(_ZeroComptimeOk)' == 'false'" />
+    <Error Condition="'$(_ZeroComptimeOk)' == 'false'" Text="Types marked [Comptime] still have static constructors (ZERO017 above)." />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
   </Target>
 
@@ -471,6 +484,19 @@
     <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
     <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode arm-bitcode exited with code $(_ZeroIlcExitCode)." />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; $(ZeroTarget) &quot;$(ZeroArmQemuOutput)&quot; $(_ZeroArmBoard) $(_ZeroArmLinkOptions)" />
+    <!-- ZERO017 (see ZeroNativeBuild): NativeAOT-LLVM's map lists no
+         methods, so the linked program's symbols say which static
+         constructors are in it, and zero-bitcode's ilc.log (ILC with
+         verbose output) says why. In Debug too: zero-bitcode always has ILC
+         optimize, so it runs static constructors while compiling there too. -->
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ComptimeElf="$(ZeroArmQemuOutput)"
+                      ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLogFile="$(ZeroBitcodeDir)bitcode/ilc.log"
+                      ContinueOnError="ErrorAndContinue" />
+    <PropertyGroup>
+      <_ZeroComptimeOk>$(MSBuildLastTaskResult)</_ZeroComptimeOk>
+    </PropertyGroup>
+    <Delete Files="$(ZeroNativeOutput);$(ZeroArmQemuOutput);$(ZeroArmBoardElf)" Condition="'$(_ZeroComptimeOk)' == 'false'" />
+    <Error Condition="'$(_ZeroComptimeOk)' == 'false'" Text="Types marked [Comptime] still have static constructors (ZERO017 above)." />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroArmQemuOutput) (for QEMU: dotnet run)" Condition="'$(ZeroTarget)' == 'pico2'" />
   </Target>
@@ -820,6 +846,7 @@
       <!-- The name bflat gives the assembly it compiles (its output file's), for the [Comptime] check. -->
       <_ZeroComptimeAssemblyName>$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBflatOutput)'))</_ZeroComptimeAssemblyName>
       <_ZeroComptimeAssemblyName Condition="'$(_ZeroApple)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroNativeObject)'))</_ZeroComptimeAssemblyName>
+      <_ZeroComptimeAssemblyName Condition="'$(_ZeroBitcodeTarget)' == 'true'">$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))</_ZeroComptimeAssemblyName>
       <_ZeroComptimeAssemblyName Condition="'$(ZeroLanguage)' == 'FSharp'">$(AssemblyName)</_ZeroComptimeAssemblyName>
       <ZeroLinkArgsFile>$(IntermediateOutputPath)zero-link.$(ZeroTarget).args</ZeroLinkArgsFile>
       <!-- The macOS program's debug information stays in bflat's object (the

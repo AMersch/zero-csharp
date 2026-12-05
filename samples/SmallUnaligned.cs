@@ -1,6 +1,7 @@
 // Test: Unsafe.ReadUnaligned and WriteUnaligned, BinaryPrimitives and Guid at
 // every address, aligned or not: 2-, 4- and 8-byte integers, float, double
-// and Guid at offsets 0 to 7 of a buffer, checked byte by byte. On a Cortex-M
+// and Guid (Guid's own reads and writes, and Unsafe's copy of a 16-byte
+// value) at offsets 0 to 7 of a buffer, checked byte by byte. On a Cortex-M
 // an 8-byte value at an odd address faulted (LDRD/STRD) before the
 // microcontrollers' Unsafe copied bytes. It runs on every target. Exit code
 // = number of failed checks.
@@ -51,10 +52,12 @@ public static class Program
     {
         int seed = I(0x31);
         byte[] buffer = new byte[32];
+        byte[] output = new byte[32];
         unsafe
         {
             // SAFETY: every read and write is of at most 8 bytes at offsets
-            // 0 to 7 of a 32-byte buffer (the Guid's 16 too), inside it.
+            // 0 to 7 of a 32-byte buffer (the Guid's 16 too), inside it,
+            // and the Guids' writes the same in a second buffer.
             for (int offset = 0; offset < 8; offset++)
             {
                 Fill(buffer, seed);
@@ -69,10 +72,18 @@ public static class Program
                 Check("ReadInt64LittleEndian", offset, (ulong)BinaryPrimitives.ReadInt64LittleEndian(span) == Expected(buffer, offset, 8));
                 Check("ReadUInt32BigEndian", offset, BinaryPrimitives.ReadUInt32BigEndian(span) == BinaryPrimitives.ReverseEndianness((uint)Expected(buffer, offset, 4)));
 
+                // Guid's own reads and writes, and Unsafe's copy of a value
+                // over 8 bytes (its out-of-line loop), at the same offset of
+                // a second buffer, compared byte by byte.
                 Guid guid = new Guid(span.Slice(0, 16));
-                Span<byte> back = stackalloc byte[16];
+                Span<byte> back = output.AsSpan(offset, 16);
+                back.Clear();
                 guid.TryWriteBytes(back);
                 Check("Guid round trip", offset, back.SequenceEqual(span.Slice(0, 16)));
+                Check("ReadUnaligned<Guid>", offset, Unsafe.ReadUnaligned<Guid>(in at) == guid);
+                back.Clear();
+                Unsafe.WriteUnaligned(ref output[offset], guid);
+                Check("WriteUnaligned<Guid>", offset, back.SequenceEqual(span.Slice(0, 16)));
 
                 // Writes: each value back over the same bytes, then the bytes
                 // compared with what was there.

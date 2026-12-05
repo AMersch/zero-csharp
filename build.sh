@@ -361,6 +361,7 @@ CX16_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallNativeSource
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
 # for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
@@ -1157,7 +1158,7 @@ check_c64_must_not_build() {
 
 build_c64_programs() {
     local name source
-    local -a sources
+    local -a sources files
     for name in "$@"; do
         echo "[c64]   $name -> bin/c64/$name.prg"
         # zero-bitcode (sdk/ZeroCSharp.Bitcode/C64.cs): the bitcode, rewritten
@@ -1167,13 +1168,15 @@ build_c64_programs() {
         # with the symbols: c64/run.sh looks an address up in it.
         # --source: the sample's own 6502 files, compiled with the rest.
         sources=()
-        for source in $(native_sources 6502 "$name"); do
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources 6502 "$name")
+        for source in ${files[@]+"${files[@]}"}; do
             sources+=(--source "$source")
         done
         zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
             --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"} \
             ${C64_HEAP_MARGIN[@]+"${C64_HEAP_MARGIN[@]}"} ${sources[@]+"${sources[@]}"}
-        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/c64/$name.prg.elf" $(native_sources 6502 "$name")
+        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/c64/$name.prg.elf" ${files[@]+"${files[@]}"}
     done
 }
 
@@ -1207,7 +1210,7 @@ build_cx16_bitcode() {
 
 build_cx16_programs() {
     local name source
-    local -a sources
+    local -a sources files
     for name in "$@"; do
         echo "[cx16]  $name -> bin/cx16/$name.prg"
         # SmallArena keeps an arena of 4 KB while it tries arenas with limits: it wants
@@ -1215,12 +1218,14 @@ build_cx16_programs() {
         local heap=
         [ "$name" = SmallArena ] && heap=8192
         sources=()
-        for source in $(native_sources 6502 "$name"); do
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources 6502 "$name")
+        for source in ${files[@]+"${files[@]}"}; do
             sources+=(--source "$source")
         done
         ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS" \
             ${sources[@]+"${sources[@]}"}
-        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/cx16/$name.prg.elf" $(native_sources 6502 "$name")
+        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/cx16/$name.prg.elf" ${files[@]+"${files[@]}"}
     done
 }
 
@@ -1246,6 +1251,16 @@ check_arm() {
     fi
 }
 
+# Where build_arm_bitcode leaves the bitcode for $1 (arm or riscv): apart, as
+# a sample with native routines is compiled with its switch on for one and off
+# for the other.
+arm_bitcode_dir() {
+    case "$1" in
+        riscv) echo bin/riscv/bitcode ;;
+        *) echo bin/arm/obj ;;
+    esac
+}
+
 # $1: the processor the bitcode is for, arm (Pico 2, R4) or riscv: a sample's
 # native routines (samples/native/<Sample>/*-<processor>.*) and the switch
 # that calls them come only with its own; the rest: samples.
@@ -1263,13 +1278,14 @@ build_arm_bitcode() {
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
-        compile_bitcode "$name" "bin/arm/obj/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name")
+        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name")
     done
 }
 
 # $1: the board; the rest: samples.
 build_arm_programs() {
     local board=$1 name obj out source bc
+    local -a files
     local clang=$ARM_TOOLCHAIN/bin/clang
     shift
     arm_board "$board"
@@ -1317,7 +1333,9 @@ build_arm_programs() {
         done
         # The sample's own Cortex-M files, a section per function as for
         # the runtime (zero-bitcode arm-link compiles an SDK project's so).
-        for source in $(native_sources arm "$name"); do
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources arm "$name")
+        for source in ${files[@]+"${files[@]}"}; do
             "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra \
                 -I"$(dirname "$source")" -c "$source" -o "$out/native-$(basename "$source").o"
         done
@@ -1335,7 +1353,7 @@ build_arm_programs() {
         "$clang" "${ARM_TARGET[@]}" -nostartfiles -lcrt0-semihost -lsemihost \
             -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read -Wl,--wrap=_exit \
             -o "bin/$board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/semihost.o" "$out"/*.o
-        check_native_linked "$ARM_TOOLCHAIN/bin/llvm-nm" "bin/$board/$name.elf" $(native_sources arm "$name")
+        check_native_linked "$ARM_TOOLCHAIN/bin/llvm-nm" "bin/$board/$name.elf" ${files[@]+"${files[@]}"}
 
         # The real Pico 2: picolibc's crt0-hosted (the plain crt0 never returns
         # from main, so it would never exit), arm/rp2350.c for
@@ -1353,7 +1371,8 @@ build_arm_programs() {
 
 # ---- 32-bit RISC-V microcontrollers ---------------------------------------------
 #
-# The Cortex-M bitcode (bin/arm/obj), compiled for RISC-V instead (see
+# The Cortex-M bitcode, built again into bin/riscv/bitcode (without the
+# Cortex-M samples' native routines), compiled for RISC-V instead (see
 # env.sh): zero-bitcode's wasm2riscv writes the data as assembly here, and
 # riscv/compile.sh does the rest in the zero-riscv-tools image, built on
 # first use: clang, picolibc and riscv/runtime.c, which shares
@@ -1373,7 +1392,7 @@ build_riscv_programs() {
     mkdir -p bin/riscv/obj
     for name in "$@"; do
         echo "[riscv] $name -> bin/riscv/$name.elf"
-        obj=bin/arm/obj/$name
+        obj=bin/riscv/bitcode/$name
         out=bin/riscv/obj/$name
         rm -rf "$out"
         mkdir -p "$out"

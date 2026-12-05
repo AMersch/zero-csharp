@@ -133,8 +133,8 @@ Raw machine code goes in the same files, as `.byte` lines.
 The sample's `Bytes.Sum` has both:
 [sum-6502.s](https://github.com/OnurGumus/zero-csharp/blob/master/samples/native/SmallNativeSource/sum-6502.s)
 and [sum-arm.S](https://github.com/OnurGumus/zero-csharp/blob/master/samples/native/SmallNativeSource/sum-arm.S).
-The repository's tests run them on the C64, the X16, the Pico 2 and the Uno R4, and the C# everywhere
-else, and expect the same output from both.
+The repository's tests run them on the C64, the Pico 2 and the Uno R4 (and on the X16 where its emulator
+is installed; CI has none), and the C# everywhere else, and expect the same output from both.
 
 ## Where it works
 

@@ -1,0 +1,9 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- -p:Union=true uses a CUnion too, -p:Unused=true neither type
+         (Program.cs). -->
+    <DefineConstants Condition="'$(Union)' == 'true'">$(DefineConstants);UNION</DefineConstants>
+    <DefineConstants Condition="'$(Unused)' == 'true'">$(DefineConstants);UNUSED</DefineConstants>
+  </PropertyGroup>
+</Project>

@@ -531,7 +531,11 @@ sealed class Assemblies
                 align = Math.Max(align, a);
             }
         }
-        size = Math.Max(AlignUp(Math.Max(size, 1), align), layout.Size);
+        // As ILC's ComputeInstanceSize: a declared size (StructLayout.Size) is
+        // kept as it is, unless the fields need more; only a struct without
+        // one is rounded up to its alignment. (A struct with references, which
+        // ILC would round to the pointer size, isn't described.)
+        size = layout.Size != 0 ? Math.Max(layout.Size, Math.Max(size, 1)) : AlignUp(Math.Max(size, 1), align);
         return new Ty { Kind = TyKind.Struct, Name = name, Size = size, Align = align, Members = members };
     }
 

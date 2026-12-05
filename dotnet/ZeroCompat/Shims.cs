@@ -358,6 +358,7 @@ namespace System.Runtime.Intrinsics.Mos
     public static class Mos6502
     {
         public static bool IsSupported => false;
+        public static bool IsProcessor => false;
     }
 }
 

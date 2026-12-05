@@ -5,6 +5,7 @@
 // Build: ./build.sh Strings
 
 using System;
+using System.Runtime.InteropServices;
 
 namespace StringsSample;
 
@@ -13,6 +14,7 @@ public static class Program
     static int s_failures;
     static int s_sectionChecks;
     static int s_sectionFailures;
+    static int s_one = 1; // read at run time, so the compiler can't fold the comparisons
 
     static void End(string section)
     {
@@ -217,6 +219,89 @@ public static class Program
         Check("Span<T> Trim stays writable", writable[1] == 6 && writable.TrimEnd(new int[] { 1 }).Length == 2);
 
         End("spans: search any, count, replace, trim chars");
+
+        // The generic single-value searches, for any T (lib/Str.cs has the
+        // char and byte ones, which C# picks for those).
+        ReadOnlySpan<int> ints = new int[] { 4, 7, 1, 7, 9 };
+        Check("IndexOf<int>", ints.IndexOf(7) == 1 && ints.IndexOf(5) == -1);
+        Check("LastIndexOf<int>", ints.LastIndexOf(7) == 3 && ints.LastIndexOf(5) == -1);
+        Check("Contains<int>", ints.Contains(9) && !ints.Contains(0));
+        Check("IndexOf<int> span", ints.IndexOf(new int[] { 7, 9 }) == 3 && ints.IndexOf(new int[] { 7, 8 }) == -1
+            && ints.IndexOf(ReadOnlySpan<int>.Empty) == 0 && ints.IndexOf(new int[6]) == -1);
+        Check("LastIndexOf<int> span", ints.LastIndexOf(new int[] { 7 }) == 3 && ints.LastIndexOf(ReadOnlySpan<int>.Empty) == 5
+            && ReadOnlySpan<int>.Empty.LastIndexOf(ReadOnlySpan<int>.Empty) == 0);
+        Check("StartsWith/EndsWith<int> span", ints.StartsWith(new int[] { 4, 7 }) && !ints.StartsWith(new int[] { 7 })
+            && ints.EndsWith(new int[] { 7, 9 }) && ints.EndsWith(ReadOnlySpan<int>.Empty) && !ints.EndsWith(new int[6]));
+        Span<int> mutableInts = new int[] { 3, 1, 3 };
+        Check("Span<int> twins", mutableInts.IndexOf(3) == 0 && mutableInts.LastIndexOf(3) == 2 && mutableInts.Contains(1)
+            && mutableInts.IndexOf(new int[] { 1, 3 }) == 1 && mutableInts.LastIndexOf(new int[] { 3 }) == 2
+            && mutableInts.StartsWith(new int[] { 3, 1 }) && mutableInts.EndsWith(new int[] { 1, 3 }));
+        ReadOnlySpan<string> maybeNames = new string[] { "a", null, "b" };
+        Check("IndexOf<string>, null too", maybeNames.IndexOf("b") == 2 && maybeNames.IndexOf((string)null) == 1 && maybeNames.Contains("a")
+            && maybeNames.IndexOf(new string[] { null, "b" }) == 1);
+        Check("SequenceCompareTo<int>", ints.SequenceCompareTo(new int[] { 4, 7, 2 }) == -1
+            && ints.SequenceCompareTo(new int[] { 4, 7 }) == 1 && ints.SequenceCompareTo(ints) == 0
+            && new int[] { 1 }.AsSpan().SequenceCompareTo(new int[] { 1, 2, 3 }) == -1);
+        Check("SequenceCompareTo<char>: differences", "a".AsSpan().SequenceCompareTo("c") == -2
+            && "ab".AsSpan().SequenceCompareTo("abcd") == -2 && "abcd".AsSpan().SequenceCompareTo("ab") == 2);
+        Check("SequenceCompareTo<byte>: differences", new byte[] { 1 }.AsSpan().SequenceCompareTo(new byte[] { 5 }) == -4
+            && new byte[] { 1 }.AsSpan().SequenceCompareTo(new byte[] { 1, 2, 3 }) == -2);
+        Check("SequenceCompareTo<string>: null first", new string[] { null }.AsSpan().SequenceCompareTo(new string[] { "a" }) == -1
+            && new string[] { "a" }.AsSpan().SequenceCompareTo(new string[] { null }) == 1);
+        // SequenceCompareTo's answers are CompareTo's: as .NET's, the small
+        // integer types and char answer with the difference, others -1, 0 or 1.
+        int small = s_one;
+        Check("CompareTo: differences for the small types",
+            ((byte)small).CompareTo((byte)5) == -4 && ((sbyte)small).CompareTo((sbyte)-5) == 6
+            && ((short)small).CompareTo((short)5) == -4 && ((ushort)small).CompareTo((ushort)5) == -4
+            && ((char)(small + 'a')).CompareTo('a') == 1 && 'a'.CompareTo((char)(small + 'c')) == -3
+            && small.CompareTo(5) == -1);
+        Check("char LastIndexOf span", "abcabc".AsSpan().LastIndexOf("bc") == 4 && "abc".AsSpan().LastIndexOf("") == 3);
+
+        End("spans: generic search");
+
+        // MemoryMarshal: a span's bytes seen as other types, in place.
+        // .NET 11 marks these unsafe: the types' bytes are taken on trust.
+        unsafe
+        {
+            // SAFETY: int, long, short and byte have no references, and every
+            // read and write stays inside its span; the C strings below are
+            // zero-terminated and on the stack while used.
+            byte[] raw = { 1, 0, 0, 0, 2, 0, 0, 0, 3 };
+            Span<int> asInts = MemoryMarshal.Cast<byte, int>(raw.AsSpan());
+            Check("Cast<byte, int>: whole ints only", asInts.Length == 2 && asInts[0] == MemoryMarshal.Read<int>(raw));
+            asInts[1] = 0x01020304;
+            Check("Cast: the same memory", MemoryMarshal.Read<int>(raw.AsSpan(4)) == 0x01020304);
+            Check("Cast lengths, as .NET's", MemoryMarshal.Cast<int, byte>(new int[3]).Length == 12
+                && MemoryMarshal.Cast<int, long>(new int[3]).Length == 1
+                && MemoryMarshal.Cast<long, short>((ReadOnlySpan<long>)new long[3]).Length == 12);
+            Span<short> shorts = stackalloc short[3];
+            Check("AsBytes", MemoryMarshal.AsBytes(shorts).Length == 6 && MemoryMarshal.AsBytes((ReadOnlySpan<short>)shorts).Length == 6);
+            Span<byte> buffer = stackalloc byte[11];
+            MemoryMarshal.Write(buffer.Slice(1), 0x1122334455667788L);
+            Check("Write and Read, unaligned", MemoryMarshal.Read<long>(buffer.Slice(1)) == 0x1122334455667788L);
+            Check("TryRead", MemoryMarshal.TryRead(buffer.Slice(3), out long whole) && whole == MemoryMarshal.Read<long>(buffer.Slice(3))
+                && !MemoryMarshal.TryRead(buffer.Slice(4), out long missing) && missing == 0);
+            Check("TryWrite", MemoryMarshal.TryWrite(buffer.Slice(7), 5) && MemoryMarshal.Read<int>(buffer.Slice(7)) == 5
+                && !MemoryMarshal.TryWrite(buffer.Slice(8), 5));
+            Span<byte> four = stackalloc byte[4];
+            MemoryMarshal.AsRef<int>(four) = 42;
+            Check("AsRef", MemoryMarshal.Read<int>(four) == 42 && MemoryMarshal.AsRef<int>((ReadOnlySpan<byte>)four) == 42);
+            {
+                byte* narrow = stackalloc byte[3];
+                narrow[0] = (byte)'h';
+                narrow[1] = (byte)'i';
+                narrow[2] = 0;
+                char* wide = stackalloc char[2];
+                wide[0] = 'x';
+                wide[1] = '\0';
+                Check("CreateReadOnlySpanFromNullTerminated", MemoryMarshal.CreateReadOnlySpanFromNullTerminated(narrow).Length == 2
+                    && MemoryMarshal.CreateReadOnlySpanFromNullTerminated(wide).Length == 1
+                    && MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)null).IsEmpty);
+            }
+        }
+
+        End("spans: MemoryMarshal");
 
         const string fields = "a,,b, c, , d ,e";
         Expect("Split", SplitOn(fields, 10, ','), "7:a||b| c| | d |e");

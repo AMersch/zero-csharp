@@ -41,7 +41,7 @@ public static class Program
         // check from outside that it has exactly that name (a name the system
         // got wrong would read back fine from in here).
         if (args.Length == 2 && args[0] == "--keep")
-            return File.WriteAllText(args[1], "kept\n") ? 0 : 1;
+            return File.TryWriteAllText(args[1], "kept\n") ? 0 : 1;
 
         Arena arena = Arena.Create(64 * 1024);
         WholeFiles(arena);
@@ -55,30 +55,98 @@ public static class Program
         // docs:whole
         File.WriteAllText(Path, "naïve café\n");
         File.AppendAllText(Path, "snow ☃ and a clef 𝄞\n");
-        if (File.TryReadAllText(arena, Path, out string text))
-        {
-            foreach (ReadOnlySpan<char> line in text.AsSpan().EnumerateLines())
-                if (line.Length > 0)
-                    Console.WriteLine(line);
-        }
+        foreach (string line in File.ReadAllLines(Path))
+            Console.WriteLine(line);
         // docs:end
-        Check("read back what was written", text == "naïve café\nsnow ☃ and a clef 𝄞\n");
+        Check("ReadAllText", File.ReadAllText(Path) == "naïve café\nsnow ☃ and a clef 𝄞\n");
         Check("Exists", File.Exists(Path));
+
+        // docs:try
+        // In an arena, and without throwing: false if it couldn't.
+        if (File.TryReadAllText(arena, Path, out string text))
+            Console.WriteLine($"{text.Length} chars in the arena");
+        if (!File.TryWriteAllText("nodir.tmp/x.tmp", "x"))
+            Console.WriteLine("no directory nodir.tmp to write in");
+        // docs:end
+        Check("TryReadAllText", text == "naïve café\nsnow ☃ and a clef 𝄞\n");
 
         Span<byte> bytes;
         bool read;
         unsafe { read = File.TryReadAllBytes(arena, Path, out bytes); } // SAFETY: arena outlives bytes.
         // 38 bytes: ï and é are 2 bytes each in UTF-8, ☃ is 3 and 𝄞 is 4.
         Check("TryReadAllBytes: UTF-8 on disk", read && bytes.Length == 38 && bytes[2] == 0xC3 && bytes[3] == 0xAF);
+        byte[] all = File.ReadAllBytes(Path);
+        Check("ReadAllBytes", all.Length == 38 && all.AsSpan().SequenceEqual(bytes));
 
         Span<byte> raw = stackalloc byte[5];
         raw[0] = 0xFF; // never part of UTF-8
         " ok\n"u8.CopyTo(raw.Slice(1));
-        Check("WriteAllBytes", File.WriteAllBytes(Path, raw));
+        Check("TryWriteAllBytes", File.TryWriteAllBytes(Path, raw));
         Check("bytes that aren't UTF-8 read as U+FFFD", File.TryReadAllText(arena, Path, out string bad) && bad == "� ok\n");
+        Check("ReadAllText: U+FFFD too", File.ReadAllText(Path) == "� ok\n");
 
-        Check("an empty file", File.WriteAllText(Path, "") && File.TryReadAllText(arena, Path, out string empty) && empty.Length == 0);
+        Check("an empty file", File.TryWriteAllText(Path, "") && File.TryReadAllText(arena, Path, out string empty) && empty.Length == 0);
+        Check("an empty file: ReadAll*", File.ReadAllText(Path) == "" && File.ReadAllBytes(Path).Length == 0 && File.ReadAllLines(Path).Length == 0);
+        File.WriteAllText(Path, (string)null);
+        Check("WriteAllText of null: empty", File.ReadAllBytes(Path).Length == 0);
+
+        Check("TryAppendAllText", File.TryAppendAllText(Path, "a") && File.TryAppendAllText(Path, "b") && File.ReadAllText(Path) == "ab");
+        File.WriteAllBytes(Path, new byte[] { 1, 2, 3 });
+        Check("WriteAllBytes", File.ReadAllBytes(Path).AsSpan().SequenceEqual(new byte[] { 1, 2, 3 }));
+        Check("Try* into a missing directory", !File.TryWriteAllText("nodir.tmp/x.tmp", "x")
+            && !File.TryWriteAllBytes("nodir.tmp/x.tmp", raw) && !File.TryAppendAllText("nodir.tmp/x.tmp", "x")
+            && !File.Exists("nodir.tmp/x.tmp"));
         Section("whole files");
+
+        // Lines end at \n, \r or \r\n; nothing after the last end is no line.
+        File.WriteAllText(Path, "a\r\nb\rc\n\nd");
+        Check("ReadAllLines: line ends", Joined(File.ReadAllLines(Path)) == "a|b|c||d");
+        File.WriteAllText(Path, "\n");
+        Check("ReadAllLines: one empty line", Joined(File.ReadAllLines(Path)) == "");
+        Check("ReadAllLines: one, not two", File.ReadAllLines(Path).Length == 1);
+
+        // As .NET's StreamReader: a byte order mark says UTF-8, UTF-16 or
+        // UTF-32, and isn't part of the text.
+        File.WriteAllBytes(Path, new byte[] { 0xEF, 0xBB, 0xBF, (byte)'h', (byte)'i' });
+        Check("UTF-8 mark", File.ReadAllText(Path) == "hi" && File.ReadAllLines(Path)[0] == "hi"
+            && File.TryReadAllText(arena, Path, out string marked) && marked == "hi");
+        File.WriteAllBytes(Path, new byte[] { 0xFF, 0xFE, (byte)'h', 0, (byte)'i', 0, 0x00, 0xD8, (byte)'x' });
+        Check("UTF-16 little-endian", File.ReadAllText(Path) == "hi\uFFFD\uFFFD"
+            && File.TryReadAllText(arena, Path, out string little) && little == "hi\uFFFD\uFFFD");
+        File.WriteAllBytes(Path, new byte[] { 0xFE, 0xFF, 0, (byte)'h', 0xD8, 0x3D, 0xDE, 0x00, 0xDC, 0x00 });
+        Check("UTF-16 big-endian", File.ReadAllText(Path) == "h\U0001F600\uFFFD");
+        File.WriteAllBytes(Path, new byte[] { 0xFF, 0xFE, 0, 0, 0x00, 0xF6, 0x01, 0, 0, 0, 0x11, 0, 0x41, 0, 0, 0, 0x41 });
+        Check("UTF-32 little-endian", File.ReadAllText(Path) == "\U0001F600\uFFFDA\uFFFD"
+            && File.TryReadAllText(arena, Path, out string wide) && wide == "\U0001F600\uFFFDA\uFFFD");
+        File.WriteAllBytes(Path, new byte[] { 0, 0, 0xFE, 0xFF, 0, 0, 0, 0x41 });
+        Check("UTF-32 big-endian", File.ReadAllText(Path) == "A");
+        File.WriteAllBytes(Path, new byte[] { 0xFF, 0xFE });
+        Check("only a mark", File.ReadAllText(Path) == "" && File.ReadAllLines(Path).Length == 0);
+        // As .NET: a sequence that fails at its second byte (overlong E0 80,
+        // surrogate ED A0) is one U+FFFD per byte, not one for all three.
+        File.WriteAllBytes(Path, new byte[] { 0xE0, 0x80, 0x80, (byte)'a', 0xED, 0xA0, 0x80, 0xF4, 0x90, 0x80, 0x80 });
+        Check("UTF-8: invalid at the second byte", File.ReadAllText(Path)
+            == "���a�������");
+        // As .NET: the path is made full before it's opened, so a directory
+        // that isn't there can be stepped out of.
+        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows())
+        {
+            File.WriteAllText("nodir.tmp/../" + Path, "up");
+            Check("a path through a missing directory", File.ReadAllText(Path) == "up");
+        }
+        else
+        {
+            Check("a path through a missing directory", true);
+        }
+        Section("whole files: lines and byte order marks");
+    }
+
+    static string Joined(string[] lines)
+    {
+        string all = "";
+        for (int i = 0; i < lines.Length; i++)
+            all = i == 0 ? lines[i] : string.Concat(all, "|", lines[i]);
+        return all;
     }
 
     static void OpenFiles(Arena arena)

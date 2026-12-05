@@ -101,6 +101,37 @@ public class IOException : Exception
     public IOException(string message) : base(message) { }
 }
 
+/// <summary>A file that isn't there, in a directory that is.</summary>
+public class FileNotFoundException : IOException
+{
+    /// <summary>A FileNotFoundException with the default message.</summary>
+    public FileNotFoundException() : base("Unable to find the specified file.") { }
+    /// <summary>A FileNotFoundException with this message.</summary>
+    public FileNotFoundException(string message) : base(message) { }
+    /// <summary>A FileNotFoundException with this message, for this file.</summary>
+    public FileNotFoundException(string message, string fileName) : base(message) => FileName = fileName;
+    /// <summary>The file that wasn't found, if it was given.</summary>
+    public string FileName { get; }
+}
+
+/// <summary>A directory on the way to a file that isn't there.</summary>
+public class DirectoryNotFoundException : IOException
+{
+    /// <summary>A DirectoryNotFoundException with the default message.</summary>
+    public DirectoryNotFoundException() : base("Attempted to access a path that is not on the disk.") { }
+    /// <summary>A DirectoryNotFoundException with this message.</summary>
+    public DirectoryNotFoundException(string message) : base(message) { }
+}
+
+/// <summary>A path, or a name in it, longer than the system takes.</summary>
+public class PathTooLongException : IOException
+{
+    /// <summary>A PathTooLongException with the default message.</summary>
+    public PathTooLongException() : base("The specified file name or path is too long, or a component of the specified path is too long.") { }
+    /// <summary>A PathTooLongException with this message.</summary>
+    public PathTooLongException(string message) : base(message) { }
+}
+
 /// <summary>Reading past the end of a stream that had to have more.</summary>
 public class EndOfStreamException : IOException
 {

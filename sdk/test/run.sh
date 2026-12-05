@@ -750,10 +750,10 @@ test_arm_target() {
     if grep -q "arm-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
     if command -v qemu-system-arm > /dev/null 2>&1; then
         for target in pico2 r4; do
-            run_in "$dir" run-$target run -p:ZeroTarget=$target -- one "two words" "50%,x" < /dev/null
-            if [ $? != 3 ]; then fail "$name" "dotnet run in QEMU ($target) didn't exit with 3, its arguments' count"; return; fi
+            run_in "$dir" run-$target run -p:ZeroTarget=$target -- one "two words" "" "50%,x" < /dev/null
+            if [ $? != 4 ]; then fail "$name" "dotnet run in QEMU ($target) didn't exit with 4, its arguments' count"; return; fi
             if ! grep -q "ticks: 10, LED on: False" "$LOG"; then fail "$name" "dotnet run in QEMU ($target) printed something else"; return; fi
-            if ! grep -q "argument: \[one\]" "$LOG" || ! grep -q "argument: \[two words\]" "$LOG" || ! grep -q "argument: \[50%,x\]" "$LOG"; then
+            if ! grep -q "argument: \[one\]" "$LOG" || ! grep -q "argument: \[two words\]" "$LOG" || ! grep -q "argument: \[\]" "$LOG" || ! grep -q "argument: \[50%,x\]" "$LOG"; then
                 fail "$name" "dotnet run in QEMU ($target) didn't pass the arguments as they were"; return
             fi
         done

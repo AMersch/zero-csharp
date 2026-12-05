@@ -149,24 +149,34 @@ static class Board
             return;
         }
         // OpenOCD reads its -c commands as Tcl: braces keep the path whole.
-        // program halts the program that runs; the echo comes just before the
-        // new one starts, so what arrived before it is the old one's (its
-        // "--- exit code" line would end the run) and is dropped.
+        // Two runs: the first writes the program and leaves the board
+        // halted, so what has arrived on the console by its end is the old
+        // program's (its "--- exit code" line would end the run) and is
+        // dropped; the second starts the new one. One run with a marker
+        // between the two can't tell them apart: OpenOCD goes on to start
+        // the program without waiting for anyone to read the marker.
         string tclPath = "{" + elf.Replace('\\', '/') + "}";
+        Note($"Writing {name}.elf to flash with OpenOCD...");
+        RunOpenOcd($"program {tclPath} verify");
+        starting();
+        RunOpenOcd("init", "reset run");
+    }
+
+    static void RunOpenOcd(params string[] commands)
+    {
         var openocd = new ProcessStartInfo("openocd")
         {
-            ArgumentList =
-            {
-                "-f", "interface/cmsis-dap.cfg", "-f", "target/rp2350.cfg",
-                "-c", "adapter speed 5000",
-                "-c", $"program {tclPath} verify",
-                "-c", $"echo {{{StartMarker}}}",
-                "-c", "reset run",
-                "-c", "shutdown",
-            },
+            ArgumentList = { "-f", "interface/cmsis-dap.cfg", "-f", "target/rp2350.cfg", "-c", "adapter speed 5000" },
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
+        foreach (string command in commands)
+        {
+            openocd.ArgumentList.Add("-c");
+            openocd.ArgumentList.Add(command);
+        }
+        openocd.ArgumentList.Add("-c");
+        openocd.ArgumentList.Add("shutdown");
         Process process;
         try
         {
@@ -178,13 +188,11 @@ static class Board
                 + "named RP2350), or connect a Debug Probe and install a current OpenOCD, one with "
                 + "RP2350 support (macOS: brew install --HEAD open-ocd).");
         }
-        Note($"Writing {name}.elf to flash with OpenOCD...");
         // OpenOCD writes its progress to stderr; kept, and shown if it fails.
         var log = new StringBuilder();
         DataReceivedEventHandler keep = (_, e) =>
         {
             if (e.Data == null) return;
-            if (e.Data.Contains(StartMarker, StringComparison.Ordinal)) starting();
             lock (log) log.AppendLine(e.Data);
         };
         process.OutputDataReceived += keep;
@@ -194,15 +202,15 @@ static class Board
         process.WaitForExit();
         if (process.ExitCode != 0)
         {
-            Console.Error.Write(log.ToString());
-            string text = log.ToString();
+            string text;
+            lock (log) text = log.ToString();
+            Console.Error.Write(text);
             if (text.Contains("rp2350.cfg", StringComparison.Ordinal) && text.Contains("couldn't open", StringComparison.OrdinalIgnoreCase))
                 throw Fail("this OpenOCD has no RP2350 support: install a current one (macOS: brew install --HEAD open-ocd)");
             throw Fail("OpenOCD couldn't write the program (above): is the Debug Probe's D port wired to the Pico 2's DEBUG pins, and the Pico 2 powered?");
         }
     }
 
-    const string StartMarker = "zero-board-run: starting the program";
 
     static string? FindDrive()
     {
@@ -229,8 +237,9 @@ static class Board
     {
         readonly Process? _reader;
         readonly Stream _input;
+        // What has arrived and isn't shown yet: emptied as it's shown, so a
+        // board that talks for hours doesn't fill the host's memory.
         readonly MemoryStream _received = new();
-        int _shown;
         readonly Thread _thread;
         volatile bool _closed;
 
@@ -247,9 +256,10 @@ static class Board
             if (OperatingSystem.IsWindows())
             {
                 // mode sets the port's speed, which Windows keeps for the next
-                // open: 115200 baud, 8 bits, no parity, one stop bit.
+                // open: 115200 baud, 8 bits, no parity, one stop bit. Named
+                // with its .com: Process looks for a .exe when it has none.
                 string port = serial.StartsWith(@"\\.\", StringComparison.Ordinal) ? serial[4..] : serial;
-                using (var mode = Process.Start(new ProcessStartInfo("mode", $"{port} BAUD=115200 PARITY=n DATA=8 STOP=1")
+                using (var mode = Process.Start(new ProcessStartInfo("mode.com", $"{port} BAUD=115200 PARITY=n DATA=8 STOP=1")
                 {
                     RedirectStandardOutput = true,
                 })!)
@@ -303,7 +313,7 @@ static class Board
         /// <summary>Drops what has arrived so far: it isn't the new program's.</summary>
         public void Forget()
         {
-            lock (_received) _shown = (int)_received.Length;
+            lock (_received) _received.SetLength(0);
         }
 
         void Read()
@@ -330,8 +340,8 @@ static class Board
                 byte[] fresh;
                 lock (_received)
                 {
-                    fresh = _received.GetBuffer().AsSpan(_shown, (int)_received.Length - _shown).ToArray();
-                    _shown = (int)_received.Length;
+                    fresh = _received.ToArray();
+                    _received.SetLength(0);
                 }
                 if (fresh.Length == 0)
                 {
@@ -370,7 +380,9 @@ static class Board
         {
             string text = Encoding.Latin1.GetString(line.ToArray());
             const string start = "--- exit code ", end = " ---";
-            if (!text.StartsWith(start, StringComparison.Ordinal) || !text.EndsWith(end, StringComparison.Ordinal))
+            // The length first: "--- exit code ---" has both ends, overlapping.
+            if (text.Length <= start.Length + end.Length
+                || !text.StartsWith(start, StringComparison.Ordinal) || !text.EndsWith(end, StringComparison.Ordinal))
                 return null;
             return int.TryParse(text.AsSpan(start.Length, text.Length - start.Length - end.Length),
                 System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture,

@@ -18,7 +18,9 @@ static class Qemu
 {
     static ToolFailure Fail(string message) => new("qemu-run", message);
 
-    public static string Encode(string text) => text
+    // An empty argument is %00: written as nothing, the startup's split would
+    // lose it between two spaces; decoded, it ends the C string at once.
+    public static string Encode(string text) => text.Length == 0 ? "%00" : text
         .Replace("%", "%25").Replace(" ", "%20").Replace("\t", "%09").Replace("\n", "%0A")
         .Replace(",", ",,");
 

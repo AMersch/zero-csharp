@@ -240,6 +240,17 @@ public static class Program
         // 2 everywhere, as on .NET: ENOENT, and on Windows CreateProcessW's
         // ERROR_FILE_NOT_FOUND.
         Check("a missing program: error 2", missing is Win32Exception { NativeErrorCode: 2 });
+        // A file that isn't a program: .NET's errors are the system's, so
+        // on Windows CreateProcessW's ERROR_BAD_EXE_FORMAT (193), which has
+        // no errno of its own, and elsewhere EACCES (13): it can't be run.
+        string notProgram = s_self + "-not-a-program.exe";
+        File.WriteAllText(notProgram, "not a program");
+        Exception? bad = Catch.Run(() => Process.Run(notProgram));
+        File.Delete(notProgram);
+        Check("not a program: the system's error",
+            OperatingSystem.IsWindows()
+                ? bad is Win32Exception { NativeErrorCode: 193 } && bad.Message.EndsWith("Windows error 193")
+                : bad is Win32Exception { NativeErrorCode: 13 });
         Section("Environment and working directory");
     }
 

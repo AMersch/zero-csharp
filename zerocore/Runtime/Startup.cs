@@ -89,7 +89,16 @@ namespace Internal.Runtime.CompilerHelpers
         // win/library.c) calls this when the library loads, to set up static
         // fields as a program's entry point does.
         [RuntimeExport("ZeroInitializeLibrary")]
-        private static void InitializeLibrary() => InitializeCommandLineArgs(0, null);
+        private static void InitializeLibrary()
+        {
+            s_library = true;
+            InitializeCommandLineArgs(0, null);
+        }
+
+        // Set in a native library: its FailFast trace holds offsets into the
+        // library, which the program's link map can't name, so it doesn't go
+        // to ZERO_TRACE_FILE (Environment.WriteTrace).
+        internal static bool s_library;
 
         // And this when it unloads (on Windows, not when the process ends):
         // the thread-local keys it made are deleted (ThreadKeys).

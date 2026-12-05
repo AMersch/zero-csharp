@@ -735,6 +735,7 @@ typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 // the stack again, faults again, and never ends.
 static volatile u32 backtrace_thread;
 IMPORT u32 GetCurrentThreadId(void);
+IMPORT u32 GetCurrentProcessId(void);
 
 static int fault_filter(void *pointers)
 {
@@ -1959,3 +1960,7 @@ void *ZeroImageEnd(void)
     u32 header = *(u32 *)(__ImageBase + 0x3C);
     return __ImageBase + *(u32 *)(__ImageBase + header + 4 + 20 + 56);
 }
+
+// The process's number, before each trace line zerocore copies to
+// ZERO_TRACE_FILE (Environment.WriteTrace). The UCRT has only _getpid.
+int getpid(void) { return (int)GetCurrentProcessId(); }

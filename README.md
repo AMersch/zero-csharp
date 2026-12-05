@@ -64,7 +64,7 @@ and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus
 
 | Target | Build from this repo | Program sizes |
 |---|---|---|
-| Linux x64 and arm64 | `./build.sh` | 13 KB (Tiny) to 139 KB (Collections) |
+| Linux x64 and arm64 | `./build.sh` | 9 KB (Tiny) to 133 KB (Collections) |
 | macOS, Apple Silicon | `./build.sh --mac`, on a Mac | from 50 KB |
 | iOS simulator, Apple Silicon | `./build.sh --ios`, on a Mac with Xcode | from 50 KB |
 | Android arm64 (command-line programs) | `./build.sh --android` | 15 KB (Tiny) to 148 KB (Collections) |
@@ -218,31 +218,31 @@ nothing AGPL is linked into them.
 
 | Sample | Shows | Size (Linux x64) |
 |---|---|---|
-| `Tiny` | The smallest program (`-Os`) | 13 KB |
+| `Tiny` | The smallest program (`-Os`) | 9 KB |
 | `Minimal` | Hello world through `puts` | 13 KB |
 | `Hello` | Hello world through `Console.WriteLine` | 14 KB |
-| `Arena` | The arena allocator: growth, alignment, `Save`/`Restore`, scopes, objects in an arena, debug checks | 104 KB |
-| `Collections` | `ArenaList`, `Dict`, `RefList`, `StrDict`, `RefDict`: word counts, sorting, `foreach`, `Clone` | 135 KB |
+| `Arena` | The arena allocator: growth, alignment, `Save`/`Restore`, scopes, objects in an arena, debug checks | 103 KB |
+| `Collections` | `ArenaList`, `Dict`, `RefList`, `StrDict`, `RefDict`: word counts, sorting, `foreach`, `Clone` | 133 KB |
 | `VirtualTest` | Polymorphism three ways: function-pointer vtables, static abstract interfaces, virtual methods | 17 KB |
-| `Casts` | 41 checks of `is`, `as`, `(T)x`, boxing, interface calls and delegates | 36 KB |
-| `Core` | 32 checks of `Math`, `MathF`, `Interlocked`, `Volatile` and interface dispatch | 76 KB |
+| `Casts` | 41 checks of `is`, `as`, `(T)x`, boxing, interface calls and delegates | 35 KB |
+| `Core` | 32 checks of `Math`, `MathF`, `Interlocked`, `Volatile` and interface dispatch | 74 KB |
 | `Simd` | A dot product with NEON or AVX and FMA, 12x faster than scalar on Apple Silicon | 23 KB |
 | `Kernels` | `lib/Kernels.cs`: exp, softmax, SiLU, RMSNorm, matrix-vector, int8 dot product; softmax is 7x faster than scalar libm on Apple Silicon | 31 KB |
-| `Avx2Ops` | AVX2 integer operations (16- and 32-bit arithmetic, widening loads, saturating packs, permutes), each checked lane by lane against scalar code | 34 KB |
-| `Strings` | 140 checks of span operations, parsing, `$"..."` formatting, arena strings and `StrBuilder` | 250 KB |
+| `Avx2Ops` | AVX2 integer operations (16- and 32-bit arithmetic, widening loads, saturating packs, permutes), each checked lane by lane against scalar code | 33 KB |
+| `Strings` | 140 checks of span operations, parsing, `$"..."` formatting, arena strings and `StrBuilder` | 249 KB |
 | `Quiz`, `QuizStep1` to `QuizStep3` | A quiz that reads answers with `In.ReadLine`, and the tutorial's steps towards it | 16 to 28 KB |
-| `Guards` | One mistake per run that `lib/` stops the program for, such as marks restored out of order | 253 KB |
-| `Queries` | LINQ-style queries with `lib/Seq.cs`, checked to allocate nothing | 369 KB |
-| `Threads` | `Parallel.For` with one arena per thread | 49 KB |
-| `Fibers` | `lib/Fibers.cs`: green threads taking turns, channels, sleeping, 2,000 fibers at once (6 on DOS or a microcontroller), and the cost of a switch | 94 KB |
+| `Guards` | One mistake per run that `lib/` stops the program for, such as marks restored out of order | 256 KB |
+| `Queries` | LINQ-style queries with `lib/Seq.cs`, checked to allocate nothing | 368 KB |
+| `Threads` | `Parallel.For` with one arena per thread | 48 KB |
+| `Fibers` | `lib/Fibers.cs`: green threads taking turns, channels, sleeping, 2,000 fibers at once (6 on DOS or a microcontroller), and the cost of a switch | 93 KB |
 | `Timers` | `lib/Timers.cs`: `System.Timers.Timer`, `System.Threading.Timer` and `PeriodicTimer` on fibers, and `TimeSpan`: repeating and one-shot timers, stopping and restarting from a handler, changing the interval | 142 KB |
-| `Files` | `lib/File.cs`: whole files, and an open file read, written and moved through | 38 KB |
-| `Dice` | `lib/Random.cs` and `lib/Clock.cs`: seeded dice rolls that match on every target, durations, the date | 40 KB |
-| `Env` | `System.Environment`: variables, `Exit` from anywhere (writing what `Console` holds), the processor count | 21 KB |
-| `Pipe` | `In.Read`: standard input as bytes, checked byte for byte through a pipe | 26 KB |
-| `Records` | `record struct` and `record class`, `with`, `ToString`, `typeof`, anonymous types | 45 KB |
-| `Refs` | Structs in an arena passed and returned by `ref` | 28 KB |
-| `TensorTypes` | `Tensor<T>` and `TensorSpan<T>` as in .NET: broadcasting, views, a matrix product from `Dot`, SoftMax per row, temporaries freed with an arena | 121 KB |
+| `Files` | `lib/File.cs`: whole files, and an open file read, written and moved through | 37 KB |
+| `Dice` | `lib/Random.cs` and `lib/Clock.cs`: seeded dice rolls that match on every target, durations, the date | 39 KB |
+| `Env` | `System.Environment`: variables, `Exit` from anywhere (writing what `Console` holds), the processor count | 20 KB |
+| `Pipe` | `In.Read`: standard input as bytes, checked byte for byte through a pipe | 25 KB |
+| `Records` | `record struct` and `record class`, `with`, `ToString`, `typeof`, anonymous types | 43 KB |
+| `Refs` | Structs in an arena passed and returned by `ref` | 32 KB |
+| `TensorTypes` | `Tensor<T>` and `TensorSpan<T>` as in .NET: broadcasting, views, a matrix product from `Dot`, SoftMax per row, temporaries freed with an arena | 119 KB |
 | `Llama` | Karpathy's stories260K language model, compiled into the program; it tells the same story on every target, DOS and UEFI included | 1.1 MB |
 | `Vga` | DOS and UEFI only: a small game in 320x200 with 256 colors | 34 KB (UEFI x64) to 44 KB (DOS) |
 | `SmallFibers`, `SmallChannels`, `SmallScratch`, `SmallScratchBuffer` | Fibers, channels and scratch memory sized for a small machine, the Commodore 64 included: taking turns, sleeping, two fibers waiting inside the same function, a pipeline, a scratch arena per fiber, scratch memory in a buffer of the program's | 30 to 35 KB |
@@ -258,9 +258,10 @@ And one project, built with the SDK rather than `build.sh`:
 [`samples/C64Llm`](samples/C64Llm/README.md), Karpathy's stories260K language model on a Commodore 64
 with a RAM Expansion Unit, in F#, integers only: about a minute a token at 1 MHz.
 
-Sizes are for Linux arm64. `build.sh` leaves out debug information and the symbol table and turns off
-position-independent code, which halves most programs; `KEEP_SYMBOLS=1 ./build.sh` keeps them, for gdb
-or perf.
+Sizes are for Linux x64. `build.sh` leaves out debug information, the symbol table and the section
+headers and turns off position-independent code, which halves most programs; `Tiny`, built without the
+crash trace, leaves out the unwind tables too. `KEEP_SYMBOLS=1 ./build.sh` keeps them all, for gdb or
+perf.
 
 To build them, clone this repository and build the bflat fork next to it
 ([Install](https://onurgumus.github.io/zero-csharp/get-started/install.html)), then:

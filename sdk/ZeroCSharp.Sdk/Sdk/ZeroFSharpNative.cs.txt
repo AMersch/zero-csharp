@@ -39,7 +39,10 @@
 // static constructor while compiling when it can, and stores the statics it
 // filled in as data. bflat's --verbose output says why ILC couldn't, and the
 // map (--map) lists every method compiled into the program: ZERO017 for a
-// [Comptime] type in either, with ILC's reason.
+// [Comptime] type in either, with ILC's reason and what it means. On the
+// targets NativeAOT-LLVM compiles (the C64, the microcontrollers), whose map
+// lists no methods, ComptimeElf and ComptimeLogFile take their place: the
+// linked program's symbols, and NativeAOT-LLVM's own --verbose output.
 //
 // System.Reflection.Metadata isn't available to inline tasks, so the tables
 // are read here; only what these files need.
@@ -90,6 +93,12 @@ public class ZeroFSharpNative : Task
     // bflat's output with --verbose, where ILC says why it couldn't run a
     // static constructor while compiling.
     public string ComptimeLog { get; set; }
+    // Bitcode targets: the linked program (an ELF file), whose symbols name
+    // the static constructors that are in it, instead of ComptimeMap.
+    public string ComptimeElf { get; set; }
+    // Bitcode targets: NativeAOT-LLVM's output with --verbose (zero-bitcode's
+    // ilc.log), instead of ComptimeLog.
+    public string ComptimeLogFile { get; set; }
     // After ILC failed on a type it can't lay out: name the types with an
     // [ExtendedLayout] (ZERO022) the compiler of the target doesn't know: "bflat" (ILC of .NET 10: none) or "bitcode" (NativeAOT-LLVM:
     // CStruct, not CUnion).
@@ -205,7 +214,7 @@ public class ZeroFSharpNative : Task
             }
             return ok;
         }
-        if (!string.IsNullOrEmpty(ComptimeMap))
+        if (!string.IsNullOrEmpty(ComptimeMap) || !string.IsNullOrEmpty(ComptimeElf))
         {
             CheckComptime();
             return !Log.HasLoggedErrors;
@@ -611,24 +620,53 @@ public class ZeroFSharpNative : Task
     // each character a C identifier can't have as '_' (Gen`1 is Gen_1), and
     // the instantiation after it: Gen_1<Int32>___cctor. System.Private.X is
     // S.P.X in the log and S_P_X in the map. A type the program doesn't use
-    // is in neither, which passes: it has nothing to run.
+    // is in neither, which passes: it has nothing to run. On bitcode targets
+    // the linked program's symbol table has the same names (ComptimeElf).
     private void CheckComptime()
     {
         HashSet<int> marked = AttributeParents("ComptimeAttribute");
         if (marked.Count == 0) return;
         var compiled = new HashSet<string>();
-        string map = File.Exists(ComptimeMap) ? File.ReadAllText(ComptimeMap) : "";
-        const string start = "<MethodCode Name=\"";
-        for (int at = map.IndexOf(start); at >= 0; at = map.IndexOf(start, at))
+        IEnumerable<string> names;
+        if (!string.IsNullOrEmpty(ComptimeElf))
         {
-            at += start.Length;
-            int end = map.IndexOf('"', at);
-            string name = map.Substring(at, end - at).Replace("&lt;", "<").Replace("&gt;", ">").Replace("&amp;", "&");
-            if (name.EndsWith("___cctor")) compiled.Add(name.Substring(0, name.Length - "___cctor".Length));
+            List<string> symbols = ElfSymbols(ComptimeElf);
+            // A program without a symbol table (stripped, or not an ELF file)
+            // can't show which static constructors are left: say so, and
+            // still report the types ILC's output gives a reason for.
+            if (symbols.Count == 0)
+                Log.LogWarning(null, "ZERO023", null, ComptimeElf, 0, 0, 0, 0,
+                    "[Comptime] was only partly checked: " + Path.GetFileName(ComptimeElf) + " has no symbol table to read,"
+                    + " so only the types the native compiler's output names are reported.");
+            names = symbols;
+        }
+        else
+        {
+            var mapNames = new List<string>();
+            string map = File.Exists(ComptimeMap) ? File.ReadAllText(ComptimeMap) : "";
+            const string start = "<MethodCode Name=\"";
+            for (int at = map.IndexOf(start); at >= 0; at = map.IndexOf(start, at))
+            {
+                at += start.Length;
+                int end = map.IndexOf('"', at);
+                mapNames.Add(map.Substring(at, end - at).Replace("&lt;", "<").Replace("&gt;", ">").Replace("&amp;", "&"));
+            }
+            names = mapNames;
+        }
+        // LLVM's link-time optimizer can add a suffix to a local function's
+        // name (___cctor.llvm.123, ___cctor.1): the name ends at ___cctor.
+        foreach (string name in names)
+        {
+            int cctor = name.LastIndexOf("___cctor");
+            int after = cctor + "___cctor".Length;
+            if (cctor > 0 && (after == name.Length || name[after] == '.')) compiled.Add(name.Substring(0, cctor));
         }
         var reasons = new Dictionary<string, string>();
         const string failed = "Could not preinitialize '";
-        foreach (string logLine in (ComptimeLog ?? "").Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+        string log = ComptimeLog ?? "";
+        if (!string.IsNullOrEmpty(ComptimeLogFile) && File.Exists(ComptimeLogFile))
+            log = File.ReadAllText(ComptimeLogFile);
+        foreach (string logLine in log.Split(new[] { ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
         {
             int at = logLine.IndexOf(failed);
             if (at < 0) continue;
@@ -670,32 +708,118 @@ public class ZeroFSharpNative : Task
                     if (_methodOwner[m] != type || (MethodName(m) == ".cctor") != (pass == 0)) continue;
                     if (pdb == null || !pdb.Locate(m, 0, out file, out line, out column)) { file = Assembly; line = 0; column = 0; }
                 }
+            string hint = reason != null ? ComptimeHint(reason, string.IsNullOrEmpty(ComptimeLogFile)
+                ? "bflat's verbose output" : "NativeAOT-LLVM's output (" + ComptimeLogFile + ")") : null;
             Log.LogError(null, "ZERO017", null, file, line, column, 0, 0,
                 runtimeName.Replace("+", ".") + " is marked [Comptime], but the native compiler couldn't work out its statics"
                 + " while compiling, so its static constructor runs when the program starts. "
-                + (reason != null ? "ILC stopped at: " + reason + "." + ComptimeHint(reason)
-                    : "ILC didn't say why.") + " Rewrite the initializers, or generate the data as a ReadOnlySpan<T> literal.");
+                + (hint != null ? hint + " (ILC stopped at: " + reason + ".)"
+                    : (reason != null ? "ILC stopped at: " + reason + "." : "ILC didn't say why.")
+                        + " Rewrite the initializers, or generate the data as a ReadOnlySpan<T> literal."));
         }
     }
 
-    // What ILC's reason means, for the ones that come up.
-    private static string ComptimeHint(string reason)
+    // The names in an ELF file's symbol table (.symtab), 32- or 64-bit,
+    // little-endian: the C64's .prg.elf, a microcontroller's .elf.
+    // A file it can't make sense of gives no names (the caller says so).
+    private static List<string> ElfSymbols(string path)
+    {
+        var names = new List<string>();
+        if (!File.Exists(path)) return names;
+        try { ReadElfSymbols(File.ReadAllBytes(path), names); }
+        catch (ArgumentException) { names.Clear(); }
+        return names;
+    }
+
+    private static void ReadElfSymbols(byte[] elf, List<string> names)
+    {
+        if (elf.Length < 64 || elf[0] != 0x7F || elf[1] != (byte)'E' || elf[2] != (byte)'L' || elf[3] != (byte)'F' || elf[5] != 1)
+            return;
+        bool wide = elf[4] == 2;
+        long sections = wide ? (long)BitConverter.ToUInt64(elf, 0x28) : BitConverter.ToUInt32(elf, 0x20);
+        int entrySize = BitConverter.ToUInt16(elf, wide ? 0x3A : 0x2E);
+        int count = BitConverter.ToUInt16(elf, wide ? 0x3C : 0x30);
+        Func<int, long> offsetOf = i => sections + (long)i * entrySize;
+        for (int i = 0; i < count; i++)
+        {
+            long header = offsetOf(i);
+            if (header + entrySize > elf.Length) break;
+            if (BitConverter.ToUInt32(elf, (int)header + 4) != 2) continue;    // SHT_SYMTAB
+            long offset = wide ? (long)BitConverter.ToUInt64(elf, (int)header + 0x18) : BitConverter.ToUInt32(elf, (int)header + 0x10);
+            long size = wide ? (long)BitConverter.ToUInt64(elf, (int)header + 0x20) : BitConverter.ToUInt32(elf, (int)header + 0x14);
+            int link = (int)BitConverter.ToUInt32(elf, (int)header + (wide ? 0x28 : 0x18));
+            if (link < 0 || link >= count || offsetOf(link) + entrySize > elf.Length) continue;
+            long symbolSize = wide ? (long)BitConverter.ToUInt64(elf, (int)header + 0x38) : BitConverter.ToUInt32(elf, (int)header + 0x24);
+            long strings = offsetOf(link);
+            long stringOffset = wide ? (long)BitConverter.ToUInt64(elf, (int)strings + 0x18) : BitConverter.ToUInt32(elf, (int)strings + 0x10);
+            if (symbolSize == 0) continue;
+            for (long at = offset; at + symbolSize <= offset + size && at + symbolSize <= elf.Length; at += symbolSize)
+            {
+                long name = stringOffset + BitConverter.ToUInt32(elf, (int)at);
+                long end = name;
+                while (end < elf.Length && elf[end] != 0) end++;
+                if (end > name) names.Add(Encoding.UTF8.GetString(elf, (int)name, (int)(end - name)));
+            }
+        }
+    }
+
+    // What ILC's reason means and what to do, for the ones that come up, or
+    // null. ILC's own words are kept after it in the message. output: where
+    // ILC's reasons are to be read, for the nested-type hint.
+    private static string ComptimeHint(string reason, string output)
     {
         foreach (string op in new[] { "'xor'", "'shr'", "'shr_un'", "'not'" })
             if (reason.Contains("opcode " + op))
-                return " Its interpreter has no ^, >>, >>> or ~; for an unsigned value, x >> n is x / 2^n, which it runs.";
+                return "Its interpreter has no ^, >>, >>> or ~; for an unsigned value, x >> n is x / 2^n, which it runs.";
         if (reason.Contains("GC pointers") || reason.Contains("Reference field"))
-            return " An array of references (string[], object[]), or an object with a reference field that isn't"
-                + " readonly, can't be stored as data.";
+            return "An array of references (string[], object[]), or an object with a reference field that isn't"
+                + " readonly, can't be stored as data. Store numbers or structs instead (an index into a ReadOnlySpan<T>"
+                + " literal of UTF-8 text, say), or make the reference fields readonly.";
         if (reason.Contains("Extern method"))
-            return " That is a native call, which it can't make (Math's functions are native calls).";
+            return "It called a native function, which it can't (Math's functions are native calls). Work the values"
+                + " out beforehand and write them out, or generate them as a ReadOnlySpan<T> literal.";
         if (reason.Contains("Store into other static"))
-            return " F# sets a type's and a module's static values from its file's startup class, which ILC doesn't run"
+            return "F# sets a type's and a module's static values from its file's startup class, which ILC doesn't run"
                 + " while compiling: write the table out, or put it in a C# library.";
         if (reason.Contains("Instruction limit"))
-            return " It runs at most 100,000 IL instructions.";
-        return "";
+            return "It runs at most 100,000 IL instructions for a type, and that count includes the static constructors"
+                + " of the other types it reads, which it runs again as part of this one. Do less work in the"
+                + " initializers, or generate the data as a ReadOnlySpan<T> literal.";
+        // Using another type's static array: an element (ldelem), a span
+        // over it, or its Length (ldlen, which ILC fails with an
+        // InvalidProgramException, reported against the static constructor:
+        // TypePreinit's ldlen handles no other type's array).
+        if (reason.Contains("Invalid IL"))
+            return "Its interpreter met a value it doesn't model and gave up without saying where: \"Invalid IL\" is"
+                + " its internal error, reported against the static constructor rather than the code at fault. The usual"
+                + " cause is data another type holds: the Length of another type's static array (Other.Table.Length),"
+                + " or a copy of another type's array or span. " + OtherTypesData;
+        if (reason.Contains("Foreign array") || (reason.Contains("GetArrayDataReference") && reason.Contains("'ldflda'")))
+            return "Its interpreter can't read an array another type's static constructor made (Other.Table[i],"
+                + " Other.Table.Length, a span over it). " + OtherTypesData;
+        if (reason.Contains("opcode 'ldelema'"))
+            return "Its interpreter can't take an array element's address (ref t[i], &t[i], fixed, an element passed"
+                + " by ref). Index the array (t[i] = x), or go through a Span<T> over it, which it runs.";
+        if (reason.Contains("Nested cctor failed to preinit") || reason.EndsWith(" Static constructor"))
+            return "It uses another type whose own static constructor ILC couldn't run while compiling; that type's"
+                + " reason is in " + output + " (ILC: Could not preinitialize), and in its own ZERO017 if it's"
+                + " marked [Comptime] too. Fix that type, or stop reading it from this one.";
+        if (reason.Contains("Load from other non-initonly static"))
+            return "It reads another type's static field that isn't readonly. Make that field readonly or const.";
+        if (reason.Contains("Recursion"))
+            return "Its interpreter runs no method that calls itself, directly or through others: write it as a loop.";
+        if (reason.Contains("Finally regions"))
+            return "Its interpreter runs no try/finally, nor what makes one: using, lock, foreach over a collection's"
+                + " enumerator. Use a for loop over an array or span.";
+        if (reason.Contains("opcode 'newarr'") && reason.Contains("Array out of bounds"))
+            return "It makes arrays of at most 8,192 elements: generate a bigger table as a ReadOnlySpan<T> literal.";
+        if (reason.Contains("System.Number."))
+            return "It doesn't format or parse numbers (ToString, string interpolation, Parse): write the text out.";
+        return null;
     }
+
+    private const string OtherTypesData = "Make that data a ReadOnlySpan<T> property of the other type"
+        + " (static ReadOnlySpan<int> Table => [1, 2, 3];), which it reads element by element, or compute it in this type.";
 
     private static string Mangle(string name)
     {

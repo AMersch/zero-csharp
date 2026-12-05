@@ -155,11 +155,20 @@ static class Board
         // dropped; the second starts the new one. One run with a marker
         // between the two can't tell them apart: OpenOCD goes on to start
         // the program without waiting for anyone to read the marker.
+        //
+        // The start isn't OpenOCD's "reset run": it resets each core in
+        // turn, and core 1's reset (SYSRESETREQ from core 1 resets only core
+        // 1 on the RP2350) came after the new program had started it,
+        // sending it back to the boot ROM (a real Pico 2, samples/Cores.cs).
+        // So both cores are let go of (DHCSR without C_DEBUGEN), then core 0
+        // restarts the whole chip once (AIRCR SYSRESETREQ).
         string tclPath = "{" + elf.Replace('\\', '/') + "}";
         Note($"Writing {name}.elf to flash with OpenOCD...");
         RunOpenOcd($"program {tclPath} verify");
         starting();
-        RunOpenOcd("init", "reset run");
+        RunOpenOcd("init",
+            "targets rp2350.cm1", "mww 0xE000EDF0 0xA05F0000",
+            "targets rp2350.cm0", "mww 0xE000EDF0 0xA05F0000", "mww 0xE000ED0C 0x05FA0004");
     }
 
     static void RunOpenOcd(params string[] commands)

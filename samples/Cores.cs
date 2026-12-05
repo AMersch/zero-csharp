@@ -11,7 +11,10 @@
 //     between the cores, arm/runtime.c);
 //   - change a pair of numbers inside a CriticalSection, and check it there;
 //   - core 1 sends 0 to 9999 through a RingBuffer, core 0 takes them.
-// Then Fiber.Sleep: 100 ms on the timer's alarm.
+// Then static constructors between the cores: core 1 touching a type whose
+// constructor core 0 is still running must wait for it (and see it done),
+// and two constructors needing each other, one on each core, must not wait
+// for each other for ever. Then Fiber.Sleep: 100 ms on the timer's alarm.
 //
 //   Cores print      core 1 printing must stop the program, saying so
 //   Cores allocate   so must core 1 allocating
@@ -25,6 +28,50 @@ using Rp2350;
 
 namespace CoresSample;
 
+// A constructor core 0 runs slowly while core 1 asks for the type. No
+// allocating: core 1 may not.
+static class Slow
+{
+    public static int Value;
+
+    static Slow()
+    {
+        Interlocked.Increment(ref Program.s_slowRuns);
+        Volatile.Write(ref Program.s_slowStarted, 1);
+        while (Volatile.Read(ref Program.s_core1Asked) == 0) { }
+        Program.Wait(2000);   // core 1 meanwhile at the type's statics
+        Value = 42;
+    }
+}
+
+// A needs B and B needs A, each started on its own core at once: as in
+// .NET, one goes on with the other's statics as they are so far (0).
+static class A
+{
+    public static int X;
+
+    static A()
+    {
+        Interlocked.Increment(ref Program.s_cycleRuns);
+        Volatile.Write(ref Program.s_aStarted, 1);
+        while (Volatile.Read(ref Program.s_bStarted) == 0) { }
+        X = 1 + B.Y;
+    }
+}
+
+static class B
+{
+    public static int Y;
+
+    static B()
+    {
+        Interlocked.Increment(ref Program.s_cycleRuns);
+        Volatile.Write(ref Program.s_bStarted, 1);
+        while (Volatile.Read(ref Program.s_aStarted) == 0) { }
+        Y = 1 + A.X;
+    }
+}
+
 public static class Program
 {
     const int Rounds = 100_000;
@@ -35,6 +82,14 @@ public static class Program
     static long s_wide;
     static int s_left, s_right;
     static int s_failures;
+    internal static int s_slowRuns, s_slowStarted, s_core1Asked, s_core1SawSlow;
+    internal static int s_cycleRuns, s_aStarted, s_bStarted, s_core1SawY;
+
+    internal static void Wait(int microseconds)
+    {
+        long end = Stopwatch.GetTimestamp() + microseconds * Stopwatch.Frequency / 1_000_000;
+        while (Stopwatch.GetTimestamp() < end) { }
+    }
 
     static void Check(string what, bool ok)
     {
@@ -86,6 +141,10 @@ public static class Program
         while (sent < Messages)
             if (s_ring.TryWrite(sent))
                 sent++;
+        while (Volatile.Read(ref s_slowStarted) == 0) { }
+        Volatile.Write(ref s_core1Asked, 1);
+        Volatile.Write(ref s_core1SawSlow, Slow.Value);
+        Volatile.Write(ref s_core1SawY, B.Y);
         Volatile.Write(ref s_core1Done, 1);
     }
 
@@ -146,6 +205,8 @@ public static class Program
                 expected++;
             }
         }
+        int sawSlow = Slow.Value;
+        int x = A.X;
         while (Volatile.Read(ref s_core1Done) == 0) { }
 
         Check("core 1 says it is core 1, core 0 core 0", s_core1Number == 1 && Multicore.CurrentCore == 0);
@@ -161,6 +222,13 @@ public static class Program
             unsafe { Multicore.LaunchCore1(&Core1Main); } // SAFETY: as above.
         });
         Check("a second launch is refused", second is InvalidOperationException);
+        Check("core 1 waited for core 0's constructor, which ran once", s_core1SawSlow == 42 && sawSlow == 42 && s_slowRuns == 1);
+        Console.Write("A.X, B.Y after the cycle: ");
+        Console.Write(x);
+        Console.Write(", ");
+        Console.WriteLine(s_core1SawY);
+        Check("two constructors needing each other, one per core: both done, once each",
+            s_cycleRuns == 2 && (x == 2 && s_core1SawY == 1 || x == 1 && s_core1SawY == 2 || x == 1 && s_core1SawY == 1));
 
         // No fiber running: Fiber.Sleep is usleep, on the timer's alarm.
         long start = Stopwatch.GetTimestamp();

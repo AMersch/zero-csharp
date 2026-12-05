@@ -254,7 +254,7 @@ public static class Program
             : bad is Win32Exception { NativeErrorCode: 13 });
         Check("not a program: the system's error", systemError);
         if (!systemError)
-            Console.WriteLine("    written: " + (written ? "yes" : "no") + ", error: "
+            Console.WriteLine("    failed: details: written " + (written ? "yes" : "no") + ", error: "
                 + (bad is Win32Exception w ? w.NativeErrorCode.ToString() + ", " : "")
                 + (bad == null ? "none" : bad.Message));
         Section("Environment and working directory");

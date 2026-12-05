@@ -558,10 +558,12 @@ public partial struct File
     static async Task<string> ReadTextAsync(string path)
     {
         byte[] bytes = await ReadBytesAsync(path);
-        // UTF-8 never decodes to more UTF-16 chars than it has bytes.
-        char[] chars = new char[bytes.Length];
-        int used = Utf8.Decode(bytes, chars);
-        return string.FromChars(new ReadOnlySpan<char>(chars, 0, used));
+        int length = Utf8.DecodeText(bytes, default);
+        if (length == 0)
+            return "";
+        string text = string.Allocate(length);
+        unsafe { Utf8.DecodeText(bytes, MemoryMarshal.CreateSpan(ref text.FirstChar, length)); } // SAFETY: the string is new, nothing else has it yet, and the span covers its length chars.
+        return text;
     }
 
     /// <summary>Writes bytes to a file, replacing it if it exists, on another thread. Failing ends the program.</summary>

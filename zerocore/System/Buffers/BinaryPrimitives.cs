@@ -723,9 +723,8 @@ namespace System.Buffers.Binary
         }
 
         // A value from or to the start of a span (its length already
-        // checked), at any address. Unsafe.ReadUnaligned and WriteUnaligned
-        // copy bytes on the microcontrollers, whose compiler would otherwise
-        // assume the type's own alignment (zerocore/Runtime/Unsafe.cs).
+        // checked), at any address (Unsafe's unaligned access copies bytes
+        // where the compiler would assume alignment).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static T Load<T>(ReadOnlySpan<byte> source) where T : unmanaged
             => Unsafe.ReadUnaligned<T>(ref MemoryMarshal.GetReference(source));

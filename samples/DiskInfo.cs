@@ -31,7 +31,7 @@ public static class Program
         File.Delete("b.tmp");
         Check("not found", !File.OpenRead("a.tmp", out FileError error).IsOpen && error == FileError.NotFound);
         Check("no information", File.GetInfo("a.tmp", out FileInfo info) == FileError.NotFound && !File.Exists("a.tmp"));
-        Check("write", File.WriteAllText("a.tmp", "0123456789"));
+        Check("write", File.TryWriteAllText("a.tmp", "0123456789"));
         Check("create new over it", !File.CreateNew("a.tmp", out error).IsOpen && error == FileError.AlreadyExists);
         Check("information", File.GetInfo("a.tmp", out info) == FileError.None && info.Length == 10 && !info.IsDirectory
             && info.LastWriteUnixMilliseconds > 900000000000L && File.Exists("A.TMP"));

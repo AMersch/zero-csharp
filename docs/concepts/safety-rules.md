@@ -69,7 +69,10 @@ unsafe
 
 The dangerous operations are the ones that free memory: `Restore()`, `Reset()`, `Destroy()`,
 `OpenScope()` and `OpenObjectScope()`. Calling one of them is what turns other pointers, spans and
-collections into dangling ones, so they are marked `unsafe`. Nothing else can check that promise: an arena doesn't know who still
+collections into dangling ones, so they are marked `unsafe`. One allocation is marked `unsafe` too:
+`AllocSpan`. A span, unlike a pointer, can be used without an `unsafe` block, so nothing later would
+stop it from being used after the arena frees its memory; the promise has to be made when it is
+allocated. Nothing else can check that promise: an arena doesn't know who still
 holds a pointer into it, and by default a stale pointer still reads memory that looks valid (see
 [Memory without a GC](memory.html)).
 

@@ -1276,10 +1276,7 @@ build_arm_bitcode() {
     # volatile loads and stores (zerocore/System/Threading.cs). No
     # [ModuleInitializer] support: its startup loop would cost every
     # program ~270 bytes of flash (zerocore/Runtime/Startup.cs).
-    # STRICT_ALIGNMENT: Unsafe.ReadUnaligned and WriteUnaligned copy bytes,
-    # as the ILC gives every load the type's own alignment and Cortex-M
-    # faults on an unaligned ldrd (zerocore/Runtime/Unsafe.cs).
-    build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS -d STRICT_ALIGNMENT
+    build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
@@ -1794,12 +1791,11 @@ build_sdk_payload() {
     mkdir -p "$dir/native/cx16"
     cp "$dir/native/c64/System.Private.CoreLib.dll" cx16/runtime.c cx16/math.c "$dir/native/cx16/"
     # The microcontrollers (pico2, r4): zerocore as build_arm_bitcode builds
-    # it (INTERRUPTS: Volatile.Read and Write stay volatile;
-    # STRICT_ALIGNMENT: unaligned reads copy bytes), and arm/'s
+    # it (INTERRUPTS: Volatile.Read and Write stay volatile), and arm/'s
     # runtime, boot block and board layouts, which zero-bitcode arm-link
     # compiles.
     mkdir -p "$dir/native/arm"
-    build_core "$dir/native/arm/System.Private.CoreLib.dll" -d WASM -d INTERRUPTS -d STRICT_ALIGNMENT
+    build_core "$dir/native/arm/System.Private.CoreLib.dll" -d WASM -d INTERRUPTS
     cp arm/runtime.c arm/bare-metal.c arm/semihost.c arm/rp2350.c arm/rp2350.S arm/an505.ld.in arm/an386.ld.in arm/rp2350.ld.in "$dir/native/arm/"
     # GPU kernels (ZeroGpu): compiled against that same zerocore, and Metal
     # behind lib/Gpu.cs's C functions, as source: it needs Apple's headers, so

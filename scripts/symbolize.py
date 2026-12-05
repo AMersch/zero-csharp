@@ -43,6 +43,7 @@ ZEROCORE_FRAMES = re.compile(
     r"|S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__\w+"
     r"|S_P_CoreLib_System_Runtime_RuntimeExports__Rhp\w+"
     r"|S_P_CoreLib_System_Runtime_CatchFrames__Throw"
+    r"|S_P_CoreLib_System_Runtime_Platform__\w+"  # unoptimized: the imports' stubs
     r"|RhpThrowEx|RhpFallbackFailFast|ZeroBacktrace|backtrace)$"
 )
 

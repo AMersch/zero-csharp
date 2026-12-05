@@ -108,12 +108,15 @@ KERNAL's file calls for it, not llvm-mos's stdio, which is made for the old Comm
 file on the SD card for reading, and allows only 16 characters of a name.
 
 ```csharp no-sample
-File.WriteAllText("notes.txt", "hello\n");
-File.AppendAllText("notes.txt", "more\n");
-File.WriteAllBytes("#9:data.bin", bytes);       // on device 9
+File.TryWriteAllText("notes.txt", "hello\n");
+File.TryAppendAllText("notes.txt", "more\n");
+File.TryWriteAllBytes("#9:data.bin", bytes);    // on device 9
 // in a folder
 File.TryReadAllText(arena, "//levels/:one.txt", out string text);
 ```
+
+The `Try` forms return false when they can't. `WriteAllText`, `AppendAllText`, `WriteAllBytes` and the
+`ReadAll*` calls throw instead, as .NET's do, and on the 6502 an exception ends the program.
 
 - **Names:** long names and spaces are fine, up to about 70 characters with the folder; a comma isn't (the drive
   takes what follows for the file's type). Upper and lower case find the same file.

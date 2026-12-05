@@ -307,8 +307,12 @@ namespace System.Collections.Generic
         private int Initialize(int capacity)
         {
             int size = HashHelpers.GetPrime(capacity);
-            _buckets = CollectionMemory.NewArray<int>(size, _home);
-            _entries = CollectionMemory.NewArray<Entry>(size, _home);
+            // Both made before either is kept: running out of memory on the
+            // second (caught by a Catch.Run) leaves the dictionary as it was.
+            int[] buckets = CollectionMemory.NewArray<int>(size, _home);
+            Entry[] entries = CollectionMemory.NewArray<Entry>(size, _home);
+            _buckets = buckets;
+            _entries = entries;
             _freeList = -1;
             return size;
         }
@@ -390,6 +394,7 @@ namespace System.Collections.Generic
             Entry[] held = entries;
             int[] heldBuckets = _buckets;
             Entry[] outer = Hold(held);
+            bool holding = true;
             uint hashCode = (uint)_comparer.GetHashCode(key);
             ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
             int i = bucket - 1;
@@ -419,6 +424,11 @@ namespace System.Collections.Generic
                 int count = _count;
                 if (count == entries.Length)
                 {
+                    // Nothing reads the held arrays from here on: given back
+                    // before Resize, so running out of memory there (caught
+                    // by a Catch.Run) doesn't leave them held for good.
+                    Release(held, heldBuckets, outer);
+                    holding = false;
                     Resize(HashHelpers.ExpandPrime(count));
                     bucket = ref _buckets[hashCode % (uint)_buckets.Length];
                 }
@@ -433,7 +443,8 @@ namespace System.Collections.Generic
             entry.key = key;
             entry.value = value;
             bucket = index + 1;
-            Release(held, heldBuckets, outer); // the bucket may be in held's
+            if (holding)
+                Release(held, heldBuckets, outer); // the bucket may be in held's
             _version++;
             return true;
         }

@@ -622,12 +622,14 @@ namespace System
 
         private static void FormatBinaryDigits(ulong mantissa, int exponent, bool unequalMargins, int cutoff, bool significant, int capacity, bool shortest, int roundTripDigits, char format, int precision, ref Digits n, ref Sink s)
         {
-            // A whole number below 2^(fraction bits + 1): its neighbours are
-            // at most 1 away, so its shortest digits are its own, without
-            // Dragon4's big-integer work. Not on a 6502, where its 64-bit
-            // division would cost more room than the time it saves is worth.
-            if (!System.Runtime.Intrinsics.Mos.Mos6502.IsProcessor && shortest && mantissa != 0 && exponent <= 0 && exponent > -64 && (mantissa & ((1UL << -exponent) - 1)) == 0)
-                WholeDigits(mantissa >> -exponent, ref n);
+            // A whole number below 2^32: its neighbours are 1 away, so its
+            // shortest digits are its own, without Dragon4's big-integer work.
+            // Larger ones, rarer, are left to Dragon4, which keeps this to
+            // 32-bit division; and so is everything on a 6502, where even that
+            // costs more room than the time it saves is worth.
+            if (!System.Runtime.Intrinsics.Mos.Mos6502.IsProcessor && shortest && mantissa != 0 && exponent < 0 && exponent > -64
+                && mantissa << (64 + exponent) == 0 && mantissa >> -exponent <= uint.MaxValue)
+                WholeDigits((uint)(mantissa >> -exponent), ref n);
             else if (mantissa != 0)
                 Dragon4(mantissa, exponent, unequalMargins, cutoff, significant, capacity, ref n);
             if (shortest)
@@ -642,20 +644,26 @@ namespace System
 
         // The digits of a nonzero whole number as Dragon4 leaves them: no
         // trailing zeros, Scale the count of digits before the point.
-        private static void WholeDigits(ulong value, ref Digits n)
+        private static void WholeDigits(uint value, ref Digits n)
         {
-            int length = 0;
-            for (ulong v = value; v != 0; v /= 10)
-                length++;
-            for (int i = length - 1; i >= 0; i--)
+            // Last digit first, then turned around: one division loop.
+            byte* d = n.D;
+            int length = 0, zeros = 0;
+            do
             {
-                n.D[i] = (byte)(value % 10);
+                d[length++] = (byte)(value % 10);
+                if (d[zeros] == 0)
+                    zeros++;
                 value /= 10;
             }
-            int count = length;
-            while (n.D[count - 1] == 0)
-                count--;
-            n.Count = count;
+            while (value != 0);
+            for (int a = 0, b = length - 1; a < b; a++, b--)
+            {
+                byte t = d[a];
+                d[a] = d[b];
+                d[b] = t;
+            }
+            n.Count = length - zeros;
             n.Scale = length;
         }
 

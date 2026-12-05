@@ -101,6 +101,10 @@ public static class Program
 
     public static int Main()
     {
+        // The last two sections read freed memory on purpose, to show what a
+        // stale ref reads. Guard pages, on in the SDK's Debug builds, would
+        // stop the program there: off, before the first arena.
+        Arena.GuardPages = false;
         Arena arena = Arena.Create(4096);
 
         // docs:use

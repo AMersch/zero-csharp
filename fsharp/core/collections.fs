@@ -530,11 +530,11 @@ namespace Microsoft.FSharp.Collections
             Microsoft.FSharp.Primitives.Basics.Array.stableSortInPlace comparer array
 
         [<CompiledName("SortInPlaceBy")>]
-        let sortInPlaceBy<'T, 'Key> (projection: 'T -> 'Key) (array: 'T array) =
+        let inline sortInPlaceBy<'T, 'Key when 'Key: comparison> ([<InlineIfLambda>] projection: 'T -> 'Key) (array: 'T array) =
             sortInPlaceWith (fun x y -> compare (projection x) (projection y)) array
 
         [<CompiledName("SortInPlace")>]
-        let sortInPlace<'T> (array: 'T array) = sortInPlaceWith compare array
+        let inline sortInPlace<'T when 'T: comparison> (array: 'T array) = sortInPlaceWith (fun (x: 'T) y -> compare x y) array
 
         [<CompiledName("SortWith")>]
         let sortWith<'T> (comparer: 'T -> 'T -> int) (array: 'T array) : 'T array =
@@ -543,18 +543,18 @@ namespace Microsoft.FSharp.Collections
             result
 
         [<CompiledName("SortBy")>]
-        let sortBy<'T, 'Key> (projection: 'T -> 'Key) (array: 'T array) : 'T array =
+        let inline sortBy<'T, 'Key when 'Key: comparison> ([<InlineIfLambda>] projection: 'T -> 'Key) (array: 'T array) : 'T array =
             sortWith (fun x y -> compare (projection x) (projection y)) array
 
         [<CompiledName("Sort")>]
-        let sort<'T> (array: 'T array) : 'T array = sortWith compare array
+        let inline sort<'T when 'T: comparison> (array: 'T array) : 'T array = sortWith (fun (x: 'T) y -> compare x y) array
 
         [<CompiledName("SortByDescending")>]
-        let inline sortByDescending<'T, 'Key> (projection: 'T -> 'Key) (array: 'T array) : 'T array =
+        let inline sortByDescending<'T, 'Key when 'Key: comparison> (projection: 'T -> 'Key) (array: 'T array) : 'T array =
             sortWith (fun x y -> compare (projection y) (projection x)) array
 
         [<CompiledName("SortDescending")>]
-        let inline sortDescending<'T> (array: 'T array) : 'T array = sortWith (fun x y -> compare y x) array
+        let inline sortDescending<'T when 'T: comparison> (array: 'T array) : 'T array = sortWith (fun x y -> compare y x) array
 
         [<CompiledName("Distinct")>]
         let distinct<'T when 'T: equality> (array: 'T array) : 'T array = Seq.toArray (Seq.distinct array)
@@ -1001,18 +1001,18 @@ namespace Microsoft.FSharp.Collections
             Array.toList items
 
         [<CompiledName("SortBy")>]
-        let sortBy<'T, 'Key> (projection: 'T -> 'Key) (list: 'T list) : 'T list =
+        let inline sortBy<'T, 'Key when 'Key: comparison> ([<InlineIfLambda>] projection: 'T -> 'Key) (list: 'T list) : 'T list =
             sortWith (fun x y -> compare (projection x) (projection y)) list
 
         [<CompiledName("Sort")>]
-        let sort<'T> (list: 'T list) : 'T list = sortWith compare list
+        let inline sort<'T when 'T: comparison> (list: 'T list) : 'T list = sortWith (fun (x: 'T) y -> compare x y) list
 
         [<CompiledName("SortByDescending")>]
-        let inline sortByDescending<'T, 'Key> (projection: 'T -> 'Key) (list: 'T list) : 'T list =
+        let inline sortByDescending<'T, 'Key when 'Key: comparison> (projection: 'T -> 'Key) (list: 'T list) : 'T list =
             sortWith (fun x y -> compare (projection y) (projection x)) list
 
         [<CompiledName("SortDescending")>]
-        let inline sortDescending<'T> (list: 'T list) : 'T list = sortWith (fun x y -> compare y x) list
+        let inline sortDescending<'T when 'T: comparison> (list: 'T list) : 'T list = sortWith (fun x y -> compare y x) list
 
         [<CompiledName("Distinct")>]
         let distinct<'T when 'T: equality> (list: 'T list) : 'T list = Seq.toList (Seq.distinct list)

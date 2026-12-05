@@ -687,18 +687,18 @@ namespace Microsoft.FSharp.Collections
                 items :> seq<'T>)
 
         [<CompiledName("SortBy")>]
-        let sortBy<'T, 'Key when 'Key: comparison> (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
+        let inline sortBy<'T, 'Key when 'Key: comparison> ([<InlineIfLambda>] projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
             sortWith (fun x y -> compare (projection x) (projection y)) source
 
         [<CompiledName("Sort")>]
-        let sort<'T when 'T: comparison> (source: seq<'T>) : seq<'T> = sortWith compare source
+        let inline sort<'T when 'T: comparison> (source: seq<'T>) : seq<'T> = sortWith (fun (x: 'T) y -> compare x y) source
 
         [<CompiledName("SortByDescending")>]
-        let inline sortByDescending<'T, 'Key> (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
+        let inline sortByDescending<'T, 'Key when 'Key: comparison> (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
             sortWith (fun x y -> compare (projection y) (projection x)) source
 
         [<CompiledName("SortDescending")>]
-        let inline sortDescending<'T> (source: seq<'T>) : seq<'T> = sortWith (fun x y -> compare y x) source
+        let inline sortDescending<'T when 'T: comparison> (source: seq<'T>) : seq<'T> = sortWith (fun x y -> compare y x) source
 
         [<CompiledName("Distinct")>]
         let distinct<'T when 'T: equality> (source: seq<'T>) : seq<'T> =

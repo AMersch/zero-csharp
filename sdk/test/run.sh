@@ -2877,6 +2877,27 @@ test_fsharp_thoth() {
     pass "$name"
 }
 
+# The same Thoth.Json program on a microcontroller: F# through the bitcode
+# route to the Pico 2, run in QEMU, printing what .NET prints.
+test_fsharp_thoth_pico2() {
+    local name="F# Thoth.Json on the Pico 2" dir
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the microcontrollers need Docker, which isn't running"; return
+    fi
+    dir=$(fixture fsthoth fsthoth-pico2)
+    if ! run_in "$dir" fsthoth-pico2 build -p:ZeroTarget=pico2; then fail "$name" "the pico2 build failed"; return; fi
+    if [ ! -s "$dir/bin/Debug/$TFM/pico2/fsthoth.uf2" ]; then fail "$name" "no pico2/fsthoth.uf2"; return; fi
+    if ! command -v qemu-system-arm > /dev/null 2>&1; then
+        echo "     (no qemu-system-arm: built, not run)"; pass "$name"; return
+    fi
+    if ! run_in "$dir" fsthoth-pico2-run run --no-build -p:ZeroTarget=pico2 < /dev/null; then fail "$name" "dotnet run in QEMU failed"; return; fi
+    if ! same_output "$LOG" "$dir/expected.txt" "$WORK/fsthoth-pico2.diff"; then
+        fail "$name" "printed: $(head -c 600 "$WORK/fsthoth-pico2.diff")"; return
+    fi
+    pass "$name"
+}
+
 # Computation expressions with the program's own builders (let!, and!,
 # for, while, use, try/finally, custom operations) and lazy values, against
 # .NET's output; both ways fsc optimizes.
@@ -3364,7 +3385,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

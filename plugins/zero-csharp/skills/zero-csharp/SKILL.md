@@ -121,6 +121,9 @@ comments are the API reference.
   constants such as `Mos6502.IsSupported` (`System.Runtime.Intrinsics.Mos`, true on the C64 and X16),
   and the untaken branch isn't linked. `OperatingSystem.Is*` are run-time calls, and all return
   false on the C64 (`docs/concepts/limits.md`, `build-for-several-targets.md`).
+- **Source shared with plain .NET:** every ZeroCSharp.Sdk build defines `ZERO`, and the .NET
+  target adds `ZERO_DOTNET`. A file also compiled by a `Microsoft.NET.Sdk` project puts lib-only
+  code (arenas, `Catch.Run`) under `#if ZERO`; `#if ZERO && !ZERO_DOTNET` is zero mode alone.
 - **F#** follows the same rules with its own names: `Arena.Sprintf` or an `arena { }` builder instead
   of `Str.Format`. `try ... with` catches inside `async`/`task` (they run on `Catch.Run`), but
   outside them it never catches, so use `Catch.result` there. `[<Safety>]` for unsafe calls,

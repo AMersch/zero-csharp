@@ -803,3 +803,9 @@ int ZeroBacktrace(void **frames, int max)
 
 void *ZeroImageStart(void) { return 0; }
 void *ZeroImageEnd(void) { return 0; }
+
+// The trace's copy in ZERO_TRACE_FILE (zerocore's Environment.WriteTrace):
+// with no trace there is nothing to copy, and no file is opened.
+void *fopen(const char *path, const char *mode) { (void)path; (void)mode; return 0; }
+usize fwrite(const void *buffer, usize size, usize count, void *file) { (void)buffer; (void)size; (void)count; (void)file; return 0; }
+int fclose(void *file) { (void)file; return 0; }

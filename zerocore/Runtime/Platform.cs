@@ -71,6 +71,18 @@ namespace System.Runtime
 
         [DllImport("*"), SuppressGCTransition]
         internal static extern byte* ZeroImageEnd();
+
+        // For the same trace, written to the file ZERO_TRACE_FILE names too
+        // (the SDK's dotnet run names its methods from there). Windows' fopen
+        // is win/runtime.c's (UTF-8 paths, /wrap:fopen); UEFI's opens nothing.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern void* fopen(byte* path, byte* mode);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern nuint fwrite(void* buffer, nuint size, nuint count, void* file);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int fclose(void* file);
 #endif
 
         // Gives the processor to another thread: a thread waiting for another

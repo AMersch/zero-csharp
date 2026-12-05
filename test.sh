@@ -352,6 +352,7 @@ CX16_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallNativeSource
 )
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
 # Registers, Interrupts, Spi, Shared and PioAsm are theirs only, and check

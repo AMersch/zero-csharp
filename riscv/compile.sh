@@ -30,7 +30,7 @@ clang -E -P -x c -DLIBC_LD_FILE=picolibcpp.ld "$RISCV_LAYOUT" -o "$obj/layout.ld
 
 for name in "$@"; do
     out=$obj/$name
-    bitcode=bin/arm/obj/$name
+    bitcode=bin/riscv/bitcode/$name
     for source in "$out"/*.s; do
         "${cc[@]}" -c "$source" -o "$source.o"
     done

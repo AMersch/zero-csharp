@@ -113,6 +113,7 @@ SMALL_SAMPLES=(
     SmallStack
     SmallConsoleError
     SmallLayouts
+    SmallUnaligned
 )
 ALL_SAMPLES=(
     Tiny

@@ -64,7 +64,7 @@ static class ProcessNative
     {
         unsafe { return OperatingSystem.IsLinux() ? LinuxFcntl(fd, command, argument) : NativeFcntl(fd, command, argument); } // SAFETY: plain numbers
     }
-    static int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd) => -1;
+    static int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError) => -1;
     static int ZeroExitCode(int exitFd, int* code) => -1;
     static int ZeroTerminate(int exitFd, int code) => -1;
 #else
@@ -81,7 +81,7 @@ static class ProcessNative
     // _NSGetEnviron(), win/runtime.c's UTF-8 copy of Windows'.
     [DllImport("*")] static unsafe extern byte** ZeroEnviron();
     // Windows only (win/runtime.c); elsewhere they fail (the assembly files).
-    [DllImport("*")] static unsafe extern int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd);
+    [DllImport("*")] static unsafe extern int ZeroSpawn(byte* commandLine, byte* environment, byte* directory, int* stdio, int flags, int* exitFd, int* windowsError);
     [DllImport("*")] static unsafe extern int ZeroExitCode(int exitFd, int* code);
     [DllImport("*")] static unsafe extern int ZeroTerminate(int exitFd, int code);
 #endif
@@ -411,12 +411,16 @@ static class ProcessNative
 
     // Starts it: 0 and the child's pid and exitFd (a pidfd, a Windows handle
     // number, or -1 when there's none to wait on), or errno.
-    internal static int Start(in Request request, out int pid, out int exitFd)
+    // windowsError: on Windows, the error CreateProcessW gave (GetLastError)
+    // when it couldn't start the program, as .NET's Win32Exception carries
+    // it there; 0 otherwise.
+    internal static int Start(in Request request, out int pid, out int exitFd, out int windowsError)
     {
         pid = 0;
         exitFd = -1;
+        windowsError = 0;
         if (Windows)
-            return StartWindows(request, out pid, out exitFd);
+            return StartWindows(request, out pid, out exitFd, out windowsError);
         IgnoreBrokenPipes();
         // Everything as C strings, in one block from calloc: the path, then
         // argv's and envp's pointer arrays, then their strings.
@@ -675,10 +679,11 @@ static class ProcessNative
 
     // Windows: win/runtime.c's ZeroSpawn takes the command line, an
     // environment block ("NAME=value\0...\0\0"), all UTF-8.
-    static int StartWindows(in Request request, out int pid, out int exitFd)
+    static int StartWindows(in Request request, out int pid, out int exitFd, out int windowsError)
     {
         pid = 0;
         exitFd = -1;
+        windowsError = 0;
         string commandLine = request.CommandLine ?? "";
         string? block = null;
         if (request.Environment != null)
@@ -716,12 +721,15 @@ static class ProcessNative
             stdio[0] = request.Input;
             stdio[1] = request.Output;
             stdio[2] = request.Error;
-            int handle;
+            int handle, error = 0;
             int flags = (request.Detached ? 1 : 0) | (request.NoWindow ? 2 : 0);
-            int result = ZeroSpawn(line, environment, directory, stdio, flags, &handle);
+            int result = ZeroSpawn(line, environment, directory, stdio, flags, &handle, &error);
             NativeMemory.Free(memory);
             if (result < 0)
+            {
+                windowsError = error;
                 return Errno;
+            }
             pid = result;
             exitFd = handle;
             return 0;

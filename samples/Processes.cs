@@ -237,6 +237,9 @@ public static class Program
 
         Exception? missing = Catch.Run(() => Process.Run("no-such-program-anywhere"));
         Check("a missing program: Win32Exception", missing is Win32Exception);
+        // 2 everywhere, as on .NET: ENOENT, and on Windows CreateProcessW's
+        // ERROR_FILE_NOT_FOUND.
+        Check("a missing program: error 2", missing is Win32Exception { NativeErrorCode: 2 });
         Section("Environment and working directory");
     }
 

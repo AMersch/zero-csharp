@@ -1679,9 +1679,10 @@ typedef struct { Handle process, thread; u32 processId, threadId; } ProcessInfor
 // program's). flags: 1 detached, without a console (DETACHED_PROCESS),
 // 2 no console window (CREATE_NO_WINDOW).
 // Returns the process id, and in *exitFd the process as one of the table's
-// fds; -1 and errno if it couldn't start.
+// fds; -1, errno and in *windowsError CreateProcessW's error (GetLastError,
+// which .NET's Win32Exception carries) if it couldn't start.
 int ZeroSpawn(const char *commandLine, const char *environment, const char *directory,
-              const int *stdio, int flags, int *exitFd)
+              const int *stdio, int flags, int *exitFd, int *windowsError)
 {
     int result = -1;
     wchar *line = to_utf16(commandLine, -1);
@@ -1730,9 +1731,11 @@ int ZeroSpawn(const char *commandLine, const char *environment, const char *dire
                  | ((flags & 1) ? 0x8 : 0)                 // DETACHED_PROCESS
                  | ((flags & 2) && !(flags & 1) ? 0x08000000 : 0); // CREATE_NO_WINDOW
     ProcessInformation process;
-    int started = line && (!directory || folder) && (!environment || block)
-        && CreateProcessW(0, line, 0, 0, count > 0, creation, block, folder, &info, &process);
-    u32 error = started ? 0 : line ? GetLastError() : 87;
+    // ERROR_INVALID_PARAMETER when a string wasn't UTF-8 (or there was no
+    // memory for its UTF-16) and CreateProcessW never ran.
+    int ready = line && (!directory || folder) && (!environment || block);
+    int started = ready && CreateProcessW(0, line, 0, 0, count > 0, creation, block, folder, &info, &process);
+    u32 error = started ? 0 : ready ? GetLastError() : 87;
     if (attributes) {
         DeleteProcThreadAttributeList(attributes);
         HeapFree(GetProcessHeap(), 0, attributes);
@@ -1760,6 +1763,7 @@ int ZeroSpawn(const char *commandLine, const char *environment, const char *dire
         case 193: case 216: e = 8; break;           // not a program: ENOEXEC
         default: e = 22; break;                     // EINVAL
         }
+        *windowsError = (int)error;
         *_errno() = e;
     }
     if (line)

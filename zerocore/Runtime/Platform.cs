@@ -57,6 +57,22 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern int ZeroSystem();
 
+#if !WASM
+        // For Environment.FailFast's trace: the return addresses of the calls
+        // this thread is in, innermost first, and the bounds of this program
+        // (or library) in memory. native/*.S, win/runtime.c, android/runtime.c
+        // (and efi/runtime.c, which finds none) define them. The one-thread
+        // targets (-d WASM) have none: the C64's runtime prints its own.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int ZeroBacktrace(void** frames, int max);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern byte* ZeroImageStart();
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern byte* ZeroImageEnd();
+#endif
+
         // Gives the processor to another thread: a thread waiting for another
         // one's static constructor (ClassConstructorRunner) calls it between
         // checks. Windows and DOS get it from their runtime.c.

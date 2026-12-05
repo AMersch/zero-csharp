@@ -141,6 +141,13 @@ The guards are tested the other way round. `lib/` stops the program when it catc
 case in `tests/expected/Guards.fail` and requires a non-zero exit code and the message on that line. A
 new guard needs a case in the sample and a line in that file.
 
+A program stopped that way also prints where it was: `at +0x13cc +0x1445c ...`, offsets of the calls
+it was in (`Environment.FailFast`; Linux, macOS, Windows, iOS, Android). `build.sh` keeps each program's
+symbols: the linker's map on Linux, Android and Windows (`bin/sym/<Sample>.map`,
+`bin/android/sym/`, `bin/win/<Sample>.map`), a copy from before `strip` on macOS and iOS
+(`bin/mac/sym/`, `bin/ios/sym/`). `run.sh` turns the line into method names with
+`scripts/symbolize.py`. `test.sh` checks that `Guards throw` names `Throw` and `Main`.
+
 On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.
 `ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`, `--pico2`, `--r4`) builds the runtimes to fill the
 stacks with a pattern before `Main` and stops a program that left less than an eighth of one at exit

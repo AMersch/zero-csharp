@@ -308,7 +308,10 @@ jobs:
         if: always()
         with:
           name: win-programs
-          path: zero-csharp/bin/win/*.exe
+          # Guards.map: for windows-native's crash trace check.
+          path: |
+            zero-csharp/bin/win/*.exe
+            zero-csharp/bin/win/Guards.map
 
   # The programs the windows job built and ran under Wine, run on Windows itself:
   # the ones whose Windows code is this repository's own (files, directories,
@@ -364,6 +367,12 @@ jobs:
             fi
           done
           exit $failed
+      # The trace a program prints when it stops, walked by Windows itself
+      # (test.sh checks it only under Wine).
+      - name: Crash trace on Windows
+        if: always()
+        shell: bash
+        run: scripts/check-crash-trace.sh bin/win
       # SslStream with the roots from Windows' ROOT store (win/runtime.c's
       # ZeroRootCertificate), which Wine only imitates. Needs the network, so
       # it tries three hosts before failing.
@@ -407,7 +416,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: win-arm64-programs
-          path: zero-csharp/bin/win-arm64/*.exe
+          # Guards.map: for windows-arm64-native's crash trace check.
+          path: |
+            zero-csharp/bin/win-arm64/*.exe
+            zero-csharp/bin/win-arm64/Guards.map
 
   windows-arm64-native:
     needs: windows-arm64
@@ -424,6 +436,10 @@ jobs:
         shell: bash
         timeout-minutes: 90
         run: ./test.sh --win-arm64
+      - name: Crash trace on Windows arm64
+        if: always()
+        shell: bash
+        run: scripts/check-crash-trace.sh bin/win-arm64
 
   uefi:
     needs: bflat

@@ -54,7 +54,7 @@ namespace Microsoft.FSharp.Core
         let inline (<>) x y = not (GenericEquality x y)
 
         [<CompiledName("Compare")>]
-        let inline compare<'T> (e1: 'T) (e2: 'T) = GenericComparison e1 e2
+        let inline compare<'T when 'T: comparison> (e1: 'T) (e2: 'T) = GenericComparison e1 e2
 
         [<CompiledName("Max")>]
         let inline max<'T when 'T: comparison> (e1: 'T) (e2: 'T) = if GenericLessThan e1 e2 then e2 else e1
@@ -132,7 +132,7 @@ namespace Microsoft.FSharp.Core
         let id<'T> (x: 'T) = x
 
         [<CompiledName("Hash")>]
-        let inline hash<'T> (obj: 'T) = GenericHash obj
+        let inline hash<'T when 'T: equality> (obj: 'T) = GenericHash obj
 
         [<CompiledName("Sizeof")>]
         let inline sizeof<'T> = (# "sizeof !0" type('T) : int #)

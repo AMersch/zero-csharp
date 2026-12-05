@@ -70,7 +70,7 @@ dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:
     --warnaserror+:686 --nowarn:3370 --target:library \
     -r:"$out/System.Runtime.dll" -r:"$out/System.Runtime.Extensions.dll" -r:"$out/FSharp.Core.dll" \
     --out:"$check/TypeArgs.dll" "$here/check/TypeArgs.fs"
-dotnet fsi --quiet "$here/check/TyparOrder.fsx" "$ZERO_FSHARP_SDK/FSharp/FSharp.Core.dll" "$out/FSharp.Core.dll"
+dotnet "$ZERO_FSHARP_SDK/FSharp/fsi.dll" --quiet "$here/check/TyparOrder.fsx" "$ZERO_FSHARP_SDK/FSharp/FSharp.Core.dll" "$out/FSharp.Core.dll"
 
 # printf and the others: a library of their own (see printf/Printf.fs), as
 # any F# library, against FSharp.Core and lib/ (Out, and the scratch arena it

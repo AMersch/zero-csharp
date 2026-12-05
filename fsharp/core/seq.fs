@@ -968,10 +968,10 @@ namespace Microsoft.FSharp.Collections
                 result :> seq<'T array>)
 
         [<CompiledName("Transpose")>]
-        let transpose (source: seq<#seq<'T>>) : seq<seq<'T>> =
+        let transpose<'Collection, 'T when 'Collection :> seq<'T>> (source: seq<'Collection>) : seq<seq<'T>> =
             checkNonNull "source" source
             delay (fun () ->
-                let rows = SeqImpl.toArray (map (fun (r: #seq<'T>) -> SeqImpl.toArray (r :> seq<'T>)) source)
+                let rows = SeqImpl.toArray (map (fun (r: 'Collection) -> SeqImpl.toArray (r :> seq<'T>)) source)
                 let nrows = Array.length rows
                 if nrows = 0 then (Array.zeroCreateUnchecked 0 : seq<'T> array) :> seq<seq<'T>>
                 else

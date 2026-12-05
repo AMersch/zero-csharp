@@ -32,13 +32,28 @@ let genericMethods (path: string) =
 
 let standard = genericMethods fsi.CommandLineArgs.[1]
 let ours = genericMethods fsi.CommandLineArgs.[2]
-let wrong =
+
+// Where the two compile a module under other names.
+let standardName (name: string) =
+    name.Replace("Microsoft.FSharp.Core.ValueOptionModule.", "Microsoft.FSharp.Core.ValueOption.")
+
+// Functions whose type parameters have the same names in both: the ones
+// whose order can be checked.
+let compared =
     [ for KeyValue(name, typars) in ours do
-        match standard.TryFind name with
-        | Some s when s <> typars && List.sort s = List.sort typars ->
-            yield sprintf "  %s: ours <%s>, standard <%s>" name (String.concat ", " typars) (String.concat ", " s)
+        match standard.TryFind(standardName name) with
+        | Some s when List.sort s = List.sort typars -> yield name, typars, s
         | _ -> () ]
+let wrong =
+    [ for name, typars, s in compared do
+        if s <> typars then
+            yield sprintf "  %s: ours <%s>, standard <%s>" name (String.concat ", " typars) (String.concat ", " s) ]
 if not wrong.IsEmpty then
     eprintfn "Type parameters in another order than the standard FSharp.Core's:"
     for w in wrong do eprintfn "%s" w
+    exit 1
+// A check that matched almost nothing would pass without checking: 716
+// functions match (SDK 11.0.100).
+if compared.Length < 650 then
+    eprintfn "Only %d functions matched the standard FSharp.Core's by name; expected 650 or more." compared.Length
     exit 1

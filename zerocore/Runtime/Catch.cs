@@ -46,6 +46,7 @@ namespace System.Runtime
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
         public bool Inner;           // one of zerocore's own (Lazy's): it has no Handles
         public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
+        public void* Locks;          // lib/Catch.cs's: the locks taken under it and not yet left (Lock, Monitor)
         public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
     }
 

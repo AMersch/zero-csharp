@@ -233,11 +233,14 @@ namespace System
         // in, innermost first (FailFast's own and the helpers that called it
         // come first), as offsets from the start of the program, so they mean
         // the same whatever address it was loaded at. Programs are built
-        // without their symbols, so the names come from outside: run.sh and
-        // test.sh turn the line into method names with the symbols build.sh
-        // kept (a link map, or a copy from before stripping;
-        // scripts/symbolize.py). Frames outside the program (the C library's,
-        // the loader's) are left out. This code allocates nothing, as the
+        // without their symbols, so the names come from outside, the link
+        // map: run.sh and test.sh turn the line into method names with the
+        // ones build.sh keeps (scripts/symbolize.py), the SDK's dotnet run
+        // and ZeroNameTrace with the one beside the program (zero-bitcode
+        // name-trace). Frames outside the program (the C library's,
+        // the loader's) are left out. With ZERO_TRACE_FILE set, the line also
+        // goes to that file, for the SDK's dotnet run to name (fopen there
+        // may allocate). This code allocates nothing else, as the
         // program may be out of memory; but on Linux glibc's backtrace loads
         // its unwinder (libgcc_s) the first time, which allocates. If that
         // fails it finds no frames and no line is printed; from a signal
@@ -293,8 +296,42 @@ namespace System
                 found++;
             }
             line[length++] = (byte)'\n';
-            if (found > 0)
-                Platform.write(2, line, (nuint)length);
+            if (found == 0)
+                return;
+            Platform.write(2, line, (nuint)length);
+            // ZERO_TRACE_FILE: the SDK's dotnet run (zero-bitcode run-named)
+            // runs the program with its console untouched and names the
+            // trace from this copy after it ends. Appended: each failing
+            // thread's line is kept. Each starts with the process's number,
+            // as the programs this one starts inherit the variable, and
+            // run-named names only the lines of the one it started. A native
+            // library's trace isn't copied: the map is the program's.
+            if (StartupCodeHelpers.s_library)
+                return;
+            byte* path;
+            fixed (byte* name = "ZERO_TRACE_FILE"u8)
+                path = Platform.getenv(name);
+            if (path == null || *path == 0)
+                return;
+            void* file;
+            fixed (byte* mode = "ab"u8)
+                file = Platform.fopen(path, mode);
+            if (file == null)
+                return;
+            byte* pid = stackalloc byte[12];
+            int digitsAt = 12;
+            pid[--digitsAt] = (byte)' ';
+            uint number = (uint)Platform.getpid();
+            do
+            {
+                pid[--digitsAt] = (byte)('0' + number % 10);
+                number /= 10;
+            }
+            while (number != 0);
+            Platform.fwrite(pid + digitsAt, 1, (nuint)(12 - digitsAt), file);
+            int skip = afterLine ? 0 : 1;
+            Platform.fwrite(line + skip, 1, (nuint)(length - skip), file);
+            Platform.fclose(file);
         }
 
 #endif

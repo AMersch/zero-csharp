@@ -74,7 +74,9 @@ namespace System.Runtime
 
         // For the same trace, written to the file ZERO_TRACE_FILE names too
         // (the SDK's dotnet run names its methods from there). Windows' fopen
-        // is win/runtime.c's (UTF-8 paths, /wrap:fopen); UEFI's opens nothing.
+        // is win/runtime.c's (UTF-8 paths, /wrap:fopen), UEFI's efi/machine.c's.
+        // Each line starts with getpid's number: a program this one starts
+        // inherits ZERO_TRACE_FILE, and its trace is named from another map.
         [DllImport("*"), SuppressGCTransition]
         internal static extern void* fopen(byte* path, byte* mode);
 
@@ -83,6 +85,9 @@ namespace System.Runtime
 
         [DllImport("*"), SuppressGCTransition]
         internal static extern int fclose(void* file);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int getpid();
 #endif
 
         // Gives the processor to another thread: a thread waiting for another

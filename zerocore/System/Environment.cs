@@ -302,7 +302,12 @@ namespace System
             // ZERO_TRACE_FILE: the SDK's dotnet run (zero-bitcode run-named)
             // runs the program with its console untouched and names the
             // trace from this copy after it ends. Appended: each failing
-            // thread's line is kept.
+            // thread's line is kept. Each starts with the process's number,
+            // as the programs this one starts inherit the variable, and
+            // run-named names only the lines of the one it started. A native
+            // library's trace isn't copied: the map is the program's.
+            if (StartupCodeHelpers.s_library)
+                return;
             byte* path;
             fixed (byte* name = "ZERO_TRACE_FILE"u8)
                 path = Platform.getenv(name);
@@ -313,6 +318,17 @@ namespace System
                 file = Platform.fopen(path, mode);
             if (file == null)
                 return;
+            byte* pid = stackalloc byte[12];
+            int digitsAt = 12;
+            pid[--digitsAt] = (byte)' ';
+            uint number = (uint)Platform.getpid();
+            do
+            {
+                pid[--digitsAt] = (byte)('0' + number % 10);
+                number /= 10;
+            }
+            while (number != 0);
+            Platform.fwrite(pid + digitsAt, 1, (nuint)(12 - digitsAt), file);
             int skip = afterLine ? 0 : 1;
             Platform.fwrite(line + skip, 1, (nuint)(length - skip), file);
             Platform.fclose(file);

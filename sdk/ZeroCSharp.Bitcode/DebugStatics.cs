@@ -671,41 +671,63 @@ sealed class IrWriter(int pointerSize)
         return Node($"!DICompositeType(tag: DW_TAG_structure_type, name: {Quote(ty.Name)}, size: {bits}, elements: !{{!{typePointer}}})");
     }
 
+    readonly List<(ulong Address, string Initializer, List<(StaticsField Field, int Scope, string Expression)> Fields)> _pending = [];
+    bool _built;
+
     public void Add(StaticsClass type)
     {
         int scope = Namespace(type.Scope, type.Scope.Length);
         if (type.Numbers is ulong numbers && type.NumberFields.Count > 0)
         {
             int size = type.NumberFields.Max(f => f.Offset + f.Type.Size);
-            Region(numbers, $"[{Math.Max(size, 1)} x i8] zeroinitializer", type.NumberFields.Select(f =>
-                Variable(f, scope, $"!DIExpression(DW_OP_plus_uconst, {f.Offset})")));
+            _pending.Add((numbers, $"[{Math.Max(size, 1)} x i8] zeroinitializer",
+                [.. type.NumberFields.Select(f => (f, scope, $"!DIExpression(DW_OP_plus_uconst, {f.Offset})"))]));
         }
         if (type.Slot is ulong slot && type.ReferenceFields.Count > 0)
         {
             // The slot holds the block's address; offsets count from its start.
-            Region(slot, "ptr null", type.ReferenceFields.Select(f =>
-                Variable(f, scope, $"!DIExpression(DW_OP_deref, DW_OP_plus_uconst, {f.Offset})")));
+            _pending.Add((slot, "ptr null",
+                [.. type.ReferenceFields.Select(f => (f, scope, $"!DIExpression(DW_OP_deref, DW_OP_plus_uconst, {f.Offset})"))]));
         }
     }
 
-    int Variable(StaticsField field, int scope, string expression)
+    // Each field as Namespace::Class::field, and as plain `field` too when no
+    // other class has one of that name: what an editor asks for when the
+    // mouse is over it.
+    void Build()
     {
-        int variable = Node($"distinct !DIGlobalVariable(name: {Quote(field.Name)}, scope: !{scope}, file: !1, line: 0, type: !{Type(field.Type)}, isLocal: false, isDefinition: true)");
+        if (_built)
+            return;
+        _built = true;
+        var counts = _pending.SelectMany(r => r.Fields).GroupBy(f => f.Field.Name).ToDictionary(g => g.Key, g => g.Count());
+        foreach (var (address, initializer, fields) in _pending)
+        {
+            var attached = new List<int>();
+            foreach (var (field, scope, expression) in fields)
+            {
+                attached.Add(Variable(field, "!" + scope, expression));
+                if (counts[field.Name] == 1)
+                    attached.Add(Variable(field, "null", expression));
+            }
+            int n = _regions++;
+            string attachments = string.Join("", attached.Select(v => $", !dbg !{v}"));
+            _globals.Append($"@zs.{n} = global {initializer}, section \".zs.{n}\", align 1{attachments}\n");
+            _sections.Append($"  .zs.{n} 0x{address:x} (NOLOAD) : {{ KEEP(*(.zs.{n})) }}\n");
+        }
+    }
+
+    int Variable(StaticsField field, string scope, string expression)
+    {
+        int variable = Node($"distinct !DIGlobalVariable(name: {Quote(field.Name)}, scope: {scope}, file: !1, line: 0, type: !{Type(field.Type)}, isLocal: false, isDefinition: true)");
         int located = Node($"!DIGlobalVariableExpression(var: !{variable}, expr: {expression})");
         _variables.Add(located);
         return located;
     }
 
-    void Region(ulong address, string initializer, IEnumerable<int> variables)
+    public string Ir()
     {
-        int n = _regions++;
-        string attachments = string.Join("", variables.ToList().Select(v => $", !dbg !{v}"));
-        _globals.Append($"@zs.{n} = global {initializer}, section \".zs.{n}\", align 1{attachments}\n");
-        _sections.Append($"  .zs.{n} 0x{address:x} (NOLOAD) : {{ KEEP(*(.zs.{n})) }}\n");
-    }
-
-    public string Ir() =>
-        "target triple = \"thumbv7m-none-unknown-eabi\"\n\n"
+        Build();
+        return "target triple = \"thumbv7m-none-unknown-eabi\"\n\n"
         + _globals
         + "\n!llvm.dbg.cu = !{!0}\n"
         + "!llvm.module.flags = !{!2, !3}\n"
@@ -715,6 +737,11 @@ sealed class IrWriter(int pointerSize)
         + "!3 = !{i32 2, !\"Debug Info Version\", i32 3}\n"
         + "!4 = !{" + string.Join(", ", _variables.Select(v => "!" + v)) + "}\n"
         + _metadata;
+    }
 
-    public string LinkerScript() => "SECTIONS {\n" + _sections + "}\n";
+    public string LinkerScript()
+    {
+        Build();
+        return "SECTIONS {\n" + _sections + "}\n";
+    }
 }

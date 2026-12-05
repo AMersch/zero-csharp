@@ -452,19 +452,43 @@ namespace System.Runtime.CompilerServices
         // handler looks. Nested constructors nest the hold. Before the
         // first handler there is nothing to hold off, so a program without
         // handlers runs constructors as any one-thread target does.
+        //
+        // The RP2350 has a second core (lib/Multicore.cs), which holding
+        // interrupts off doesn't stop. While a constructor runs, the address
+        // holds which core runs it (1 + its number, never a code address):
+        // the other core waits until it's over, instead of going on to
+        // statics still unset; the same core goes on, as .NET lets a
+        // constructor use its own type's statics. (Two cores each in a
+        // constructor needing the other's would wait forever; .NET would
+        // let one go on with the statics half set.)
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
         private static extern uint zero_cctor_begin();
 
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
         private static extern void zero_cctor_end(uint saved);
 
+        [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
+        private static extern int zero_core_number();
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
             uint saved = zero_cctor_begin();
-            nint constructor = Interlocked.Exchange(ref context->cctorMethodAddress, 0);
-            if (constructor != 0)
-                ObjectAllocator.RunStaticConstructor(constructor);
+            nint mine = 1 + zero_core_number();
+            while (true)
+            {
+                nint seen = Volatile.Read(ref context->cctorMethodAddress);
+                if (seen == 0 || seen == mine)
+                    break;   // run, or running on this core
+                if (seen <= 2)
+                    continue;   // running on the other core
+                if (Interlocked.CompareExchange(ref context->cctorMethodAddress, mine, seen) == seen)
+                {
+                    ObjectAllocator.RunStaticConstructor(seen);
+                    Volatile.Write(ref context->cctorMethodAddress, 0);
+                    break;
+                }
+            }
             zero_cctor_end(saved);
         }
 #elif WASM

@@ -99,8 +99,9 @@ it was last compiled is an input of the build: changing one builds the program a
 | `c64`, `cx16` | `cs_zn_sum_bytes` (the 6502 runtime's prefix for C# imports) |
 
 A prefix of your own, such as `zn_`, keeps the name away from the C library's. On the 6502, C's `int` is
-16 bits: C#'s `int` is C's `long`, returned in A, X, `__rc2` and `__rc3`. A Cortex-M routine follows the
-Arm calling convention (arguments in `r0`-`r3`, result in `r0`) and is Thumb code:
+16 bits: C#'s `int` is C's `long`. llvm-mos passes a pointer in `__rc2` and `__rc3`, a `long` in A, X,
+`__rc4` and `__rc5` (low byte first), and returns a `long` in A, X, `__rc2` and `__rc3`. A Cortex-M
+routine follows the Arm calling convention (arguments in `r0`-`r3`, result in `r0`) and is Thumb code:
 
 ```asm
 // int zn_answer(void) for a Cortex-M
@@ -128,6 +129,12 @@ cs_zn_answer:
 ```
 
 Raw machine code goes in the same files, as `.byte` lines.
+
+The sample's `Bytes.Sum` has both:
+[sum-6502.s](https://github.com/OnurGumus/zero-csharp/blob/master/samples/native/SmallNativeSource/sum-6502.s)
+and [sum-arm.S](https://github.com/OnurGumus/zero-csharp/blob/master/samples/native/SmallNativeSource/sum-arm.S).
+The repository's tests run them on the C64, the Pico 2 and the Uno R4 (and on the X16 where its emulator
+is installed; CI has none), and the C# everywhere else, and expect the same output from both.
 
 ## Where it works
 

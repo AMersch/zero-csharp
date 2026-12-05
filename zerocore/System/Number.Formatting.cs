@@ -622,7 +622,13 @@ namespace System
 
         private static void FormatBinaryDigits(ulong mantissa, int exponent, bool unequalMargins, int cutoff, bool significant, int capacity, bool shortest, int roundTripDigits, char format, int precision, ref Digits n, ref Sink s)
         {
-            if (mantissa != 0)
+            // A whole number below 2^(fraction bits + 1): its neighbours are
+            // at most 1 away, so its shortest digits are its own, without
+            // Dragon4's big-integer work. Not on a 6502, where its 64-bit
+            // division would cost more room than the time it saves is worth.
+            if (!System.Runtime.Intrinsics.Mos.Mos6502.IsProcessor && shortest && mantissa != 0 && exponent <= 0 && exponent > -64 && (mantissa & ((1UL << -exponent) - 1)) == 0)
+                WholeDigits(mantissa >> -exponent, ref n);
+            else if (mantissa != 0)
                 Dragon4(mantissa, exponent, unequalMargins, cutoff, significant, capacity, ref n);
             if (shortest)
             {
@@ -632,6 +638,25 @@ namespace System
             }
             Round(ref n, n.Count);
             Emit(ref n, format, precision, 0, false, ref s);
+        }
+
+        // The digits of a nonzero whole number as Dragon4 leaves them: no
+        // trailing zeros, Scale the count of digits before the point.
+        private static void WholeDigits(ulong value, ref Digits n)
+        {
+            int length = 0;
+            for (ulong v = value; v != 0; v /= 10)
+                length++;
+            for (int i = length - 1; i >= 0; i--)
+            {
+                n.D[i] = (byte)(value % 10);
+                value /= 10;
+            }
+            int count = length;
+            while (n.D[count - 1] == 0)
+                count--;
+            n.Count = count;
+            n.Scale = length;
         }
 
         // NaN, Infinity and -Infinity, whatever the format.

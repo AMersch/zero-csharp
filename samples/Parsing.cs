@@ -50,6 +50,12 @@ public static class Program
     static void Bits(string text, Half value, ushort expected) =>
         Check($"{text} is 0x{expected:X4}, got 0x{BitConverter.HalfToUInt16Bits(value):X4}", BitConverter.HalfToUInt16Bits(value) == expected);
 
+    // Whether body throws a TException with this message. WebAssembly can't
+    // catch a throw (Catch.Run, as test.sh's NOT_WASM says), so there these
+    // checks pass without running.
+    static bool Throws<TException>(Action body, string message) where TException : Exception =>
+        OperatingSystem.IsWasi() || Catch.Run(body) is TException e && e.Message == message;
+
     // Text the optimizer can't see through.
     static bool s_never;
     [MethodImpl(MethodImplOptions.NoInlining)] static string T(string text) => s_never ? "" : text;
@@ -116,15 +122,15 @@ public static class Program
         Check("UTF-8 styles", int.Parse("ff"u8, NumberStyles.HexNumber) == 255
             && int.Parse("1,234"u8, NumberStyles.Number, null) == 1234
             && int.TryParse("(42)"u8, NumberStyles.AllowParentheses, null, out fromBytes) && fromBytes == -42);
-        Check("UTF-8 FormatException", Catch.Run(() => int.Parse("4x"u8)) is FormatException bad
-            && bad.Message == "The input string '4x' was not in a correct format.");
-        Check("UTF-8 OverflowException", Catch.Run(() => ushort.Parse("65536"u8)) is OverflowException big
-            && big.Message == "Value was either too large or too small for a UInt16.");
+        Check("UTF-8 FormatException", Throws<FormatException>(() => int.Parse("4x"u8),
+            "The input string '4x' was not in a correct format."));
+        Check("UTF-8 OverflowException", Throws<OverflowException>(() => ushort.Parse("65536"u8),
+            "Value was either too large or too small for a UInt16."));
         // Bytes that aren't UTF-8 aren't quoted.
-        Check("not UTF-8", Catch.Run(() => int.Parse(new byte[] { 0x34, 0xFF })) is FormatException notUtf8
-            && notUtf8.Message == "Input string was not in a correct format."
-            && Catch.Run(() => double.Parse(new byte[] { 0x34, 0xFF })) is FormatException notUtf8Double
-            && notUtf8Double.Message == "Input string was not in a correct format.");
+        Check("not UTF-8", Throws<FormatException>(() => int.Parse(new byte[] { 0x34, 0xFF }),
+                "Input string was not in a correct format.")
+            && Throws<FormatException>(() => double.Parse(new byte[] { 0x34, 0xFF }),
+                "Input string was not in a correct format."));
         Section("integers");
 
         // docs:doubles
@@ -219,10 +225,10 @@ public static class Program
         Check("1e-40 is 0 at scale 28", decimal.GetBits(decimal.Parse(T("1e-40"), NumberStyles.Float))[3] == 28 << 16);
         Check("a span", decimal.Parse(T("x=1.5").AsSpan(2)) == 1.5m);
         Check("UTF-8", decimal.Parse("12.5"u8) == 12.5m && !decimal.TryParse("1x"u8, out _));
-        Check("not UTF-8", Catch.Run(() => decimal.Parse(new byte[] { 0x31, 0xC0 })) is FormatException decimalNotUtf8
-            && decimalNotUtf8.Message == "Input string was not in a correct format."
-            && Catch.Run(() => decimal.Parse("1x"u8)) is FormatException decimalBad
-            && decimalBad.Message == "The input string '1x' was not in a correct format.");
+        Check("not UTF-8", Throws<FormatException>(() => decimal.Parse(new byte[] { 0x31, 0xC0 }),
+                "Input string was not in a correct format.")
+            && Throws<FormatException>(() => decimal.Parse("1x"u8),
+                "The input string '1x' was not in a correct format."));
         Check("TryParse sets 0", !decimal.TryParse(T("abc"), out decimal none) && none == 0m);
         Section("decimal");
 

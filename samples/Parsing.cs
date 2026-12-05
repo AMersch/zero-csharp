@@ -102,6 +102,29 @@ public static class Program
             && sbyte.Parse(T("10000000"), NumberStyles.BinaryNumber) == sbyte.MinValue);
         Check("trailing nulls", int.Parse(T("7\0\0")) == 7);
         Check("a span", int.Parse(T("x=99").AsSpan(2)) == 99);
+        Check("20 digits past ulong", !ulong.TryParse(T("99999999999999999999"), out _)
+            && !ulong.TryParse(T("18446744073709551620"), out _));
+        Check("UTF-8", int.Parse("-42"u8) == -42 && int.Parse(" 7 "u8) == 7
+            && !int.TryParse("4x"u8, out int fromBytes) && fromBytes == 0
+            && !int.TryParse(new byte[] { 0x34, 0xFF }, out _));
+        Check("UTF-8, every type", sbyte.Parse("-128"u8) == sbyte.MinValue
+            && byte.Parse("255"u8) == 255 && short.Parse("-32768"u8) == short.MinValue
+            && ushort.Parse("65535"u8) == ushort.MaxValue && uint.Parse("4294967295"u8) == uint.MaxValue
+            && long.Parse("-9223372036854775808"u8) == long.MinValue
+            && ulong.Parse("18446744073709551615"u8) == ulong.MaxValue
+            && nint.Parse("-5"u8) == -5 && nuint.Parse("5"u8) == 5);
+        Check("UTF-8 styles", int.Parse("ff"u8, NumberStyles.HexNumber) == 255
+            && int.Parse("1,234"u8, NumberStyles.Number, null) == 1234
+            && int.TryParse("(42)"u8, NumberStyles.AllowParentheses, null, out fromBytes) && fromBytes == -42);
+        Check("UTF-8 FormatException", Catch.Run(() => int.Parse("4x"u8)) is FormatException bad
+            && bad.Message == "The input string '4x' was not in a correct format.");
+        Check("UTF-8 OverflowException", Catch.Run(() => ushort.Parse("65536"u8)) is OverflowException big
+            && big.Message == "Value was either too large or too small for a UInt16.");
+        // Bytes that aren't UTF-8 aren't quoted.
+        Check("not UTF-8", Catch.Run(() => int.Parse(new byte[] { 0x34, 0xFF })) is FormatException notUtf8
+            && notUtf8.Message == "Input string was not in a correct format."
+            && Catch.Run(() => double.Parse(new byte[] { 0x34, 0xFF })) is FormatException notUtf8Double
+            && notUtf8Double.Message == "Input string was not in a correct format.");
         Section("integers");
 
         // docs:doubles
@@ -138,6 +161,9 @@ public static class Program
         Bits("halfway above 1", double.Parse(T(halfway)), 0x3FF0000000000000UL);
         Bits("a hair above halfway", double.Parse(T(new StringBuilder(halfway).Append('0', 760).Append('1').ToString())), 0x3FF0000000000001UL);
         Bits("NaN", double.Parse(T("nan")), 0xFFF8000000000000UL);
+        Check("UTF-8", double.Parse("1,000.5"u8) == 1000.5 && float.Parse("0.1"u8) == 0.1f
+            && Half.Parse("1.5"u8) == (Half)1.5 && !double.TryParse("2.5.1"u8, out _)
+            && double.IsNaN(double.Parse("NaN"u8)));
         Bits("+Infinity", double.Parse(T(" +infinity ")), 0x7FF0000000000000UL);
         Bits("parentheses and currency", double.Parse(T("(\u00A41,234.50)"), NumberStyles.Currency), 0xC0934A0000000000UL);
         Check("no thousands in Float", !double.TryParse(T("1,000"), NumberStyles.Float, null, out _));

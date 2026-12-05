@@ -29,6 +29,21 @@ namespace System
             result = unchecked((sbyte)raw);
             return parsed;
         }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static sbyte Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out sbyte result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out sbyte result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static sbyte Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((sbyte)Number.ParseInteger(utf8Text, style, true, 8, 3, "Value was either too large or too small for a signed byte.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out sbyte result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, true, 8, 3, provider, out ulong raw);
+            result = unchecked((sbyte)raw);
+            return parsed;
+        }
     }
 
     public unsafe partial struct Byte
@@ -50,6 +65,21 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out byte result)
         {
             bool parsed = Number.TryParseInteger(s, style, false, 8, 3, provider, out ulong raw);
+            result = unchecked((byte)raw);
+            return parsed;
+        }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static byte Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out byte result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out byte result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static byte Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((byte)Number.ParseInteger(utf8Text, style, false, 8, 3, "Value was either too large or too small for an unsigned byte.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out byte result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, false, 8, 3, provider, out ulong raw);
             result = unchecked((byte)raw);
             return parsed;
         }
@@ -77,6 +107,21 @@ namespace System
             result = unchecked((short)raw);
             return parsed;
         }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static short Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out short result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out short result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static short Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((short)Number.ParseInteger(utf8Text, style, true, 16, 5, "Value was either too large or too small for an Int16.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out short result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, true, 16, 5, provider, out ulong raw);
+            result = unchecked((short)raw);
+            return parsed;
+        }
     }
 
     public unsafe partial struct UInt16
@@ -98,6 +143,21 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out ushort result)
         {
             bool parsed = Number.TryParseInteger(s, style, false, 16, 5, provider, out ulong raw);
+            result = unchecked((ushort)raw);
+            return parsed;
+        }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static ushort Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out ushort result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out ushort result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static ushort Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((ushort)Number.ParseInteger(utf8Text, style, false, 16, 5, "Value was either too large or too small for a UInt16.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out ushort result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, false, 16, 5, provider, out ulong raw);
             result = unchecked((ushort)raw);
             return parsed;
         }
@@ -125,6 +185,21 @@ namespace System
             result = unchecked((int)raw);
             return parsed;
         }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static int Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out int result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out int result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static int Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((int)Number.ParseInteger(utf8Text, style, true, 32, 10, "Value was either too large or too small for an Int32.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out int result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, true, 32, 10, provider, out ulong raw);
+            result = unchecked((int)raw);
+            return parsed;
+        }
     }
 
     public unsafe partial struct UInt32
@@ -146,6 +221,21 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out uint result)
         {
             bool parsed = Number.TryParseInteger(s, style, false, 32, 10, provider, out ulong raw);
+            result = unchecked((uint)raw);
+            return parsed;
+        }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static uint Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out uint result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out uint result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static uint Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((uint)Number.ParseInteger(utf8Text, style, false, 32, 10, "Value was either too large or too small for a UInt32.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out uint result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, false, 32, 10, provider, out ulong raw);
             result = unchecked((uint)raw);
             return parsed;
         }
@@ -173,6 +263,21 @@ namespace System
             result = unchecked((long)raw);
             return parsed;
         }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static long Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out long result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out long result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static long Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((long)Number.ParseInteger(utf8Text, style, true, 64, 19, "Value was either too large or too small for an Int64.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out long result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, true, 64, 19, provider, out ulong raw);
+            result = unchecked((long)raw);
+            return parsed;
+        }
     }
 
     public unsafe partial struct UInt64
@@ -194,6 +299,21 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out ulong result)
         {
             bool parsed = Number.TryParseInteger(s, style, false, 64, 20, provider, out ulong raw);
+            result = unchecked((ulong)raw);
+            return parsed;
+        }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static ulong Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out ulong result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out ulong result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static ulong Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((ulong)Number.ParseInteger(utf8Text, style, false, 64, 20, "Value was either too large or too small for a UInt64.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out ulong result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, false, 64, 20, provider, out ulong raw);
             result = unchecked((ulong)raw);
             return parsed;
         }
@@ -221,6 +341,21 @@ namespace System
             result = unchecked((nint)raw);
             return parsed;
         }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static nint Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out nint result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out nint result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static nint Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((nint)Number.ParseInteger(utf8Text, style, true, sizeof(nint) * 8, sizeof(nint) == 8 ? 19 : 10, sizeof(nint) == 8 ? "Value was either too large or too small for an Int64." : "Value was either too large or too small for an Int32.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out nint result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, true, sizeof(nint) * 8, sizeof(nint) == 8 ? 19 : 10, provider, out ulong raw);
+            result = unchecked((nint)raw);
+            return parsed;
+        }
     }
 
     public unsafe partial struct UIntPtr
@@ -242,6 +377,21 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out nuint result)
         {
             bool parsed = Number.TryParseInteger(s, style, false, sizeof(nuint) * 8, sizeof(nuint) == 8 ? 20 : 10, provider, out ulong raw);
+            result = unchecked((nuint)raw);
+            return parsed;
+        }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseInteger).
+        public static nuint Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Integer, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out nuint result) => TryParse(utf8Text, NumberStyles.Integer, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out nuint result) => TryParse(utf8Text, NumberStyles.Integer, provider, out result);
+
+        public static nuint Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Integer, IFormatProvider provider = null) =>
+            unchecked((nuint)Number.ParseInteger(utf8Text, style, false, sizeof(nuint) * 8, sizeof(nuint) == 8 ? 20 : 10, sizeof(nuint) == 8 ? "Value was either too large or too small for a UInt64." : "Value was either too large or too small for a UInt32.", provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out nuint result)
+        {
+            bool parsed = Number.TryParseInteger(utf8Text, style, false, sizeof(nuint) * 8, sizeof(nuint) == 8 ? 20 : 10, provider, out ulong raw);
             result = unchecked((nuint)raw);
             return parsed;
         }
@@ -272,6 +422,21 @@ namespace System
             result = BitConverter.UInt32BitsToSingle((uint)bits);
             return parsed;
         }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseFloat).
+        public static float Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out float result) => TryParse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out float result) => TryParse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, provider, out result);
+
+        public static float Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Float | NumberStyles.AllowThousands, IFormatProvider provider = null) =>
+            BitConverter.UInt32BitsToSingle((uint)Number.ParseFloat(utf8Text, style, Number.SingleFormat, provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out float result)
+        {
+            bool parsed = Number.TryParseFloat(utf8Text, style, Number.SingleFormat, provider, out ulong bits);
+            result = BitConverter.UInt32BitsToSingle((uint)bits);
+            return parsed;
+        }
     }
 
     public unsafe partial struct Double
@@ -299,6 +464,21 @@ namespace System
             result = BitConverter.UInt64BitsToDouble(bits);
             return parsed;
         }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseFloat).
+        public static double Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out double result) => TryParse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out double result) => TryParse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, provider, out result);
+
+        public static double Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Float | NumberStyles.AllowThousands, IFormatProvider provider = null) =>
+            BitConverter.UInt64BitsToDouble(Number.ParseFloat(utf8Text, style, Number.DoubleFormat, provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out double result)
+        {
+            bool parsed = Number.TryParseFloat(utf8Text, style, Number.DoubleFormat, provider, out ulong bits);
+            result = BitConverter.UInt64BitsToDouble(bits);
+            return parsed;
+        }
     }
 
     public readonly unsafe partial struct Half
@@ -323,6 +503,21 @@ namespace System
         public static bool TryParse(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out Half result)
         {
             bool parsed = Number.TryParseFloat(s, style, Number.HalfFormat, provider, out ulong bits);
+            result = BitConverter.UInt16BitsToHalf((ushort)bits);
+            return parsed;
+        }
+
+        // UTF-8 text, as .NET 8 and later take it (see Number.ParseFloat).
+        public static Half Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider) => Parse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, provider);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, out Half result) => TryParse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, null, out result);
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, IFormatProvider provider, out Half result) => TryParse(utf8Text, NumberStyles.Float | NumberStyles.AllowThousands, provider, out result);
+
+        public static Half Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Float | NumberStyles.AllowThousands, IFormatProvider provider = null) =>
+            BitConverter.UInt16BitsToHalf((ushort)Number.ParseFloat(utf8Text, style, Number.HalfFormat, provider));
+
+        public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out Half result)
+        {
+            bool parsed = Number.TryParseFloat(utf8Text, style, Number.HalfFormat, provider, out ulong bits);
             result = BitConverter.UInt16BitsToHalf((ushort)bits);
             return parsed;
         }

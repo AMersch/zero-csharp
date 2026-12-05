@@ -820,8 +820,8 @@ namespace System
 
         public static Decimal Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Number, IFormatProvider provider = null)
         {
-            Span<char> space = stackalloc char[utf8Text.Length <= 128 ? utf8Text.Length : 0];
-            ReadOnlySpan<char> s = Utf16(utf8Text, space);
+            Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
+            ReadOnlySpan<char> s = Number.Utf16(utf8Text, space);
             int status = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts, utf8: true);
             if (status == Number.NotANumber)
                 throw Number.BadNumber(s);
@@ -835,19 +835,10 @@ namespace System
 
         public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out Decimal result)
         {
-            Span<char> space = stackalloc char[utf8Text.Length <= 128 ? utf8Text.Length : 0];
-            bool parsed = Number.TryParseDecimal(Utf16(utf8Text, space), style, provider, out Number.DecimalParts parts, utf8: true) == Number.Parsed;
+            Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
+            bool parsed = Number.TryParseDecimal(Number.Utf16(utf8Text, space), style, provider, out Number.DecimalParts parts, utf8: true) == Number.Parsed;
             result = new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
             return parsed;
-        }
-
-        // In `space` when it is big enough (a char per byte always is).
-        private static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space)
-        {
-            if (space.Length < utf8.Length)
-                space = new char[utf8.Length];
-            int count = System.Text.Encoding.UTF8.GetChars(utf8, space);
-            return space.Slice(0, count);
         }
 
         // As TryFormat to chars, in UTF-8: false, and nothing written, if the

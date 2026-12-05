@@ -207,7 +207,8 @@ it (the collections and strings on top of an arena):
 | Printing a `float` or a `double` (`ToString`) | 24.5 KB |
 | `char.IsLetter`, `IsDigit`, `IsUpper`, `IsLower`, `GetUnicodeCategory` (their Unicode table) | 16.5 KB |
 | `char.ToUpper`, `ToLower` above ASCII (their table) | 2 KB |
-| `int.TryParse` (`int.Parse`, with its exceptions) | 6.5 KB (9.5 KB) |
+| `int.TryParse` (`int.Parse`, with its exceptions) | 8 KB (11 KB) |
+| `int.TryParse` from UTF-8 bytes (`ReadOnlySpan<byte>`) | 10.5 KB |
 | `double.Parse` | 42 KB |
 | `Math.Round` (on top of arithmetic on `double`) | 2 KB |
 | `Math.Exp`, `Math.Atan2` | 6.5 KB each |

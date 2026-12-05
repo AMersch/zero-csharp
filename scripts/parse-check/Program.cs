@@ -1,7 +1,8 @@
 // Compares zerocore's number parsing (System/Number.Parsing.cs, in namespace
 // ZeroTest here) with .NET's in the invariant culture: random text, numbers
 // written every way NumberStyles allows, integer limits, and strings exactly
-// at (or a hair off) the halfway point between two doubles, floats or Halfs.
+// at (or a hair off) the halfway point between two doubles, floats or Halfs;
+// each as chars and as UTF-8 bytes (now and then bytes that aren't UTF-8).
 // Usage: check-parsing.sh [iterations] [seed]
 using CultureInfo = System.Globalization.CultureInfo;
 using NumberFormatInfo = System.Globalization.NumberFormatInfo;
@@ -20,48 +21,66 @@ static class Program
     static string lastFailed;
 
     sealed record IntegerKind(string Name, bool Signed, int Bits, int MaxDigits, string Overflow,
-        Func<string, NumberStyles, ulong> Parse, Func<string, NumberStyles, (bool, ulong)> TryParse);
+        Func<string, NumberStyles, ulong> Parse, Func<string, NumberStyles, (bool, ulong)> TryParse,
+        Func<byte[], NumberStyles, ulong> Parse8, Func<byte[], NumberStyles, (bool, ulong)> TryParse8);
 
     sealed record FloatKind(string Name, Func<Number.FloatFormat> Format,
-        Func<string, NumberStyles, ulong> Parse, Func<string, NumberStyles, (bool, ulong)> TryParse);
+        Func<string, NumberStyles, ulong> Parse, Func<string, NumberStyles, (bool, ulong)> TryParse,
+        Func<byte[], NumberStyles, ulong> Parse8, Func<byte[], NumberStyles, (bool, ulong)> TryParse8);
 
     static readonly CultureInfo I = CultureInfo.InvariantCulture;
 
     static readonly IntegerKind[] Integers =
     {
         new("sbyte", true, 8, 3, "Value was either too large or too small for a signed byte.",
-            (s, st) => (byte)sbyte.Parse(s, st, I), (s, st) => (sbyte.TryParse(s, st, I, out var v), (byte)v)),
+            (s, st) => (byte)sbyte.Parse(s, st, I), (s, st) => (sbyte.TryParse(s, st, I, out var v), (byte)v),
+            (b, st) => (byte)sbyte.Parse(b, st, I), (b, st) => (sbyte.TryParse(b, st, I, out var v), (byte)v)),
         new("byte", false, 8, 3, "Value was either too large or too small for an unsigned byte.",
-            (s, st) => byte.Parse(s, st, I), (s, st) => (byte.TryParse(s, st, I, out var v), v)),
+            (s, st) => byte.Parse(s, st, I), (s, st) => (byte.TryParse(s, st, I, out var v), v),
+            (b, st) => byte.Parse(b, st, I), (b, st) => (byte.TryParse(b, st, I, out var v), v)),
         new("short", true, 16, 5, "Value was either too large or too small for an Int16.",
-            (s, st) => (ushort)short.Parse(s, st, I), (s, st) => (short.TryParse(s, st, I, out var v), (ushort)v)),
+            (s, st) => (ushort)short.Parse(s, st, I), (s, st) => (short.TryParse(s, st, I, out var v), (ushort)v),
+            (b, st) => (ushort)short.Parse(b, st, I), (b, st) => (short.TryParse(b, st, I, out var v), (ushort)v)),
         new("ushort", false, 16, 5, "Value was either too large or too small for a UInt16.",
-            (s, st) => ushort.Parse(s, st, I), (s, st) => (ushort.TryParse(s, st, I, out var v), v)),
+            (s, st) => ushort.Parse(s, st, I), (s, st) => (ushort.TryParse(s, st, I, out var v), v),
+            (b, st) => ushort.Parse(b, st, I), (b, st) => (ushort.TryParse(b, st, I, out var v), v)),
         new("int", true, 32, 10, "Value was either too large or too small for an Int32.",
-            (s, st) => (uint)int.Parse(s, st, I), (s, st) => (int.TryParse(s, st, I, out var v), (uint)v)),
+            (s, st) => (uint)int.Parse(s, st, I), (s, st) => (int.TryParse(s, st, I, out var v), (uint)v),
+            (b, st) => (uint)int.Parse(b, st, I), (b, st) => (int.TryParse(b, st, I, out var v), (uint)v)),
         new("uint", false, 32, 10, "Value was either too large or too small for a UInt32.",
-            (s, st) => uint.Parse(s, st, I), (s, st) => (uint.TryParse(s, st, I, out var v), v)),
+            (s, st) => uint.Parse(s, st, I), (s, st) => (uint.TryParse(s, st, I, out var v), v),
+            (b, st) => uint.Parse(b, st, I), (b, st) => (uint.TryParse(b, st, I, out var v), v)),
         new("long", true, 64, 19, "Value was either too large or too small for an Int64.",
-            (s, st) => (ulong)long.Parse(s, st, I), (s, st) => (long.TryParse(s, st, I, out var v), (ulong)v)),
+            (s, st) => (ulong)long.Parse(s, st, I), (s, st) => (long.TryParse(s, st, I, out var v), (ulong)v),
+            (b, st) => (ulong)long.Parse(b, st, I), (b, st) => (long.TryParse(b, st, I, out var v), (ulong)v)),
         new("ulong", false, 64, 20, "Value was either too large or too small for a UInt64.",
-            (s, st) => ulong.Parse(s, st, I), (s, st) => (ulong.TryParse(s, st, I, out var v), v)),
+            (s, st) => ulong.Parse(s, st, I), (s, st) => (ulong.TryParse(s, st, I, out var v), v),
+            (b, st) => ulong.Parse(b, st, I), (b, st) => (ulong.TryParse(b, st, I, out var v), v)),
         new("nint", true, 64, 19, "Value was either too large or too small for an Int64.",
-            (s, st) => (ulong)nint.Parse(s, st, I), (s, st) => (nint.TryParse(s, st, I, out var v), (ulong)v)),
+            (s, st) => (ulong)nint.Parse(s, st, I), (s, st) => (nint.TryParse(s, st, I, out var v), (ulong)v),
+            (b, st) => (ulong)nint.Parse(b, st, I), (b, st) => (nint.TryParse(b, st, I, out var v), (ulong)v)),
         new("nuint", false, 64, 20, "Value was either too large or too small for a UInt64.",
-            (s, st) => nuint.Parse(s, st, I), (s, st) => (nuint.TryParse(s, st, I, out var v), v)),
+            (s, st) => nuint.Parse(s, st, I), (s, st) => (nuint.TryParse(s, st, I, out var v), v),
+            (b, st) => nuint.Parse(b, st, I), (b, st) => (nuint.TryParse(b, st, I, out var v), v)),
     };
 
     static readonly FloatKind[] Floats =
     {
         new("double", () => Number.DoubleFormat,
             (s, st) => BitConverter.DoubleToUInt64Bits(double.Parse(s, st, I)),
-            (s, st) => (double.TryParse(s, st, I, out var v), BitConverter.DoubleToUInt64Bits(v))),
+            (s, st) => (double.TryParse(s, st, I, out var v), BitConverter.DoubleToUInt64Bits(v)),
+            (b, st) => BitConverter.DoubleToUInt64Bits(double.Parse(b, st, I)),
+            (b, st) => (double.TryParse(b, st, I, out var v), BitConverter.DoubleToUInt64Bits(v))),
         new("float", () => Number.SingleFormat,
             (s, st) => BitConverter.SingleToUInt32Bits(float.Parse(s, st, I)),
-            (s, st) => (float.TryParse(s, st, I, out var v), BitConverter.SingleToUInt32Bits(v))),
+            (s, st) => (float.TryParse(s, st, I, out var v), BitConverter.SingleToUInt32Bits(v)),
+            (b, st) => BitConverter.SingleToUInt32Bits(float.Parse(b, st, I)),
+            (b, st) => (float.TryParse(b, st, I, out var v), BitConverter.SingleToUInt32Bits(v))),
         new("Half", () => Number.HalfFormat,
             (s, st) => BitConverter.HalfToUInt16Bits(Half.Parse(s, st, I)),
-            (s, st) => (Half.TryParse(s, st, I, out var v), BitConverter.HalfToUInt16Bits(v))),
+            (s, st) => (Half.TryParse(s, st, I, out var v), BitConverter.HalfToUInt16Bits(v)),
+            (b, st) => BitConverter.HalfToUInt16Bits(Half.Parse(b, st, I)),
+            (b, st) => (Half.TryParse(b, st, I, out var v), BitConverter.HalfToUInt16Bits(v))),
     };
 
     static string Outcome(Func<ulong> parse)
@@ -126,6 +145,22 @@ static class Program
         string actualTry = TryOutcome(() => { bool ok = Number.TryParseInteger(s, style, k.Signed, k.Bits, k.MaxDigits, null, out ulong raw); return (ok, raw & mask); });
         Compare(k.Name + ".Try", s, style, expectedTry, actualTry);
         Compare(k.Name + ".Try/Parse", s, style, TryOf(expected), expectedTry);
+
+        // The same from UTF-8 bytes, and now and then from bytes that aren't.
+        byte[] bytes = Encoding.UTF8.GetBytes(s);
+        CheckInteger8(k, s, bytes, style, mask);
+        if (R.Next(8) == 0)
+            CheckInteger8(k, s, Corrupt(bytes), style, mask);
+    }
+
+    static void CheckInteger8(IntegerKind k, string s, byte[] bytes, NumberStyles style, ulong mask)
+    {
+        string expected = Outcome(() => k.Parse8(bytes, style));
+        string actual = Outcome(() => Number.ParseInteger(bytes, style, k.Signed, k.Bits, k.MaxDigits, k.Overflow, null) & mask);
+        Compare(k.Name + " UTF-8 " + Convert.ToHexString(bytes), s, style, expected, actual);
+        string expectedTry = TryOutcome(() => k.TryParse8(bytes, style));
+        string actualTry = TryOutcome(() => { bool ok = Number.TryParseInteger(bytes, style, k.Signed, k.Bits, k.MaxDigits, null, out ulong raw); return (ok, raw & mask); });
+        Compare(k.Name + ".Try UTF-8 " + Convert.ToHexString(bytes), s, style, expectedTry, actualTry);
     }
 
     static void CheckFloat(FloatKind k, string s, NumberStyles style)
@@ -136,6 +171,33 @@ static class Program
         string expectedTry = TryOutcome(() => k.TryParse(s, style));
         string actualTry = TryOutcome(() => { bool ok = Number.TryParseFloat(s, style, k.Format(), null, out ulong bits); return (ok, ok ? bits : 0); });
         Compare(k.Name + ".Try", s, style, expectedTry, actualTry);
+
+        // .NET 10's UTF-8 overloads check a hex or binary style with the
+        // integers' message (its char ones, and zerocore, with the floats');
+        // .NET 11 parses hex floats, which zerocore doesn't yet.
+        if ((style & (NumberStyles.AllowHexSpecifier | NumberStyles.AllowBinarySpecifier)) != 0)
+            return;
+        byte[] bytes = Encoding.UTF8.GetBytes(s);
+        if (R.Next(8) == 0)
+            bytes = Corrupt(bytes);
+        string expected8 = Outcome(() => k.Parse8(bytes, style));
+        string actual8 = Outcome(() => Number.ParseFloat(bytes, style, k.Format(), null));
+        Compare(k.Name + " UTF-8 " + Convert.ToHexString(bytes), s, style, expected8, actual8);
+        string expectedTry8 = TryOutcome(() => k.TryParse8(bytes, style));
+        string actualTry8 = TryOutcome(() => { bool ok = Number.TryParseFloat(bytes, style, k.Format(), null, out ulong bits); return (ok, ok ? bits : 0); });
+        Compare(k.Name + ".Try UTF-8 " + Convert.ToHexString(bytes), s, style, expectedTry8, actualTry8);
+    }
+
+    // The bytes with one that isn't UTF-8 put in, or one taken out (perhaps
+    // from the middle of a longer sequence).
+    static byte[] Corrupt(byte[] bytes)
+    {
+        var bad = new System.Collections.Generic.List<byte>(bytes);
+        if (bad.Count > 0 && R.Next(2) == 0)
+            bad.RemoveAt(R.Next(bad.Count));
+        else
+            bad.Insert(R.Next(bad.Count + 1), (byte)R.Next(0x80, 0x100));
+        return bad.ToArray();
     }
 
     static void CheckAll(string s, NumberStyles integerStyle, NumberStyles floatStyle)

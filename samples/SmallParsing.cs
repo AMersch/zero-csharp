@@ -49,6 +49,16 @@ public static class Program
     static bool s_never;
     [MethodImpl(MethodImplOptions.NoInlining)] static string T(string text) => s_never ? "" : text;
 
+    // The same as UTF-8 bytes. (ASCII only: a byte a char.)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static byte[] U(string text)
+    {
+        var bytes = new byte[s_never ? 0 : text.Length];
+        for (int i = 0; i < bytes.Length; i++)
+            bytes[i] = (byte)text[i];
+        return bytes;
+    }
+
     public static int Main()
     {
         s_never = false;
@@ -65,6 +75,11 @@ public static class Program
         Check("hex is the bits", short.Parse(T("FFFF"), NumberStyles.HexNumber) == -1);
         Check("thousands", int.Parse(T("1,234"), NumberStyles.Number) == 1234);
         End("integers");
+
+        Check("UTF-8", ushort.Parse(U("65535")) == ushort.MaxValue
+            && !ushort.TryParse(U("65536"), out ushort u16) && u16 == 0);
+        Check("UTF-8 int", int.Parse(U(" -17 ")) == -17 && !int.TryParse(U("4x"), out value));
+        End("UTF-8");
 
 
         Console.WriteLine(s_failures == 0 ? "All checks passed." : "Some checks failed.");

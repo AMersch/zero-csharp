@@ -39,6 +39,7 @@ namespace System
         internal const int Parsed = 0;
         internal const int NotANumber = 1;
         internal const int OutOfRange = 2;
+        private const int LongNumber = 3;
 
         // ---- styles ----------------------------------------------------------
 
@@ -82,7 +83,16 @@ namespace System
         internal static ulong ParseInteger(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
         {
             ValidateIntegerStyle(style);
-            int status = ParseIntegerCore(s, style, signed, bits, maxDigits, InfoFor(provider), out ulong raw);
+            NumberFormatInfo info = InfoFor(provider);
+            int status = LongNumber;
+            ulong raw = 0;
+            if (style == NumberStyles.Integer && info == null)
+            {
+                fixed (char* p = s)
+                    status = ParseIntegerStyle(p, p + s.Length, signed, bits, maxDigits, out raw);
+            }
+            if (status == LongNumber)
+                status = ParseIntegerCore(s, style, signed, bits, maxDigits, info, false, out raw);
             if (status == NotANumber)
                 throw BadNumber(s);
             if (status == OutOfRange)
@@ -94,13 +104,212 @@ namespace System
         internal static bool TryParseInteger(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
         {
             ValidateIntegerStyle(style);
-            if (ParseIntegerCore(s, style, signed, bits, maxDigits, InfoFor(provider), out raw) == Parsed)
+            NumberFormatInfo info = InfoFor(provider);
+            int status = LongNumber;
+            raw = 0;
+            if (style == NumberStyles.Integer && info == null)
+            {
+                fixed (char* p = s)
+                    status = ParseIntegerStyle(p, p + s.Length, signed, bits, maxDigits, out raw);
+            }
+            if (status == LongNumber)
+                status = ParseIntegerCore(s, style, signed, bits, maxDigits, info, false, out raw);
+            if (status == Parsed)
                 return true;
             raw = 0;
             return false;
         }
 
-        private static int ParseIntegerCore(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
+        // The same from UTF-8. The default style reads the bytes themselves;
+        // the others read them as UTF-16 (see Utf16).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static ulong ParseInteger(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
+        {
+            ValidateIntegerStyle(style);
+            NumberFormatInfo info = InfoFor(provider);
+            int status = LongNumber;
+            ulong raw = 0;
+            if (style == NumberStyles.Integer && info == null)
+            {
+                fixed (byte* p = utf8)
+                    status = ParseIntegerStyle(p, p + utf8.Length, signed, bits, maxDigits, out raw);
+            }
+            if (status == LongNumber)
+                status = ParseIntegerUtf16(utf8, style, signed, bits, maxDigits, info, out raw);
+            if (status == NotANumber)
+                throw BadNumber(utf8);
+            if (status == OutOfRange)
+                throw new OverflowException(overflowMessage);
+            return raw;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool TryParseInteger(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        {
+            ValidateIntegerStyle(style);
+            NumberFormatInfo info = InfoFor(provider);
+            int status = LongNumber;
+            raw = 0;
+            if (style == NumberStyles.Integer && info == null)
+            {
+                fixed (byte* p = utf8)
+                    status = ParseIntegerStyle(p, p + utf8.Length, signed, bits, maxDigits, out raw);
+            }
+            if (status == LongNumber)
+                status = ParseIntegerUtf16(utf8, style, signed, bits, maxDigits, info, out raw);
+            if (status == Parsed)
+                return true;
+            raw = 0;
+            return false;
+        }
+
+        private static int ParseIntegerUtf16(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
+        {
+            Span<char> space = stackalloc char[Utf16Space(utf8)];
+            return ParseIntegerCore(Utf16(utf8, space), style, signed, bits, maxDigits, info, true, out raw);
+        }
+
+        // NumberStyles.Integer with the invariant culture's signs, the style
+        // Parse and TryParse take by default, read as .NET's own fast path
+        // reads it: whitespace, a sign, digits, whitespace (and '\0's), in
+        // chars or UTF-8 bytes. The same answers as ParseIntegerCore, without
+        // its scanner, buffer and style tests, and in 32 bits, which on a 6502
+        // is several times faster than 64. A number of 10 significant digits
+        // or more is LongNumber, for ParseIntegerCore to read.
+        private static int ParseIntegerStyle<TChar>(TChar* p, TChar* end, bool signed, int bits, int maxDigits, out ulong raw)
+            where TChar : unmanaged
+        {
+            raw = 0;
+            while (p < end && IsWhite(Unit(p)))
+                p++;
+            bool negative = false;
+            if (p < end && (Unit(p) == '-' || Unit(p) == '+'))
+            {
+                negative = Unit(p) == '-';
+                p++;
+            }
+            TChar* start = p;
+            uint small = 0;
+            byte count = 0; // significant digits: leading zeros aren't
+            for (; p < end; p++)
+            {
+                uint digit = Unit(p) - '0';
+                if (digit > 9)
+                    break;
+                if (count == 9)
+                    return LongNumber;
+                small = small * 10 + digit;
+                if (small != 0)
+                    count++;
+            }
+            if (p == start || !OnlyWhite(p, end))
+                return NotANumber;
+            // At most 999,999,999: past only an 8- or 16-bit type's limit.
+            uint max = bits == 8 ? 0xFFu : bits == 16 ? 0xFFFFu : 0xFFFFFFFFu;
+            if (signed)
+                max = (max >> 1) + (negative ? 1u : 0u);
+            else if (negative && small != 0)
+                return OutOfRange;
+            if (small > max)
+                return OutOfRange;
+            raw = negative ? 0 - (ulong)small : small;
+            return Parsed;
+        }
+
+        // The largest magnitude an integer type holds: a negative signed one
+        // one more. (No 64-bit shift by a variable: a 6502 loops for those.)
+        private static ulong Limit(bool signed, int bits, bool negative)
+        {
+            ulong max = bits == 8 ? 0xFFUL : bits == 16 ? 0xFFFFUL : bits == 32 ? 0xFFFFFFFFUL : 0xFFFFFFFFFFFFFFFFUL;
+            return signed ? (max >> 1) + (negative ? 1UL : 0UL) : max;
+        }
+
+        // A char or UTF-8 byte's value. (sizeof(TChar) is known for each.)
+        private static uint Unit<TChar>(TChar* p) where TChar : unmanaged => sizeof(TChar) == 1 ? *(byte*)p : *(char*)p;
+
+        private static bool IsWhite(uint c) => c == ' ' || c - '\t' <= '\r' - '\t';
+
+        // Only whitespace, then only '\0's, to the end.
+        private static bool OnlyWhite<TChar>(TChar* p, TChar* end) where TChar : unmanaged
+        {
+            while (p < end && IsWhite(Unit(p)))
+                p++;
+            while (p < end && Unit(p) == 0)
+                p++;
+            return p == end;
+        }
+
+        // UTF-8 text as the same text in UTF-16, for parsing it: in `space`
+        // when it is big enough (a char per byte always is), which the caller
+        // stackallocs Utf16Space(utf8) chars for. As .NET decodes it, an
+        // ill-formed sequence is one U+FFFD for each maximal part of a valid
+        // one, so "4\xFFx" reads (and fails) as "4\uFFFDx". Decoded here, not
+        // by Encoding.UTF8, which would cost a small machine 2.5 KB.
+        internal static int Utf16Space(ReadOnlySpan<byte> utf8) => utf8.Length <= 128 ? utf8.Length : 0;
+
+        internal static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space) => Utf16(utf8, space, out _);
+
+        // A FormatException for UTF-8 text, with the text as .NET gives it:
+        // none when the bytes aren't UTF-8.
+        internal static FormatException BadNumber(ReadOnlySpan<byte> utf8)
+        {
+            ReadOnlySpan<char> s = Utf16(utf8, default, out bool valid);
+            return valid ? BadNumber(s) : new FormatException("Input string was not in a correct format.");
+        }
+
+        private static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space, out bool valid)
+        {
+            valid = true;
+            if (space.Length < utf8.Length)
+                space = new char[utf8.Length];
+            int count;
+            fixed (byte* bytes = utf8)
+            fixed (char* chars = space)
+            {
+                byte* p = bytes;
+                byte* end = bytes + utf8.Length;
+                char* o = chars;
+                while (p < end)
+                {
+                    uint b = *p++;
+                    if (b < 0x80)
+                    {
+                        *o++ = (char)b;
+                        continue;
+                    }
+                    // How many bytes follow, and the range the first of them
+                    // must be in: no overlong forms, surrogates or past U+10FFFF.
+                    int more = b >= 0xC2 && b <= 0xDF ? 1 : b >= 0xE0 && b <= 0xEF ? 2 : b >= 0xF0 && b <= 0xF4 ? 3 : 0;
+                    uint low = b == 0xE0 ? 0xA0u : b == 0xF0 ? 0x90u : 0x80u;
+                    uint high = b == 0xED ? 0x9Fu : b == 0xF4 ? 0x8Fu : 0xBFu;
+                    uint c = b & (0x3Fu >> more);
+                    int k = 0;
+                    while (k < more && p < end && *p >= low && *p <= high)
+                    {
+                        c = (c << 6) | (*p++ & 0x3Fu);
+                        low = 0x80;
+                        high = 0xBF;
+                        k++;
+                    }
+                    if (more == 0 || k < more)
+                    {
+                        *o++ = '\uFFFD';
+                        valid = false;
+                    }
+                    else if (c < 0x10000)
+                        *o++ = (char)c;
+                    else
+                    {
+                        *o++ = (char)(0xD7C0 + (c >> 10));
+                        *o++ = (char)(0xDC00 | (c & 0x3FF));
+                    }
+                }
+                count = (int)(o - chars);
+            }
+            return space.Slice(0, count);
+        }
+
+        private static int ParseIntegerCore(ReadOnlySpan<char> s, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, bool utf8, out ulong raw)
         {
             raw = 0;
             if ((style & NumberStyles.AllowHexSpecifier) != 0)
@@ -113,23 +322,34 @@ namespace System
             n.Digits = digits;
             n.Capacity = maxDigits;
             n.Integer = true;
+            n.Utf8 = utf8;
             if (!(info == null ? Scan(s, style, ref n) : s_culture.Scan(s, style, ref n, info)))
                 return NotANumber;
 
             // The digits, then Scale - Count zeros; nothing may follow the point.
             if (n.Scale > maxDigits || n.Scale < n.Count || (!signed && n.Negative) || n.NonZeroTail)
                 return OutOfRange;
-            ulong limit = signed
-                ? (n.Negative ? 1UL << (bits - 1) : (1UL << (bits - 1)) - 1)
-                : (bits == 64 ? 0xFFFFFFFFFFFFFFFFUL : (1UL << bits) - 1);
-            ulong value = 0;
-            for (int i = 0; i < n.Scale; i++)
+            ulong limit = Limit(signed, bits, n.Negative);
+            // At most maxDigits digits. The first 9 always fit in a uint, and up
+            // to 19 in a ulong, so only a 20th can overflow, and the limit is
+            // checked once at the end: no division a digit, and 64-bit
+            // arithmetic only past 9 digits (a 6502 does both a byte or a bit
+            // at a time, thousands of cycles each).
+            int scale = n.Scale;
+            int i = 0;
+            uint small = 0;
+            for (; i < scale && i < 9; i++)
+                small = small * 10 + (i < n.Count ? digits[i] : 0u);
+            ulong value = small;
+            for (; i < scale; i++)
             {
                 uint digit = i < n.Count ? digits[i] : 0u;
-                if (value > (limit - digit) / 10)
+                if (i == 19 && (value > ulong.MaxValue / 10 || value == ulong.MaxValue / 10 && digit > ulong.MaxValue % 10))
                     return OutOfRange;
                 value = value * 10 + digit;
             }
+            if (value > limit)
+                return OutOfRange;
             raw = n.Negative ? 0 - value : value;
             return Parsed;
         }
@@ -548,7 +768,7 @@ namespace System
         internal static ulong ParseFloat(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, IFormatProvider provider)
         {
             ValidateFloatStyle(style);
-            if (!ParseFloatCore(s, style, format, InfoFor(provider), out ulong bits))
+            if (!ParseFloatCore(s, style, format, InfoFor(provider), false, out ulong bits))
                 throw BadNumber(s);
             return bits;
         }
@@ -557,15 +777,33 @@ namespace System
         internal static bool TryParseFloat(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, IFormatProvider provider, out ulong bits)
         {
             ValidateFloatStyle(style);
-            return ParseFloatCore(s, style, format, InfoFor(provider), out bits);
+            return ParseFloatCore(s, style, format, InfoFor(provider), false, out bits);
         }
 
-        private static bool ParseFloatCore(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, NumberFormatInfo info, out ulong bits)
+        // The same from UTF-8, read as UTF-16 (see Utf16).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static ulong ParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider provider)
+        {
+            if (!TryParseFloat(utf8, style, format, provider, out ulong bits))
+                throw BadNumber(utf8);
+            return bits;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool TryParseFloat(ReadOnlySpan<byte> utf8, NumberStyles style, FloatFormat format, IFormatProvider provider, out ulong bits)
+        {
+            ValidateFloatStyle(style);
+            Span<char> space = stackalloc char[Utf16Space(utf8)];
+            return ParseFloatCore(Utf16(utf8, space), style, format, InfoFor(provider), true, out bits);
+        }
+
+        private static bool ParseFloatCore(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, NumberFormatInfo info, bool utf8, out ulong bits)
         {
             byte* digits = stackalloc byte[format.MaxDigits];
             NumberText n = default;
             n.Digits = digits;
             n.Capacity = format.MaxDigits;
+            n.Utf8 = utf8;
             if (info == null ? Scan(s, style, ref n) : s_culture.Scan(s, style, ref n, info))
             {
                 bits = ToFloat(ref n, format);

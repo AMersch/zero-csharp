@@ -351,8 +351,9 @@ public static class Catch
 
             Exception error = mark.Exception;
             // Set by the first lock taken inside a Catch.Run: a program that
-            // catches but never locks has none of the code.
-            if (locks.Count != 0)
+            // catches but never locks has none of the code. More may be
+            // allocated even when every lock was left: freed there too.
+            if (locks.Count != 0 || locks.More != null)
                 s_locksAfter(&locks, error != null);
             if (error == null)
             {

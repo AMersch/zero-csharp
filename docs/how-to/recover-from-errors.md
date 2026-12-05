@@ -169,6 +169,12 @@ It counts each time a lock was taken: one already held before `Catch.Run` and ta
 held once again after it. What a `Catch.Run` that returned still holds passes to the `Catch.Run` around
 it, as open files do.
 
+`Catch.Run` can't see `finally` blocks, so it leaves every lock taken inside and not left, not only
+those a `lock` block or a `finally` would have left. A lock taken inside the callback and meant to be
+left after `Catch.Run`, with `Monitor.Exit` or `Lock.Exit` there, is already left after a throw, and
+that `Exit` stops the program as one for a lock not held. Take such a lock before `Catch.Run`
+instead.
+
 `SemaphoreSlim` is left alone. It has no holder: a `Release` from another thread or fiber than the
 `Wait` is how it hands out work, so `Catch.Run` can't tell a `Release` a throw skipped from one that
 another thread is still to make. Releasing for you could add a slot nobody freed, and the next `Wait`

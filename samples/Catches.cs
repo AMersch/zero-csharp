@@ -42,6 +42,27 @@ public static class Program
 {
     static int s_failed;
 
+    // Takes many[index..] one inside the other, each left by a finally
+    // block, and throws (or returns) inside the last.
+    static void HoldAll(object[] many, int index, bool throwAtEnd)
+    {
+        if (index == many.Length)
+        {
+            if (throwAtEnd)
+                throw new IOException("all held");
+            return;
+        }
+        System.Threading.Monitor.Enter(many[index]);
+        try
+        {
+            HoldAll(many, index + 1, throwAtEnd);
+        }
+        finally
+        {
+            System.Threading.Monitor.Exit(many[index]);
+        }
+    }
+
     static void Check(bool ok, string what)
     {
         if (ok)
@@ -774,13 +795,20 @@ public static class Program
         gate.Exit();
         Check(e is IOException && stillHeld && !gate.IsHeldByCurrentThread, "a lock held before Catch.Run stays held, once");
 
-        // Left inside a nested Catch.Run that returned, then a throw: the
-        // outer Catch.Run leaves it. (.NET doesn't: Enter without a finally
-        // block to Exit stays held.)
+        // Taken inside a nested Catch.Run that returned, to be left by a
+        // finally block the throw skips: the outer Catch.Run leaves it (on
+        // .NET, the finally block does).
         e = Catch.Run(() =>
         {
-            Catch.Run(() => System.Threading.Monitor.Enter(monitored));
-            throw new IOException("after the inner Run");
+            try
+            {
+                Catch.Run(() => System.Threading.Monitor.Enter(monitored));
+                throw new IOException("after the inner Run");
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(monitored);
+            }
         });
         Check(e is IOException && !System.Threading.Monitor.IsEntered(monitored), "what a returned Catch.Run still held is left by the one around it");
 
@@ -800,16 +828,21 @@ public static class Program
 
         // More locks than a Catch.Run keeps in its own frame (four).
         object[] many = [new object(), new object(), new object(), new object(), new object(), new object()];
-        e = Catch.Run(() =>
-        {
-            foreach (object o in many)
-                System.Threading.Monitor.Enter(o);
-            throw new IOException("six held");
-        });
+        e = Catch.Run(() => HoldAll(many, 0, throwAtEnd: true));
         bool anyHeld = false;
         foreach (object o in many)
             anyHeld |= System.Threading.Monitor.IsEntered(o);
         Check(e is IOException && !anyHeld, "six locks held at the throw are all left");
+        // Six taken and left, 100 times: the list past the four is freed
+        // each time, not only after a throw.
+        int clean = 0;
+        for (int i = 0; i < 100; i++)
+            if (Catch.Run(() => HoldAll(many, 0, throwAtEnd: false)) == null)
+                clean++;
+        anyHeld = false;
+        foreach (object o in many)
+            anyHeld |= System.Threading.Monitor.IsEntered(o);
+        Check(clean == 100 && !anyHeld, "and six taken and left in a Catch.Run that returns, 100 times");
 
         // Fibers: each has its own Catch.Run, even across a yield.
         string first = null, second = null;

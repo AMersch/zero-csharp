@@ -101,6 +101,7 @@ ok   a lock held before Catch.Run stays held, once
 ok   what a returned Catch.Run still held is left by the one around it
 ok   a lock left inside isn't left again after the throw
 ok   six locks held at the throw are all left
+ok   and six taken and left in a Catch.Run that returns, 100 times
 ok   each fiber's throw comes back to its own Catch.Run
 ok   a fiber's throw leaves its own locks, not another fiber's
 ok   Average of no items throws

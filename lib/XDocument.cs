@@ -3750,7 +3750,7 @@ namespace System.Xml.Linq
                 if (_names.TryGetValue(name, out XName found))
                     return found;
                 // Out of memory here throws into a Catch.Run, which leaves
-                // s_lock (Catch.cs, "locks"); the table is unchanged.
+                // s_lock (Catch.cs, "locks"); the table keeps the names it had.
                 XName created;
                 using (System.Runtime.ObjectAllocator.Lasting())
                 {

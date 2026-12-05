@@ -1,2 +1,2 @@
-sum of 0..99: 4950
+sum of 600 bytes counting from 0: 69108
 sum of "zero": 448

@@ -58,12 +58,14 @@ namespace System.Text
 
         public static Encoding UTF32 => Utf32.Value;
 
-        // 65001, 20127, 28591, 1200, 1201, 12000 or 12001; any other code page
-        // throws, as in .NET without an encoding provider.
+        // 65001, 20127, 28591, 1200, 1201, 12000 or 12001, and 0 for Default;
+        // any other code page throws what .NET throws without an encoding
+        // provider.
         public static Encoding GetEncoding(int codepage)
         {
             switch (codepage)
             {
+                case 0: return Default;
                 case 65001: return UTF8;
                 case 20127: return ASCII;
                 case 28591: return Latin1;
@@ -74,10 +76,22 @@ namespace System.Text
             }
             if ((uint)codepage > 65535)
                 throw new ArgumentOutOfRangeException(nameof(codepage), "Valid values are between 0 and 65535, inclusive.");
+            // The default ANSI, OEM, Mac and thread code pages and symbol.
+            if (codepage is 1 or 2 or 3 or 42)
+                throw new ArgumentException(codepage + " is not a supported code page.", nameof(codepage));
+            if (codepage == 65000)
+                throw new NotSupportedException(NoUtf7);
             throw new NotSupportedException("No data is available for encoding " + codepage + "." + NoProvider);
         }
 
         private const string NoProvider = " For information on defining a custom encoding, see the documentation for the Encoding.RegisterProvider method.";
+        private const string NoUtf7 = "Support for UTF-7 is disabled. See https://aka.ms/dotnet-warnings/SYSLIB0001 for more information.";
+
+        // The names .NET knows UTF-7 by: GetEncoding throws NotSupportedException
+        // for them, not ArgumentException.
+        internal static bool IsUtf7Name(string name)
+            => NameIs(name, "utf-7") || NameIs(name, "unicode-1-1-utf-7") || NameIs(name, "unicode-2-0-utf-7")
+                || NameIs(name, "csunicode11utf7");
 
         // By the names .NET knows these encodings by, ignoring case:
         // "utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16BE", "utf-32", ...
@@ -86,6 +100,8 @@ namespace System.Text
             if (name == null)
                 throw new ArgumentNullException(nameof(name));
             Encoding found = Find(name);
+            if (found == null && IsUtf7Name(name))
+                throw new NotSupportedException(NoUtf7);
             if (found == null)
                 throw new ArgumentException("'" + name + "' is not a supported encoding name." + NoProvider, nameof(name));
             return found;

@@ -2009,7 +2009,11 @@ namespace System.Xml.Linq
 #else
                 // No catch in zero mode: an encoding zerocore doesn't have
                 // keeps the default, as .NET's swallowed ArgumentException does.
+                // UTF-7 throws NotSupportedException there, which .NET lets
+                // through: GetEncoding throws it here too.
                 Encoding declared = Encoding.Find(_declaration.Encoding);
+                if (declared == null && Encoding.IsUtf7Name(_declaration.Encoding))
+                    declared = Encoding.GetEncoding(_declaration.Encoding);
                 if (declared != null)
                     ws.Encoding = declared;
 #endif

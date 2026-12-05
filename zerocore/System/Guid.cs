@@ -57,8 +57,14 @@ namespace System
             // Every target here is little-endian, as .NET's layout of the fields is.
             unsafe
             {
-                // SAFETY: b holds exactly 16 bytes, the size of a Guid.
-                this = Unsafe.ReadUnaligned<Guid>(in MemoryMarshal.GetReference(b));
+                // SAFETY: b holds exactly 16 bytes, the size of a Guid, read
+                // as four ints (a Guid's own alignment) at any address.
+                ref byte from = ref MemoryMarshal.GetReference(b);
+                ref int word = ref Unsafe.As<Guid, int>(ref this);
+                word = Unsafe.ReadUnaligned<int>(in from);
+                Unsafe.Add(ref word, 1) = Unsafe.ReadUnaligned<int>(in Unsafe.Add(ref from, 4));
+                Unsafe.Add(ref word, 2) = Unsafe.ReadUnaligned<int>(in Unsafe.Add(ref from, 8));
+                Unsafe.Add(ref word, 3) = Unsafe.ReadUnaligned<int>(in Unsafe.Add(ref from, 12));
             }
             if (bigEndian)
                 this = Swapped();
@@ -191,8 +197,15 @@ namespace System
         {
             unsafe
             {
-                // SAFETY: every caller has checked d.Length >= 16, a Guid's size.
-                Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(d), bigEndian ? Swapped() : this);
+                // SAFETY: every caller has checked d.Length >= 16, a Guid's
+                // size, written as four ints at any address.
+                Guid g = bigEndian ? Swapped() : this;
+                ref int word = ref Unsafe.As<Guid, int>(ref g);
+                ref byte to = ref MemoryMarshal.GetReference(d);
+                Unsafe.WriteUnaligned(ref to, word);
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref to, 4), Unsafe.Add(ref word, 1));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref to, 8), Unsafe.Add(ref word, 2));
+                Unsafe.WriteUnaligned(ref Unsafe.Add(ref to, 12), Unsafe.Add(ref word, 3));
             }
         }
 

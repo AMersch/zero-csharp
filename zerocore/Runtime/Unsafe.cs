@@ -69,11 +69,57 @@ namespace System.Runtime.CompilerServices
 
         // A T at any address, aligned or not: what BinaryPrimitives reads and
         // writes file formats with.
+#if STRICT_ALIGNMENT
+        // The microcontrollers (Cortex-M, and RISC-V from the same bitcode):
+        // NativeAOT-LLVM gives every load and store the type's own alignment,
+        // ignoring the unaligned. prefix the intrinsics carry (and turning a
+        // small cpblk into one wide load), so an 8-byte read at an odd address
+        // becomes an ldrd, which faults on Cortex-M, and a 4-byte one a plain
+        // lw, which the Pico 2's Hazard3 cores trap on. Byte by byte, LLVM
+        // knows the address can be anything: Cortex-M then reads with
+        // unaligned ldr, which it allows, and RISC-V with single bytes.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static T ReadUnaligned<T>(ref readonly byte source)
+        {
+            T value = default!;
+            CopyBytes(ref As<T, byte>(ref value), ref AsRef(in source), sizeof(T));
+            return value;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void WriteUnaligned<T>(ref byte destination, T value)
+        {
+            CopyBytes(ref destination, ref As<T, byte>(ref value), sizeof(T));
+        }
+
+        // Up to 8 bytes (sizeof(T) is known per T, so the test folds), the
+        // loop is inlined and becomes one unaligned ldr on Cortex-M; a bigger
+        // value (a Guid) shares one loop instead of a copy of it per type.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void CopyBytes(ref byte to, ref byte from, int count)
+        {
+            if (count > 8)
+            {
+                CopyBytesOutOfLine(ref to, ref from, count);
+                return;
+            }
+            for (int i = 0; i < count; i++)
+                AddByteOffset(ref to, i) = AddByteOffset(ref from, i);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void CopyBytesOutOfLine(ref byte to, ref byte from, int count)
+        {
+            for (int i = 0; i < count; i++)
+                AddByteOffset(ref to, i) = AddByteOffset(ref from, i);
+        }
+#else
         [Intrinsic]
         public static T ReadUnaligned<T>(ref readonly byte source) => ReadUnaligned<T>(in source);
 
         [Intrinsic]
         public static void WriteUnaligned<T>(ref byte destination, T value) => WriteUnaligned(ref destination, value);
+#endif
     }
 
     public static unsafe partial class RuntimeHelpers

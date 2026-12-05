@@ -1087,6 +1087,34 @@ test_strip_symbols() {
     pass "$name"
 }
 
+# A program stopped by a throw nothing caught prints where it was, one line
+# of offsets under the message (Environment.FailFast): in Debug builds, and in
+# others with StackTraceSupport=true, .NET's property. A Release build leaves
+# the line out (bflat --feature), so it doesn't grow unasked.
+test_crash_trace() {
+    local name="crash trace" dir exe out config
+    can_build "$name" || return
+    dir=$(fixture crashtrace)
+    for config in Debug Release-on Release; do
+        case "$config" in
+            Debug)      run_in "$dir" crashtrace-debug build -v:n ;;
+            Release-on) run_in "$dir" crashtrace-release-on build -c Release -v:n -p:StackTraceSupport=true ;;
+            Release)    run_in "$dir" crashtrace-release build -c Release -v:n ;;
+        esac || { fail "$name" "$config: dotnet build failed"; return; }
+        exe=$(exe "$dir/bin/${config%-on}/$TFM/crashtrace")
+        out=$("$exe" 2>&1 | tr -d '\r')
+        if [[ "$out" != *"Unhandled exception: stopped on purpose"* ]]; then fail "$name" "$config: no message: '$out'"; return; fi
+        if [ "$config" = Release ]; then
+            if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG"; then fail "$name" "Release: bflat wasn't given the feature switch"; return; fi
+            if grep -q '^at ' <<< "$out"; then fail "$name" "Release: printed a trace: '$out'"; return; fi
+        else
+            if grep -q 'bflat arguments:.*Zero.Diagnostics.CrashTrace=false' "$LOG"; then fail "$name" "$config: bflat was given the switch off"; return; fi
+            if ! grep -qE '^at( \+0x[0-9a-f]+)+$' <<< "$out"; then fail "$name" "$config: no trace under the message: '$out'"; return; fi
+        fi
+    done
+    pass "$name"
+}
+
 # ZeroIdeographOrders=false leaves out Chinese's own order of ideographs
 # (bflat --feature): zh-CN then sorts them by radical and strokes, and the
 # program is smaller.
@@ -2067,7 +2095,8 @@ test_failure_keeps_output() {
     if ! run_in "$dir" failfast build; then fail "$name" "dotnet build failed"; return; fi
     run_limited 30 "$WORK/failfast.out" "$(exe "$dir/bin/Debug/$TFM/failfast")"
     status=$?
-    out=$(tr -d '\r' < "$WORK/failfast.out")
+    # Debug builds add a trace ("at +0x...") under the message; not checked here.
+    out=$(tr -d '\r' < "$WORK/failfast.out" | grep -v '^at +0x')
     if [ "$status" -eq 0 ]; then fail "$name" "exit 0: $out"; return; fi
     if [ "$out" != "a b c IndexOutOfRangeException" ]; then fail "$name" "printed '$out'"; return; fi
     pass "$name"
@@ -3187,7 +3216,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
+    bflat_failure_fails_the_build size strip_symbols crash_trace ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder

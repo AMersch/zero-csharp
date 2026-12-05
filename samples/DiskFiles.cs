@@ -47,7 +47,7 @@ public static class Program
 
         // Bytes come back as they went in, newlines and carriage returns too.
         byte[] raw = { 10, 13, 0xE9, 0, 65, 13, 10 };
-        Check("WriteAllBytes", File.WriteAllBytes(Path, raw));
+        Check("WriteAllBytes", File.TryWriteAllBytes(Path, raw));
         Check("it exists now", File.Exists(Path));
         File input = File.OpenRead(Path);
         byte[] store = new byte[16];
@@ -67,8 +67,8 @@ public static class Program
         unsafe { input.Close(); }
 
         // Writing and appending.
-        Check("WriteAllText", File.WriteAllText(Path, "first\n"));
-        Check("AppendAllText", File.AppendAllText(Path, "second\n"));
+        Check("WriteAllText", File.TryWriteAllText(Path, "first\n"));
+        Check("AppendAllText", File.TryAppendAllText(Path, "second\n"));
         input = File.OpenRead(Path);
         Check("both lines are there", input.Length == 13);
         unsafe { input.Close(); }

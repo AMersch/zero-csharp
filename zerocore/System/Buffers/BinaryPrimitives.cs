@@ -723,38 +723,15 @@ namespace System.Buffers.Binary
         }
 
         // A value from or to the start of a span (its length already
-        // checked), at any address. In the WASM build, which DOS, the C64
-        // and the microcontrollers share, NativeAOT-LLVM gives
-        // Unsafe.ReadUnaligned and WriteUnaligned the type's natural
-        // alignment, so LLVM is free to use instructions that need it: on a
-        // Cortex-M a ulong at an odd address became an LDRD/STRD, and a
-        // float a VLDR/VSTR, which fault. Copying bytes tells LLVM the
-        // alignment is 1; it still loads whole words where that's safe.
+        // checked), at any address (Unsafe's unaligned access copies bytes
+        // where the compiler would assume alignment).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static T Load<T>(ReadOnlySpan<byte> source) where T : unmanaged
-        {
-#if WASM
-            T value;
-            byte* to = (byte*)&value;
-            for (int i = 0; i < sizeof(T); i++)
-                to[i] = source[i];
-            return value;
-#else
-            return Unsafe.ReadUnaligned<T>(ref MemoryMarshal.GetReference(source));
-#endif
-        }
+            => Unsafe.ReadUnaligned<T>(ref MemoryMarshal.GetReference(source));
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static void Store<T>(Span<byte> destination, T value) where T : unmanaged
-        {
-#if WASM
-            byte* from = (byte*)&value;
-            for (int i = 0; i < sizeof(T); i++)
-                destination[i] = from[i];
-#else
-            Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(destination), value);
-#endif
-        }
+            => Unsafe.WriteUnaligned(ref MemoryMarshal.GetReference(destination), value);
 
         private static void TooShort() => Environment.FailFast("BinaryPrimitives: the span is too short for the value");
     }

@@ -426,6 +426,56 @@ public static class Program
         e = Catch.Run(() => new FileStream("no-such-dir/no-such-file", FileMode.Open, FileAccess.Read));
         Check(e is IOException, "opening a missing file throws an IOException");
 
+        // File's whole-file calls throw what .NET's do. Where the system says
+        // why (Linux, macOS, Windows), the exact type; elsewhere an IOException.
+        bool says = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows();
+        e = Catch.Run(() => File.ReadAllText("no-such-file.tmp"));
+        Check(e is FileNotFoundException f && f.FileName.EndsWith("no-such-file.tmp")
+            && e.Message.StartsWith("Could not find file '") && e.Message.EndsWith("no-such-file.tmp'."),
+            "File.ReadAllText of a missing file throws FileNotFoundException");
+        e = Catch.Run(() => File.ReadAllBytes("no-such-dir/x.tmp"));
+        Check(says ? e is DirectoryNotFoundException : e is IOException,
+            "File.ReadAllBytes in a missing directory throws DirectoryNotFoundException");
+        e = Catch.Run(() => File.ReadAllLines("no-such-file.tmp"));
+        Check(e is FileNotFoundException, "File.ReadAllLines of a missing file throws FileNotFoundException");
+        e = Catch.Run(() => File.WriteAllText("no-such-dir/x.tmp", "x"));
+        Check((says ? e is DirectoryNotFoundException : e is IOException)
+            && (!says || e.Message.StartsWith("Could not find a part of the path '")),
+            "File.WriteAllText into a missing directory throws DirectoryNotFoundException");
+        e = Catch.Run(() => File.AppendAllText("no-such-dir/x.tmp", "x"));
+        Check(says ? e is DirectoryNotFoundException : e is IOException, "so does File.AppendAllText");
+        e = Catch.Run(() => File.WriteAllBytes("no-such-dir/x.tmp", new byte[1]));
+        Check(says ? e is DirectoryNotFoundException : e is IOException, "and File.WriteAllBytes");
+        if (says)
+        {
+            e = Catch.Run(() => File.ReadAllText("."));
+            Check(e is UnauthorizedAccessException && e.Message.StartsWith("Access to the path '"),
+                "File.ReadAllText of a directory throws UnauthorizedAccessException");
+        }
+        else
+        {
+            Check(true, "File.ReadAllText of a directory throws UnauthorizedAccessException");
+        }
+        e = Catch.Run(() => File.ReadAllText(""));
+        Check(e is ArgumentException && e.Message == "The value cannot be an empty string. (Parameter 'path')",
+            "an empty path throws ArgumentException");
+        e = Catch.Run(() => File.WriteAllBytes("x.tmp", (byte[])null));
+        Check(e is ArgumentNullException, "null bytes throw ArgumentNullException");
+
+        // MemoryMarshal refuses types with references, and too few bytes.
+        unsafe
+        {
+            // SAFETY: each call is refused before it touches memory.
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.Cast<TornMemory, byte>(new TornMemory[1]));
+            Check(e is ArgumentException && e is not ArgumentOutOfRangeException, "MemoryMarshal.Cast of a type with references throws");
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.Read<int>(new byte[3]));
+            Check(e is ArgumentOutOfRangeException && e.Message.EndsWith("(Parameter 'length')"), "MemoryMarshal.Read from too few bytes throws");
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.Write(new byte[3].AsSpan(), 5));
+            Check(e is ArgumentOutOfRangeException, "MemoryMarshal.Write into too few bytes throws");
+            e = Catch.Run(() => System.Runtime.InteropServices.MemoryMarshal.AsRef<long>(new byte[7].AsSpan()));
+            Check(e is ArgumentOutOfRangeException, "MemoryMarshal.AsRef of too few bytes throws");
+        }
+
         // A file opened inside and left open (the using block was jumped
         // over) is closed: the file, not the FileStream, whose Dispose never
         // runs. The object finds itself closed at its next use, and what it

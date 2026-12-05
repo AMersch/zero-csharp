@@ -68,11 +68,14 @@ the same conversion (`op_Implicit`). The F# example uses `string`'s `Split`, whi
 as a new string, as it does in .NET.
 
 `lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
-`IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
-forms, `Count`, `CommonPrefixLength`, `Replace` in place or into another span, `Trim` with given
-characters, `IsWhiteSpace`, `EnumerateLines` and `EnumerateRunes`. When a program needs the parts of
-a line all at once, `Split` and `SplitAny` write each part's `Range` into a `Span<Range>` the caller
-provides (`stackalloc Range[8]`), with .NET's `StringSplitOptions`.
+`IndexOf`, `LastIndexOf`, `Contains`, `StartsWith`, `EndsWith` and `SequenceCompareTo` for spans of
+any `T` (`ReadOnlySpan<int>.Contains(7)`), `IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange`
+and their `LastIndexOf…` and `Contains…` forms, `Count`, `CommonPrefixLength`, `Replace` in place
+or into another span, `Trim` with given characters, `IsWhiteSpace`, `EnumerateLines` and
+`EnumerateRunes`. When a program needs the parts of a line all at once, `Split` and `SplitAny` write
+each part's `Range` into a `Span<Range>` the caller provides (`stackalloc Range[8]`), with .NET's
+`StringSplitOptions`. `MemoryMarshal` has .NET's `Cast`, `AsBytes`, `Read`, `Write`, `TryRead`,
+`TryWrite` and `AsRef`, to see a span's bytes as other types in place.
 
 ## New strings
 
@@ -84,13 +87,6 @@ inside [`Arena.AllocateObjectsHere`](memory.html#ordinary-objects-in-an-arena) i
 frees it with everything else when it is reset. So `s.Trim()` or `line.Split(',')` in a loop that
 runs for the program's life should either work on spans (`s.AsSpan().Trim()`,
 `line.AsSpan().Split(',')`) or put each round's strings in an arena it resets.
-
-`lib/SpanSearch.cs` has more of .NET's `MemoryExtensions`, again without allocating:
-`IndexOfAny`, `IndexOfAnyExcept`, `IndexOfAnyInRange` and their `LastIndexOf…` and `Contains…`
-forms, `Count`, `CommonPrefixLength`, `Replace` in place or into another span, `Trim` with given
-characters, `IsWhiteSpace`, `EnumerateLines` and `EnumerateRunes`. When a program needs the parts of
-a line all at once, `Split` and `SplitAny` write each part's `Range` into a `Span<Range>` the caller
-provides (`stackalloc Range[8]`), with .NET's `StringSplitOptions`.
 
 Parsing works on spans too. `int.Parse`, `double.TryParse` and the other numbers' `Parse` and
 `TryParse` take a `ReadOnlySpan<char>` as well as a string, and read what .NET reads in the invariant

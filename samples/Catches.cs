@@ -319,6 +319,8 @@ public static class Program
         Check(e is ArrayTypeMismatchException, "and Tensor.Create");
         e = Catch.Run(static () => { Tensor.Create(Objects(), 0, [1], []).Fill(Boxed(1)); });
         Check(e is ArrayTypeMismatchException, "and Tensor.Create over part of it");
+        e = Catch.Run(static () => { Tensor.Create(Words, 0, [Opaque(int.MaxValue), int.MaxValue, int.MaxValue], []); });
+        Check(e is ArgumentOutOfRangeException, "a tensor shape whose size overflows throws ArgumentOutOfRangeException");
         e = Catch.Run(static () => { ReadOnlySpan<object> r = Objects(); Words[0] = (string)r[0]; });
         Check(e == null, "a ReadOnlySpan<object> over it is fine");
         e = Catch.Run(static () => { Span<object> s = RealObjects(); s[0] = Boxed(Numbers); });

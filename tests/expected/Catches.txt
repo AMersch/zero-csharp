@@ -34,6 +34,7 @@ ok   and a TensorSpan<object> over it
 ok   and AsTensorSpan
 ok   and Tensor.Create
 ok   and Tensor.Create over part of it
+ok   a tensor shape whose size overflows throws ArgumentOutOfRangeException
 ok   a ReadOnlySpan<object> over it is fine
 ok   and so is a Span<object> over an object[]
 ok   copying an object[] of strings into a string[] works, as in .NET

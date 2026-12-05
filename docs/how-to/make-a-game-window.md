@@ -234,6 +234,14 @@ can't be mixed up with another kind of handle. A C union like `SDL_Event` is a s
 `[StructLayout(LayoutKind.Explicit, Size = ...)]` and its fields at their offsets, each marked
 `safe`.
 
+.NET 11's `[ExtendedLayout(ExtendedLayoutKind.CStruct)]` and `CUnion` say "lay this out as C
+would" without the offsets, but the native compilers don't know them yet: Linux, Windows,
+macOS and the other bflat targets lay out neither, and the C64, X16, Pico 2 and Uno R4 lay out
+`CStruct` only. A program that uses such a type there doesn't build: ZeroCSharp.Sdk stops with
+`ZERO022`, naming it. Declaring one is fine, so code can use it on `ZeroTarget=dotnet` only,
+which lays out both. For code that builds everywhere, use `LayoutKind.Sequential` (C's order and alignment
+for fields of primitive types) and `LayoutKind.Explicit`.
+
 ### Linking: ZeroLinkLibrary
 
 The project names the C library with a `ZeroLinkLibrary` item:

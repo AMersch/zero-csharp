@@ -341,6 +341,18 @@ namespace System.Runtime.InteropServices
         public FieldOffsetAttribute(int offset) { }
     }
 
+    public enum ExtendedLayoutKind
+    {
+        CStruct = 0,
+        CUnion = 1,
+    }
+
+    [AttributeUsage(AttributeTargets.Struct, Inherited = false)]
+    public sealed class ExtendedLayoutAttribute : Attribute
+    {
+        public ExtendedLayoutAttribute(ExtendedLayoutKind layoutKind) { }
+    }
+
     public sealed class DllImportAttribute : Attribute
     {
         public DllImportAttribute(string dllName) { }

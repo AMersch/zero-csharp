@@ -24,6 +24,15 @@ public struct TornMemory
     public int Length;
 }
 
+// A Dictionary and a HashSet made in an arena with a budget, kept across
+// Catch.Runs.
+public struct HalfMade
+{
+    public Arena TableMemory, SetMemory;
+    public Dictionary<int, int> Table;
+    public HashSet<int> Set;
+}
+
 public struct Counter
 {
     public int Calls;
@@ -41,6 +50,27 @@ public ref struct Abandoned
 public static class Program
 {
     static int s_failed;
+
+    // Takes many[index..] one inside the other, each left by a finally
+    // block, and throws (or returns) inside the last.
+    static void HoldAll(object[] many, int index, bool throwAtEnd)
+    {
+        if (index == many.Length)
+        {
+            if (throwAtEnd)
+                throw new IOException("all held");
+            return;
+        }
+        System.Threading.Monitor.Enter(many[index]);
+        try
+        {
+            HoldAll(many, index + 1, throwAtEnd);
+        }
+        finally
+        {
+            System.Threading.Monitor.Exit(many[index]);
+        }
+    }
 
     static void Check(bool ok, string what)
     {
@@ -638,6 +668,37 @@ public static class Program
         unsafe { request.Reset(); } // SAFETY: nothing from the arena is kept
         // docs:end
         Check(tooBig is OutOfMemoryException && request.Used == 0, "an object scope past its arena's maxCapacity throws OutOfMemoryException");
+
+        // A Dictionary or HashSet that runs out between its first two arrays
+        // keeps neither: empty and usable after, not half made. Each has an
+        // arena of its own: 1,103 buckets (4.4 KB) fit its budget; 1,103
+        // entries (13-18 KB) don't.
+        var half = new HalfMade
+        {
+            TableMemory = Arena.Create(1024, maxCapacity: 8192),
+            SetMemory = Arena.Create(1024, maxCapacity: 8192),
+        };
+        unsafe
+        {
+            // SAFETY: the collections are used only until the Destroys below
+            using (half.TableMemory.AllocateObjectsHere())
+                half.Table = new Dictionary<int, int>();
+            using (half.SetMemory.AllocateObjectsHere())
+                half.Set = new HashSet<int>();
+        }
+        Exception tableOut = Catch.Run(ref half, static (ref HalfMade h) => h.Table.EnsureCapacity(1000));
+        Exception setOut = Catch.Run(ref half, static (ref HalfMade h) => h.Set.EnsureCapacity(1000));
+        bool halfUsable = false;
+        Exception afterHalf = Catch.Run(ref half, (ref HalfMade h) =>
+        {
+            bool empty = h.Table.Count == 0 && !h.Table.ContainsKey(1) && h.Set.Count == 0 && !h.Set.Contains(1);
+            h.Table.Add(1, 2);
+            h.Set.Add(3);
+            halfUsable = empty && h.Table[1] == 2 && h.Set.Contains(3);
+        });
+        unsafe { half.TableMemory.Destroy(); half.SetMemory.Destroy(); } // SAFETY: the collections aren't used after this
+        Check(tableOut is OutOfMemoryException && setOut is OutOfMemoryException && afterHalf == null && halfUsable,
+            "a Dictionary or HashSet out of memory between its first arrays is empty and usable after");
         // (One request first: it makes the lambda's delegate.)
         OverBudget(request);
         bytesBefore = GC.GetTotalAllocatedBytes();
@@ -731,12 +792,124 @@ public static class Program
         unsafe { gone.Frame.Destroy(); } // SAFETY: nothing from it is used after this
         unsafe { attempts.Destroy(); } // SAFETY: nothing from it is used after this
 
+        // Locks: a throw skips lock's finally block, so Catch.Run leaves what
+        // its callback took and didn't. Without that, the next Enter, on
+        // any thread, would wait forever.
+        // docs:locks
+        var gate = new System.Threading.Lock();
+        e = Catch.Run(() =>
+        {
+            lock (gate)
+                throw new IOException("while holding the lock");
+        });
+        // gate is free again: another thread can take it
+        // docs:end
+        bool takenThere = System.Threading.Tasks.Task.RunOnThread(() =>
+        {
+            bool taken = gate.TryEnter();
+            if (taken)
+                gate.Exit();
+            return taken;
+        }).Result;
+        Check(e is IOException && !gate.IsHeldByCurrentThread && takenThere, "a throw inside lock (a Lock) leaves the lock");
+
+        object monitored = new object();
+        e = Catch.Run(() =>
+        {
+            lock (monitored)
+                throw new IOException("while holding the monitor");
+        });
+        Check(e is IOException && !System.Threading.Monitor.IsEntered(monitored), "and inside lock on an object (Monitor)");
+
+        // Taken before Catch.Run and again inside: back to held once.
+        gate.Enter();
+        e = Catch.Run(() =>
+        {
+            lock (gate)
+            {
+                lock (gate)
+                    throw new IOException("twice inside");
+            }
+        });
+        bool stillHeld = gate.IsHeldByCurrentThread;
+        gate.Exit();
+        Check(e is IOException && stillHeld && !gate.IsHeldByCurrentThread, "a lock held before Catch.Run stays held, once");
+
+        // Taken inside a nested Catch.Run that returned, to be left by a
+        // finally block the throw skips: the outer Catch.Run leaves it (on
+        // .NET, the finally block does).
+        e = Catch.Run(() =>
+        {
+            try
+            {
+                Catch.Run(() => System.Threading.Monitor.Enter(monitored));
+                throw new IOException("after the inner Run");
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(monitored);
+            }
+        });
+        Check(e is IOException && !System.Threading.Monitor.IsEntered(monitored), "what a returned Catch.Run still held is left by the one around it");
+
+        // A lock left normally inside is off the list: a later throw doesn't
+        // leave it again.
+        e = Catch.Run(() =>
+        {
+            lock (gate) { }
+            gate.Enter();
+            gate.Exit();
+            throw new IOException("after leaving");
+        });
+        gate.Enter();
+        bool mine = gate.IsHeldByCurrentThread;
+        gate.Exit();
+        Check(e is IOException && mine && !gate.IsHeldByCurrentThread, "a lock left inside isn't left again after the throw");
+
+        // More locks than a Catch.Run keeps in its own frame (four).
+        object[] many = [new object(), new object(), new object(), new object(), new object(), new object()];
+        e = Catch.Run(() => HoldAll(many, 0, throwAtEnd: true));
+        bool anyHeld = false;
+        foreach (object o in many)
+            anyHeld |= System.Threading.Monitor.IsEntered(o);
+        Check(e is IOException && !anyHeld, "six locks held at the throw are all left");
+        // Six taken and left, 100 times: the list past the four is freed
+        // each time, not only after a throw.
+        int clean = 0;
+        for (int i = 0; i < 100; i++)
+            if (Catch.Run(() => HoldAll(many, 0, throwAtEnd: false)) == null)
+                clean++;
+        anyHeld = false;
+        foreach (object o in many)
+            anyHeld |= System.Threading.Monitor.IsEntered(o);
+        Check(clean == 100 && !anyHeld, "and six taken and left in a Catch.Run that returns, 100 times");
+
         // Fibers: each has its own Catch.Run, even across a yield.
         string first = null, second = null;
         Fiber.Spawn(0, _ => { first = Catch.Run(() => { Fiber.Yield(); throw new IOException("one"); })?.Message; });
         Fiber.Spawn(0, _ => { second = Catch.Run(() => { Fiber.Yield(); Fiber.Yield(); throw new IOException("two"); })?.Message; });
         Fiber.Run();
         Check(first == "one" && second == "two", "each fiber's throw comes back to its own Catch.Run");
+
+        // A fiber's throw leaves only its own locks: another fiber's Catch.Run
+        // holding one across a yield still holds it.
+        var fiberGate = new System.Threading.Lock();
+        object fiberLock = new object();
+        bool heldAcross = false, sharedFree = false;
+        Fiber.Spawn(0, _ => Catch.Run(() =>
+        {
+            System.Threading.Monitor.Enter(fiberLock);
+            Fiber.Yield();
+            heldAcross = System.Threading.Monitor.IsEntered(fiberLock);
+            System.Threading.Monitor.Exit(fiberLock);
+        }));
+        Fiber.Spawn(0, _ => sharedFree = Catch.Run(() =>
+        {
+            lock (fiberGate)
+                throw new IOException("the other fiber");
+        }) is IOException && !fiberGate.IsHeldByCurrentThread);
+        Fiber.Run();
+        Check(heldAcross && sharedFree, "a fiber's throw leaves its own locks, not another fiber's");
 
         // Seq's aggregates throw what .NET 11's LINQ throws.
         Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Average())), "Average of no items throws");

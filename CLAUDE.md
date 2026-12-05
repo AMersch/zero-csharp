@@ -118,14 +118,14 @@ The site is `docs/`, built by `scripts/build-docs.py` into `output/`, deployed f
 - Commit subjects start with the area: `[lib]`, `[zerocore]`, `[docs]`, `[dotnet]`, `[sdk]`,
   `[fsharp]`, `[ci]`, `[c64]`, `[test]`, `[samples]`, then a sentence in plain words.
 - Branch off `master`; one topic per pull request.
-- `master` needs a pull request that is up to date with it and whose "all tests" check passed
-  there. When `master` moves, `gh pr update-branch N` and wait for CI again before
-  `gh pr merge N --merge`, which merges at once. There is no merge queue: GitHub has them only for
-  repositories an organization owns, and this one is a personal account's. Every update reruns
-  the macOS jobs too: one "cancelled" with no steps (no runner) fails "all tests", so rerun it
-  (`gh run rerun <id> --failed`) before merging.
-- Stacked pull requests: merge bottom-up one at a time, or retarget each to `master` first; after
-  each merge the next one is behind `master`, so `gh pr update-branch` it and wait for CI.
+- `master` needs a pull request whose "all tests" check passed; it need not be up to date with
+  `master`. `gh pr merge N --merge` merges at once (there is no merge queue: GitHub has them only
+  for repositories an organization owns). A macOS job "cancelled" with no steps (no runner) fails
+  "all tests", so rerun it (`gh run rerun <id> --failed`) before merging.
+- Two pull requests that pass alone can fail together. When merging several that touch shared
+  budgets (Guards, C64/R4 sizes), `gh pr update-branch` the next one and wait for CI, or check
+  `master`'s run after each merge.
+- Stacked pull requests: merge bottom-up one at a time, or retarget each to `master` first.
   Before pushing more to a PR branch, check it isn't already merged (`gh pr view N --json state`).
 - CI (`test.yml`) covers Linux x64/arm64, Wine, real Windows, UEFI, macOS/iOS, WebAssembly, the
   C64, the microcontrollers and .NET. A macOS job "cancelled" with no steps is a runner shortage:

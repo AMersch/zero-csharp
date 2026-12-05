@@ -448,6 +448,15 @@
     <MakeDir Directories="$(ZeroBitcodeDir)" />
     <!-- The feature switches too: turning one on compiles again. -->
     <WriteLinesToFile File="$(ZeroBitcodeOptionsFile)" Lines="$(_ZeroC64LinkOptions);$(_ZeroArmLinkOptions);$(_ZeroIlcFeatures)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <!-- The link's options, which list every source of the project's own:
+         zero-bitcode reads them from this file (@FILE), past cmd.exe's 8191
+         characters. -->
+    <PropertyGroup>
+      <_ZeroBitcodeLinkArgsFile>$(ZeroBitcodeDir)link.args</_ZeroBitcodeLinkArgsFile>
+      <_ZeroBitcodeLinkArgs>$(_ZeroArmLinkOptions)</_ZeroBitcodeLinkArgs>
+      <_ZeroBitcodeLinkArgs Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(_ZeroC64LinkOptions)</_ZeroBitcodeLinkArgs>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(_ZeroBitcodeLinkArgsFile)" Lines="$(_ZeroBitcodeLinkArgs)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
   <Target Name="ZeroC64Build" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
@@ -481,7 +490,7 @@
     </ItemGroup>
     <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
     <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode c64-bitcode exited with code $(_ZeroIlcExitCode)." />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) $(ZeroTarget)-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir)runtime.c&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroC64LinkOptions)" EnvironmentVariables="ZERO_CX16_HEAP=$(ZeroCx16Heap)" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) $(ZeroTarget)-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir)runtime.c&quot; &quot;$(ZeroNativeOutput)&quot; @&quot;$([System.IO.Path]::GetFullPath('$(_ZeroBitcodeLinkArgsFile)'))&quot;" EnvironmentVariables="ZERO_CX16_HEAP=$(ZeroCx16Heap)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
   </Target>
 
@@ -524,7 +533,7 @@
     </ItemGroup>
     <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
     <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode arm-bitcode exited with code $(_ZeroIlcExitCode)." />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; $(ZeroTarget) &quot;$(ZeroArmQemuOutput)&quot; $(_ZeroArmBoard) $(_ZeroArmLinkOptions)" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; $(ZeroTarget) &quot;$(ZeroArmQemuOutput)&quot; $(_ZeroArmBoard) @&quot;$([System.IO.Path]::GetFullPath('$(_ZeroBitcodeLinkArgsFile)'))&quot;" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroArmQemuOutput) (for QEMU: dotnet run)" Condition="'$(ZeroTarget)' == 'pico2'" />
   </Target>
@@ -1066,6 +1075,7 @@
            target's sources included, and the objects clang made for those
            bflat links, with their list and options. -->
       <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(IntermediateOutputPath)%(Identity)/native.deps')" />
+      <ZeroNativeFile Include="$(IntermediateOutputPath)*/options;$(IntermediateOutputPath)*/link.args" />
       <ZeroNativeFile Include="$(IntermediateOutputPath)*/native/own-*;$(IntermediateOutputPath)*/native/objects;$(IntermediateOutputPath)*/native/options" />
       <!-- macOS: bflat's objects (the programs' debug information) and exports
            lists, and the linker's command lines. -->

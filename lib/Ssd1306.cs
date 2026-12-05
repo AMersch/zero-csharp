@@ -1,7 +1,7 @@
 // SSD1306 OLED screens, 128 x 64 pixels on I2C (the common 0.96" boards,
 // Joy-IT's SBC-OLED01 among them), through dotnet/iot's I2cDevice
-// (lib/SystemDeviceI2c.cs on the Pico 2), so the same code drives one from
-// .NET on a Raspberry Pi.
+// (lib/SystemDeviceI2c.cs on the Pico 2). Not yet on a Raspberry Pi: .NET
+// builds still compile that Pico stand-in in place of dotnet/iot's (#364).
 //
 //   var screen = new Ssd1306(I2cDevice.Create(new I2cConnectionSettings(0, 0x3C)));
 //   screen.DrawText(0, 0, "Hello from C#");

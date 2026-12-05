@@ -72,9 +72,15 @@ module Encode =
     let inline object (values: seq<string * IEncodable>) =
         { new IEncodable with
             member _.Encode(helpers) =
-                values
-                |> Seq.map (fun (k, v) -> (k, v.Encode(helpers)))
-                |> helpers.encodeObject
+                match values with
+                | :? ((string * IEncodable) list) as properties ->
+                    properties
+                    |> List.map (fun (k, v) -> (k, v.Encode(helpers)))
+                    |> helpers.encodeObject
+                | _ ->
+                    values
+                    |> Seq.map (fun (k, v) -> (k, v.Encode(helpers)))
+                    |> helpers.encodeObject
         }
 
     /// <summary>Encode an array.</summary>

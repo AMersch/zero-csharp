@@ -675,8 +675,9 @@ module Decode =
                     if helpers.hasProperty fieldName value then
                         let fieldValue = helpers.getProperty (fieldName, value)
 
-                        decoder.Decode(helpers, fieldValue)
-                        |> Helpers.prependPathToResult ("." + fieldName)
+                        match decoder.Decode(helpers, fieldValue) with
+                        | Ok _ as ok -> ok
+                        | Error er -> Error(Helpers.prependPath ("." + fieldName) er)
                     else
                         Error(
                             "",
@@ -783,7 +784,7 @@ module Decode =
                         let value = tokens.[i]
 
                         match decoder.Decode(helpers, value) with
-                        | Ok value -> result <- result @ [ value ]
+                        | Ok value -> result <- value :: result
                         | Error er ->
                             let x =
                                 Some(
@@ -798,7 +799,7 @@ module Decode =
                         i <- i + 1
 
                     if error.IsNone then
-                        Ok result
+                        Ok(List.rev result)
                     else
                         Error error.Value
                 else

@@ -206,8 +206,10 @@ itself, at 150 MHz from its 12 MHz crystal, and talks over a serial console inst
 - **Console:** UART0, 115200 baud, on GP0 (TX, pin 1) and GP1 (RX, pin 2), with GND on pin 3. The
   Raspberry Pi Debug Probe has a UART port for exactly this; any 3.3 V USB-serial adapter works too.
   What you type is echoed, backspace works, and Ctrl-D on an empty line ends the input.
-- **No files and no arguments:** there is no host to keep them. `File.Open` fails, as it would on a
-  full disk.
+- **No files:** there is no host to keep them. `File.Open` fails, as it would on a full disk.
+- **Arguments:** a board has no command line, so `run.sh` writes the arguments into a copy of the
+  program before installing it (`./run.sh --pico2 --board PicoHardware button`). A `.uf2` copied by
+  hand runs with none.
 - **The end:** the program prints `--- exit code N ---` and the core stops.
 
 To install a program, hold BOOTSEL while plugging the Pico 2 in, so that it shows up as a drive named
@@ -234,9 +236,10 @@ three bugs. Not for arithmetic: Wokwi gets `double` division wrong in the last b
 Collections differs), while QEMU runs the same code correctly. Blink, Llama and most samples print
 exactly what they print in QEMU.
 
-This part hasn't met a real board yet. The switch to 150 MHz changes the flash interface's timing
-too; if a board stays silent, `PICO2_CLOCK=12 ./build.sh --pico2` keeps it on its crystal, which
-tells a clock problem from a wiring one.
+Blink, Pins and PicoHardware's button pass on a real Pico 2 (an RP2350 of stepping A2). The switch
+to 150 MHz changes the flash interface's timing too; if a board stays silent,
+`PICO2_CLOCK=12 ./build.sh --pico2` keeps it on its crystal, which tells a clock problem from a
+wiring one.
 
 ## float, not double
 

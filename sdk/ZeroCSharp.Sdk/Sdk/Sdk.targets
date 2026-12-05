@@ -204,6 +204,13 @@
     <Error Code="ZERO015" Condition="'$(_ZeroBflatExitCode)' != '0' and $(_ZeroBflatText.Contains('ThrowInvalidProgramExceptionWithArgument'))"
            Text="A method of the program has code the native compiler can't compile (invalid IL), so the build stops here instead of the program failing when the method runs. ILC doesn't say which method; look for code new since the last good build that calls a method on a span or another ref struct that the type doesn't define itself (Equals, GetHashCode, ToString), or boxes one." />
     <Message Importance="high" Text="@(_ZeroBflatOutput->'%(Identity)', '%0A')" Condition="'$(_ZeroBflatExitCode)' != '0' and '$(_ZeroBflatOutputImportance)' == 'low'" />
+    <!-- ZERO022: ILC stopped at a type it can't lay out (Sdk/ZeroFSharpNative.cs.txt,
+         CheckLayouts): name the program's and its zero libraries' types with
+         an [ExtendedLayout] this target's ILC doesn't know. -->
+    <ItemGroup Condition="'$(_ZeroBflatExitCode)' != '0' and $(_ZeroBflatText.Contains('ThrowTypeLoadException'))">
+      <_ZeroLayoutAssembly Include="@(IntermediateAssembly->'%(FullPath)');@(ZeroLibraryReference->'%(FullPath)')" />
+    </ItemGroup>
+    <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bflat" ContinueOnError="ErrorAndContinue" />
     <Error Condition="'$(_ZeroBflatExitCode)' != '0'" Text="The command &quot;$(ZeroBflatExe)&quot; build @&quot;$(ZeroNativeArgsFile)&quot; exited with code $(_ZeroBflatExitCode)." />
     <!-- ZERO017: a type marked [Comptime] whose static constructor ILC
          couldn't run while compiling (Sdk/ZeroFSharpNative.cs.txt,
@@ -413,7 +420,19 @@
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) c64-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) c64-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
+    </Exec>
+    <PropertyGroup>
+      <_ZeroIlcText>@(_ZeroIlcOutput)</_ZeroIlcText>
+    </PropertyGroup>
+    <!-- ZERO022, as in ZeroNativeBuild: this ILC lays out CStruct, not CUnion. -->
+    <ItemGroup Condition="'$(_ZeroIlcExitCode)' != '0' and $(_ZeroIlcText.Contains('ThrowTypeLoadException'))">
+      <_ZeroLayoutAssembly Include="@(IntermediateAssembly->'%(FullPath)');@(ZeroLibraryReference->'%(FullPath)')" />
+    </ItemGroup>
+    <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
+    <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode c64-bitcode exited with code $(_ZeroIlcExitCode)." />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) $(ZeroTarget)-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir)runtime.c&quot; &quot;$(ZeroNativeOutput)&quot; $(_ZeroC64LinkOptions)" EnvironmentVariables="ZERO_CX16_HEAP=$(ZeroCx16Heap)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
   </Target>
@@ -444,7 +463,19 @@
     <MakeDir Directories="$(ZeroBitcodeDir);$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" />
     <Message Text="bflat arguments: $(ZeroNativeArgs)" />
     <Exec Command="&quot;$(ZeroBflatExe)&quot; build-il @&quot;$(ZeroNativeArgsFile)&quot;" />
-    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" />
+    <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-bitcode &quot;$(ZeroBitcodeIl)&quot; &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$(ZeroNativeDir)System.Private.CoreLib.dll&quot; &quot;$(ZeroRefDir)BflatLib.dll&quot; @(_ZeroBitcodeReference->'&quot;%(Identity)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') $(_ZeroIlcFeatures)" ConsoleToMSBuild="true" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroIlcExitCode" />
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroIlcOutput" />
+    </Exec>
+    <PropertyGroup>
+      <_ZeroIlcText>@(_ZeroIlcOutput)</_ZeroIlcText>
+    </PropertyGroup>
+    <!-- ZERO022, as in ZeroNativeBuild: this ILC lays out CStruct, not CUnion. -->
+    <ItemGroup Condition="'$(_ZeroIlcExitCode)' != '0' and $(_ZeroIlcText.Contains('ThrowTypeLoadException'))">
+      <_ZeroLayoutAssembly Include="@(IntermediateAssembly->'%(FullPath)');@(ZeroLibraryReference->'%(FullPath)')" />
+    </ItemGroup>
+    <ZeroFSharpNative Condition="'@(_ZeroLayoutAssembly)' != ''" Assembly="%(_ZeroLayoutAssembly.Identity)" LayoutCheck="bitcode" ContinueOnError="ErrorAndContinue" />
+    <Error Condition="'$(_ZeroIlcExitCode)' != '0'" Text="zero-bitcode arm-bitcode exited with code $(_ZeroIlcExitCode)." />
     <Exec StandardErrorImportance="high" Command="$(_ZeroBitcode) arm-link &quot;$(ZeroBitcodeDir)bitcode&quot; &quot;$([System.IO.Path]::GetFileNameWithoutExtension('$(ZeroBitcodeIl)'))&quot; &quot;$(ZeroNativeDir.TrimEnd('/'))&quot; $(ZeroTarget) &quot;$(ZeroArmQemuOutput)&quot; $(_ZeroArmBoard) $(_ZeroArmLinkOptions)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroArmQemuOutput) (for QEMU: dotnet run)" Condition="'$(ZeroTarget)' == 'pico2'" />

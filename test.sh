@@ -95,6 +95,7 @@ SMALL_SAMPLES=(
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallLayouts
 )
 SAMPLES=(
     Tiny

@@ -1,6 +1,6 @@
 <!--
   ZeroCSharp.Sdk: zero-mode C# and F# projects (.csproj, .fsproj).
-  <Project Sdk="ZeroCSharp.Sdk/0.18.0">.
+  <Project Sdk="ZeroCSharp.Sdk/0.19.0">.
 
   A project gets a target framework of its own, ZeroFramework (zero03, in
   version.props), and compiles against zerocore (the core library,
@@ -183,9 +183,13 @@
          feature switch ([FeatureSwitchDefinition]) that is true in those
          builds only; the C# that calls the code checks it, and the other
          targets run the C# beside the call. [DllImport("libc")] NAME calls
-         NAME (cs_NAME on the C64 and the X16). So far for c64, cx16, pico2
-         and r4 (ZERO021 elsewhere). ZeroNativeIncludePath: more folders
-         their #include and .include look in. -->
+         NAME (cs_NAME on the C64 and the X16; _NAME in macOS and iOS
+         assembly, as C names are there). The C64 and the X16 compile it with
+         llvm-mos, the microcontrollers with Arm's clang, and the other
+         targets with a clang found on this machine (clang or clang-N on the
+         PATH, Xcode's, Homebrew's llvm, LLVM's installer's on Windows) or
+         ZeroClang. ZeroNativeIncludePath: more folders their #include and
+         .include look in. -->
     <!-- ZeroInstructionSet: passed to bflat as -m (x86-64-v3, dotprod, ...). -->
     <!-- ZeroGpu: Metal compiles the program's [RuntimeExport("Name")] methods
          for the GPU as well, as kernels lib/Gpu.cs launches (Gpu.Run("Name", ...)).

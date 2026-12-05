@@ -1223,7 +1223,10 @@ literals are fine. Some things stop it:
 - `try`/`finally` (and so `using`, `lock`, `foreach` over a collection) and methods that call themselves
 - more than 100,000 IL instructions, or an array of more than 8,192 elements. The count is per type
   and includes the static constructors of the types it reads: the compiler runs them again as part of
-  this one, so two types that each fit can fail together
+  this one, so two types that each fit can fail together. Reading a span costs a call per element,
+  about 35 instructions in a simple loop, so a loop over a few thousand elements of a
+  `ReadOnlySpan<T>` runs out. An array a method returns new (`static int[] Ids() => [1, 2, 3];`)
+  costs a few per element
 
 Then the compiler says nothing and compiles the static constructor, which runs the first time the type
 is used. `[Comptime]` turns that silent fallback into a build error, ZERO017, at the type's first static

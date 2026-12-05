@@ -221,7 +221,8 @@ screen /dev/cu.usbmodem* 115200     # to type to a program, such as Quiz
 ```
 
 With a Debug Probe wired to the Pico 2's debug pins, `run.sh` writes the program over it with OpenOCD
-(`brew install open-ocd`), and no button is needed.
+and no button is needed. OpenOCD 0.12.0, the last release, predates the RP2350: install a newer
+one (`brew install --HEAD open-ocd` builds the current source, which has it).
 
 Without a board, [Wokwi](https://wokwi.com)'s simulated Pico 2 runs the same file. It needs a free
 Wokwi CI token, and the script downloads Wokwi's command-line tool on first use:
@@ -236,7 +237,8 @@ three bugs. Not for arithmetic: Wokwi gets `double` division wrong in the last b
 Collections differs), while QEMU runs the same code correctly. Blink, Llama and most samples print
 exactly what they print in QEMU.
 
-Blink, Pins and PicoHardware's button pass on a real Pico 2 (an RP2350 of stepping A2). The switch
+Blink, Pins and PicoHardware's button pass on a real Pico 2 (an RP2350 of stepping A2), installed
+both ways: from the RP2350 drive and over a Debug Probe. The switch
 to 150 MHz changes the flash interface's timing too; if a board stays silent,
 `PICO2_CLOCK=12 ./build.sh --pico2` keeps it on its crystal, which tells a clock problem from a
 wiring one.

@@ -100,7 +100,7 @@ elif command -v openocd >/dev/null 2>&1; then
         -c "program $elf verify reset exit" >&2
 else
     echo "No Pico 2 to install on: hold BOOTSEL while plugging it in (it shows up as a drive" >&2
-    echo "named RP2350), or connect a Debug Probe and install OpenOCD (brew install open-ocd)." >&2
+    echo "named RP2350), or connect a Debug Probe and install a current OpenOCD (brew install --HEAD open-ocd)." >&2
     exit 1
 fi
 

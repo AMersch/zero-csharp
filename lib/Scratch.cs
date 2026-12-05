@@ -29,8 +29,9 @@
 // The overloads that take a Span<byte> first use that memory instead, for one
 // call: an arena in the buffer stands in for the thread's scratch arena until
 // the callback returns, nested Scratch calls included. Nothing comes from
-// malloc, and a callback that needs more than the buffer holds stops the
-// program. They are unsafe: nothing may use the buffer during the call.
+// malloc, and a callback that needs more than the buffer holds throws an
+// OutOfMemoryException (as one over ScratchMaxCapacity does): a Catch.Run
+// gets it, and with none the program stops. They are unsafe: nothing may use the buffer during the call.
 // Arena.ScratchOnStack does the same in memory on its own stack frame, of a
 // size you give: safe, since nothing but the scope sees that memory.
 //
@@ -129,8 +130,8 @@ public ref struct ScratchScope
         Arena arena = Allocator();
         unsafe
         {
-            // SAFETY: as in AllocSpan. The scratch arena stops the program
-            // rather than return null.
+            // SAFETY: as in AllocSpan. The scratch arena throws rather than
+            // return null.
             T* item = arena.Alloc<T>();
             return ref *item;
         }
@@ -204,14 +205,14 @@ public ref struct ScratchList<T> where T : unmanaged
     public void Add(T item)
     {
         CheckInnermost();
-        _list.Add(item); // the scratch arena stops the program rather than fail
+        _list.Add(item); // the scratch arena throws rather than fail
     }
 
     /// <summary>Appends each of <paramref name="items"/>.</summary>
     public void AddRange(ReadOnlySpan<T> items)
     {
         CheckInnermost();
-        _list.AddRange(items); // the scratch arena stops the program rather than fail
+        _list.AddRange(items); // the scratch arena throws rather than fail
     }
 
     /// <summary>Removes the item at <paramref name="index"/>, moving the later ones down. False if out of range.</summary>
@@ -283,7 +284,7 @@ public ref struct ScratchRefList<T> where T : class
     {
         ScratchThread.CheckInnermost(_thread, _depth,
             "Arena.Scratch: a ScratchRefList added to inside a nested Arena.Scratch, which would free its memory early");
-        _list.Add(item); // the scratch arena stops the program rather than fail
+        _list.Add(item); // the scratch arena throws rather than fail
     }
 
     /// <summary>Removes the reference at <paramref name="index"/>, moving the later ones down. False if out of range.</summary>
@@ -328,7 +329,7 @@ public ref struct ScratchDict<TKey, TValue>
     public void Set(TKey key, TValue value)
     {
         CheckCanAdd(key);
-        _map.Set(key, value); // the scratch arena stops the program rather than fail
+        _map.Set(key, value); // the scratch arena throws rather than fail
     }
 
     /// <summary>Adds the key if it isn't there. False if it was.</summary>
@@ -447,7 +448,7 @@ public ref struct ScratchHashSet<T> where T : unmanaged
                 ScratchThread.CheckInnermost(_thread, _depth,
                     "Arena.Scratch: a ScratchHashSet added to inside a nested Arena.Scratch, which would free its memory early");
         }
-        return _set.Add(item); // the scratch arena stops the program rather than fail
+        return _set.Add(item); // the scratch arena throws rather than fail
     }
 
     /// <summary>Whether the item is there.</summary>
@@ -498,7 +499,7 @@ public ref struct ScratchPool<T> where T : unmanaged
     {
         ScratchThread.CheckInnermost(_thread, _depth,
             "Arena.Scratch: a ScratchPool added to inside a nested Arena.Scratch, which would free its memory early");
-        return _pool.Add(item); // the scratch arena stops the program rather than fail
+        return _pool.Add(item); // the scratch arena throws rather than fail
     }
 
     /// <summary>The item the handle finds; one removed or moved stops the program.</summary>
@@ -564,7 +565,7 @@ public ref struct ScratchText
     public void Append(ReadOnlySpan<char> text)
     {
         CheckInnermost();
-        _builder.Append(text); // the scratch arena stops the program rather than fail
+        _builder.Append(text); // the scratch arena throws rather than fail
     }
 
     /// <summary>Appends one char.</summary>
@@ -730,7 +731,8 @@ public partial struct Arena
 
     /// <summary>
     /// The most bytes a scratch arena may hold, its first block included: a
-    /// callback that needs more ends the program with a message. 0, the
+    /// callback that needs more throws an OutOfMemoryException, which a
+    /// Catch.Run gets back; with none, the program ends with a message. 0, the
     /// default, means no limit. Set to the same as ScratchSize, each scratch
     /// arena is one block that never calls malloc again. It applies to the
     /// scratch arenas made afterwards, as ScratchSize does.
@@ -851,9 +853,12 @@ public partial struct Arena
     [MethodImpl(MethodImplOptions.NoInlining)]
     static ScratchThread* CreateOwnScratch()
     {
-        // The arena stops the program rather than return null, here too if
-        // ScratchMaxCapacity has no room for the ScratchThread.
-        Arena arena = Create(ScratchBlockSize, "scratch", stopOnOutOfMemory: true,
+        // The arena throws rather than return null, and Create frees what it
+        // made before it throws. A ScratchMaxCapacity too small for the
+        // ScratchThread itself (a few dozen bytes) would lose that tiny
+        // arena on each try: hiding the marks here to stop the program
+        // instead cost every program with a scratch arena 400 bytes on the C64.
+        Arena arena = Create(ScratchBlockSize, "scratch", throwOnOutOfMemory: true,
             maxCapacity: ScratchMaxCapacity);
         ScratchThread* thread = NewScratchThread(arena);
         // For Catch.Run: see ScratchForCatch.
@@ -872,7 +877,7 @@ public partial struct Arena
     static ScratchThread* NewScratchThread(Arena arena)
     {
         ScratchThread* thread = arena.Alloc<ScratchThread>();
-        unsafe { thread->Arena = arena; } // SAFETY: the arena stops the program rather than return null
+        unsafe { thread->Arena = arena; } // SAFETY: the arena throws rather than return null
         return thread;
     }
 
@@ -1277,7 +1282,7 @@ public partial struct Arena
             // SAFETY: the caller promised the buffer to this call alone, and
             // the arena is used only until LeaveBuffer, before the call
             // returns. The key holds null or this thread's live state.
-            Arena arena = FromBuffer(buffer, "scratch buffer", stopOnOutOfMemory: true);
+            Arena arena = FromBuffer(buffer, "scratch buffer", throwOnOutOfMemory: true);
             ScratchThread* thread = NewScratchThread(arena);
             thread->Depth = 1;
             void* key = Volatile.Read(ref s_scratchKeyState) == 2 ? Platform.pthread_getspecific(s_scratchKey) : null;

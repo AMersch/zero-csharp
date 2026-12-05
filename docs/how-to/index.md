@@ -113,6 +113,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   Metal (or, newer, an NVIDIA GPU through CUDA), threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
 - [Run a language model](run-a-language-model.html): a small Llama-style model, compiled into the
   program, telling stories on every target, DOS and UEFI included.
+- [Write C and assembly](write-c-and-assembly.html): a routine in C or assembly for the targets that
+  need it, C# for the rest, picked at build time by a feature switch.
 
 ## Organizing code
 
@@ -120,6 +122,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   how it's built, and how to design its API for zero mode.
 - [Build a native library](build-a-native-library.html): a `.so`, `.dylib` or `.dll` that .NET
   (`[DllImport]`) and C programs call, its exports, and the limits that carry over.
+- [Generate code at build time](generate-code-at-build-time.html): a source generator of your own
+  that reads a file while the program builds and hands it over as constants, on every target.
 
 ## Debugging
 

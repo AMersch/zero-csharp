@@ -135,7 +135,7 @@ repository settings is a manual step for the user.
   covered by the `Out`/`StrBuilder` pages and the "format numbers" guide. No library code changes.
 - **Arena API** (user, 2026-11-21: "arena done"): document the arena API as it is in the working
   tree: `OpenScope()`/`Scope` as the usual way to free temporary work (Save/Restore underneath), named
-  arenas, `Dump()`, `PeakUsed`/`PeakCapacity`, `stopOnOutOfMemory`, and the `Guards` sample as the
+  arenas, `Dump()`, `PeakUsed`/`PeakCapacity`, `stopOnOutOfMemory` (now `throwOnOutOfMemory`), and the `Guards` sample as the
   list of mistakes the library stops the program for (the "debug arena misuse" guide quotes it). The
   user commits that work; the docs work builds on top of it and doesn't commit its files.
 - **Placeholder project** *(call)*: `.livedocs/examples/` gets its own `Directory.Build.props` so the

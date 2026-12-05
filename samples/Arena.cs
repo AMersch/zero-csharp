@@ -23,6 +23,11 @@ public static class Program
 {
     public static int Main()
     {
+        // Guard pages, on in the SDK's Debug builds, change the numbers
+        // Dump() prints, and the DebugChecks section at the end reads freed
+        // memory on purpose: off, before the first arena. WithGuardPages
+        // turns them on for its own part.
+        Arena.GuardPages = false;
         Console.WriteLine("=== Growable Arena Demo ===");
 
         // The name is optional: Dump() and failure messages show it.

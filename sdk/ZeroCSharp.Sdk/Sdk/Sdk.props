@@ -88,7 +88,7 @@
     <LangVersion Condition="'$(ZeroLanguage)' == 'CSharp'">preview</LangVersion>
     <Features Condition="'$(ZeroLanguage)' == 'CSharp'">$(Features);updated-memory-safety-rules</Features>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- The generators' files ([LibraryImport], [JsonSerializable]), for bflat, which runs no generators. -->
+    <!-- The source generators' files, the SDK's and the project's, for bflat, which runs no generators. -->
     <EmitCompilerGeneratedFiles Condition="'$(ZeroLanguage)' == 'CSharp'">true</EmitCompilerGeneratedFiles>
 
     <!-- F#: the payload's FSharp.Core (ref/fsharp/, see fsharp/build-core.sh),
@@ -143,11 +143,28 @@
          is a .pdb file beside the program; it isn't written.) -->
     <ZeroStripSymbols Condition="'$(ZeroStripSymbols)' == '' and '$(Configuration)' == 'Debug'">false</ZeroStripSymbols>
     <ZeroStripSymbols Condition="'$(ZeroStripSymbols)' == ''">true</ZeroStripSymbols>
+    <!-- StackTraceSupport, .NET's property: true prints, under the message of a
+         program that stops on a mistake, the line of addresses saying where
+         it was (Environment.FailFast). On in Debug builds; off in the others,
+         where it would add about 1.4 KB to a Linux program (600 bytes on
+         macOS) that a program doesn't ask for. -->
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == '' and '$(Configuration)' == 'Debug'">true</StackTraceSupport>
+    <StackTraceSupport Condition="'$(StackTraceSupport)' == ''">false</StackTraceSupport>
     <!-- false: leave out Chinese's, Japanese's and Korean's own orders of
          ideographs (pinyin, strokes, Japan's, hanja with their reading),
          about 300 KB of a program that compares with those cultures; they
          then sort ideographs by radical and strokes, as other cultures do. -->
     <ZeroIdeographOrders Condition="'$(ZeroIdeographOrders)' == ''">true</ZeroIdeographOrders>
+    <!-- ZeroDebugChecks, ZeroGuardPages: true turns Arena.DebugChecks or
+         Arena.GuardPages on from the program's first arena (unless it sets
+         it before), so a collection or memory used after it was freed stops
+         the program with a message instead of reading old data (docs: Catch
+         arena mistakes). Debug builds have DebugChecks for Linux, macOS,
+         Windows, the iOS simulator, Android and .NET, and GuardPages for
+         Linux, macOS, Windows and the iOS simulator, native libraries
+         excepted; Release builds and the small machines (C64, X16,
+         microcontrollers) have neither. Either can be set. The defaults are
+         set in Sdk.targets, where the project's own ZeroTarget is known. -->
     <!-- dotnet publish builds Release, as it does for .NET 8 and later (which
          decide by the target framework, and don't know this one). -->
     <PublishRelease Condition="'$(PublishRelease)' == ''">true</PublishRelease>
@@ -159,6 +176,15 @@
          packages pass it on. ZeroLibraryPath: folders searched for names
          first; building for the machine's own system, its usual library
          folders follow (Homebrew's on macOS). -->
+    <!-- ZeroNativeSource (item): the project's own C (.c) or assembly (.s,
+         .S), compiled into the program for the targets in its ZeroTarget
+         metadata (separated by semicolons; none: every target). Feature: a
+         feature switch ([FeatureSwitchDefinition]) that is true in those
+         builds only; the C# that calls the code checks it, and the other
+         targets run the C# beside the call. [DllImport("libc")] NAME calls
+         NAME (cs_NAME on the C64 and the X16). So far for c64, cx16, pico2
+         and r4 (ZERO021 elsewhere). ZeroNativeIncludePath: more folders
+         their #include and .include look in. -->
     <!-- ZeroInstructionSet: passed to bflat as -m (x86-64-v3, dotprod, ...). -->
     <!-- ZeroGpu: Metal compiles the program's [RuntimeExport("Name")] methods
          for the GPU as well, as kernels lib/Gpu.cs launches (Gpu.Run("Name", ...)).

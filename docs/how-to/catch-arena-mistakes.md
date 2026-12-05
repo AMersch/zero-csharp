@@ -20,9 +20,40 @@ There are three checks, and they find different things:
 | Where | every target | Linux, macOS, Windows, Android, iOS | the same |
 | Cost | a fill on every free, a check per collection use | a system call per block and scope, a page per block | system calls and two pages per allocation |
 
+## Debug builds have the first two on
+
+Built with the SDK, a Debug build (`dotnet build`, `dotnet run`) turns `Arena.DebugChecks` and
+`Arena.GuardPages` on before the program's first arena. A Release build (`dotnet publish`,
+`-c Release`) has neither, and runs at full speed:
+
+| Debug build for | `DebugChecks` | `GuardPages` |
+|---|---|---|
+| Linux, macOS, Windows, the iOS simulator | on | on |
+| Android, .NET (`ZeroTarget=dotnet`) | on | off |
+| A native library (`NativeLib=Shared`) | on | off |
+| The C64, the X16, the microcontrollers | off | not there |
+
+Guard pages stay off where they would hurt. Freed memory's addresses are never handed out again, and
+many Android phones give a process only 512 GB of them, which a busy program can use up. In a native
+library, the guard pages' fault handler would replace the host process's own. On the small machines
+`DebugChecks` costs 2 to 3 KB of a program that uses collections.
+
+To choose for a project, set `ZeroDebugChecks` and `ZeroGuardPages`, in any configuration:
+
+```xml
+<PropertyGroup>
+  <ZeroGuardPages>false</ZeroGuardPages>
+</PropertyGroup>
+```
+
+A program can also set either check itself before its first arena, and keeps what it set. A Debug
+program that runs for days and frees memory all the time should turn `GuardPages` off: the system
+keeps every freed page's addresses taken, and a program that frees a 1 MB arena a thousand times a
+second uses up a Linux process's 128 TB of them in about a day and a half.
+
 ## Turn on `Arena.DebugChecks`
 
-Set it first thing in `Main`:
+Outside Debug builds, set it first thing in `Main`:
 
 ```csharp no-sample
 Arena.DebugChecks = true;
@@ -144,7 +175,8 @@ Set it first thing in `Main`, like `DebugChecks`; the two work together. Some th
   outside object scopes, which is never freed.
 
 In the repository, `ZERO_GUARD_PAGES=1 ./test.sh` builds every sample with it on from the start, and CI
-runs the x64 Linux tests that way.
+runs the x64 Linux tests that way. `ZERO_GUARDS=1 ./test.sh` builds them as the SDK's Debug builds are:
+both checks on from the first arena, unless a sample sets them first.
 
 ## Turn on `Arena.GuardOverruns`
 
@@ -262,9 +294,9 @@ repository:
 | `scratch-outer-scope` | an outer `Arena.Scratch` scope allocated from inside a nested one | no |
 | `list-index` | a list index out of range | no |
 | `builder-index` | a `StrBuilder` index out of range | no |
-| `out-of-memory` | an allocation the system can't satisfy, in a `stopOnOutOfMemory` arena | no |
-| `arena-limit` | an allocation past a `stopOnOutOfMemory` arena's `maxCapacity` | no |
-| `buffer-full` | an allocation that doesn't fit in a `stopOnOutOfMemory` arena from `FromBuffer` | no |
+| `out-of-memory` | an allocation the system can't satisfy, in a `throwOnOutOfMemory` arena | no |
+| `arena-limit` | an allocation past a `throwOnOutOfMemory` arena's `maxCapacity` | no |
+| `buffer-full` | an allocation that doesn't fit in a `throwOnOutOfMemory` arena from `FromBuffer` | no |
 | `scratch-limit` | an `Arena.Scratch` callback that allocates past `Arena.ScratchMaxCapacity` | no |
 | `scratch-buffer-full` | an `Arena.Scratch` callback that allocates past the end of the buffer it was given | no |
 | `scratch-stack-full` | an `Arena.ScratchOnStack` callback that allocates more than the size it asked for | no |
@@ -312,32 +344,34 @@ That check can miss an ended mark once enough has been allocated again to cover 
 block by any path, early returns included, restores the mark. The `grew-in-place` excerpt above shows
 the pattern. `OpenScope` is `unsafe` because everything allocated inside the block dangles after it.
 
-## Stop instead of checking for null
+## Throw instead of checking for null
 
 By default a failed allocation returns null, and `Add` or `Set` on a collection returns false. An arena
-created with `stopOnOutOfMemory: true` ends the program with a message instead, so nothing built on it
-has to check:
+created with `throwOnOutOfMemory: true` throws an `OutOfMemoryException` instead, so nothing built on it
+has to check. With no [`Catch.Run`](recover-from-errors.html#out-of-memory) waiting, that ends the
+program with a message:
 
 <!-- sample: samples/Guards.cs out-of-memory -->
 ```csharp
-Arena arena = Arena.Create(256, "small", stopOnOutOfMemory: true);
+Arena arena = Arena.Create(256, "small", throwOnOutOfMemory: true);
 // Half the address space: no system has that much to give.
 arena.Alloc(~(nuint)0 / 2);
 ```
 
-Use it wherever the program couldn't carry on anyway. It matters most on DOS and WebAssembly, where
+Use it wherever the code couldn't carry on anyway. It matters most on DOS and WebAssembly, where
 memory really does run out. Requests that are wrong in themselves, such as a bad alignment or a
 negative count, still return null.
 
 ## Stop at a budget
 
-On Linux and macOS, memory almost never runs out the way `stopOnOutOfMemory` can see: malloc says yes,
+On Linux and macOS, memory almost never runs out the way `throwOnOutOfMemory` can see: malloc says yes,
 and a runaway loop grows the arena until the system kills the program, with no message. Give the arena
-a `maxCapacity` and it stops there instead, saying which arena and why:
+a `maxCapacity` and it stops there instead, saying which arena and why (or, inside `Catch.Run`, throws
+an `OutOfMemoryException` you can [recover from](recover-from-errors.html#out-of-memory)):
 
 <!-- sample: samples/Guards.cs arena-limit -->
 ```csharp
-Arena arena = Arena.Create(256, "budget", stopOnOutOfMemory: true,
+Arena arena = Arena.Create(256, "budget", throwOnOutOfMemory: true,
     maxCapacity: 1024);
 arena.Alloc(600);  // fits
 arena.Alloc(600);  // 1200 bytes in all: past the limit
@@ -347,7 +381,8 @@ The message is `Arena: out of memory (it reached its maxCapacity)`. An arena fro
 same way when its buffer is full, with `Arena: out of memory (its buffer is full)`. See
 [Running out of memory](../concepts/memory.html#running-out-of-memory).
 
-`Arena.Scratch` arenas always stop the program when memory runs out. `Arena.ScratchMaxCapacity` gives
+`Arena.Scratch` arenas always throw when memory runs out, which ends the program unless a `Catch.Run`
+is waiting. `Arena.ScratchMaxCapacity` gives
 them a budget too, and the message names the arena `"scratch"`:
 
 <!-- sample: samples/Guards.cs scratch-limit -->

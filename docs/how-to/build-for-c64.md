@@ -240,7 +240,7 @@ call `Out.Flush()` where the text must show at once (the language model below do
 
 So keep to whole numbers where you can, and to `float` where you can't; share collection types, and
 keep arenas small: 1 KB blocks instead of the default 4 KB. Memory really does run out here;
-`Arena.Create(..., stopOnOutOfMemory: true)` says so when it does (see [Catch arena
+`Arena.Create(..., throwOnOutOfMemory: true)` says so when it does (see [Catch arena
 mistakes](catch-arena-mistakes.html)). `maxCapacity` caps an arena so it leaves the rest of the heap
 alone, and `Arena.FromBuffer` over a static buffer takes its memory out of the program's data instead,
 so the arena is sure to have it once the program has loaded (see [An arena in a buffer of your own](../concepts/memory.html#an-arena-in-a-buffer-of-your-own)).
@@ -602,11 +602,13 @@ and run both.
 
 Some loops are too slow, or too big, compiled from C# or F#: their arithmetic is 32-bit, which the
 6502 does a byte at a time. A project can add C (`.c`) or 6502 assembly (`.s`) of its own, which
-llvm-mos compiles and optimizes with the rest of the program:
+llvm-mos compiles and optimizes with the rest of the program; a feature switch keeps C# for the
+targets without it ([Write C and assembly](write-c-and-assembly.html)):
 
 ```xml
 <ItemGroup>
-  <ZeroC64Source Include="kernels.c" />
+  <ZeroNativeSource Include="kernels.c" ZeroTarget="c64"
+                    Feature="MyGame.NativeKernels" />
 </ItemGroup>
 ```
 
@@ -671,7 +673,7 @@ that `c64/runtime.c` defines with 32-bit parameters: C#'s `calloc` is `cs_calloc
 - **Failure messages go to the screen.** A failed cast or an index out of range that no `Catch.Run`
   catches ends the program with exit code 134, which only an emulator sees.
 - **C# can call only the C functions `c64/runtime.c` defines,** as `cs_<name>`, and a project's own
-  ([`ZeroC64Source`](#c-and-assembly-of-your-own)).
+  ([`ZeroNativeSource`](#c-and-assembly-of-your-own)).
 
 ## Watch out for
 

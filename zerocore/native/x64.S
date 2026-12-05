@@ -245,6 +245,31 @@ ZeroSystem:
     mov     eax, 1
     ret
 
+// For Environment.FailFast's trace: ZeroBacktrace(frames, max) fills frames
+// with the return addresses of the calls the thread is in, innermost first,
+// and returns how many (glibc's backtrace, which follows .eh_frame, so it
+// also walks the methods that keep no frame pointer). ZeroImageStart and
+// ZeroImageEnd bound this program (or library), so the trace prints offsets
+// into it and leaves out the C library's frames.
+    .global ZeroBacktrace
+    .type ZeroBacktrace, @function
+ZeroBacktrace:
+    jmp     backtrace@PLT
+
+    .hidden __ehdr_start
+    .global ZeroImageStart
+    .type ZeroImageStart, @function
+ZeroImageStart:
+    lea     rax, [rip + __ehdr_start]
+    ret
+
+    .hidden _end
+    .global ZeroImageEnd
+    .type ZeroImageEnd, @function
+ZeroImageEnd:
+    lea     rax, [rip + _end]
+    ret
+
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:
 // the system's trusted roots one at a time. Linux keeps them in a PEM bundle,
 // which X509Chain reads itself, so here there are none: null.

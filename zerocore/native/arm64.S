@@ -212,6 +212,35 @@ ZeroSystem:
     mov     w0, #2
     ret
 
+// For Environment.FailFast's trace: ZeroBacktrace(frames, max) fills frames
+// with the return addresses of the calls the thread is in, innermost first,
+// and returns how many. glibc's backtrace follows .eh_frame, so it also walks
+// methods that keep no frame pointer. Weak, as is the reference to backtrace:
+// Bionic has none, and android/runtime.c walks the frame records instead.
+// ZeroImageStart and ZeroImageEnd bound this program (or library), so the
+// trace prints offsets into it and leaves out the C library's frames.
+    .weak ZeroBacktrace
+    .weak backtrace
+    .type ZeroBacktrace, %function
+ZeroBacktrace:
+    b       backtrace
+
+    .hidden __ehdr_start
+    .global ZeroImageStart
+    .type ZeroImageStart, %function
+ZeroImageStart:
+    adrp    x0, __ehdr_start
+    add     x0, x0, :lo12:__ehdr_start
+    ret
+
+    .hidden _end
+    .global ZeroImageEnd
+    .type ZeroImageEnd, %function
+ZeroImageEnd:
+    adrp    x0, _end
+    add     x0, x0, :lo12:_end
+    ret
+
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:
 // the system's trusted roots one at a time. Linux and Android keep them in
 // files, which X509Chain reads itself, so here there are none: null.

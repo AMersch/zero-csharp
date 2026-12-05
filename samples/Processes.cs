@@ -249,10 +249,14 @@ public static class Program
         bool written = File.WriteAllText(notProgram, "not a program");
         Exception? bad = Catch.Run(() => Process.Run(notProgram));
         File.Delete(notProgram);
-        Check("not a program: the system's error", written &&
-            OperatingSystem.IsWindows()
-                ? bad is Win32Exception { NativeErrorCode: 193 } && bad.Message.EndsWith("Windows error 193")
-                : bad is Win32Exception { NativeErrorCode: 13 });
+        bool systemError = written && (OperatingSystem.IsWindows()
+            ? bad is Win32Exception { NativeErrorCode: 193 } && bad.Message.EndsWith("Windows error 193")
+            : bad is Win32Exception { NativeErrorCode: 13 });
+        Check("not a program: the system's error", systemError);
+        if (!systemError)
+            Console.WriteLine("    written: " + (written ? "yes" : "no") + ", error: "
+                + (bad is Win32Exception w ? w.NativeErrorCode.ToString() + ", " : "")
+                + (bad == null ? "none" : bad.Message));
         Section("Environment and working directory");
     }
 

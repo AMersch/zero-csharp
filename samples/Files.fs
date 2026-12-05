@@ -19,15 +19,21 @@ let Name = "files.tmp" // 8.3, for DOS
 let arena = Arena.Create(4096un)
 
 // docs:whole
-File.WriteAllText(Name, "naïve café\n") |> ignore
-File.AppendAllText(Name, "snow ☃ and a clef 𝄞\n") |> ignore
-match File.TryReadAllText(arena, Name) with
-| true, text ->
-    for line in text.Split('\n') do
-        if line.Length > 0 then
-            Console.WriteLine(line)
-| false, _ -> printfn "couldn't read %s" Name
+File.WriteAllText(Name, "naïve café\n")
+File.AppendAllText(Name, "snow ☃ and a clef 𝄞\n")
+for line in File.ReadAllLines(Name) do
+    Console.WriteLine(line)
 // docs:end
+
+// docs:try
+// In an arena, and without throwing: false if it couldn't.
+match File.TryReadAllText(arena, Name) with
+| true, text -> printfn "%d chars in the arena" text.Length
+| false, _ -> ()
+if not (File.TryWriteAllText("nodir.tmp/x.tmp", "x")) then
+    printfn "no directory nodir.tmp to write in"
+// docs:end
+check "ReadAllText" (File.ReadAllText(Name) = "naïve café\nsnow ☃ and a clef 𝄞\n")
 
 // docs:open
 // A file is a handle to close: [<Safety>] says why nothing uses it after.
@@ -64,8 +70,8 @@ if created <> FileError.None then
     printfn "couldn't create it: %d" (int created)
 // docs:end
 
-File.WriteAllText("dirs.tmp/notes.txt", "notes\n") |> ignore
-File.WriteAllText("dirs.tmp/snö☃.txt", "snow\n") |> ignore
+File.WriteAllText("dirs.tmp/notes.txt", "notes\n")
+File.WriteAllText("dirs.tmp/snö☃.txt", "snow\n")
 
 // docs:errors
 // OpenRead, Create and OpenAppend can say why they failed.

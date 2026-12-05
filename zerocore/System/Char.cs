@@ -21,7 +21,7 @@ namespace System
 
         public bool Equals(char other) => (char)this == other;
 
-        public int CompareTo(char other) => (char)this < other ? -1 : (char)this > other ? 1 : 0;
+        public int CompareTo(char other) => (char)this - other; // as .NET: the difference, not just its sign
 
         public int CompareTo(object obj) => obj is char other ? CompareTo(other) : obj == null ? 1 : throw new ArgumentException("Object must be of type Char.");
         public override bool Equals(object obj) => obj is char other && (char)this == other;

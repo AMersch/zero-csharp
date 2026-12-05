@@ -76,7 +76,7 @@ public static class Program
         Check("not there yet", !Directory.Exists("d.dir"));
         Check("create", Directory.Create("d.dir") == FileError.None && Directory.Exists("d.dir") && !File.Exists("d.dir"));
         Check("again", Directory.Create("d.dir") == FileError.None);
-        Check("a file in it", File.WriteAllText("d.dir/one.tmp", "1") && File.Exists("d.dir/one.tmp"));
+        Check("a file in it", File.TryWriteAllText("d.dir/one.tmp", "1") && File.Exists("d.dir/one.tmp"));
         // The host folder lists its root, whatever folder is asked for: the rest needs a card.
         bool card = Size("d.dir/one.tmp") == 1 && Entries("d.dir", out int folders) == 1 && folders == 0;
         if (card)

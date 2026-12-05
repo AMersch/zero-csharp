@@ -15,5 +15,14 @@ namespace System.Runtime.Intrinsics.Mos
 #else
         public static bool IsSupported => false;
 #endif
+
+        // Whether the program runs on a 6502 at all: the C64 or the
+        // Commander X16 (IsSupported is the C64's alone, for c64/runtime.c's
+        // routines). A constant too, for code too big for either to carry.
+#if MOS6502
+        public static bool IsProcessor => true;
+#else
+        public static bool IsProcessor => false;
+#endif
     }
 }

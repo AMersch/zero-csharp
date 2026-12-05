@@ -2,7 +2,8 @@
 // and seek in it.
 //
 //   File.WriteAllText("notes.txt", "first line\n");
-//   if (File.TryReadAllText(arena, "notes.txt", out string text)) ...
+//   string text = File.ReadAllText("notes.txt");
+//   if (File.TryReadAllText(arena, "notes.txt", out string inArena)) ...
 //
 //   File log = File.OpenAppend("log.txt");
 //   if (log.IsOpen)
@@ -12,9 +13,12 @@
 //   }
 //
 // Text is UTF-8 on disk and UTF-16 in a string, as with Out and In. Paths are
-// passed to the system as UTF-8. Nothing here fails the program: a file that
-// can't be opened, read or written shows up as a false or a 0, or, from the
-// functions that return one, a FileError saying why.
+// passed to the system as UTF-8. ReadAllText, ReadAllBytes, ReadAllLines,
+// WriteAllText, WriteAllBytes and AppendAllText are .NET's: they throw what
+// .NET throws when they fail. Nothing else here fails the program: a file
+// that can't be opened, read or written shows up as a false (the Try forms
+// of those six) or a 0, or, from the functions that return one, a FileError
+// saying why.
 //
 // Copy, Move, Remove, GetInfo, CreateNew and the FileError forms of the open
 // functions work on Linux, macOS, Windows, WebAssembly and the Commander X16;
@@ -32,6 +36,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.Mos;
 
 /// <summary>
 /// An open file, or a file that couldn't be opened (IsOpen is false). A handle: copies
@@ -535,8 +540,8 @@ public partial struct File
     }
 
     /// <summary>
-    /// Reads a whole UTF-8 file into a string in <paramref name="arena"/>. Bytes that
-    /// aren't UTF-8 become U+FFFD. Returns false, and null, if the file can't be opened or
+    /// Reads a whole file into a string in <paramref name="arena"/>: UTF-8, or UTF-16 or
+    /// UTF-32 when it starts with that byte order mark. Bytes that aren't valid become U+FFFD. Returns false, and null, if the file can't be opened or
     /// read, or the arena is out of memory.
     /// </summary>
     public static bool TryReadAllText(Arena arena, ReadOnlySpan<char> path, out string text)
@@ -570,7 +575,7 @@ public partial struct File
             int read = file.Read(bytes);
             if (read == count)
             {
-                int used = Utf8.Decode(bytes, chars);
+                int used = Utf8.DecodeText(bytes, chars);
                 unsafe { text = Str.MakeString(obj, used); } // SAFETY: obj has room for count >= used chars.
             }
         }
@@ -579,29 +584,373 @@ public partial struct File
     }
 
     /// <summary>Writes bytes to a file, replacing it if it exists. Returns false if that failed.</summary>
-    public static bool WriteAllBytes(ReadOnlySpan<char> path, ReadOnlySpan<byte> bytes)
-    {
-        File file = Create(path);
-        if (!file.IsOpen)
-            return false;
-        bool ok = file.Write(bytes) == bytes.Length;
-        unsafe { file.Close(); } // SAFETY: file is local and not used again.
-        return ok;
-    }
+    public static bool TryWriteAllBytes(ReadOnlySpan<char> path, ReadOnlySpan<byte> bytes)
+        => WriteWhole(path, 'w', bytes, default, false) == FileError.None;
 
     /// <summary>Writes text to a file as UTF-8, replacing it if it exists. Returns false if that failed.</summary>
-    public static bool WriteAllText(ReadOnlySpan<char> path, ReadOnlySpan<char> text) => WriteText(Create(path), text);
+    public static bool TryWriteAllText(ReadOnlySpan<char> path, ReadOnlySpan<char> text)
+        => WriteWhole(path, 'w', default, text, true) == FileError.None;
 
     /// <summary>Adds text to the end of a file as UTF-8, creating the file if needed. Returns false if that failed.</summary>
-    public static bool AppendAllText(ReadOnlySpan<char> path, ReadOnlySpan<char> text) => WriteText(OpenAppend(path), text);
+    public static bool TryAppendAllText(ReadOnlySpan<char> path, ReadOnlySpan<char> text)
+        => WriteWhole(path, 'a', default, text, true) == FileError.None;
 
-    static bool WriteText(File file, ReadOnlySpan<char> text)
+    // ---- whole files, as .NET's -----------------------------------------------
+    //
+    // The same names and answers as System.IO.File's: what's read is made
+    // with new (so an object scope, Arena.AllocateObjectsHere, applies), and
+    // a failure throws what .NET throws: FileNotFoundException,
+    // DirectoryNotFoundException, UnauthorizedAccessException (a directory,
+    // or no permission), IOException. In zero mode a throw ends the program
+    // unless a Catch.Run is waiting for it: the Try forms above return false
+    // instead. Text is UTF-8 unless the file starts with a byte order mark
+    // of UTF-16 or UTF-32, as .NET's StreamReader decides; a UTF-8 one is
+    // left out.
+
+    /// <summary>The file's bytes, in a new array.</summary>
+    public static byte[] ReadAllBytes(string path)
     {
-        if (!file.IsOpen)
-            return false;
-        bool ok = file.Write(text);
+        File file = OpenToRead(path);
+        long length = file.Length;
+        if (length > int.MaxValue)
+            TooLong(file);
+        byte[] result;
+        if (length > 0)
+        {
+            // As .NET: the file ending before its length is an error, not a
+            // shorter answer.
+            result = new byte[(int)length];
+            for (int total = 0; total < result.Length; )
+            {
+                int n = ReadChecked(file, result.AsSpan(total));
+                if (n < 0)
+                    ReadFailed(file, path);
+                if (n == 0)
+                {
+                    unsafe { file.Close(); } // SAFETY: file is local and not used again.
+                    throw new System.IO.EndOfStreamException();
+                }
+                total += n;
+            }
+        }
+        else
+        {
+            // Some files say 0 and have more (Linux's /proc): read until the end.
+            byte* data = ReadRest(file, path, out int count);
+            unsafe
+            {
+                // SAFETY: data holds count bytes, and is freed once, after the copy.
+                result = new ReadOnlySpan<byte>(data, count).ToArray();
+                NativeMemory.Free(data);
+            }
+        }
         unsafe { file.Close(); } // SAFETY: file is local and not used again.
-        return ok;
+        return result;
+    }
+
+    /// <summary>The file's text, in a new string. Bytes that aren't valid become U+FFFD.</summary>
+    public static string ReadAllText(string path)
+    {
+        byte* data = ReadWhole(path, out int count);
+        ReadOnlySpan<byte> bytes;
+        unsafe { bytes = new ReadOnlySpan<byte>(data, count); } // SAFETY: data holds count bytes until freed below.
+        string text;
+        try
+        {
+            int length = Utf8.DecodeText(bytes, default);
+            text = length == 0 ? "" : string.Allocate(length);
+            if (length != 0)
+                unsafe { Utf8.DecodeText(bytes, MemoryMarshal.CreateSpan(ref text.FirstChar, length)); } // SAFETY: the string is new, nothing else has it yet, and the span covers its length chars.
+        }
+        finally
+        {
+            unsafe { NativeMemory.Free(data); } // SAFETY: from ReadWhole; bytes isn't used after this.
+        }
+        return text;
+    }
+
+    /// <summary>
+    /// The file's lines, each in a new string, without their ends ("\n",
+    /// "\r" or "\r\n"). A last line with nothing after its end isn't a line.
+    /// </summary>
+    public static string[] ReadAllLines(string path)
+    {
+        byte* data = ReadWhole(path, out int count);
+        ReadOnlySpan<byte> bytes;
+        unsafe { bytes = new ReadOnlySpan<byte>(data, count); } // SAFETY: data holds count bytes until freed below.
+        int length = Utf8.DecodeText(bytes, default);
+        char* buffer;
+        Span<char> chars;
+        unsafe
+        {
+            // SAFETY: buffer has room for length chars; it is freed at the
+            // end, after the last use of chars. data isn't used after its Free.
+            buffer = (char*)NativeMemory.Alloc((nuint)Math.Max(length, 1) * sizeof(char));
+            chars = new Span<char>(buffer, length);
+            Utf8.DecodeText(bytes, chars);
+            NativeMemory.Free(data);
+        }
+        string[] result;
+        try
+        {
+            int lines = 0;
+            for (int at = 0; at < chars.Length; lines++)
+                at = LineEnd(chars, at, out _);
+            result = new string[lines];
+            for (int i = 0, at = 0; i < lines; i++)
+            {
+                int next = LineEnd(chars, at, out int end);
+                result[i] = string.FromChars(chars.Slice(at, end - at));
+                at = next;
+            }
+        }
+        finally
+        {
+            unsafe { NativeMemory.Free(buffer); } // SAFETY: chars isn't used after this.
+        }
+        return result;
+    }
+
+    // Where the line starting at `at` ends (end), and where the next starts.
+    static int LineEnd(ReadOnlySpan<char> chars, int at, out int end)
+    {
+        while (at < chars.Length && chars[at] != '\n' && chars[at] != '\r')
+            at++;
+        end = at;
+        if (at == chars.Length)
+            return at;
+        if (chars[at] == '\r' && at + 1 < chars.Length && chars[at + 1] == '\n')
+            return at + 2;
+        return at + 1;
+    }
+
+    /// <summary>Writes bytes to a file, replacing it if it exists.</summary>
+    public static void WriteAllBytes(string path, byte[] bytes)
+    {
+        CheckPath(path); // as .NET: the path's checks come first
+        if (bytes == null)
+            throw new ArgumentNullException(nameof(bytes));
+        WriteAllBytes(path, new ReadOnlySpan<byte>(bytes));
+    }
+
+    /// <summary>Writes bytes to a file, replacing it if it exists.</summary>
+    public static void WriteAllBytes(string path, ReadOnlySpan<byte> bytes)
+        => Written(path, WriteWhole(CheckPath(path), 'w', bytes, default, false));
+
+    /// <summary>Writes text to a file as UTF-8, replacing it if it exists. Null writes an empty file.</summary>
+    public static void WriteAllText(string path, string? contents) => WriteAllText(path, contents.AsSpan());
+
+    /// <summary>Writes text to a file as UTF-8, replacing it if it exists.</summary>
+    public static void WriteAllText(string path, ReadOnlySpan<char> contents)
+        => Written(path, WriteWhole(CheckPath(path), 'w', default, contents, true));
+
+    /// <summary>Adds text to the end of a file as UTF-8, creating the file if needed.</summary>
+    public static void AppendAllText(string path, string? contents) => AppendAllText(path, contents.AsSpan());
+
+    /// <summary>Adds text to the end of a file as UTF-8, creating the file if needed.</summary>
+    public static void AppendAllText(string path, ReadOnlySpan<char> contents)
+        => Written(path, WriteWhole(CheckPath(path), 'a', default, contents, true));
+
+    // Opens, writes the bytes or the text, closes, and says what failed.
+    static FileError WriteWhole(ReadOnlySpan<char> path, char how, ReadOnlySpan<byte> bytes, ReadOnlySpan<char> text, bool isText)
+    {
+        File file = Open(path, how, false, out FileError error);
+        if (!file.IsOpen)
+            return error;
+        FileSystem.ClearError();
+        bool ok = isText ? file.Write(text) : file.Write(bytes) == bytes.Length;
+        if (!ok)
+            error = FileSystem.LastError();
+        unsafe
+        {
+            // SAFETY: file is local and not used again. fclose writes out
+            // what's buffered, and can fail doing it.
+            FileSystem.ClearError();
+            if (Catch.Closing(file._ticket) && fclose(file._stream) != 0 && error == FileError.None)
+                error = FileSystem.LastError();
+        }
+        // A failure the system gave no reason for is still one.
+        if (!ok && error == FileError.None)
+            error = FileError.Other;
+        return error;
+    }
+
+    static void Written(string path, FileError error)
+    {
+        if (error != FileError.None)
+            throw Failure(path, error, true);
+    }
+
+    // .NET's checks of a path, before anything else, and the full path it
+    // opens: "missing/../out.tmp" is out.tmp, whether missing is there or not.
+    // Where there's no current directory (DOS, UEFI, microcontrollers), the
+    // path as it is.
+    static string CheckPath(string path)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        if (path.AsSpan().IndexOf('\0') >= 0)
+            throw new ArgumentException("Null character in path.", nameof(path));
+        return FullPaths ? Path.GetFullPath(path) : path;
+    }
+
+    // Whether paths are made full, as .NET does. Not on the Commander X16:
+    // CBM DOS's "#9:name" (a device) and "//folder/:name" (from the root)
+    // would lose their meaning. Mos6502.IsProcessor is a constant, so on the
+    // 6502 Path.GetFullPath (9 KB there) isn't in the program at all.
+    static bool FullPaths => !Mos6502.IsProcessor && FileSystem.HasCalls;
+
+    // The file, open for reading, or the exception .NET throws.
+    static File OpenToRead(string path)
+    {
+        File file = Open(CheckPath(path), 'r', false, out FileError error);
+        if (!file.IsOpen)
+            throw Failure(path, error, false);
+        return file;
+    }
+
+    // The whole file in memory from NativeMemory.Alloc, for the caller to free.
+    static byte* ReadWhole(string path, out int count)
+    {
+        File file = OpenToRead(path);
+        byte* data = ReadRest(file, path, out count);
+        unsafe { file.Close(); } // SAFETY: file is local and not used again.
+        return data;
+    }
+
+    // What's left of the file, in memory from NativeMemory.Alloc. A file of
+    // the length it says takes exactly that much: the buffer grows only when
+    // a byte past it is there.
+    static byte* ReadRest(File file, string path, out int count)
+    {
+        long length = file.Length;
+        if (length > int.MaxValue)
+            TooLong(file);
+        int capacity = length > 0 ? (int)length : 4096;
+        byte* data;
+        unsafe { data = (byte*)NativeMemory.Alloc((nuint)capacity); } // SAFETY: freed by the caller, or here before a throw.
+        count = 0;
+        Span<byte> one = stackalloc byte[1];
+        while (true)
+        {
+            int n;
+            if (count == capacity)
+            {
+                n = ReadChecked(file, one);
+                if (n == 0)
+                    return data;
+                if (n > 0 && capacity == int.MaxValue)
+                {
+                    unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
+                    TooLong(file);
+                }
+                if (n > 0)
+                {
+                    capacity = capacity > int.MaxValue / 2 ? int.MaxValue : capacity * 2;
+                    unsafe
+                    {
+                        // SAFETY: the old block isn't used after this, and
+                        // the new one has room for count + 1 bytes.
+                        data = (byte*)NativeMemory.Realloc(data, (nuint)capacity);
+                        data[count] = one[0];
+                    }
+                }
+            }
+            else
+            {
+                unsafe { n = ReadChecked(file, new Span<byte>(data + count, capacity - count)); } // SAFETY: data has room for capacity bytes.
+            }
+            if (n < 0)
+            {
+                unsafe { NativeMemory.Free(data); } // SAFETY: not used after this.
+                ReadFailed(file, path);
+            }
+            if (n == 0)
+                return data;
+            count += n;
+        }
+    }
+
+    // File.Read, or -1 if the system says the read failed: fread gives 0
+    // both at the end of the file and for an error.
+    static int ReadChecked(File file, Span<byte> into)
+    {
+        FileSystem.ClearError();
+        int n = file.Read(into);
+        return n == 0 && FileSystem.ErrorSet ? -1 : n;
+    }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    static void ReadFailed(File file, string path)
+    {
+        unsafe { file.Close(); } // SAFETY: the caller's local file, not used again.
+        throw Failure(path, FileError.Other, false);
+    }
+
+    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+    static void TooLong(File file)
+    {
+        unsafe { file.Close(); } // SAFETY: the caller's local file, not used again.
+        throw new System.IO.IOException("The file is too long. This operation is currently limited to supporting files less than 2 gigabytes in size.");
+    }
+
+    // The exception .NET throws for a file that couldn't be opened or
+    // written, with the full path in its message. Where the system gives no
+    // reason (DOS, UEFI, microcontrollers), a file that isn't there is taken
+    // to be the reason when reading.
+    static Exception Failure(string path, FileError error, bool creating)
+    {
+        bool hasCalls = FileSystem.HasCalls;
+        string full = FullPaths ? Path.GetFullPath(path) : path;
+        if (error == FileError.Other && !hasCalls && !creating && !Exists(path))
+            error = FileError.NotFound;
+        switch (error)
+        {
+            case FileError.NotFound:
+                // As .NET: the file is to blame only if its directory is there.
+                if (!creating)
+                {
+                    ReadOnlySpan<char> directory = Path.GetDirectoryName(full);
+                    if (!hasCalls || directory.IsEmpty || Directory.Exists(directory))
+                        return new System.IO.FileNotFoundException(string.Concat("Could not find file '", full, "'."), full);
+                }
+                return new System.IO.DirectoryNotFoundException(string.Concat("Could not find a part of the path '", full, "'."));
+            case FileError.NotADirectory:
+                return new System.IO.DirectoryNotFoundException(string.Concat("Could not find a part of the path '", full, "'."));
+            case FileError.AccessDenied:
+            case FileError.IsADirectory:
+                return new UnauthorizedAccessException(string.Concat("Access to the path '", full, "' is denied."));
+            case FileError.InvalidPath:
+                // The system says the same for a name too long and a name it
+                // refuses (Windows: "a?b"); .NET says IOException for that.
+                if (TooLongPath(full))
+                    return new System.IO.PathTooLongException(string.Concat("The path '", full, "' is too long, or a component of the specified path is too long."));
+                if (FileSystem.System == SystemKind.Windows)
+                    return new System.IO.IOException(string.Concat("The filename, directory name, or volume label syntax is incorrect. : '", full, "'"));
+                return new System.IO.IOException(string.Concat("The path '", full, "' isn't valid."));
+            case FileError.AlreadyExists:
+                return new System.IO.IOException(string.Concat("The file '", full, "' already exists."));
+            case FileError.NoSpace:
+                return new System.IO.IOException(string.Concat("No space left on device : '", full, "'"));
+            default:
+                return new System.IO.IOException(string.Concat("The file '", full, "' couldn't be read or written."));
+        }
+    }
+
+    // Whether the path is past what the system takes: a name of more than 255
+    // characters, or the whole path at Windows' 260 or Unix's 4096.
+    static bool TooLongPath(string path)
+    {
+        if (path.Length >= (FileSystem.System == SystemKind.Windows ? 260 : 4096))
+            return true;
+        int start = 0;
+        for (int i = 0; i <= path.Length; i++)
+            if (i == path.Length || path[i] == '/' || path[i] == '\\')
+            {
+                if (i - start > 255)
+                    return true;
+                start = i + 1;
+            }
+        return false;
     }
 
     // A path as the C library takes it: UTF-8, null-terminated. False if it is
@@ -690,7 +1039,10 @@ static class Utf8
     // chars must have room for bytes.Length chars, which is always enough. Each
     // char is written only after the bytes it comes from have been read, so
     // bytes may lie in the back half of chars' memory (File.TryReadAllText).
-    public static int Decode(ReadOnlySpan<byte> bytes, Span<char> chars)
+    public static int Decode(ReadOnlySpan<byte> bytes, Span<char> chars) => Decode(bytes, chars, true);
+
+    // Decode; with write false, only counts the chars.
+    static int Decode(ReadOnlySpan<byte> bytes, Span<char> chars, bool write)
     {
         int count = 0;
         int i = 0;
@@ -704,37 +1056,132 @@ static class Utf8
             }
             else
             {
-                int need, min;
-                if (lead >= 0xC2 && lead <= 0xDF) { need = 1; min = 0x80; codePoint = lead & 0x1F; }
-                else if (lead >= 0xE0 && lead <= 0xEF) { need = 2; min = 0x800; codePoint = lead & 0x0F; }
-                else if (lead >= 0xF0 && lead <= 0xF4) { need = 3; min = 0x10000; codePoint = lead & 0x07; }
-                else { need = 0; min = 0; codePoint = 0xFFFD; }
+                // The second byte's range depends on the lead, so that an
+                // overlong form, a surrogate or a code point past U+10FFFF
+                // fails at its second byte: as .NET (and Unicode's "maximal
+                // subpart"), E0 80 80 is three U+FFFD, not one.
+                int need, low = 0x80, high = 0xBF;
+                if (lead >= 0xC2 && lead <= 0xDF) { need = 1; codePoint = lead & 0x1F; }
+                else if (lead >= 0xE0 && lead <= 0xEF)
+                {
+                    need = 2;
+                    codePoint = lead & 0x0F;
+                    if (lead == 0xE0) low = 0xA0;
+                    else if (lead == 0xED) high = 0x9F;
+                }
+                else if (lead >= 0xF0 && lead <= 0xF4)
+                {
+                    need = 3;
+                    codePoint = lead & 0x07;
+                    if (lead == 0xF0) low = 0x90;
+                    else if (lead == 0xF4) high = 0x8F;
+                }
+                else { need = 0; codePoint = 0xFFFD; }
 
                 for (; need > 0; need--)
                 {
                     // A byte that can't continue the sequence is left for the next character.
-                    if (i == bytes.Length || (bytes[i] & 0xC0) != 0x80)
+                    if (i == bytes.Length || bytes[i] < low || bytes[i] > high)
                     {
                         codePoint = 0xFFFD;
                         break;
                     }
                     codePoint = (codePoint << 6) | (bytes[i++] & 0x3F);
+                    low = 0x80;
+                    high = 0xBF;
                 }
-                if (codePoint < min || codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
-                    codePoint = 0xFFFD;
             }
 
-            if (codePoint >= 0x10000)
+            count = Put(chars, count, codePoint, write);
+        }
+        return count;
+    }
+
+    // Writes the code point at chars[count] (two chars from U+10000 on) and
+    // returns the count after it; with write false, only counts.
+    static int Put(Span<char> chars, int count, int codePoint, bool write)
+    {
+        if (codePoint >= 0x10000)
+        {
+            if (write)
             {
                 codePoint -= 0x10000;
-                chars[count++] = (char)(0xD800 + (codePoint >> 10));
-                chars[count++] = (char)(0xDC00 + (codePoint & 0x3FF));
+                chars[count] = (char)(0xD800 + (codePoint >> 10));
+                chars[count + 1] = (char)(0xDC00 + (codePoint & 0x3FF));
             }
-            else
-            {
-                chars[count++] = (char)codePoint;
-            }
+            return count + 2;
         }
+        if (write)
+            chars[count] = (char)codePoint;
+        return count + 1;
+    }
+
+    // A file's text, as .NET's StreamReader reads it: UTF-8, or UTF-16 or
+    // UTF-32 if a byte order mark says so; the mark isn't part of the text.
+    // Invalid units become U+FFFD, as does a piece of one at the end. With
+    // an empty chars, counts the chars only. As with Decode, chars may hold
+    // the bytes in its back half: no char comes before its bytes are read.
+    public static int DecodeText(ReadOnlySpan<byte> bytes, Span<char> chars)
+    {
+        bool write = !chars.IsEmpty;
+        int n = bytes.Length;
+        if (n >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+            return DecodeUtf16(bytes.Slice(2), chars, write, true);
+        if (n >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+            return n >= 4 && bytes[2] == 0 && bytes[3] == 0
+                ? DecodeUtf32(bytes.Slice(4), chars, write, false)
+                : DecodeUtf16(bytes.Slice(2), chars, write, false);
+        if (n >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+            return Decode(bytes.Slice(3), chars, write);
+        if (n >= 4 && bytes[0] == 0 && bytes[1] == 0 && bytes[2] == 0xFE && bytes[3] == 0xFF)
+            return DecodeUtf32(bytes.Slice(4), chars, write, true);
+        return Decode(bytes, chars, write);
+    }
+
+    static int DecodeUtf16(ReadOnlySpan<byte> bytes, Span<char> chars, bool write, bool bigEndian)
+    {
+        int count = 0;
+        int units = bytes.Length / 2;
+        for (int i = 0; i < units; i++)
+        {
+            int unit = Unit16(bytes, i, bigEndian);
+            int codePoint = unit;
+            if (unit >= 0xD800 && unit <= 0xDBFF && i + 1 < units)
+            {
+                int low = Unit16(bytes, i + 1, bigEndian);
+                if (low >= 0xDC00 && low <= 0xDFFF)
+                {
+                    codePoint = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00);
+                    i++;
+                }
+            }
+            if (codePoint >= 0xD800 && codePoint <= 0xDFFF)
+                codePoint = 0xFFFD;
+            count = Put(chars, count, codePoint, write);
+        }
+        if ((bytes.Length & 1) != 0)
+            count = Put(chars, count, 0xFFFD, write);
+        return count;
+    }
+
+    static int Unit16(ReadOnlySpan<byte> bytes, int i, bool bigEndian)
+        => bigEndian ? bytes[2 * i] << 8 | bytes[2 * i + 1] : bytes[2 * i] | bytes[2 * i + 1] << 8;
+
+    static int DecodeUtf32(ReadOnlySpan<byte> bytes, Span<char> chars, bool write, bool bigEndian)
+    {
+        int count = 0;
+        int units = bytes.Length / 4;
+        for (int i = 0; i < units; i++)
+        {
+            int at = 4 * i;
+            uint value = bigEndian
+                ? (uint)(bytes[at] << 24 | bytes[at + 1] << 16 | bytes[at + 2] << 8 | bytes[at + 3])
+                : (uint)(bytes[at] | bytes[at + 1] << 8 | bytes[at + 2] << 16 | bytes[at + 3] << 24);
+            int codePoint = value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) ? 0xFFFD : (int)value;
+            count = Put(chars, count, codePoint, write);
+        }
+        if ((bytes.Length & 3) != 0)
+            count = Put(chars, count, 0xFFFD, write);
         return count;
     }
 }

@@ -66,6 +66,14 @@ namespace System
         public PlatformNotSupportedException(string message) : base(message) { }
     }
 
+    // A file or directory the program may not use (File.ReadAllText on a
+    // directory, or without permission).
+    public class UnauthorizedAccessException : Exception
+    {
+        public UnauthorizedAccessException() : base("Attempted to perform an unauthorized operation.") { }
+        public UnauthorizedAccessException(string message) : base(message) { }
+    }
+
     // Thrown into a Catch.Run when memory runs out (Runtime/Catch.cs). With
     // no Catch.Run waiting, running out ends the program, as it always did.
     public class OutOfMemoryException : Exception

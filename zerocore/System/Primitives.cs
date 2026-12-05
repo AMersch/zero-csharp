@@ -30,7 +30,7 @@ namespace System
 
         public bool Equals(sbyte other) => (sbyte)this == other;
 
-        public int CompareTo(sbyte other) => (sbyte)this < other ? -1 : (sbyte)this > other ? 1 : 0;
+        public int CompareTo(sbyte other) => (sbyte)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is sbyte other && (sbyte)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatInt64((long)this);
@@ -50,7 +50,7 @@ namespace System
 
         public bool Equals(byte other) => (byte)this == other;
 
-        public int CompareTo(byte other) => (byte)this < other ? -1 : (byte)this > other ? 1 : 0;
+        public int CompareTo(byte other) => (byte)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is byte other && (byte)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatUInt64((ulong)this);
@@ -70,7 +70,7 @@ namespace System
 
         public bool Equals(short other) => (short)this == other;
 
-        public int CompareTo(short other) => (short)this < other ? -1 : (short)this > other ? 1 : 0;
+        public int CompareTo(short other) => (short)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is short other && (short)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatInt64((long)this);
@@ -90,7 +90,7 @@ namespace System
 
         public bool Equals(ushort other) => (ushort)this == other;
 
-        public int CompareTo(ushort other) => (ushort)this < other ? -1 : (ushort)this > other ? 1 : 0;
+        public int CompareTo(ushort other) => (ushort)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is ushort other && (ushort)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatUInt64((ulong)this);

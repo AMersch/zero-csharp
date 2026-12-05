@@ -20,9 +20,40 @@ There are three checks, and they find different things:
 | Where | every target | Linux, macOS, Windows, Android, iOS | the same |
 | Cost | a fill on every free, a check per collection use | a system call per block and scope, a page per block | system calls and two pages per allocation |
 
+## Debug builds have the first two on
+
+Built with the SDK, a Debug build (`dotnet build`, `dotnet run`) turns `Arena.DebugChecks` and
+`Arena.GuardPages` on before the program's first arena. A Release build (`dotnet publish`,
+`-c Release`) has neither, and runs at full speed:
+
+| Debug build for | `DebugChecks` | `GuardPages` |
+|---|---|---|
+| Linux, macOS, Windows, the iOS simulator | on | on |
+| Android, .NET (`ZeroTarget=dotnet`) | on | off |
+| A native library (`NativeLib=Shared`) | on | off |
+| The C64, the X16, the microcontrollers | off | not there |
+
+Guard pages stay off where they would hurt. Freed memory's addresses are never handed out again, and
+many Android phones give a process only 512 GB of them, which a busy program can use up. In a native
+library, the guard pages' fault handler would replace the host process's own. On the small machines
+`DebugChecks` costs 2 to 3 KB of a program that uses collections.
+
+To choose for a project, set `ZeroDebugChecks` and `ZeroGuardPages`, in any configuration:
+
+```xml
+<PropertyGroup>
+  <ZeroGuardPages>false</ZeroGuardPages>
+</PropertyGroup>
+```
+
+A program can also set either check itself before its first arena, and keeps what it set. A Debug
+program that runs for days and frees memory all the time should turn `GuardPages` off: the system
+keeps every freed page's addresses taken, and a program that frees a 1 MB arena a thousand times a
+second uses up a Linux process's 128 TB of them in about a day and a half.
+
 ## Turn on `Arena.DebugChecks`
 
-Set it first thing in `Main`:
+Outside Debug builds, set it first thing in `Main`:
 
 ```csharp no-sample
 Arena.DebugChecks = true;
@@ -144,7 +175,8 @@ Set it first thing in `Main`, like `DebugChecks`; the two work together. Some th
   outside object scopes, which is never freed.
 
 In the repository, `ZERO_GUARD_PAGES=1 ./test.sh` builds every sample with it on from the start, and CI
-runs the x64 Linux tests that way.
+runs the x64 Linux tests that way. `ZERO_GUARDS=1 ./test.sh` builds them as the SDK's Debug builds are:
+both checks on from the first arena, unless a sample sets them first.
 
 ## Turn on `Arena.GuardOverruns`
 

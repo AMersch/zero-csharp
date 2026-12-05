@@ -213,10 +213,11 @@ unsafe
 }
 ```
 
-It prints `leaked = (1, 1)`: `leaked` now reads the next point. Nothing stops the program, because
-the memory is still the arena's. With `Arena.GuardPages` on, while testing on Linux, macOS, Windows,
-Android or iOS, the scope's memory is never handed out again, and reading through `leaked` stops the
-program there; see [Catch arena mistakes](catch-arena-mistakes.html).
+It prints `leaked = (1, 1)`: `leaked` now reads the next point. In a Release build nothing stops the
+program, because the memory is still the arena's. A Debug build for Linux, macOS, Windows or the iOS
+simulator has `Arena.GuardPages` on: the scope's memory is never handed out again, and reading through
+`leaked` stops the program there; see [Catch arena mistakes](catch-arena-mistakes.html).
+`samples/Refs.cs` turns guard pages off first thing, to show what the stale ref reads.
 
 The rule for both: a ref into an arena or a collection is good only while that memory is. Keep it
 inside the block whose `SAFETY` comment says so, and don't store it where it can outlive that block.

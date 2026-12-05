@@ -65,6 +65,7 @@
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
+#         ZERO_GUARDS (see bflat_flags),
 #         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -146,6 +147,7 @@ ALL_SAMPLES=(
     QuizStep3
     Quiz
     Guards
+    BuildGuards
     Queries
     CollectionQueries
     ScratchQueries
@@ -597,8 +599,12 @@ bflat_flags() {
     # BFLAT_EXTRA_FLAGS: more flags for every sample, e.g. -O0 to test the
     # unoptimized code that the SDK's Debug builds make.
     echo ${BFLAT_EXTRA_FLAGS:-}
+    # ZERO_GUARDS=1: Arena.DebugChecks and Arena.GuardPages on from the first
+    # arena, as in the SDK's Debug builds (lib/Arena.cs, GuardsFromBuild).
+    [ -z "${ZERO_GUARDS:-}" ] || echo --feature Zero.DebugChecks=true --feature Zero.GuardPages=true
     case "$1" in
-        Tiny) echo -Os ;;
+        # The smallest program: no trace when it fails (Environment.FailFast).
+        Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
         # Sorting without the ideograph orders (zerocore's Switches).
         SortingRoot) echo --feature Zero.Globalization.IdeographOrders=false ;;
         # Zero mode has no runtime CPU detection, so SIMD extensions must be part of
@@ -631,6 +637,15 @@ fi
 if [ -z "${KEEP_SYMBOLS:-}" ]; then
     LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all)
 fi
+
+# $1: a program to link. The flags that make the linker write its map next to
+# it, in sym/<name>.map (bin/sym/Guards.map): every symbol's address, which
+# scripts/symbolize.py names the methods in the trace a failing program
+# prints with (Environment.FailFast), though the program has no symbols.
+link_map() {
+    mkdir -p "$(dirname "$1")/sym"
+    echo --ldflags "-Map=$(dirname "$1")/sym/$(basename "$1").map"
+}
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
 # TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
@@ -804,12 +819,12 @@ build_native() {
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
             "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(link_map "bin/$name") -o "bin/$name" --verbose 2>&1 \
                 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
             "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(link_map "bin/$name") -o "bin/$name"
         fi
     done
 }
@@ -1423,8 +1438,11 @@ build_win_objects() {
     mkdir -p "$WIN_OBJ"
     local name
     echo "[clang] win/{start,runtime,library}.c, zerocore/native/win-$WIN_ARCH.S -> $WIN_OBJ"
+    # -funwind-tables: without it clang gives these functions no unwind data
+    # (.pdata), and the walk behind Environment.FailFast's trace can't step
+    # past a C function that has a frame (ZeroBacktrace's own, for one).
     for name in start runtime library; do
-        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
     done
     "$clang" "${WIN_TARGET[@]}" -c "zerocore/native/win-$WIN_ARCH.S" -o "$WIN_OBJ/zerocore.obj"
 }
@@ -1448,7 +1466,7 @@ build_win() {
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
-            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj" -o "$WIN_BIN/$name.exe"
+            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
         rm -f "$WIN_BIN/$name.pdb"
     done
 }
@@ -1495,7 +1513,10 @@ build_mac_link() {
         # into a table in mac-arm64.S (lld, which the SDK uses, can't -alias).
         "$clang" -arch arm64 -o "bin/mac/$name" "$MAC_OBJ/$name.o" "$MAC_OBJ/start.o" "$MAC_OBJ/runtime.o" "$MAC_OBJ/zerocore.o" \
             -Wl,-dead_strip
-        # Stripped like the Linux programs, unless KEEP_SYMBOLS is set.
+        # Stripped like the Linux programs, unless KEEP_SYMBOLS is set; a copy
+        # with the symbols stays in bin/mac/sym/ (scripts/symbolize.py).
+        mkdir -p bin/mac/sym
+        cp "bin/mac/$name" "bin/mac/sym/$name"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/mac/$name"; fi
     done
 }
@@ -1531,6 +1552,8 @@ build_ios_link() {
         echo "[ld]    $name -> bin/ios/$name"
         "$clang" -target "$target" -isysroot "$sdk" -o "bin/ios/$name" \
             "$IOS_OBJ/$name.o" "$IOS_OBJ/start.o" "$IOS_OBJ/runtime.o" "$IOS_OBJ/zerocore.o" -Wl,-dead_strip
+        mkdir -p bin/ios/sym
+        cp "bin/ios/$name" "bin/ios/sym/$name"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/ios/$name"; fi
     done
 }
@@ -1558,7 +1581,7 @@ build_android() {
     BFLAT_ARCH=arm64 CORE_NATIVE=$ANDROID_OBJ/zerocore.o build_core_native
     build_lib
     # Stripped as the Linux programs are, but position-independent: Android
-    # runs nothing else.
+    # runs nothing else. A link map in bin/android/sym (link_map).
     [ -z "${KEEP_SYMBOLS:-}" ] && strip=(--no-debug-info --ldflags --strip-all)
     for name in "$@"; do
         echo "[bflat] $name -> bin/android/$name"
@@ -1568,7 +1591,7 @@ build_android() {
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os linux --arch arm64 --libc bionic \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") "${strip[@]}" \
-            --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" -o "bin/android/$name"
+            --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" $(link_map "bin/android/$name") -o "bin/android/$name"
     done
 }
 
@@ -1901,7 +1924,7 @@ build_cuda_link() {
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
             "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" \
-            --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl -o "bin/cuda/$name"
+            --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl $(link_map "bin/cuda/$name") -o "bin/cuda/$name"
     done
 }
 
@@ -2159,7 +2182,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         -e PICO2_CLOCK="${PICO2_CLOCK:-}" \
         "$IMAGE" ./build.sh "$@"
 }

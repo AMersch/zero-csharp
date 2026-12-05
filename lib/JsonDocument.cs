@@ -455,15 +455,40 @@ namespace System.Text.Json
         public bool TryGetProperty(ReadOnlySpan<char> propertyName, out JsonElement value)
         {
             Expect(JsonTokenType.StartObject, "Object");
-            // .NET transcodes the name to compare it, so only an object with properties refuses one that isn't UTF-16.
-            if (_parent.RowAt(_index).Count > 0 && !IsUtf16(propertyName))
+            // .NET transcodes the name to compare it, so only an object with
+            // properties refuses one that isn't UTF-16; an empty one has nothing to find.
+            if (_parent.RowAt(_index).Count == 0)
+            {
+                value = default;
+                return false;
+            }
+            if (!IsUtf16(propertyName))
                 throw new ArgumentException("Cannot transcode invalid UTF-16 string to UTF-8 JSON text.");
-            // Once in UTF-8, then compared as bytes, as .NET does.
+            // Once in UTF-8 on the stack, then compared as bytes, as .NET
+            // does. A longer name is compared as it is, row by row.
             int count = Encoding.UTF8.GetByteCount(propertyName);
-            byte[]? rented = count > 256 ? new byte[count] : null;
-            Span<byte> utf8 = rented ?? stackalloc byte[256];
-            utf8 = utf8.Slice(0, Encoding.UTF8.GetBytes(propertyName, utf8));
+            if (count > 256)
+                return TryFindLongProperty(propertyName, out value);
+            Span<byte> utf8 = stackalloc byte[count];
+            Encoding.UTF8.GetBytes(propertyName, utf8);
             return TryFindProperty(utf8, out value);
+        }
+
+        // TryFindProperty for a name too long for the stack, without a copy.
+        private bool TryFindLongProperty(ReadOnlySpan<char> propertyName, out JsonElement value)
+        {
+            int found = -1;
+            ref JsonDocument.Row row = ref _parent.RowAt(_index);
+            ReadOnlySpan<byte> bytes = _parent.Bytes;
+            for (int i = _index + 1; i < row.End; i = _parent.Next(i + 1))
+            {
+                ref JsonDocument.Row name = ref _parent.RowAt(i);
+                if (name.Escaped ? _parent.NameReaderAt(i).ValueTextEquals(propertyName)
+                    : Utf8JsonReader.Utf8EqualsUtf16(bytes.Slice(name.Start + 1, name.Length), propertyName))
+                    found = i + 1;
+            }
+            value = found < 0 ? default : new JsonElement(_parent, found);
+            return found >= 0;
         }
 
         // The last of several with the name, as .NET: names without escapes
@@ -700,6 +725,15 @@ namespace System.Text.Json
         {
             _ = TokenType;
             return _parent.RawText(_index);
+        }
+
+        // JsonMarshal.GetRawUtf8PropertyName: for the value of a property,
+        // its name's bytes between the quotes, escapes kept.
+        internal ReadOnlySpan<byte> RawNameUtf8()
+        {
+            _ = TokenType;
+            ref JsonDocument.Row name = ref _parent.RowAt(_index - 1);
+            return _parent.Bytes.Slice(name.Start + 1, name.Length);
         }
 
         /// <summary>A string's value; the text of a number, object or array; "True", "False"; "" for null and Undefined.</summary>

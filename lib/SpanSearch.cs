@@ -48,6 +48,91 @@ namespace System
         public static bool StartsWith<T>(this Span<T> span, T value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).StartsWith(value);
         public static bool EndsWith<T>(this Span<T> span, T value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).EndsWith(value);
 
+        // ---- one value, or one sequence ---------------------------------------
+        //
+        // lib/Str.cs has char and byte forms of some of these; C# picks those
+        // over the generic ones for a ReadOnlySpan<char> or <byte>, with the
+        // same answers.
+
+        /// <summary>The first index of <paramref name="value"/>, or -1.</summary>
+        public static int IndexOf<T>(this ReadOnlySpan<T> span, T value) where T : IEquatable<T>?
+        {
+            for (int i = 0; i < span.Length; i++)
+                if (Same(value, span[i]))
+                    return i;
+            return -1;
+        }
+
+        /// <summary>The last index of <paramref name="value"/>, or -1.</summary>
+        public static int LastIndexOf<T>(this ReadOnlySpan<T> span, T value) where T : IEquatable<T>?
+        {
+            for (int i = span.Length - 1; i >= 0; i--)
+                if (Same(value, span[i]))
+                    return i;
+            return -1;
+        }
+
+        /// <summary>Whether the span holds <paramref name="value"/>.</summary>
+        public static bool Contains<T>(this ReadOnlySpan<T> span, T value) where T : IEquatable<T>?
+            => span.IndexOf(value) >= 0;
+
+        /// <summary>Where <paramref name="value"/> first starts in the span, or -1. An empty value is found at 0.</summary>
+        public static int IndexOf<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>?
+        {
+            for (int i = 0; i <= span.Length - value.Length; i++)
+                if (span.Slice(i, value.Length).SequenceEqual(value))
+                    return i;
+            return -1;
+        }
+
+        /// <summary>Where <paramref name="value"/> last starts in the span, or -1. An empty value is found at the end (Length).</summary>
+        public static int LastIndexOf<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>?
+        {
+            for (int i = span.Length - value.Length; i >= 0; i--)
+                if (span.Slice(i, value.Length).SequenceEqual(value))
+                    return i;
+            return -1;
+        }
+
+        /// <summary>Whether the span starts with the items of <paramref name="value"/>.</summary>
+        public static bool StartsWith<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>?
+            => value.Length <= span.Length && span.Slice(0, value.Length).SequenceEqual(value);
+
+        /// <summary>Whether the span ends with the items of <paramref name="value"/>.</summary>
+        public static bool EndsWith<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>?
+            => value.Length <= span.Length && span.Slice(span.Length - value.Length).SequenceEqual(value);
+
+        /// <summary>
+        /// Compares the two item by item with CompareTo (null before anything
+        /// else), then by length. As .NET's, chars and bytes answer with the
+        /// difference of the first two that differ, or of the lengths; other
+        /// types with the first CompareTo that isn't 0, or -1, 0 or 1 for the
+        /// lengths.
+        /// </summary>
+        public static int SequenceCompareTo<T>(this ReadOnlySpan<T> span, ReadOnlySpan<T> other) where T : IComparable<T>?
+        {
+            int length = span.Length < other.Length ? span.Length : other.Length;
+            for (int i = 0; i < length; i++)
+            {
+                T item = span[i];
+                int result = item is null ? (other[i] is null ? 0 : -1) : item.CompareTo(other[i]);
+                if (result != 0)
+                    return result;
+            }
+            if (typeof(T) == typeof(char) || typeof(T) == typeof(byte))
+                return span.Length - other.Length;
+            return span.Length.CompareTo(other.Length);
+        }
+
+        public static int IndexOf<T>(this Span<T> span, T value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).IndexOf(value);
+        public static int LastIndexOf<T>(this Span<T> span, T value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).LastIndexOf(value);
+        public static bool Contains<T>(this Span<T> span, T value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).IndexOf(value) >= 0;
+        public static int IndexOf<T>(this Span<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).IndexOf(value);
+        public static int LastIndexOf<T>(this Span<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).LastIndexOf(value);
+        public static bool StartsWith<T>(this Span<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).StartsWith(value);
+        public static bool EndsWith<T>(this Span<T> span, ReadOnlySpan<T> value) where T : IEquatable<T>? => ((ReadOnlySpan<T>)span).EndsWith(value);
+        public static int SequenceCompareTo<T>(this Span<T> span, ReadOnlySpan<T> other) where T : IComparable<T>? => ((ReadOnlySpan<T>)span).SequenceCompareTo(other);
+
         // ---- any of several values ----------------------------------------------
 
         /// <summary>The first index of <paramref name="value0"/> or <paramref name="value1"/>, or -1.</summary>

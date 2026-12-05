@@ -1,5 +1,7 @@
 naïve café
 snow ☃ and a clef 𝄞
+32 chars in the arena
+no directory nodir.tmp to write in
 Wrote 16 bytes
 6 bytes at 0
 6 bytes at 6

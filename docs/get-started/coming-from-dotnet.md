@@ -30,7 +30,7 @@ instead, and lists what compiles as usual but behaves differently.
 | `try`/`catch` | A union or a status in the return value; `Catch.Run` to get a `throw` back as a value | [Recover from errors](../how-to/recover-from-errors.html) |
 | `Task`, `async`/`await`, `CancellationToken`, `TimeProvider` | The same, on fibers: one thread runs them all, with no thread pool | [Use async and await](../how-to/use-fibers.html#use-async-and-await) |
 | `Thread`, `Parallel.For` | `Parallel.For`; fibers for work that waits | [Run a loop in parallel](../how-to/run-in-parallel.html) |
-| `File.ReadAllText`, `File.WriteAllText`, `FileStream` | `File`, with the same names for whole files (strings and bytes read go in an arena), and `FileStream`; their async methods run on an I/O thread | [Read and write files](../how-to/read-and-write-files.html) |
+| `File.ReadAllText`, `File.WriteAllText`, `FileStream` | `File`, with the same names and exceptions for whole files (`ReadAllText`, `ReadAllLines`, `ReadAllBytes`, `WriteAllText`, `AppendAllText`, `WriteAllBytes`), plus `Try` forms that return false instead of throwing and read into an arena; `FileStream`; their async methods run on an I/O thread | [Read and write files](../how-to/read-and-write-files.html) |
 | `Directory`, `Path` | The same names | [Work with paths and directories](../how-to/work-with-paths-and-directories.html) |
 | `Stream`, `MemoryStream`, `StreamReader` | The same | [Use streams](../how-to/use-streams.html) |
 | `Process.Start` | `Process`, with .NET 11's API | [Start programs](../how-to/start-programs.html) |

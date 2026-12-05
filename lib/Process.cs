@@ -442,7 +442,7 @@ public class Process : IDisposable
         {
             string? resolved = ProcessNative.Resolve(info.FileName);
             if (resolved == null)
-                throw StartFailed(info, 2);
+                throw StartFailed(info, 2, 0);
             request.FileName = resolved;
         }
         request.Arguments = arguments;
@@ -475,9 +475,9 @@ public class Process : IDisposable
         request.Output = info.RedirectStandardOutput ? childOutput : info.StandardOutputHandle != null ? givenOutput : otherwise;
         request.Error = info.RedirectStandardError ? childError : info.StandardErrorHandle != null ? givenError : otherwise;
 
-        int pid = 0, exitFd = -1;
+        int pid = 0, exitFd = -1, windowsError = 0;
         if (failure == 0)
-            failure = ProcessNative.Start(request, out pid, out exitFd);
+            failure = ProcessNative.Start(request, out pid, out exitFd, out windowsError);
         ProcessNative.Close(childInput);
         ProcessNative.Close(childOutput);
         ProcessNative.Close(childError);
@@ -488,7 +488,7 @@ public class Process : IDisposable
             ProcessNative.Close(output);
             ProcessNative.Close(error);
             input = output = error = -1;
-            throw StartFailed(info, failure);
+            throw StartFailed(info, failure, windowsError);
         }
         return new SafeProcessHandle(pid, exitFd);
     }
@@ -513,13 +513,18 @@ public class Process : IDisposable
         return error;
     }
 
-    static Win32Exception StartFailed(ProcessStartInfo info, int errno)
+    // On Windows the exception carries CreateProcessW's error, as .NET's does
+    // there (windowsError; errno is win/runtime.c's reading of it), and names
+    // it when errno says no more than EINVAL.
+    static Win32Exception StartFailed(ProcessStartInfo info, int errno, int windowsError)
     {
         string why = ProcessNative.NotFound(errno) ? "No such file or directory"
             : errno == 13 ? "Permission denied"
+            : windowsError != 0 ? "Windows error " + windowsError.ToString()
             : "errno " + errno.ToString();
         string directory = string.IsNullOrEmpty(info.WorkingDirectory) ? Directory.GetCurrentDirectory() : info.WorkingDirectory!;
-        return new Win32Exception(errno, "An error occurred trying to start process '" + info.FileName + "' with working directory '" + directory + "'. " + why);
+        return new Win32Exception(windowsError != 0 ? windowsError : errno,
+            "An error occurred trying to start process '" + info.FileName + "' with working directory '" + directory + "'. " + why);
     }
 
     static string[] ToArray(Collection<string> list)

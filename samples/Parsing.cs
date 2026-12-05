@@ -219,6 +219,10 @@ public static class Program
         Check("1e-40 is 0 at scale 28", decimal.GetBits(decimal.Parse(T("1e-40"), NumberStyles.Float))[3] == 28 << 16);
         Check("a span", decimal.Parse(T("x=1.5").AsSpan(2)) == 1.5m);
         Check("UTF-8", decimal.Parse("12.5"u8) == 12.5m && !decimal.TryParse("1x"u8, out _));
+        Check("not UTF-8", Catch.Run(() => decimal.Parse(new byte[] { 0x31, 0xC0 })) is FormatException decimalNotUtf8
+            && decimalNotUtf8.Message == "Input string was not in a correct format."
+            && Catch.Run(() => decimal.Parse("1x"u8)) is FormatException decimalBad
+            && decimalBad.Message == "The input string '1x' was not in a correct format.");
         Check("TryParse sets 0", !decimal.TryParse(T("abc"), out decimal none) && none == 0m);
         Section("decimal");
 

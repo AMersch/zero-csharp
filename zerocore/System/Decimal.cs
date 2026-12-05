@@ -824,7 +824,7 @@ namespace System
             ReadOnlySpan<char> s = Number.Utf16(utf8Text, space);
             int status = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts, utf8: true);
             if (status == Number.NotANumber)
-                throw Number.BadNumber(s);
+                throw Number.BadNumber(utf8Text);
             if (status == Number.OutOfRange)
                 throw new OverflowException("Value was either too large or too small for a Decimal.");
             return new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);

@@ -1,7 +1,7 @@
 PASS integers (43 checks)
 PASS double (30 checks)
 PASS float and Half (17 checks)
-PASS decimal (20 checks)
+PASS decimal (21 checks)
 PASS round trips (1 checks)
 
 All checks passed.

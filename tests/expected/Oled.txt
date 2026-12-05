@@ -1,0 +1,12 @@
+ok   setup: four writes, the last one turns the panel on
+ok   'A' lights the font's pixels and ends 5 to the right
+ok   Show sends 0x40, then the picture: A's columns first
+ok   text off the bands' rows splits between two of them
+ok   a character outside ASCII draws as '?'
+ok   pixels off the screen are left out, and put out pixels stay out
+ok   '\n' starts the next line at the same x
+screen at: 0x3c
+ok   an SSD1306 answers at 0x3C or 0x3D
+slowest Show at 400 kHz: 25237 us
+ok   Show takes under 30 ms at 400 kHz
+PASS

@@ -237,6 +237,28 @@ public static class Program
 
         Exception? missing = Catch.Run(() => Process.Run("no-such-program-anywhere"));
         Check("a missing program: Win32Exception", missing is Win32Exception);
+        // 2 everywhere, as on .NET: ENOENT, and on Windows CreateProcessW's
+        // ERROR_FILE_NOT_FOUND.
+        Check("a missing program: error 2", missing is Win32Exception { NativeErrorCode: 2 });
+        // A file that isn't a program: .NET's errors are the system's, so
+        // on Windows CreateProcessW's ERROR_BAD_EXE_FORMAT (193; Windows on
+        // arm64 says ERROR_EXE_MACHINE_TYPE_MISMATCH, 216), neither an errno,
+        // and elsewhere EACCES (13): it can't be run.
+        // In the working directory: the program's own may be read-only
+        // (Android's container runs it from a read-only mount).
+        string notProgram = Path.Combine(Directory.GetCurrentDirectory(), "Processes-not-a-program.exe");
+        bool written = File.WriteAllText(notProgram, "not a program");
+        Exception? bad = Catch.Run(() => Process.Run(notProgram));
+        File.Delete(notProgram);
+        bool systemError = written && (OperatingSystem.IsWindows()
+            ? bad is Win32Exception { NativeErrorCode: 193 or 216 } windowsBad
+                && bad.Message.EndsWith("Windows error " + windowsBad.NativeErrorCode.ToString())
+            : bad is Win32Exception { NativeErrorCode: 13 });
+        Check("not a program: the system's error", systemError);
+        if (!systemError)
+            Console.WriteLine("    failed: details: written " + (written ? "yes" : "no") + ", error: "
+                + (bad is Win32Exception w ? w.NativeErrorCode.ToString() + ", " : "")
+                + (bad == null ? "none" : bad.Message));
         Section("Environment and working directory");
     }
 

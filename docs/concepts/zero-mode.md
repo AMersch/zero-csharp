@@ -14,12 +14,13 @@ proper generics".
 ## Why give up the runtime
 
 A normal .NET program brings `System.Private.CoreLib` and a native runtime with it: megabytes of code
-before your own. Zero mode drops both. The smallest sample, `samples/Tiny.cs`, and a hello world through
-`puts` are both about 12 KB on Linux arm64, without debug information or a symbol table.
+before your own. Zero mode drops both. The smallest sample, `samples/Tiny.cs`, is about 9 KB on Linux x64, and a hello
+world through `puts` about 13 KB, without debug information, a symbol table or section headers
+(`Tiny` also leaves out the crash trace and the unwind tables it reads).
 
 <!-- sample: samples/Tiny.cs file -->
 ```csharp
-// Example: Smallest possible bflat binary (~12 KB).
+// Example: Smallest possible bflat binary (~9 KB on Linux x64).
 // Build: ./build.sh Tiny   (build.sh adds -Os)
 
 using System.Runtime.InteropServices;

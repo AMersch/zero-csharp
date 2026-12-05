@@ -467,7 +467,10 @@ test_c64_target() {
     # The project's options for the C64's stacks and multiplication reach
     # the link, and changing them links again.
     if ! run_in "$dir" c64-options build -p:ZeroTarget=c64 -p:ZeroC64FastMultiply=true -p:ZeroC64ShadowStack=512 -p:ZeroC64StackReserve=768 -v:n; then fail "$name" "the build with C64 options failed"; return; fi
-    if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$LOG"; then fail "$name" "the C64 options didn't reach the link"; return; fi
+    # The link reads them from a response file (a long command line passes
+    # cmd.exe's 8191 characters on Windows).
+    if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
+    if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
     pass "$name"
 }
 
@@ -635,8 +638,11 @@ test_cuda_errors() {
 # .includes a file beside it; the microcontrollers' C includes a header from
 # a sibling folder and one through ZeroNativeIncludePath (both mounted where
 # clang runs in Docker), and its unused function is left out. Changing only
-# an included file builds again. A source for a target that can't compile
-# one yet, a target name that isn't one, and a missing file are ZERO021.
+# an included file builds again. With the C (EveryTarget) or x64/arm64
+# assembly (HostAssembly), the host's own program answers from them, compiled
+# by a clang found on the host (skipped without one), and so do Linux and
+# Windows x64 from it. A target name that isn't one and a missing file are
+# ZERO021; a ZeroClang that isn't there is an error.
 test_native_source() {
     local name="native source" dir out exe target
     can_build "$name" || return
@@ -644,8 +650,43 @@ test_native_source() {
     if ! run_in "$dir" nativesource build; then fail "$name" "the host build failed"; return; fi
     exe=$(exe "$dir/bin/Debug/$TFM/nativesource")
     if [ "$("$exe")" != "answer: 42" ]; then fail "$name" "the host program didn't answer from C#: $("$exe")"; return; fi
-    if run_in "$dir" nativesource-every build -p:EveryTarget=true; then fail "$name" "a source for the host's target built"; return; fi
-    if ! grep -q "ZERO021: ZeroNativeSource isn't supported for $HOST_RID yet" "$LOG"; then fail "$name" "no ZERO021 for the host's target"; return; fi
+    # The host's own target: its sources compiled by a clang found here.
+    if ! run_in "$dir" nativesource-every build -p:EveryTarget=true; then
+        if ! grep -q "needs clang" "$LOG"; then fail "$name" "the host build with C failed"; return; fi
+        echo "     (no clang: the host's C and assembly not built)"
+    else
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
+        # Only a header changes: the program is built again, with it.
+        cp "$dir/include/answer.h" "$WORK/nativesource-answer.h"
+        echo '#define OFFSET 12' > "$dir/include/answer.h"
+        if ! run_in "$dir" nativesource-every-header build -p:EveryTarget=true -v:n; then fail "$name" "the host build after changing a header failed"; return; fi
+        if ! grep -q "native-objects" "$LOG"; then fail "$name" "changing include/answer.h didn't compile the host's C again"; return; fi
+        if [ "$("$exe")" != "answer: 92" ]; then fail "$name" "the host program didn't answer 92 after its header changed: $("$exe")"; return; fi
+        cp "$WORK/nativesource-answer.h" "$dir/include/answer.h"
+        # An object gone (a partly restored obj/): compiled again.
+        if ! run_in "$dir" nativesource-every-restored build -p:EveryTarget=true; then fail "$name" "the host build after restoring the header failed"; return; fi
+        object=$(find "$dir/obj" -path "*/native/own-0.o" | head -1)
+        if [ -z "$object" ]; then fail "$name" "no obj/.../native/own-0.o after the host build with C"; return; fi
+        rm "$object"
+        if ! run_in "$dir" nativesource-every-object build -p:EveryTarget=true -v:n; then fail "$name" "the host build after deleting own-0.o failed"; return; fi
+        if ! grep -q "native-objects" "$LOG" || [ ! -f "$object" ]; then fail "$name" "deleting own-0.o didn't compile the host's C again"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer 90 after own-0.o was made again: $("$exe")"; return; fi
+        # dotnet clean takes the objects, their list and the dependency list.
+        if ! run_in "$dir" nativesource-every-clean clean -p:EveryTarget=true; then fail "$name" "dotnet clean failed"; return; fi
+        left=$(find "$dir/obj" \( -path "*/native/own-*" -o -path "*/native/objects" -o -name native.deps \) | head -3)
+        if [ -n "$left" ]; then fail "$name" "dotnet clean left $left"; return; fi
+        # Assembly: x64 or arm64, named as C names are on the host.
+        if ! run_in "$dir" nativesource-asm build -p:HostAssembly=true; then fail "$name" "the host build with assembly failed"; return; fi
+        if [ "$("$exe")" != "answer: 93" ]; then fail "$name" "the host program didn't answer from its assembly: $("$exe")"; return; fi
+        # A ZeroClang that isn't there.
+        if run_in "$dir" nativesource-noclang build -p:EveryTarget=true -p:ZeroClang=no-such-clang -p:IntermediateOutputPath=obj/noclang/; then fail "$name" "a build with ZeroClang=no-such-clang worked"; return; fi
+        if ! grep -q "ZeroClang no-such-clang: not found" "$LOG"; then fail "$name" "no error for ZeroClang=no-such-clang"; return; fi
+        # Other systems from this host (built, not run): ELF and COFF, x64.
+        for target in linux-x64 win-x64; do
+            [ "$target" = "$HOST_RID" ] && continue
+            if ! run_in "$dir" nativesource-asm-$target build -p:HostAssembly=true -p:ZeroTarget=$target; then fail "$name" "the $target build with assembly failed"; return; fi
+        done
+    fi
     if run_in "$dir" nativesource-badtarget build -p:BadTarget=true; then fail "$name" "a source for target 'pico' built"; return; fi
     if ! grep -q "ZERO021: 'pico' (ZeroTarget of the ZeroNativeSource 'native/answer.c') isn't a target" "$LOG"; then fail "$name" "no ZERO021 for target 'pico'"; return; fi
     if run_in "$dir" nativesource-missing build -p:Missing=true -p:ZeroTarget=pico2; then fail "$name" "a missing source built"; return; fi
@@ -1072,6 +1113,21 @@ test_size() {
 # Release builds leave out debug information and the symbol table
 # (ZeroStripSymbols), and changing the setting relinks: on macOS too, where
 # ld64.lld's command line is a file of its own. Both targets build anywhere.
+# elf_segments_end <file>: where the last segment of a 64-bit ELF program ends
+# (the largest p_offset + p_filesz of its program headers).
+elf_segments_end() {
+    local phoff phentsize phnum i at offset size end=0
+    read -r phoff < <(od -An -t u8 -j 32 -N 8 "$1")
+    read -r phentsize phnum < <(od -An -t u2 -j 54 -N 4 "$1")
+    for ((i = 0; i < phnum; i++)); do
+        at=$((phoff + i * phentsize))
+        read -r offset < <(od -An -t u8 -j $((at + 8)) -N 8 "$1")
+        read -r size < <(od -An -t u8 -j $((at + 32)) -N 8 "$1")
+        if ((offset + size > end)); then end=$((offset + size)); fi
+    done
+    echo "$end"
+}
+
 test_strip_symbols() {
     local name="strip symbols" dir t out stripped kept
     can_build "$name" || return
@@ -1084,6 +1140,22 @@ test_strip_symbols() {
         kept=$(wc -c < "$out")
         if [ "$kept" -le "$stripped" ]; then fail "$name" "$t: ZeroStripSymbols=false didn't relink with symbols ($stripped, then $kept bytes)"; return; fi
     done
+    # Linux: the stripped program has no section headers (e_shoff, at 40, is
+    # 0), ends where its last segment does, and runs (on a Linux host, for
+    # that host); with the crash trace asked for (StackTraceSupport=true) it
+    # keeps its unwind tables, so it's larger.
+    t=linux-x64
+    if [ "$HOST_OS" = Linux ]; then t=$HOST_RID; fi
+    dir=$(fixture native "strip-trim")
+    out="$dir/bin/Release/$TFM/$t/native"
+    if ! run_in "$dir" strip-trim build -c Release -p:ZeroTarget=$t; then fail "$name" "trim: dotnet build -c Release failed"; return; fi
+    stripped=$(wc -c < "$out")
+    if [ "$(od -An -t u8 -j 40 -N 8 "$out" | tr -d ' ')" != 0 ]; then fail "$name" "the Linux Release program still has section headers"; return; fi
+    if [ "$(elf_segments_end "$out")" -ne "$stripped" ]; then fail "$name" "the Linux Release program ($stripped bytes) doesn't end where its last segment does ($(elf_segments_end "$out"))"; return; fi
+    if [ "$HOST_OS" = Linux ] && [ "$("$out")" != hi ]; then fail "$name" "the trimmed Linux Release program didn't print hi"; return; fi
+    if ! run_in "$dir" strip-trim-unwind build -c Release -p:ZeroTarget=$t -p:StackTraceSupport=true; then fail "$name" "trim: the build with StackTraceSupport=true failed"; return; fi
+    kept=$(wc -c < "$out")
+    if [ "$kept" -le "$stripped" ]; then fail "$name" "StackTraceSupport=true didn't keep the unwind tables ($stripped, then $kept bytes)"; return; fi
     pass "$name"
 }
 
@@ -2416,6 +2488,16 @@ test_link_library() {
     if ! run_in "$app" linklib-path build -v:n "-p:ZlinkPath=$(native_path "$implib")"; then fail "$name" "the build by path failed"; return; fi
     if ! grep -q -- "-i zlink" "$LOG"; then fail "$name" "bflat didn't get -i zlink"; return; fi
     out=$(run_app); if [ "$out" != "add 5" ]; then fail "$name" "by path, printed '$out'"; return; fi
+    # Linux Release: a program that links a C library keeps the unwind tables
+    # (lld would drop the library's too, and a static C++ one needs them to
+    # throw), unless ZeroUnwindTables=false says to leave them out anyway.
+    if [ "$HOST_OS" = Linux ]; then
+        if ! run_in "$app" linklib-release build -c Release -v:n "-p:ZlinkPath=$(native_path "$implib")"; then fail "$name" "the Release build failed"; return; fi
+        if grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then fail "$name" "Release: left out the unwind tables of a program that links a C library"; return; fi
+        if ! run_in "$app" linklib-release-nounwind build -c Release -v:n "-p:ZlinkPath=$(native_path "$implib")" -p:ZeroUnwindTables=false; then fail "$name" "the Release build with ZeroUnwindTables=false failed"; return; fi
+        if ! grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then fail "$name" "ZeroUnwindTables=false kept the unwind tables"; return; fi
+        out=$(LD_LIBRARY_PATH=$native "$app/bin/Release/$TFM/linklib-app"); if [ "$out" != "add 5" ]; then fail "$name" "Release without unwind tables printed '$out'"; return; fi
+    fi
     # By name: libzlink.so or .dylib in ZeroLibraryPath (Windows looks for zlink.lib).
     if [ "$HOST_OS" != Windows ]; then
         rm -rf "$app/bin" "$app/obj"

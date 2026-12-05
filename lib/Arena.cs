@@ -61,6 +61,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 // F#'s arena { } builder (fsharp/control/Arena.fs) uses OpenedObjects.
 [assembly: InternalsVisibleTo("FSharp.Control")]
@@ -153,7 +154,10 @@ public partial struct Arena
     State* _state;
 
     /// <summary>
-    /// Debugging aid, off by default. While on:
+    /// Debugging aid, off by default, except in the SDK's Debug builds for
+    /// Linux, macOS, Windows, the iOS simulator, Android and .NET
+    /// (ZeroDebugChecks in a project), where it is on from the first arena
+    /// unless the program sets it first. While on:
     /// - Arenas created from then on fill memory with 0xDD bytes when it is freed
     ///   (Restore, Reset, Destroy) and when a block is first obtained. A stale
     ///   pointer then reads 0xDDDDDDDD instead of plausible old data, and so does
@@ -178,7 +182,105 @@ public partial struct Arena
     /// a stale pointer into it looks valid. And it costs time: a fill on every
     /// free, a check on every collection operation.
     /// </summary>
-    public static bool DebugChecks;
+    public static bool DebugChecks
+    {
+        get => s_debugChecks;
+        set
+        {
+            if (GuardsFromBuild)
+                BuildGuards.Chose(BuildGuards.Checks);
+            s_debugChecks = value;
+        }
+    }
+
+    static bool s_debugChecks;
+
+    // The build's switches, Zero.DebugChecks and Zero.GuardPages: the SDK's
+    // ZeroDebugChecks and ZeroGuardPages properties (both on in Debug builds
+    // for Linux, macOS, Windows and the iOS simulator; DebugChecks alone for
+    // Android, .NET and native libraries), or ZERO_GUARDS=1 for build.sh
+    // (both). With one, DebugChecks or GuardPages is on from the program's
+    // first arena, unless the program set it before. In zero mode ILC puts
+    // the switch's value in place of the property: without it the test is a
+    // constant false, and nothing below is linked. On .NET no ILC runs: the
+    // SDK puts the switch in the program's runtimeconfig.json, which
+    // AppContext reads (GuardPages stays off there, see its setter).
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.DebugChecks")]
+    internal static bool DebugChecksFromBuild =>
+#if ZERO_DOTNET
+        DotnetDebugChecks.s_on;
+#else
+        false;
+#endif
+
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.GuardPages")]
+    internal static bool GuardPagesFromBuild => false;
+
+    // Whether either switch is on.
+    internal static bool GuardsFromBuild => DebugChecksFromBuild || GuardPagesFromBuild;
+
+#if ZERO_DOTNET
+    static class DotnetDebugChecks
+    {
+        internal static readonly bool s_on = AppContext.TryGetSwitch("Zero.DebugChecks", out bool on) && on;
+    }
+#endif
+
+    // The switch's state. In a class of its own: a static of Arena would be
+    // laid out in every program that uses Arena (on the C64, in front of the
+    // heap); these are only in programs built with the switch.
+    static class BuildGuards
+    {
+        internal const int Checks = 1, Pages = 2;
+        // Which of DebugChecks and GuardPages the program set itself: those
+        // keep the program's value.
+        internal static int s_chosen;
+        // 0: not applied yet, 1: a thread is applying it, 2: applied.
+        internal static int s_state;
+
+        internal static void Chose(int which)
+        {
+            int chosen;
+            do chosen = Volatile.Read(ref s_chosen);
+            while (Interlocked.CompareExchange(ref s_chosen, chosen | which, chosen) != chosen);
+        }
+    }
+
+    // Before the program's first arena (Create and FromBuffer call it):
+    // DebugChecks and GuardPages on as the build's switches say, those the
+    // program hasn't set. Once; a
+    // thread that gets here while another applies it waits, so no arena is
+    // made before both are on.
+    static void ApplyBuildGuards()
+    {
+        if (Volatile.Read(ref BuildGuards.s_state) == 2)
+            return;
+        if (Interlocked.CompareExchange(ref BuildGuards.s_state, 1, 0) == 0)
+        {
+            int chosen = Volatile.Read(ref BuildGuards.s_chosen);
+            if (DebugChecksFromBuild && (chosen & BuildGuards.Checks) == 0)
+                s_debugChecks = true;
+            if (GuardPagesFromBuild && (chosen & BuildGuards.Pages) == 0)
+                SetGuardPages(true);
+            Volatile.Write(ref BuildGuards.s_state, 2);
+        }
+        while (Volatile.Read(ref BuildGuards.s_state) != 2)
+        {
+            // another thread is applying it: mmap, sigaction
+#if ZERO_DOTNET
+            Thread.Yield();
+#else
+            sched_yield();
+#endif
+        }
+    }
+
+#if !ZERO_DOTNET
+    // Every target's runtime has it (zerocore's static constructors wait
+    // with it too).
+    [DllImport("*"), SuppressGCTransition]
+    static safe extern int sched_yield();
+#endif
 
     const byte PoisonByte = 0xDD;
 
@@ -272,6 +374,8 @@ public partial struct Arena
     public static Arena Create(nuint blockSize = 4096, string name = null, bool throwOnOutOfMemory = false,
         nuint maxCapacity = 0)
     {
+        if (GuardsFromBuild)
+            ApplyBuildGuards();
 #if ZERO_GUARD_OVERRUNS
         // Built with ZERO_GUARD_OVERRUNS=1 (build.sh): on before the first arena.
         GuardOverruns = true;
@@ -376,6 +480,8 @@ public partial struct Arena
     /// </safety>
     public static unsafe Arena FromBuffer(void* memory, nuint size, string name = null, bool throwOnOutOfMemory = false)
     {
+        if (GuardsFromBuild)
+            ApplyBuildGuards();
         byte* start = (byte*)memory;
         byte* aligned = AlignUp(start, DefaultAlign);
         nuint header = (nuint)(aligned - start) + StateSize + (nuint)sizeof(Block);

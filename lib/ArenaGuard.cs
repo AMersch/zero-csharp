@@ -39,7 +39,10 @@ public partial struct Arena
 {
     /// <summary>
     /// Debugging aid, off by default, for finding memory that is used after it
-    /// was freed. Set it first thing in Main while testing. Arenas created from
+    /// was freed. Set it first thing in Main while testing. (The SDK's Debug
+    /// builds for Linux, macOS, Windows and the iOS simulator have it on from
+    /// the first arena, unless the program sets it first: ZeroGuardPages in a
+    /// project.) Arenas created from
     /// then on, Arena.Scratch's among them, get their blocks as whole pages
     /// from the system, and what Restore, Reset, Destroy or the end of a scope
     /// frees is taken away for good: the pages can't be read or written, and
@@ -123,54 +126,63 @@ public partial struct Arena
         }
         set
         {
-            // A constant on each target: on a 32-bit or smaller machine the
-            // rest is never compiled in.
-            if (sizeof(nuint) != 8)
-                return;
-#if ZERO_DOTNET
-            // On .NET it stays off, as where pages can't be protected: its
-            // fault handler would take SIGSEGV from .NET's runtime, which
-            // turns a null dereference into a NullReferenceException with it.
-            // (Arena mistakes are for the native targets to show.)
-#else
-            unsafe
-            {
-                // SAFETY: the pointers are to this file's functions; the
-                // pages MapPages returns are this file's to use.
-                if (!value)
-                {
-#if !ZERO_GUARD_PAGES   // built to have them on throughout (build.sh)
-                    // Arenas made so far stay guarded; new ones aren't.
-                    s_guardMap = null;
-#endif
-                    return;
-                }
-                if (s_guardMap != null)
-                    return;
-                if (s_guardRetire == null)
-                {
-                    SystemKind system = (SystemKind)ZeroSystem();
-                    s_mapAnonymous = system == SystemKind.MacOS ? 0x1000 : 0x20;
-                    // A machine that can't protect pages reports small ones
-                    // (see lib/Fibers.cs), or has no mmap that works.
-                    nuint page = (nuint)getpagesize();
-                    if (page < 4096)
-                        return;
-                    byte* ranges = MapPages(page);
-                    byte* previous = MapPages(page);
-                    if (ranges == null || previous == null)
-                        return;
-                    s_guardPage = page;
-                    s_ranges = (FreedRange*)ranges;
-                    s_rangeRoom = (int)(page / (nuint)sizeof(FreedRange));
-                    s_previousActions = previous;
-                    ReportFaults(system);
-                    s_guardRetire = &Retire;
-                }
-                s_guardMap = &MapPages;
-            }
-#endif
+            if (GuardsFromBuild)
+                BuildGuards.Chose(BuildGuards.Pages);
+            SetGuardPages(value);
         }
+    }
+
+    // GuardPages' setter, also for the build's switch (Arena.cs,
+    // ApplyBuildGuards), which mustn't count as the program's choice.
+    static void SetGuardPages(bool value)
+    {
+        // A constant on each target: on a 32-bit or smaller machine the
+        // rest is never compiled in.
+        if (sizeof(nuint) != 8)
+            return;
+#if ZERO_DOTNET
+        // On .NET it stays off, as where pages can't be protected: its
+        // fault handler would take SIGSEGV from .NET's runtime, which
+        // turns a null dereference into a NullReferenceException with it.
+        // (Arena mistakes are for the native targets to show.)
+#else
+        unsafe
+        {
+            // SAFETY: the pointers are to this file's functions; the
+            // pages MapPages returns are this file's to use.
+            if (!value)
+            {
+#if !ZERO_GUARD_PAGES   // built to have them on throughout (build.sh)
+                // Arenas made so far stay guarded; new ones aren't.
+                s_guardMap = null;
+#endif
+                return;
+            }
+            if (s_guardMap != null)
+                return;
+            if (s_guardRetire == null)
+            {
+                SystemKind system = (SystemKind)ZeroSystem();
+                s_mapAnonymous = system == SystemKind.MacOS ? 0x1000 : 0x20;
+                // A machine that can't protect pages reports small ones
+                // (see lib/Fibers.cs), or has no mmap that works.
+                nuint page = (nuint)getpagesize();
+                if (page < 4096)
+                    return;
+                byte* ranges = MapPages(page);
+                byte* previous = MapPages(page);
+                if (ranges == null || previous == null)
+                    return;
+                s_guardPage = page;
+                s_ranges = (FreedRange*)ranges;
+                s_rangeRoom = (int)(page / (nuint)sizeof(FreedRange));
+                s_previousActions = previous;
+                ReportFaults(system);
+                s_guardRetire = &Retire;
+            }
+            s_guardMap = &MapPages;
+        }
+#endif
     }
 
     [DllImport("libc")]

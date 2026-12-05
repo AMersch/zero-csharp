@@ -1118,6 +1118,34 @@ test_strip_symbols() {
     pass "$name"
 }
 
+# A program stopped by a throw nothing caught prints where it was, one line
+# of offsets under the message (Environment.FailFast): in Debug builds, and in
+# others with StackTraceSupport=true, .NET's property. A Release build leaves
+# the line out (bflat --feature), so it doesn't grow unasked.
+test_crash_trace() {
+    local name="crash trace" dir exe out config
+    can_build "$name" || return
+    dir=$(fixture crashtrace)
+    for config in Debug Release-on Release; do
+        case "$config" in
+            Debug)      run_in "$dir" crashtrace-debug build -v:n ;;
+            Release-on) run_in "$dir" crashtrace-release-on build -c Release -v:n -p:StackTraceSupport=true ;;
+            Release)    run_in "$dir" crashtrace-release build -c Release -v:n ;;
+        esac || { fail "$name" "$config: dotnet build failed"; return; }
+        exe=$(exe "$dir/bin/${config%-on}/$TFM/crashtrace")
+        out=$("$exe" 2>&1 | tr -d '\r')
+        if [[ "$out" != *"Unhandled exception: stopped on purpose"* ]]; then fail "$name" "$config: no message: '$out'"; return; fi
+        if [ "$config" = Release ]; then
+            if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG"; then fail "$name" "Release: bflat wasn't given the feature switch"; return; fi
+            if grep -q '^at ' <<< "$out"; then fail "$name" "Release: printed a trace: '$out'"; return; fi
+        else
+            if grep -q 'bflat arguments:.*Zero.Diagnostics.CrashTrace=false' "$LOG"; then fail "$name" "$config: bflat was given the switch off"; return; fi
+            if ! grep -qE '^at( \+0x[0-9a-f]+)+$' <<< "$out"; then fail "$name" "$config: no trace under the message: '$out'"; return; fi
+        fi
+    done
+    pass "$name"
+}
+
 # ZeroIdeographOrders=false leaves out Chinese's own order of ideographs
 # (bflat --feature): zh-CN then sorts them by radical and strokes, and the
 # program is smaller.
@@ -1133,6 +1161,79 @@ test_ideograph_orders() {
     if ! grep -q 'bflat arguments:.*--feature Zero.Globalization.IdeographOrders=false' "$LOG"; then fail "$name" "bflat wasn't given the feature switch"; return; fi
     out=$("$exe" | tr -d '\r'); if [ "$out" != "上海 中国 北京" ]; then fail "$name" "printed '$out', not the root order"; return; fi
     if [ "$(wc -c < "$exe")" -ge $((full - 200000)) ]; then fail "$name" "not smaller ($full, then $(wc -c < "$exe") bytes)"; return; fi
+    pass "$name"
+}
+
+# Debug builds have Arena.DebugChecks and Arena.GuardPages on from the first
+# arena (ZeroDebugChecks and ZeroGuardPages, the feature switches
+# Zero.DebugChecks and Zero.GuardPages); Release builds don't, and the
+# properties decide either way. Android and .NET get DebugChecks only.
+test_debug_guards() {
+    local name="debug guards" dir out
+    can_build "$name" || return
+    dir=$(fixture guards)
+    guards_run() { # <configuration>: the program's output, or "timed out"
+        run_limited 60 "$WORK/guards-run.txt" "$(exe "$dir/bin/$1/$TFM/guards")" || { echo "failed or timed out"; return; }
+        tr -d '\r' < "$WORK/guards-run.txt"
+    }
+    guards_dotnet() { # <configuration>: the .NET program's output
+        (cd "$dir" && run_limited 60 "$WORK/guards-run.txt" dotnet "bin/$1/net11.0/guards.dll") || { echo "failed or timed out"; return; }
+        tr -d '\r' < "$WORK/guards-run.txt"
+    }
+    if ! run_in "$dir" guards-debug build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true --feature Zero.GuardPages=true' "$LOG"; then fail "$name" "Debug: bflat wasn't given both switches"; return; fi
+    out=$(guards_run Debug)
+    if [ "$out" != "checks True, pages True" ]; then fail "$name" "Debug printed '$out'"; return; fi
+    if ! run_in "$dir" guards-release build -c Release -v:n; then fail "$name" "dotnet build -c Release failed"; return; fi
+    if grep -q 'bflat arguments:.*Zero.DebugChecks\|bflat arguments:.*Zero.GuardPages' "$LOG"; then fail "$name" "Release: bflat was given a switch"; return; fi
+    out=$(guards_run Release)
+    if [ "$out" != "checks False, pages False" ]; then fail "$name" "Release printed '$out'"; return; fi
+    if ! run_in "$dir" guards-no-pages build -p:ZeroGuardPages=false; then fail "$name" "Debug with ZeroGuardPages=false failed"; return; fi
+    out=$(guards_run Debug)
+    if [ "$out" != "checks True, pages False" ]; then fail "$name" "Debug with ZeroGuardPages=false printed '$out'"; return; fi
+    if ! run_in "$dir" guards-no-checks build -p:ZeroDebugChecks=false; then fail "$name" "Debug with ZeroDebugChecks=false failed"; return; fi
+    out=$(guards_run Debug)
+    if [ "$out" != "checks False, pages True" ]; then fail "$name" "Debug with ZeroDebugChecks=false printed '$out'"; return; fi
+    if ! run_in "$dir" guards-release-on build -c Release -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then fail "$name" "Release with both on failed"; return; fi
+    out=$(guards_run Release)
+    if [ "$out" != "checks True, pages True" ]; then fail "$name" "Release with both on printed '$out'"; return; fi
+    # Android: DebugChecks without guard pages (the program isn't run here).
+    if ! run_in "$dir" guards-android build -p:ZeroTarget=android-arm64 -v:n; then fail "$name" "android-arm64: dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true' "$LOG" || grep -q 'bflat arguments:.*Zero.GuardPages' "$LOG"; then
+        fail "$name" "android-arm64: bflat wasn't given DebugChecks alone"; return
+    fi
+    # Windows on arm64: both (CI runs Guards' pages- cases on windows-11-arm;
+    # the program isn't run here).
+    if ! run_in "$dir" guards-win-arm64 build -p:ZeroTarget=win-arm64 -v:n; then fail "$name" "win-arm64: dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true --feature Zero.GuardPages=true' "$LOG"; then
+        fail "$name" "win-arm64: bflat wasn't given both switches"; return
+    fi
+    # On .NET the switch reaches lib/ through the runtimeconfig.json; guard
+    # pages stay off there.
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$dir" guards-dotnet build -p:ZeroTarget=dotnet; then fail "$name" ".NET: dotnet build failed"; return; fi
+        out=$(guards_dotnet Debug)
+        if [ "$out" != "checks True, pages False" ]; then fail "$name" ".NET Debug printed '$out'"; return; fi
+        if ! run_in "$dir" guards-dotnet-off build -p:ZeroTarget=dotnet -p:ZeroDebugChecks=false; then fail "$name" ".NET: the build with ZeroDebugChecks=false failed"; return; fi
+        out=$(guards_dotnet Debug)
+        if [ "$out" != "checks False, pages False" ]; then fail "$name" ".NET with ZeroDebugChecks=false printed '$out'"; return; fi
+        if ! run_in "$dir" guards-dotnet-release build -c Release -p:ZeroTarget=dotnet; then fail "$name" ".NET: dotnet build -c Release failed"; return; fi
+        out=$(guards_dotnet Release)
+        if [ "$out" != "checks False, pages False" ]; then fail "$name" ".NET Release printed '$out'"; return; fi
+    else
+        echo "     (.NET: not tried, it needs the .NET SDK 11 on macOS or Linux)"
+    fi
+    # The bitcode targets get the switches on zero-bitcode's command line:
+    # changing one must still build the program again.
+    if [ "$HOST_RID" != osx-arm64 ] || docker info > /dev/null 2>&1; then
+        if ! run_in "$dir" guards-r4 build -p:ZeroTarget=r4; then fail "$name" "r4: dotnet build failed"; return; fi
+        if ! run_in "$dir" guards-r4-on build -p:ZeroTarget=r4 -p:ZeroDebugChecks=true -v:n; then fail "$name" "r4: the build with ZeroDebugChecks=true failed"; return; fi
+        if ! grep -q 'arm-bitcode.*--feature:Zero.DebugChecks=true' "$LOG"; then fail "$name" "r4: ZeroDebugChecks=true didn't build the program again with the switch"; return; fi
+        if ! run_in "$dir" guards-r4-again build -p:ZeroTarget=r4 -p:ZeroDebugChecks=true -v:n; then fail "$name" "r4: the third build failed"; return; fi
+        if grep -q 'arm-bitcode' "$LOG"; then fail "$name" "r4: the same build compiled again"; return; fi
+    else
+        echo "     (r4: not tried, on a Mac it needs Docker)"
+    fi
     pass "$name"
 }
 
@@ -2025,7 +2126,8 @@ test_failure_keeps_output() {
     if ! run_in "$dir" failfast build; then fail "$name" "dotnet build failed"; return; fi
     run_limited 30 "$WORK/failfast.out" "$(exe "$dir/bin/Debug/$TFM/failfast")"
     status=$?
-    out=$(tr -d '\r' < "$WORK/failfast.out")
+    # Debug builds add a trace ("at +0x...") under the message; not checked here.
+    out=$(tr -d '\r' < "$WORK/failfast.out" | grep -v '^at +0x')
     if [ "$status" -eq 0 ]; then fail "$name" "exit 0: $out"; return; fi
     if [ "$out" != "a b c IndexOutOfRangeException" ]; then fail "$name" "printed '$out'"; return; fi
     pass "$name"
@@ -3155,7 +3257,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
+    bflat_failure_fails_the_build size strip_symbols crash_trace ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder

@@ -25,7 +25,7 @@ exports:
                    ___stdinp, ___stdoutp, __exit, __tlv_bootstrap, _abort, _abs, _accept, _access, _acos,
                    _acosf, _aligned_alloc, _arc4random, _arc4random_buf,
                    _arc4random_uniform, _asin, _asinf, _atan, _atan2, _atan2f,
-                   _atanf, _atexit, _atof, _atoi, _atol, _atoll, _bind,
+                   _atanf, _atexit, _atof, _atoi, _atol, _atoll, _backtrace, _bind,
                    _bsearch, _bzero, _calloc, _cbrt, _cbrtf, _ceil, _ceilf,
                    _cfmakeraw, _chdir, _clock, _clock_gettime,
                    _clock_gettime_nsec_np, _close, _closedir, _connect, _cos,

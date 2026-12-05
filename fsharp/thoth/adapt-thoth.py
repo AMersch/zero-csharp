@@ -20,7 +20,8 @@
 # - Three speed fixes (speed_fixes below), with the same results and errors:
 #   Decode.list adds each item at the front and reverses once (Thoth appends,
 #   copying the list for every item); Decode.field makes its error path only
-#   on an error; Encode.object maps a list as a list, not as a lazy seq.
+#   on an error; Encode.object maps a list as a list, not as a lazy seq,
+#   and is no longer inline, so that code isn't copied into each caller.
 # Nothing else: the decoders' logic and error messages are Thoth's.
 import re
 import sys
@@ -191,6 +192,9 @@ def speed_fixes(name, s):
                         | Error er -> Error(Helpers.prependPath ("." + fieldName) er)
 """)
     if name == "Encode.fs":
+        # Not inline: the type test and both maps once, not in every caller.
+        s = replace_once(s, """    let inline object (values: seq<string * IEncodable>) =""",
+                         """    let object (values: seq<string * IEncodable>) =""")
         s = replace_once(s, """                values
                 |> Seq.map (fun (k, v) -> (k, v.Encode(helpers)))
                 |> helpers.encodeObject""", """                match values with

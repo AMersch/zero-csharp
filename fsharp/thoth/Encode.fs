@@ -69,7 +69,7 @@ module Encode =
         }
 
     /// <summary>Encode an object from the given properties.</summary>
-    let inline object (values: seq<string * IEncodable>) =
+    let object (values: seq<string * IEncodable>) =
         { new IEncodable with
             member _.Encode(helpers) =
                 match values with

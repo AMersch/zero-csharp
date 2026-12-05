@@ -14,6 +14,8 @@
 //                                               for the NVPTX backend (Ptx.cs)
 //   zero-bitcode gpu-bitcode, gpu-kernels       a program's GPU kernels (Gpu.cs)
 //   zero-bitcode cuda-kernels, cuda-clang       the same for NVIDIA GPUs (Cuda.cs)
+//   zero-bitcode native-objects, native-clang   a project's own C and assembly for
+//                                               the targets bflat links (Desktop.cs)
 //   zero-bitcode macho-platform OBJ PLATFORM MINOS  a macOS object marked as built
 //                                               for the iOS simulator (MachO.cs)
 //
@@ -65,6 +67,8 @@ static class Program
                zero-bitcode gpu-kernels BITCODEDIR NAME METAL.m OUTDIR
                zero-bitcode cuda-kernels BITCODEDIR NAME ARCH OUTDIR [CLANG] [SM]
                zero-bitcode cuda-clang [CLANG]
+               zero-bitcode native-objects TARGET OUTDIR [--clang CLANG] [--ios-minimum V] [--source FILE ...] [--include DIR ...] [--deps FILE]
+               zero-bitcode native-clang TARGET [CLANG]
                zero-bitcode macho-platform OBJECT macos|ios|ios-simulator MINOS
         """;
 
@@ -133,6 +137,12 @@ static class Program
                     return 0;
                 case "cuda-clang":
                     Cuda.CheckClang(args[1..]);
+                    return 0;
+                case "native-objects":
+                    NativeObjects.Compile(args[1..]);
+                    return 0;
+                case "native-clang":
+                    NativeObjects.CheckClang(args[1..]);
                     return 0;
                 case "macho-platform":
                     MachO.Platform(args[1..]);

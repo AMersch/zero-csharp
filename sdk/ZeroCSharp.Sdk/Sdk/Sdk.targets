@@ -173,8 +173,8 @@
        FileWrites: dotnet clean then removes the native program too. -->
   <Target Name="ZeroNativeBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeSources;ZeroNativeCommand;ZeroFSharpEntry;ZeroGpuKernels"
-          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);@(ZeroResolvedLinkLibrary);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroLinkArgsInput);$(ZeroGpuObjects)"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeSources;ZeroNativeObjects;ZeroNativeCommand;ZeroFSharpEntry;ZeroGpuKernels"
+          Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);@(ZeroResolvedLinkLibrary);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroLinkArgsInput);$(ZeroGpuObjects);@(ZeroNativeOwnObject)"
           Outputs="$(ZeroNativeOutput);$(ZeroDebugObject)">
     <!-- NuGet doesn't keep the executable bit; a packages folder that's
          read-only (shared or mounted) must already have it. -->
@@ -327,8 +327,6 @@
       <_ZeroNativeFeature Remove="@(_ZeroNativeFeature)" />
       <_ZeroNativeFeature Include="%(_ZeroNativeSourceHere.Feature)" Condition="'%(_ZeroNativeSourceHere.Feature)' != ''" KeepDuplicates="false" />
     </ItemGroup>
-    <Error Code="ZERO021" Condition="'@(_ZeroNativeSourceHere)' != '' and '$(_ZeroBitcodeTarget)' != 'true'"
-           Text="ZeroNativeSource isn't supported for $(ZeroTarget) yet: so far only c64, cx16, pico2 and r4 compile a project's own C and assembly. Give the item a ZeroTarget, such as ZeroTarget=&quot;c64&quot;." />
     <Error Code="ZERO021" Condition="'@(_ZeroNativeSourceHere)' != '' and !Exists('%(_ZeroNativeSourceHere.FullPath)')"
            Text="The source '%(_ZeroNativeSourceHere.Identity)' (ZeroNativeSource) doesn't exist." />
     <!-- ZeroNativeIncludePath: folders the sources' #include and .include
@@ -346,16 +344,67 @@
          writes the list, from clang -M and the assembly's .include and
          .incbin): changing any of those files builds again. -->
     <PropertyGroup>
-      <ZeroNativeDependencyFile>$(ZeroBitcodeDir)native.deps</ZeroNativeDependencyFile>
+      <!-- ZeroBitcodeDir's folder (ZeroNativeCommand sets it later). -->
+      <ZeroNativeDependencyFile>$(IntermediateOutputPath)$(ZeroTarget)/native.deps</ZeroNativeDependencyFile>
     </PropertyGroup>
     <ReadLinesFromFile File="$(ZeroNativeDependencyFile)" Condition="'@(_ZeroNativeSourceHere)' != '' and Exists('$(ZeroNativeDependencyFile)')">
       <Output TaskParameter="Lines" ItemName="ZeroNativeDependency" />
     </ReadLinesFromFile>
     <PropertyGroup>
       <_ZeroIlcFeatures>$(_ZeroIlcFeatures) @(_ZeroNativeFeature->'--feature:%(Identity)=true', ' ')</_ZeroIlcFeatures>
+      <_ZeroBflatNativeFeatures>@(_ZeroNativeFeature->'--feature %(Identity)=true', ' ')</_ZeroBflatNativeFeatures>
       <_ZeroNativeSourceOptions>@(_ZeroNativeSourceHere->'--source &quot;%(FullPath)&quot;', ' ')</_ZeroNativeSourceOptions>
       <_ZeroNativeSourceOptions Condition="'@(_ZeroNativeSourceHere)' != ''">$(_ZeroNativeSourceOptions) --mount &quot;$(MSBuildProjectDirectory)&quot; @(_ZeroNativeInclude->'--include &quot;%(Trimmed)&quot;', ' ') --deps &quot;$([System.IO.Path]::GetFullPath('$(ZeroNativeDependencyFile)'))&quot;</_ZeroNativeSourceOptions>
     </PropertyGroup>
+  </Target>
+
+  <!--
+    The other targets (those bflat links): each source compiled to an object
+    by a clang found on this machine, or ZeroClang (zero-bitcode
+    native-objects, Desktop.cs), for the link. Again only when a source, a
+    file it included or an option changed.
+  -->
+  <Target Name="ZeroNativeObjects" Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'"
+          DependsOnTargets="ZeroNativeSources;_ZeroNativeObjectsCompile">
+    <ItemGroup>
+      <ZeroNativeOwnObject Remove="@(ZeroNativeOwnObject)" />
+    </ItemGroup>
+    <ReadLinesFromFile File="$(_ZeroNativeObjectList)" Condition="'@(_ZeroNativeSourceHere)' != '' and Exists('$(_ZeroNativeObjectList)')">
+      <Output TaskParameter="Lines" ItemName="ZeroNativeOwnObject" />
+    </ReadLinesFromFile>
+    <!-- ld64.lld reads response files the GNU way: forward slashes. -->
+    <ItemGroup>
+      <ZeroNativeOwnObject>
+        <Forward>$([System.String]::Copy('%(FullPath)').Replace('\', '/'))</Forward>
+      </ZeroNativeOwnObject>
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_ZeroNativeObjectsOptions" Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'"
+          DependsOnTargets="ZeroNativeSources">
+    <PropertyGroup>
+      <_ZeroNativeObjectsDir>$(IntermediateOutputPath)$(ZeroTarget)/native/</_ZeroNativeObjectsDir>
+      <_ZeroNativeObjectList>$(_ZeroNativeObjectsDir)objects</_ZeroNativeObjectList>
+      <_ZeroNativeObjectsOptionsFile>$(_ZeroNativeObjectsDir)options</_ZeroNativeObjectsOptionsFile>
+      <_ZeroNativeObjectsOptions>$(_ZeroNativeSourceOptions)</_ZeroNativeObjectsOptions>
+      <_ZeroNativeObjectsOptions Condition="'$(ZeroClang)' != ''">$(_ZeroNativeObjectsOptions) --clang &quot;$(ZeroClang)&quot;</_ZeroNativeObjectsOptions>
+      <_ZeroNativeObjectsOptions Condition="'$(ZeroTarget)' == 'iossimulator-arm64'">$(_ZeroNativeObjectsOptions) --ios-minimum $(ZeroIosMinimum)</_ZeroNativeObjectsOptions>
+    </PropertyGroup>
+    <MakeDir Directories="$(_ZeroNativeObjectsDir)" Condition="'@(_ZeroNativeSourceHere)' != ''" />
+    <WriteLinesToFile File="$(_ZeroNativeObjectsOptionsFile)" Lines="$(_ZeroNativeObjectsOptions)" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Condition="'@(_ZeroNativeSourceHere)' != ''" />
+  </Target>
+
+  <Target Name="_ZeroNativeObjectsCompile" Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true' and '@(_ZeroNativeSourceHere)' != ''"
+          DependsOnTargets="_ZeroNativeObjectsOptions"
+          Inputs="@(_ZeroNativeSourceHere);@(ZeroNativeDependency);$(_ZeroNativeObjectsOptionsFile)"
+          Outputs="$(_ZeroNativeObjectList)">
+    <PropertyGroup>
+      <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">$(DOTNET_HOST_PATH)</_ZeroDotnet>
+      <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
+    </PropertyGroup>
+    <Exec StandardErrorImportance="high"
+          Command="&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; native-objects $(ZeroTarget) &quot;$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(_ZeroNativeObjectsDir)'))))&quot; $(_ZeroNativeObjectsOptions)" />
   </Target>
 
   <!-- The bitcode targets' options, from the project: in a file that changes
@@ -885,6 +934,10 @@
       <_ZeroArg Include="--feature Zero.Diagnostics.CrashTrace=false" Condition="'$(StackTraceSupport)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.GuardPages=true" Condition="'$(ZeroGuardPages)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <!-- The project's own C and assembly (ZeroNativeObjects): their switches
+           on, and their objects linked, by bflat or (Apple's) ld64.lld below. -->
+      <_ZeroArg Include="$(_ZeroBflatNativeFeatures)" Condition="'$(_ZeroBflatNativeFeatures)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroArg Include="@(ZeroNativeOwnObject->'--ldflags &quot;%(FullPath)&quot;', ' ')" Condition="'@(ZeroNativeOwnObject)' != '' and '$(_ZeroApple)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- For the [Comptime] check (ZeroNativeBuild): the methods compiled into
            the program, and ILC saying why it couldn't run a static
            constructor while compiling, which it tries only when optimizing. -->
@@ -911,6 +964,7 @@
       <_ZeroLinkArg Include="&quot;$([System.String]::Copy('$(ZeroNativeDir)library.o').Replace('\', '/'))&quot;" Condition="'$(ZeroNativeLibrary)' == 'true'" />
       <_ZeroLinkArg Include="&quot;$([System.String]::Copy('$(ZeroNativeDir)runtime.o').Replace('\', '/'))&quot;" />
       <_ZeroLinkArg Include="&quot;$([System.String]::Copy('$(ZeroNativeDir)zerocore.o').Replace('\', '/'))&quot;" />
+      <_ZeroLinkArg Include="@(ZeroNativeOwnObject->'&quot;%(Forward)&quot;')" Condition="'@(ZeroNativeOwnObject)' != ''" />
       <_ZeroLinkArg Include="&quot;$([System.String]::Copy('$(ZeroNativeDir)libSystem.tbd').Replace('\', '/'))&quot;" Condition="'$(ZeroGpu)' != 'Metal'" />
       <!-- ZeroGpu: the kernels (a metallib, in kernels.o), Metal behind lib/Gpu.cs
            (metal.o), and the frameworks that uses, from Xcode's macOS SDK, whose

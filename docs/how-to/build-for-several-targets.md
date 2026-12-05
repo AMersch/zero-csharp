@@ -57,19 +57,22 @@ its own. A project that needs `#if` per native target builds them one at a time,
 ## Sharing code with a plain .NET project
 
 A file can also be compiled by a project that doesn't use this SDK, such as a .NET library on
-`Microsoft.NET.Sdk`. There lib's API isn't there: no arenas, no `Catch.Run`. Every build with this
-SDK defines `ZERO`, and the .NET target adds `ZERO_DOTNET`, so each build can be told apart:
+`Microsoft.NET.Sdk`. Code written for zero mode may not compile there: arenas and `Catch.Run` are
+lib's, not .NET's. Every build with this SDK defines `ZERO`, and the .NET target adds
+`ZERO_DOTNET`, so each build can be told apart:
 
 ```text
-  build                                defines             test
-  -----------------------------------  ------------------  ------------------------
-  Microsoft.NET.Sdk (no zero SDK)      (nothing)           #if !ZERO
-  ZeroCSharp.Sdk, a native target      ZERO                #if ZERO && !ZERO_DOTNET
-  ZeroCSharp.Sdk, ZeroTarget=dotnet    ZERO, ZERO_DOTNET   #if ZERO_DOTNET
+  build                              defines            test
+  ---------------------------------  -----------------  ------------------------
+  Microsoft.NET.Sdk, no zero SDK     (nothing)          #if !ZERO
+  ZeroCSharp.Sdk, a native target    ZERO               #if ZERO && !ZERO_DOTNET
+  ZeroCSharp.Sdk, ZeroTarget=dotnet  ZERO, ZERO_DOTNET  #if ZERO_DOTNET
 ```
 
-`#if ZERO` is the test for lib's API, which both of this SDK's builds have. Both C# and F# get
-the symbols.
+`ZERO` says the file is built with this SDK, which always brings lib. A plain .NET project can
+get lib too, through a package that depends on `ZeroCSharp.Dotnet` (a zero library's `net11.0`
+build does), but it doesn't get `ZERO`: it defines it itself if its code needs lib. C# and F#
+both get the symbols.
 
 ## One target at a time
 

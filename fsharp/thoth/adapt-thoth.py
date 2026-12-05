@@ -16,7 +16,8 @@
 #   compile as they are.
 # - Decoders, encoders and codecs of types zerocore doesn't have (Guid, Uri,
 #   bigint) or can't parse (DateTime, DateTimeOffset, TimeSpan), and the Enum
-#   module (Enum.IsDefined is reflection), are left out under #if !ZERO.
+#   module (Enum.IsDefined is reflection), are left out in zero mode: #if !ZERO || ZERO_DOTNET (the SDK defines ZERO
+#   on .NET too, where they work).
 # Nothing else: the decoders' logic and error messages are Thoth's.
 import re
 import sys
@@ -95,7 +96,7 @@ def fence(s, names):
             end += 1
         while lines[end - 1].strip() == "":
             end -= 1
-        lines[start:end] = [f"#if !ZERO // zerocore can't: {name}"] + lines[start:end] + ["#endif"]
+        lines[start:end] = [f"#if !ZERO || ZERO_DOTNET // zerocore can't: {name}"] + lines[start:end] + ["#endif"]
     return "\n".join(lines)
 
 
@@ -108,7 +109,7 @@ def fence_module(s, name, why):
         end += 1
     while lines[end - 1].strip() == "":
         end -= 1
-    lines[start:end] = [f"#if !ZERO // {why}"] + lines[start:end] + ["#endif"]
+    lines[start:end] = [f"#if !ZERO || ZERO_DOTNET // {why}"] + lines[start:end] + ["#endif"]
     return "\n".join(lines)
 
 
@@ -181,7 +182,7 @@ def main():
             s = concretize(s, "Json" if name == "Encode.fs" else ELEMENT)
         s = fence(s, LEFT_OUT.get(name, []))
         if name == "Decode.fs":
-            s = replace_once(s, "#if !FABLE_REPL_LIB\n", "#if !FABLE_REPL_LIB && !ZERO // Enum.IsDefined is reflection\n")
+            s = replace_once(s, "#if !FABLE_REPL_LIB\n", "#if !FABLE_REPL_LIB && (!ZERO || ZERO_DOTNET) // Enum.IsDefined is reflection\n")
             s = getters_as_classes(s)
         if name == "Codec.fs":
             s = fence_module(s, "Enum", "Decode.Enum is left out")

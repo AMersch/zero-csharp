@@ -9,6 +9,7 @@
 using System;
 using System.Buffers;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace JsonDocumentsSample;
@@ -91,6 +92,17 @@ public static class Program
             Console.WriteLine(e.GetProperty("dup").GetInt32());
             foreach (JsonProperty p in e.EnumerateObject())
                 Console.WriteLine($"  {p.Name} {p.NameEquals("café")}");
+        }
+
+        // Names without escapes are compared as UTF-8 bytes, the others
+        // unescaped; a name longer than 256 bytes takes a heap buffer.
+        string longName = new string('n', 300);
+        using (JsonDocument names = JsonDocument.Parse("{\"ab\":1,\"abc\":2,\"\u00fcber\":3,\"\\u0041\":4,\"" + longName + "\":5}"))
+        {
+            JsonElement e = names.RootElement;
+            Console.WriteLine($"{e.GetProperty("abc").GetInt32()} {e.GetProperty("ab").GetInt32()} {e.TryGetProperty("a", out _)} {e.TryGetProperty("abcd", out _)}");
+            Console.WriteLine($"{e.GetProperty("\u00fcber").GetInt32()} {e.GetProperty("A").GetInt32()} {e.GetProperty("A"u8).GetInt32()} {e.GetProperty(longName).GetInt32()} {e.TryGetProperty(longName + "n", out _)}");
+            Console.WriteLine(Encoding.UTF8.GetString(JsonMarshal.GetRawUtf8Value(e.GetProperty("abc"))) + " " + JsonMarshal.GetRawUtf8Value(e).Length);
         }
 
         // docs:clone

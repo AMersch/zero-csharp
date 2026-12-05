@@ -26,6 +26,9 @@ tab	here
   café True
   dup False
   dup False
+2 1 False False
+3 4 4 5 False
+2 342
 3
 True
 True

@@ -1149,6 +1149,16 @@ test_crash_trace_names() {
     done
     if ! run_in "$dir" crashtrace-names-release build -c Release; then fail "$name" "the Release build failed"; return; fi
     if [ -e "$dir/bin/Release/$TFM/crashtrace.map" ]; then fail "$name" "Release wrote a link map"; return; fi
+    # A space in the project's path: the map's path goes to the linker
+    # relative to the project, so it still splits nowhere. A space below the
+    # project (its output folder): no map, and the build still works.
+    dir=$(fixture crashtrace "space dir/crashtrace")
+    if ! run_in "$dir" crashtrace-names-space build; then fail "$name" "the build in a folder with a space failed: $(tail -5 "$LOG")"; return; fi
+    if [ ! -s "$dir/bin/Debug/$TFM/crashtrace.map" ]; then fail "$name" "no link map in a folder with a space"; return; fi
+    if run_in "$dir" crashtrace-names-space-run run --no-build; then fail "$name" "dotnet run in a folder with a space exited with 0"; return; fi
+    if [[ "$(tr -d '\r' < "$LOG")" != *"_Program__Fail +0x"* ]]; then fail "$name" "dotnet run in a folder with a space didn't name Fail: $(tail -5 "$LOG")"; return; fi
+    if ! run_in "$dir" crashtrace-names-spaced-out build "-p:OutDir=out dir/"; then fail "$name" "the build with a space in OutDir failed: $(tail -5 "$LOG")"; return; fi
+    if [ -e "$dir/out dir/crashtrace.map" ] && [ "$(uname)" != Darwin ]; then fail "$name" "a map with a space in its path was written"; return; fi
     pass "$name"
 }
 

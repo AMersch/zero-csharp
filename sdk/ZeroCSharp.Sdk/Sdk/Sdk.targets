@@ -732,6 +732,14 @@
            the methods for the offsets of a failing program's trace. -->
       <ZeroTraceMap Condition="'$(StackTraceSupport)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroTraceTarget)' == 'true'">$(OutDir)$(ZeroTargetFolder)$(AssemblyName).map</ZeroTraceMap>
       <_ZeroTraceMapPath Condition="'$(ZeroTraceMap)' != ''">$([System.String]::Copy('$([System.IO.Path]::GetFullPath('$(ZeroTraceMap)'))').Replace('\', '/'))</_ZeroTraceMapPath>
+      <!-- bflat hands its - -ldflags to the linker unquoted, and its response
+           file can't carry a quote, so a path with a space would split: the
+           map's path from the project's folder (the linker's working
+           directory), and no map if that still has a space (the trace keeps
+           its offsets). ld64, which the SDK runs itself, gets the full path. -->
+      <_ZeroTraceMapArg Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroApple)' != 'true'">$([System.String]::Copy('$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '$(_ZeroTraceMapPath)'))').Replace('\', '/'))</_ZeroTraceMapArg>
+      <ZeroTraceMap Condition="$(_ZeroTraceMapArg.Contains(' '))"></ZeroTraceMap>
+      <_ZeroTraceMapPath Condition="'$(ZeroTraceMap)' == ''"></_ZeroTraceMapPath>
       <!-- ZeroGpu: the kernels' bitcode, AIR, metallib and objects, in obj/. -->
       <ZeroGpuDir>$(IntermediateOutputPath)gpu/</ZeroGpuDir>
       <ZeroGpuObjects Condition="'$(ZeroGpu)' == 'Metal'">$(ZeroGpuDir)kernels.o;$(ZeroGpuDir)metal.o</ZeroGpuObjects>
@@ -891,8 +899,8 @@
       <!-- StackTraceSupport (Sdk.props: on in Debug only): anything but true
            leaves out the trace a failing program prints (Environment.FailFast). -->
       <_ZeroArg Include="--feature Zero.Diagnostics.CrashTrace=false" Condition="'$(StackTraceSupport)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
-      <_ZeroArg Include="--ldflags &quot;-Map=$(_ZeroTraceMapPath)&quot;" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' != 'true' and '$(_ZeroApple)' != 'true'" />
-      <_ZeroArg Include="--ldflags &quot;/map:$(_ZeroTraceMapPath)&quot;" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' == 'true'" />
+      <_ZeroArg Include="--ldflags -Map=$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' != 'true' and '$(_ZeroApple)' != 'true'" />
+      <_ZeroArg Include="--ldflags /map:$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' == 'true'" />
       <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.GuardPages=true" Condition="'$(ZeroGuardPages)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- For the [Comptime] check (ZeroNativeBuild): the methods compiled into

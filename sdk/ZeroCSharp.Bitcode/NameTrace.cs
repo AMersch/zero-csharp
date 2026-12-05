@@ -94,11 +94,12 @@ static partial class NameTrace
         // Ctrl-C is for the program (the console sends it to both): this
         // waits for it to end, then names its trace.
         Console.CancelKeyPress += (_, e) => e.Cancel = true;
-        int status;
+        int status, id;
         try
         {
             using var process = Process.Start(start)
                 ?? throw new ToolFailure("run-named", $"couldn't start {args[2]}");
+            id = process.Id;
             process.WaitForExit();
             status = process.ExitCode;
         }
@@ -108,13 +109,20 @@ static partial class NameTrace
         }
         try
         {
-            if (File.Exists(traceFile))
+            // No map: the build writes none when its path has a space (Sdk.targets),
+            // and the trace line the program printed is all there is.
+            if (File.Exists(traceFile) && File.Exists(args[1]))
             {
                 Symbols? symbols = TryRead(args[1]);
                 using var error = new StreamWriter(Console.OpenStandardError(), new UTF8Encoding(false)) { AutoFlush = true };
+                // "<process> at +0x...": programs the program starts inherit
+                // ZERO_TRACE_FILE, and their traces aren't for this map.
+                string own = $"{id} ";
                 foreach (string line in File.ReadAllLines(traceFile))
                 {
-                    Match m = TraceLine().Match(line);
+                    if (!line.StartsWith(own, StringComparison.Ordinal))
+                        continue;
+                    Match m = TraceLine().Match(line[own.Length..]);
                     if (!m.Success)
                         continue;
                     error.Write(symbols is null

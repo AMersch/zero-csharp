@@ -155,6 +155,11 @@ target (`-p:ZeroTarget=...` for another one). Keep the map with a program you ha
 Android, `dotnet run` prints only the line, so name it with `ZeroNameTrace`. In this repository,
 `run.sh` does the same for the samples, with the maps `build.sh` keeps.
 
+`dotnet run` names only the trace of the program it started: a program that one starts, or a native
+library it loads, prints its own line, left as offsets, since the map isn't theirs. On Linux, Android
+and Windows, an output folder whose path below the project has a space gets no map (the linker can't
+be given such a path): the trace keeps its offsets.
+
 Methods the compiler inlined don't have a line of their own: they show as the method they were inlined
 into. On Windows, generic methods whose code came out the same for two types are one function, under
 one of the two names.

@@ -72,10 +72,53 @@ static class Program
                zero-bitcode macho-platform OBJECT macos|ios|ios-simulator MINOS
         """;
 
+    // @FILE: the arguments in FILE, separated by white space, "quoted" when
+    // they hold some (no escapes: Windows paths keep their backslashes). The
+    // SDK passes long lists so, past cmd.exe's 8191 characters.
+    static string[] Expand(string[] args)
+    {
+        var expanded = new List<string>();
+        foreach (string arg in args)
+        {
+            if (!arg.StartsWith('@') || !File.Exists(arg[1..]))
+            {
+                expanded.Add(arg);
+                continue;
+            }
+            string text = File.ReadAllText(arg[1..]);
+            var word = new System.Text.StringBuilder();
+            bool quoted = false, any = false;
+            foreach (char c in text)
+            {
+                if (c == '"')
+                {
+                    quoted = !quoted;
+                    any = true;
+                }
+                else if (!quoted && char.IsWhiteSpace(c))
+                {
+                    if (any)
+                        expanded.Add(word.ToString());
+                    word.Clear();
+                    any = false;
+                }
+                else
+                {
+                    word.Append(c);
+                    any = true;
+                }
+            }
+            if (any)
+                expanded.Add(word.ToString());
+        }
+        return [.. expanded];
+    }
+
     static int Main(string[] args)
     {
         try
         {
+            args = Expand(args);
             switch (args.FirstOrDefault())
             {
                 case "ll2mos" when args.Length >= 3:

@@ -660,6 +660,18 @@ test_native_source() {
         if ! grep -q "native-objects" "$LOG"; then fail "$name" "changing include/answer.h didn't compile the host's C again"; return; fi
         if [ "$("$exe")" != "answer: 92" ]; then fail "$name" "the host program didn't answer 92 after its header changed: $("$exe")"; return; fi
         cp "$WORK/nativesource-answer.h" "$dir/include/answer.h"
+        # An object gone (a partly restored obj/): compiled again.
+        if ! run_in "$dir" nativesource-every-restored build -p:EveryTarget=true; then fail "$name" "the host build after restoring the header failed"; return; fi
+        object=$(find "$dir/obj" -path "*/native/own-0.o" | head -1)
+        if [ -z "$object" ]; then fail "$name" "no obj/.../native/own-0.o after the host build with C"; return; fi
+        rm "$object"
+        if ! run_in "$dir" nativesource-every-object build -p:EveryTarget=true -v:n; then fail "$name" "the host build after deleting own-0.o failed"; return; fi
+        if ! grep -q "native-objects" "$LOG" || [ ! -f "$object" ]; then fail "$name" "deleting own-0.o didn't compile the host's C again"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer 90 after own-0.o was made again: $("$exe")"; return; fi
+        # dotnet clean takes the objects, their list and the dependency list.
+        if ! run_in "$dir" nativesource-every-clean clean -p:EveryTarget=true; then fail "$name" "dotnet clean failed"; return; fi
+        left=$(find "$dir/obj" \( -path "*/native/own-*" -o -path "*/native/objects" -o -name native.deps \) | head -3)
+        if [ -n "$left" ]; then fail "$name" "dotnet clean left $left"; return; fi
         # Assembly: x64 or arm64, named as C names are on the host.
         if ! run_in "$dir" nativesource-asm build -p:HostAssembly=true; then fail "$name" "the host build with assembly failed"; return; fi
         if [ "$("$exe")" != "answer: 93" ]; then fail "$name" "the host program didn't answer from its assembly: $("$exe")"; return; fi

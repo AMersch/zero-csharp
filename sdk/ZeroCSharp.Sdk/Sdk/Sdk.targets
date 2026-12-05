@@ -400,18 +400,26 @@
     <MakeDir Directories="$(_ZeroNativeObjectsDir)" Condition="'@(_ZeroNativeSourceHere)' != ''" />
     <WriteLinesToFile File="$(_ZeroNativeObjectsOptionsFile)" Lines="$(_ZeroNativeObjectsOptions)" Overwrite="true" WriteOnlyWhenDifferent="true"
                       Condition="'@(_ZeroNativeSourceHere)' != ''" />
+    <!-- The objects the last compile made: outputs, with the dependency
+         list, so that one gone (a partly restored obj/) compiles again. -->
+    <ItemGroup>
+      <_ZeroNativeObjectMade Remove="@(_ZeroNativeObjectMade)" />
+    </ItemGroup>
+    <ReadLinesFromFile File="$(_ZeroNativeObjectList)" Condition="'@(_ZeroNativeSourceHere)' != '' and Exists('$(_ZeroNativeObjectList)')">
+      <Output TaskParameter="Lines" ItemName="_ZeroNativeObjectMade" />
+    </ReadLinesFromFile>
   </Target>
 
   <Target Name="_ZeroNativeObjectsCompile" Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true' and '@(_ZeroNativeSourceHere)' != ''"
           DependsOnTargets="_ZeroNativeObjectsOptions"
           Inputs="@(_ZeroNativeSourceHere);@(ZeroNativeDependency);$(_ZeroNativeObjectsOptionsFile)"
-          Outputs="$(_ZeroNativeObjectList)">
+          Outputs="$(_ZeroNativeObjectList);$(ZeroNativeDependencyFile);@(_ZeroNativeObjectMade)">
     <PropertyGroup>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">$(DOTNET_HOST_PATH)</_ZeroDotnet>
       <_ZeroDotnet Condition="'$(_ZeroDotnet)' == ''">dotnet</_ZeroDotnet>
     </PropertyGroup>
     <Exec StandardErrorImportance="high"
-          Command="&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; native-objects $(ZeroTarget) &quot;$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(_ZeroNativeObjectsDir)'))))&quot; $(_ZeroNativeObjectsOptions)" />
+          Command="&quot;$(_ZeroDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; native-objects $(ZeroTarget) &quot;$([System.IO.Path]::TrimEndingDirectorySeparator($([System.IO.Path]::GetFullPath('$(_ZeroNativeObjectsDir)'))))&quot; @&quot;$([System.IO.Path]::GetFullPath('$(_ZeroNativeObjectsOptionsFile)'))&quot;" />
   </Target>
 
   <!-- The bitcode targets' options, from the project: in a file that changes
@@ -1054,6 +1062,11 @@
            Uno R4's for QEMU. -->
       <ZeroNativeFile Include="$(OutDir)pico2/$(AssemblyName).uf2;$(OutDir)pico2/$(AssemblyName).elf;$(OutDir)pico2/qemu/$(AssemblyName).elf;$(OutDir)r4/$(AssemblyName).elf" />
       <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native*.args" />
+      <!-- The project's own C and assembly (ZeroNativeSource): what each
+           target's sources included, and the objects clang made for those
+           bflat links, with their list and options. -->
+      <ZeroNativeFile Include="@(_ZeroAnyTarget->'$(IntermediateOutputPath)%(Identity)/native.deps')" />
+      <ZeroNativeFile Include="$(IntermediateOutputPath)*/native/own-*;$(IntermediateOutputPath)*/native/objects;$(IntermediateOutputPath)*/native/options" />
       <!-- macOS: bflat's objects (the programs' debug information) and exports
            lists, and the linker's command lines. -->
       <ZeroNativeFile Include="$(IntermediateOutputPath)zero-native.*.o;$(IntermediateOutputPath)zero-native.*.txt;$(IntermediateOutputPath)zero-link.*.args" />

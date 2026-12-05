@@ -458,9 +458,15 @@ namespace System.Runtime.CompilerServices
         // holds which core runs it (1 + its number, never a code address):
         // the other core waits until it's over, instead of going on to
         // statics still unset; the same core goes on, as .NET lets a
-        // constructor use its own type's statics. (Two cores each in a
-        // constructor needing the other's would wait forever; .NET would
-        // let one go on with the statics half set.)
+        // constructor use its own type's statics. Each core notes the
+        // constructor it waits for: two cores each in a constructor needing
+        // the other's would wait forever, so, as in .NET, a core goes on
+        // when the other waits for one it runs, and sees those statics as
+        // they are so far.
+        //
+        // The allocator setting is one for the whole chip (bare-metal.c's
+        // pthread keys), core 0's: a constructor on core 1 runs without
+        // clearing and restoring it under core 0. (Core 1 may not allocate.)
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
         private static extern uint zero_cctor_begin();
 
@@ -470,25 +476,40 @@ namespace System.Runtime.CompilerServices
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
         private static extern int zero_core_number();
 
+        // The constructor each core waits for (its context), or 0.
+        private static nint s_core0Awaits, s_core1Awaits;
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
             uint saved = zero_cctor_begin();
-            nint mine = 1 + zero_core_number();
+            int core = zero_core_number();
+            nint mine = 1 + core;
             while (true)
             {
                 nint seen = Volatile.Read(ref context->cctorMethodAddress);
                 if (seen == 0 || seen == mine)
                     break;   // run, or running on this core
                 if (seen <= 2)
-                    continue;   // running on the other core
+                {
+                    // Running on the other core: wait, unless it waits for
+                    // a constructor this core runs. The exchange orders the
+                    // note before the read of the other's.
+                    Interlocked.Exchange(ref core == 0 ? ref s_core0Awaits : ref s_core1Awaits, (nint)context);
+                    nint theirs = Volatile.Read(ref core == 0 ? ref s_core1Awaits : ref s_core0Awaits);
+                    if (theirs != 0 && Volatile.Read(ref ((StaticClassConstructionContext*)theirs)->cctorMethodAddress) == mine)
+                        break;
+                    continue;
+                }
                 if (Interlocked.CompareExchange(ref context->cctorMethodAddress, mine, seen) == seen)
                 {
-                    ObjectAllocator.RunStaticConstructor(seen);
+                    Volatile.Write(ref core == 0 ? ref s_core0Awaits : ref s_core1Awaits, 0);
+                    ObjectAllocator.RunStaticConstructor(seen, keepSetting: core != 0);
                     Volatile.Write(ref context->cctorMethodAddress, 0);
                     break;
                 }
             }
+            Volatile.Write(ref core == 0 ? ref s_core0Awaits : ref s_core1Awaits, 0);
             zero_cctor_end(saved);
         }
 #elif WASM

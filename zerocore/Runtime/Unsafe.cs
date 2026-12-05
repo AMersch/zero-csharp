@@ -76,11 +76,21 @@ namespace System.Runtime.CompilerServices
         // Cortex-M a long at an odd address became an LDRD/STRD, and a float
         // a VLDR/VSTR, which fault. Copying bytes tells LLVM the alignment is
         // 1; it still loads whole words where that's safe.
+        // Bigger than 8 bytes (a Guid, a Vector128), one memmove call is
+        // smaller than the copy unrolled (656 bytes on the R4 for Guid's
+        // two uses).
         public static T ReadUnaligned<T>(ref readonly byte source)
         {
             T value;
             SkipInit(out value);
             ref byte to = ref As<T, byte>(ref value);
+            if (sizeof(T) > 8)
+            {
+                fixed (byte* from = &source)
+                fixed (byte* into = &to)
+                    System.Runtime.Platform.memmove(into, from, (nuint)sizeof(T));
+                return value;
+            }
             for (int i = 0; i < sizeof(T); i++)
                 Add(ref to, i) = Add(ref AsRef(in source), i);
             return value;
@@ -89,6 +99,13 @@ namespace System.Runtime.CompilerServices
         public static void WriteUnaligned<T>(ref byte destination, T value)
         {
             ref byte from = ref As<T, byte>(ref value);
+            if (sizeof(T) > 8)
+            {
+                fixed (byte* into = &destination)
+                fixed (byte* source = &from)
+                    System.Runtime.Platform.memmove(into, source, (nuint)sizeof(T));
+                return;
+            }
             for (int i = 0; i < sizeof(T); i++)
                 Add(ref destination, i) = Add(ref from, i);
         }

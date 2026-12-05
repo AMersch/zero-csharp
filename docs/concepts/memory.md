@@ -1223,10 +1223,12 @@ literals are fine. Some things stop it:
 - `try`/`finally` (and so `using`, `lock`, `foreach` over a collection) and methods that call themselves
 - more than 100,000 IL instructions, or an array of more than 8,192 elements. The count is per type
   and includes the static constructors of the types it reads: the compiler runs them again as part of
-  this one, so two types that each fit can fail together. Reading a span costs a call per element,
-  about 35 instructions in a simple loop, so a loop over a few thousand elements of a
-  `ReadOnlySpan<T>` runs out. An array a method returns new (`static int[] Ids() => [1, 2, 3];`)
-  costs a few per element
+  this one, so two types that each fit can fail together. Each element read from a span is a call,
+  about 35 instructions in a simple loop, so a few thousand reads of a `ReadOnlySpan<T>`, all passes
+  together, run out. Reading an array a method returns new (`static int[] Ids() => [1, 2, 3];`,
+  called once into a local) costs a few, up to the 8,192-element limit; split bigger input over
+  several such methods. When the initializer runs at startup instead, as in a Debug build, that
+  array is allocated then, where a span costs no memory
 
 Then the compiler says nothing and compiles the static constructor, which runs the first time the type
 is used. `[Comptime]` turns that silent fallback into a build error, ZERO017, at the type's first static

@@ -4024,7 +4024,7 @@ test_comptime_limits() {
     if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: AddressFails is marked \[Comptime\].*can't take an array element's address.*Span<T>.*(ILC stopped at: Method 'AddressFails.Make()', opcode 'ldelema'.)" "$LOG"; then fail "$name" "no ZERO017 for an element's address"; return; fi
     if ! grep -q "error ZERO017: OtherArrayFails is marked \[Comptime\].*gave up without saying where.*Other.Table.Length.*ReadOnlySpan<T> property.*(ILC stopped at: Method 'OtherArrayFails..cctor()': Invalid IL or CLR metadata.)" "$LOG"; then fail "$name" "no ZERO017 explaining Invalid IL"; return; fi
     if ! grep -q "error ZERO017: BothFails is marked \[Comptime\].*100,000 IL instructions.*includes the static constructors of the other types it reads.*(ILC stopped at: Method 'Work.Loop(int32)': Instruction limit.)" "$LOG"; then fail "$name" "no ZERO017 for the shared instruction count"; return; fi
-    if ! grep -q "error ZERO017: SpanLoopFails is marked \[Comptime\].*counted call per element.*static int\[\] Ids() => \[1, 2, 3\];.*finished table (not its input)" "$LOG"; then fail "$name" "no ZERO017 for reading a span too often, or without the advice to use an array"; return; fi
+    if ! grep -q "error ZERO017: SpanLoopFails is marked \[Comptime\].*finished table (not its input).*counted call per element read.*8,192 elements.*static int\[\] Ids() => \[1, 2, 3\];.*once into a local" "$LOG"; then fail "$name" "no ZERO017 for reading a span too often, or without the advice to use an array"; return; fi
     for type in ThroughSpan OtherSpan Half Alone ArrayLoop; do
         if grep -q "ZERO017: $type " "$LOG"; then fail "$name" "ZERO017 for $type, which ILC works out"; return; fi
     done

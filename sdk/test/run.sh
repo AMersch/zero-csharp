@@ -3261,7 +3261,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build fsharp_collections fsharp_thoth fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 
@@ -3750,6 +3750,55 @@ test_invalid_il_fails_the_build() {
     dir=$(fixture fs-invalid-il)
     if run_in "$dir" fs-invalid-il build; then fail "$name" "the build succeeded"; return; fi
     if ! grep -q 'ZERO015' "$LOG"; then fail "$name" "no ZERO015: $(grep -m1 'error' "$LOG")"; return; fi
+    pass "$name"
+}
+
+# [ExtendedLayout] (ZERO022): bflat's ILC lays out no kind, so a host build of
+# a program that uses one stops, naming the type, not with ILC's message about
+# ThrowTypeLoadException; a program that declares them but doesn't use them
+# builds, as ILC lays out only what the program uses.
+test_extended_layout() {
+    local name="extended layout" dir
+    can_build "$name" || return
+    dir=$(fixture extended-layout)
+    if run_in "$dir" extended-layout build; then fail "$name" "the host build succeeded"; return; fi
+    if ! grep -q 'ZERO022.*Point has \[ExtendedLayout(ExtendedLayoutKind.CStruct)\]' "$LOG"; then fail "$name" "no ZERO022 for Point: $(grep -m1 'error' "$LOG")"; return; fi
+    if ! run_in "$dir" extended-layout-unused build -p:Unused=true; then fail "$name" "the build of unused types failed: $(grep -m1 'error' "$LOG")"; return; fi
+    if [ "$(cd "$dir" && "$(exe "bin/Debug/$TFM/extended-layout")" | tr -d '\r')" != "no layouts" ]; then fail "$name" "the program of unused types didn't run"; return; fi
+    pass "$name"
+}
+
+# The C64's NativeAOT-LLVM ILC lays out CStruct, but not CUnion (ZERO022).
+test_extended_layout_c64() {
+    local name="extended layout on the c64" dir
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|win-x64) ;;
+        osx-arm64) docker info > /dev/null 2>&1 || { skip "$name" "on a Mac the C64 needs Docker, which isn't running"; return; } ;;
+        *) skip "$name" "not a host for the C64"; return ;;
+    esac
+    dir=$(fixture extended-layout extended-layout-c64)
+    if ! run_in "$dir" extended-layout-c64 build -p:ZeroTarget=c64; then fail "$name" "the build of a CStruct failed: $(grep -m1 'error' "$LOG")"; return; fi
+    if run_in "$dir" extended-layout-c64-union build -p:ZeroTarget=c64 -p:Union=true; then fail "$name" "the build of a CUnion succeeded"; return; fi
+    if ! grep -q 'ZERO022.*Either has \[ExtendedLayout(ExtendedLayoutKind.CUnion)\]' "$LOG"; then fail "$name" "no ZERO022 for Either: $(grep -m1 'error' "$LOG")"; return; fi
+    if grep -q 'ZERO022.*Point' "$LOG"; then fail "$name" "ZERO022 for Point, which the C64 lays out"; return; fi
+    pass "$name"
+}
+
+# .NET lays out both kinds, as C does.
+test_extended_layout_dotnet() {
+    local name="extended layout on .NET" dir
+    can_build "$name" || return
+    if [ "$HOST_OS" = Windows ]; then skip "$name" "ZeroTarget=dotnet builds on macOS and Linux for now"; return; fi
+    if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
+    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then
+        skip "$name" "this payload has no libzerocompat.dylib (it was built off a Mac)"; return
+    fi
+    dir=$(fixture extended-layout extended-layout-dotnet)
+    if ! run_in "$dir" extended-layout-dotnet build -p:ZeroTarget=dotnet -p:Union=true; then fail "$name" "the build failed: $(grep -m1 'error' "$LOG")"; return; fi
+    LOG=$WORK/extended-layout-dotnet.txt
+    if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/extended-layout.dll); then fail "$name" "the program failed"; return; fi
+    if [ "$(tr -d '\r' < "$LOG")" != "$(printf '16 8\n4')" ]; then fail "$name" "it printed $(cat "$LOG")"; return; fi
     pass "$name"
 }
 

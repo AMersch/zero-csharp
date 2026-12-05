@@ -112,6 +112,7 @@ SMALL_SAMPLES=(
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallLayouts
 )
 ALL_SAMPLES=(
     Tiny
@@ -361,6 +362,7 @@ CX16_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallNativeSource
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
 # for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
@@ -670,6 +672,60 @@ sample_sources() {
         scripts/llama-model-cs.sh bin/gen/Stories260K.cs
         echo bin/gen/Stories260K.cs
     fi
+}
+
+# A sample's own C and assembly, as an SDK project's ZeroNativeSource items
+# (docs/how-to/write-c-and-assembly.md): samples/native/<Sample>/, a file for
+# each processor, named *-6502.s (the C64 and the X16) or *-arm.S (the
+# Cortex-M boards), .c, .s or .S. The builds that compile one turn on the
+# sample's feature switch; the others run its C#.
+native_feature() {
+    case "$1" in
+        SmallNativeSource) echo Samples.Bytes.NativeSum ;;
+    esac
+}
+
+# $1: processor (6502, arm); $2: sample. The sample's files for it.
+native_sources() {
+    local file
+    for file in "samples/native/$2/"*"-$1".*; do
+        case "$file" in
+            *.c | *.s | *.S) echo "$file" ;;
+        esac
+    done
+}
+
+# $1: processor; $2: sample. The ILC flag that turns the sample's switch on,
+# when it has files for the processor.
+native_ilc_flags() {
+    local feature
+    feature=$(native_feature "$2")
+    if [ -n "$feature" ] && [ -n "$(native_sources "$1" "$2")" ]; then
+        echo "--feature:$feature=true"
+    fi
+}
+
+# $1: llvm-nm; $2: the linked program; the rest: its native files. Every
+# function they define (.globl) must be in the program: if the switch didn't
+# turn on, nothing calls them, the linker drops them, and the program passes
+# its test with the C#, which isn't what it is there to test.
+check_native_linked() {
+    local nm=$1 program=$2 file symbol symbols
+    shift 2
+    # The names the program defines, one per line, read once: piping llvm-nm
+    # into grep -q, which stops at a match, would end llvm-nm with SIGPIPE,
+    # which pipefail counts as the check failing. Whole names, compared as
+    # text: a name may hold . or $, and cell.zn_x (the import's cell) is not
+    # zn_x.
+    symbols=$("$nm" --defined-only "$program" | awk '{ print $NF }')
+    for file in "$@"; do
+        for symbol in $(sed -n 's/^[[:space:]]*\.globl[[:space:]]\{1,\}\([A-Za-z_.$][A-Za-z0-9_.$]*\).*/\1/p' "$file"); do
+            if ! grep -qxF -- "$symbol" <<< "$symbols"; then
+                echo "Error: $program has no $symbol from $file: nothing calls it. Does the sample's [FeatureSwitchDefinition] name $(native_feature "$(basename "$(dirname "$file")")") (native_feature)?" >&2
+                exit 1
+            fi
+        done
+    done
 }
 
 check_bflat() {
@@ -1048,7 +1104,7 @@ build_c64_bitcode() {
         echo "[c64]   $name -> bitcode"
         # --Os: for size, not speed. The compiler then keeps one copy of each
         # loop (for speed it makes a second one without bounds checks).
-        compile_bitcode "$name" "bin/c64/obj/$name" "$C64_CORE" --Os
+        compile_bitcode "$name" "bin/c64/obj/$name" "$C64_CORE" --Os $(native_ilc_flags 6502 "$name")
     done
 }
 
@@ -1102,7 +1158,8 @@ check_c64_must_not_build() {
 }
 
 build_c64_programs() {
-    local name
+    local name source
+    local -a sources files
     for name in "$@"; do
         echo "[c64]   $name -> bin/c64/$name.prg"
         # zero-bitcode (sdk/ZeroCSharp.Bitcode/C64.cs): the bitcode, rewritten
@@ -1110,9 +1167,17 @@ build_c64_programs() {
         # c64/runtime.c, retrying a method that runs out of the 6502's
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
+        # --source: the sample's own 6502 files, compiled with the rest.
+        sources=()
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources 6502 "$name")
+        for source in ${files[@]+"${files[@]}"}; do
+            sources+=(--source "$source")
+        done
         zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
             --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"} \
-            ${C64_HEAP_MARGIN[@]+"${C64_HEAP_MARGIN[@]}"}
+            ${C64_HEAP_MARGIN[@]+"${C64_HEAP_MARGIN[@]}"} ${sources[@]+"${sources[@]}"}
+        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/c64/$name.prg.elf" ${files[@]+"${files[@]}"}
     done
 }
 
@@ -1140,19 +1205,28 @@ build_cx16_bitcode() {
     build_lib
     for name in "$@"; do
         echo "[cx16]  $name -> bitcode"
-        compile_bitcode "$name" "bin/cx16/obj/$name" "$CX16_CORE" --Os
+        compile_bitcode "$name" "bin/cx16/obj/$name" "$CX16_CORE" --Os $(native_ilc_flags 6502 "$name")
     done
 }
 
 build_cx16_programs() {
-    local name
+    local name source
+    local -a sources files
     for name in "$@"; do
         echo "[cx16]  $name -> bin/cx16/$name.prg"
         # SmallArena keeps an arena of 4 KB while it tries arenas with limits: it wants
         # more heap than the build leaves by itself (ZERO_CX16_HEAP, sdk/ZeroCSharp.Bitcode/X16.cs).
         local heap=
         [ "$name" = SmallArena ] && heap=8192
-        ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS"
+        sources=()
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources 6502 "$name")
+        for source in ${files[@]+"${files[@]}"}; do
+            sources+=(--source "$source")
+        done
+        ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS" \
+            ${sources[@]+"${sources[@]}"}
+        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/cx16/$name.prg.elf" ${files[@]+"${files[@]}"}
     done
 }
 
@@ -1178,8 +1252,22 @@ check_arm() {
     fi
 }
 
+# Where build_arm_bitcode leaves the bitcode for $1 (arm or riscv): apart, as
+# a sample with native routines is compiled with its switch on for one and off
+# for the other.
+arm_bitcode_dir() {
+    case "$1" in
+        riscv) echo bin/riscv/bitcode ;;
+        *) echo bin/arm/obj ;;
+    esac
+}
+
+# $1: the processor the bitcode is for, arm (Pico 2, R4) or riscv: a sample's
+# native routines (samples/native/<Sample>/*-<processor>.*) and the switch
+# that calls them come only with its own; the rest: samples.
 build_arm_bitcode() {
-    local name
+    local processor=$1 name
+    shift
     check_bflat
     check_dos_ilc
     build_core "$CORE"
@@ -1191,13 +1279,14 @@ build_arm_bitcode() {
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
-        compile_bitcode "$name" "bin/arm/obj/$name" "$ARM_CORE"
+        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name")
     done
 }
 
 # $1: the board; the rest: samples.
 build_arm_programs() {
     local board=$1 name obj out source bc
+    local -a files
     local clang=$ARM_TOOLCHAIN/bin/clang
     shift
     arm_board "$board"
@@ -1243,6 +1332,14 @@ build_arm_programs() {
             source=$out/$(basename "${bc%.bc}")
             "$clang" "${ARM_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.ll"
         done
+        # The sample's own Cortex-M files, a section per function as for
+        # the runtime (zero-bitcode arm-link compiles an SDK project's so).
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources arm "$name")
+        for source in ${files[@]+"${files[@]}"}; do
+            "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra \
+                -I"$(dirname "$source")" -c "$source" -o "$out/native-$(basename "$source").o"
+        done
         # No thread-local storage (one thread: see DOS), and volatile reads
         # and writes put back (sdk/ZeroCSharp.Bitcode/ArmIr.cs).
         zero_bitcode arm-ir "$out"/*.ll
@@ -1257,6 +1354,7 @@ build_arm_programs() {
         "$clang" "${ARM_TARGET[@]}" -nostartfiles -lcrt0-semihost -lsemihost \
             -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read -Wl,--wrap=_exit \
             -o "bin/$board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/semihost.o" "$out"/*.o
+        check_native_linked "$ARM_TOOLCHAIN/bin/llvm-nm" "bin/$board/$name.elf" ${files[@]+"${files[@]}"}
 
         # The real Pico 2: picolibc's crt0-hosted (the plain crt0 never returns
         # from main, so it would never exit), arm/rp2350.c for
@@ -1274,7 +1372,8 @@ build_arm_programs() {
 
 # ---- 32-bit RISC-V microcontrollers ---------------------------------------------
 #
-# The Cortex-M bitcode (bin/arm/obj), compiled for RISC-V instead (see
+# The Cortex-M bitcode, built again into bin/riscv/bitcode (without the
+# Cortex-M samples' native routines), compiled for RISC-V instead (see
 # env.sh): zero-bitcode's wasm2riscv writes the data as assembly here, and
 # riscv/compile.sh does the rest in the zero-riscv-tools image, built on
 # first use: clang, picolibc and riscv/runtime.c, which shares
@@ -1294,7 +1393,7 @@ build_riscv_programs() {
     mkdir -p bin/riscv/obj
     for name in "$@"; do
         echo "[riscv] $name -> bin/riscv/$name.elf"
-        obj=bin/arm/obj/$name
+        obj=bin/riscv/bitcode/$name
         out=bin/riscv/obj/$name
         rm -rf "$out"
         mkdir -p "$out"
@@ -2379,14 +2478,15 @@ case "$TARGET" in
     pico2 | r4)
         check_arm
         build_bitcode_tool
-        run arm-bitcode "$@"
+        run arm-bitcode arm "$@"
         build_arm_programs "$TARGET" "$@"
         print_arm_sizes "$TARGET" "$@"
         exit 0
         ;;
     riscv)
         build_bitcode_tool
-        run arm-bitcode "$@"
+        # No native routines for RISC-V yet: its samples keep their C#.
+        run arm-bitcode riscv "$@"
         build_riscv_programs "$@"
         print_riscv_sizes "$@"
         exit 0

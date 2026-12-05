@@ -148,6 +148,35 @@ things after a throw:
 In the copy at the top, that closes both files when the second one fails to open or the copy fails
 halfway.
 
+## Locks are left for you
+
+A `lock` block leaves its lock in a `finally` block, which a throw jumps over. A lock still held then
+would stay held for good, and the next `lock` on it, on any thread or fiber, would wait forever. So
+`Catch.Run` leaves, after a throw, every `Lock` and `Monitor` lock its callback took and didn't leave:
+
+<!-- sample: samples/Catches.cs locks -->
+```csharp
+var gate = new System.Threading.Lock();
+e = Catch.Run(() =>
+{
+    lock (gate)
+        throw new IOException("while holding the lock");
+});
+// gate is free again: another thread can take it
+```
+
+It counts each time a lock was taken: one already held before `Catch.Run` and taken again inside is
+held once again after it. What a `Catch.Run` that returned still holds passes to the `Catch.Run` around
+it, as open files do.
+
+`SemaphoreSlim` is left alone. It has no holder: a `Release` from another thread or fiber than the
+`Wait` is how it hands out work, so `Catch.Run` can't tell a `Release` a throw skipped from one that
+another thread is still to make. Releasing for you could add a slot nobody freed, and the next `Wait`
+would go through with nothing behind it. So a `Wait` inside a callback whose `Release` a throw jumps
+over stays taken, and the next `Wait` can block forever. Async code that uses a `SemaphoreSlim` as its
+lock is where this bites. Keep the pair outside the `Catch.Run` and only the work inside it: `Wait`,
+then `Catch.Run` (or `await Catch.RunAsync`) around the work, then `Release` whatever came back.
+
 ## Keeping something open
 
 A file or socket that should outlive a failure, opened where a `Catch.Run` is running (a log file
@@ -397,8 +426,7 @@ of the program."), not the arena's name, and a loop that keeps running out leave
 
 Some memory is still needed to carry on, and running out of it ends the program even inside
 `Catch.Run`: a fiber's stack (`Fiber.Spawn`), a thread's own records, a static constructor's objects,
-`lock`'s table of locked objects, and the library's own work under a lock every thread shares (the
-names `XName` and `XNamespace` keep), where jumping out would leave the lock taken for good.
+and `lock`'s table of locked objects.
 
 When the heap itself is full, rather than an arena's budget, a caught `OutOfMemoryException` gets you a
 message, not memory back: what `new` made outside arenas is never freed. On Linux and macOS that hardly
@@ -407,7 +435,7 @@ out something a program sees.
 
 Out of memory can happen in the middle of any code that allocates, so treat what the callback was
 building as lost: let it live in the request's arena, and `Reset` that. Like every throw here, it jumps
-over `finally` blocks, so a `lock` taken inside the callback and not left stays taken.
+over `finally` blocks; the locks the callback held are left for you (see above).
 
 ## State without a closure
 

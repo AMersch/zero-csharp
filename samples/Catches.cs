@@ -731,12 +731,112 @@ public static class Program
         unsafe { gone.Frame.Destroy(); } // SAFETY: nothing from it is used after this
         unsafe { attempts.Destroy(); } // SAFETY: nothing from it is used after this
 
+        // Locks: a throw skips lock's finally block, so Catch.Run leaves what
+        // its callback took and didn't. Without that, the next Enter, on
+        // any thread, would wait forever.
+        // docs:locks
+        var gate = new System.Threading.Lock();
+        e = Catch.Run(() =>
+        {
+            lock (gate)
+                throw new IOException("while holding the lock");
+        });
+        // gate is free again: another thread can take it
+        // docs:end
+        bool takenThere = System.Threading.Tasks.Task.RunOnThread(() =>
+        {
+            bool taken = gate.TryEnter();
+            if (taken)
+                gate.Exit();
+            return taken;
+        }).Result;
+        Check(e is IOException && !gate.IsHeldByCurrentThread && takenThere, "a throw inside lock (a Lock) leaves the lock");
+
+        object monitored = new object();
+        e = Catch.Run(() =>
+        {
+            lock (monitored)
+                throw new IOException("while holding the monitor");
+        });
+        Check(e is IOException && !System.Threading.Monitor.IsEntered(monitored), "and inside lock on an object (Monitor)");
+
+        // Taken before Catch.Run and again inside: back to held once.
+        gate.Enter();
+        e = Catch.Run(() =>
+        {
+            lock (gate)
+            {
+                lock (gate)
+                    throw new IOException("twice inside");
+            }
+        });
+        bool stillHeld = gate.IsHeldByCurrentThread;
+        gate.Exit();
+        Check(e is IOException && stillHeld && !gate.IsHeldByCurrentThread, "a lock held before Catch.Run stays held, once");
+
+        // Left inside a nested Catch.Run that returned, then a throw: the
+        // outer Catch.Run leaves it. (.NET doesn't: Enter without a finally
+        // block to Exit stays held.)
+        e = Catch.Run(() =>
+        {
+            Catch.Run(() => System.Threading.Monitor.Enter(monitored));
+            throw new IOException("after the inner Run");
+        });
+        Check(e is IOException && !System.Threading.Monitor.IsEntered(monitored), "what a returned Catch.Run still held is left by the one around it");
+
+        // A lock left normally inside is off the list: a later throw doesn't
+        // leave it again.
+        e = Catch.Run(() =>
+        {
+            lock (gate) { }
+            gate.Enter();
+            gate.Exit();
+            throw new IOException("after leaving");
+        });
+        gate.Enter();
+        bool mine = gate.IsHeldByCurrentThread;
+        gate.Exit();
+        Check(e is IOException && mine && !gate.IsHeldByCurrentThread, "a lock left inside isn't left again after the throw");
+
+        // More locks than a Catch.Run keeps in its own frame (four).
+        object[] many = [new object(), new object(), new object(), new object(), new object(), new object()];
+        e = Catch.Run(() =>
+        {
+            foreach (object o in many)
+                System.Threading.Monitor.Enter(o);
+            throw new IOException("six held");
+        });
+        bool anyHeld = false;
+        foreach (object o in many)
+            anyHeld |= System.Threading.Monitor.IsEntered(o);
+        Check(e is IOException && !anyHeld, "six locks held at the throw are all left");
+
         // Fibers: each has its own Catch.Run, even across a yield.
         string first = null, second = null;
         Fiber.Spawn(0, _ => { first = Catch.Run(() => { Fiber.Yield(); throw new IOException("one"); })?.Message; });
         Fiber.Spawn(0, _ => { second = Catch.Run(() => { Fiber.Yield(); Fiber.Yield(); throw new IOException("two"); })?.Message; });
         Fiber.Run();
         Check(first == "one" && second == "two", "each fiber's throw comes back to its own Catch.Run");
+
+        // A fiber's throw leaves only its own locks: another fiber's Catch.Run
+        // holding one across a yield still holds it.
+        var fiberGate = new System.Threading.Lock();
+        object fiberLock = new object();
+        bool heldAcross = false, sharedFree = false;
+        Fiber.Spawn(0, _ => Catch.Run(() =>
+        {
+            System.Threading.Monitor.Enter(fiberLock);
+            Fiber.Yield();
+            heldAcross = System.Threading.Monitor.IsEntered(fiberLock);
+            System.Threading.Monitor.Exit(fiberLock);
+        }));
+        Fiber.Spawn(0, _ => sharedFree = Catch.Run(() =>
+        {
+            lock (fiberGate)
+                throw new IOException("the other fiber");
+        }) is IOException && !fiberGate.IsHeldByCurrentThread);
+        Fiber.Run();
+        Check(heldAcross && sharedFree, "a fiber's throw leaves its own locks, not another fiber's");
 
         // Seq's aggregates throw what .NET 11's LINQ throws.
         Check(IsNoElements(Catch.Run(static () => NoItems().AsQuery().Average())), "Average of no items throws");

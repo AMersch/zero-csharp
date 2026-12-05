@@ -95,7 +95,14 @@ ok   an array longer than Array.MaxLength throws OutOfMemoryException
 ok   and so does a string longer than the longest (arm64 .NET: OverflowException)
 ok   but a negative length is a bug: OverflowException, as .NET
 ok   a throw out of an object scope closes it
+ok   a throw inside lock (a Lock) leaves the lock
+ok   and inside lock on an object (Monitor)
+ok   a lock held before Catch.Run stays held, once
+ok   what a returned Catch.Run still held is left by the one around it
+ok   a lock left inside isn't left again after the throw
+ok   six locks held at the throw are all left
 ok   each fiber's throw comes back to its own Catch.Run
+ok   a fiber's throw leaves its own locks, not another fiber's
 ok   Average of no items throws
 ok   Average of a selector over no items throws
 ok   MinBy of no ints throws

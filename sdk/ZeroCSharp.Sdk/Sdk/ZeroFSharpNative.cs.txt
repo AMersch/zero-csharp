@@ -90,6 +90,10 @@ public class ZeroFSharpNative : Task
     // bflat's output with --verbose, where ILC says why it couldn't run a
     // static constructor while compiling.
     public string ComptimeLog { get; set; }
+    // After ILC failed on a type it can't lay out: name the types with an
+    // [ExtendedLayout] (ZERO022) the compiler of the target doesn't know: "bflat" (ILC of .NET 10: none) or "bitcode" (NativeAOT-LLVM:
+    // CStruct, not CUnion).
+    public string LayoutCheck { get; set; }
 
     private byte[] _pe;
     private int _strings, _blobs, _stringIndex, _guidIndex, _blobIndex, _sections, _sectionCount;
@@ -181,6 +185,11 @@ public class ZeroFSharpNative : Task
 
     public override bool Execute()
     {
+        if (!string.IsNullOrEmpty(LayoutCheck))
+        {
+            CheckLayouts();
+            return !Log.HasLoggedErrors;
+        }
         _pe = File.ReadAllBytes(Assembly);
         int cli = ReadHeaders();
         if (Check)
@@ -523,6 +532,72 @@ public class ZeroFSharpNative : Task
         }
         _attributeParents.Add(attribute, parents);
         return parents;
+    }
+
+    // ---- Check: [ExtendedLayout] types (ZERO022) ------------------------------
+
+    // Run after ILC failed with "Expected method 'ThrowTypeLoadException' not
+    // found": for a type it can't lay out, ILC compiles a throw of
+    // TypeLoadException in place of the code that uses it, with a helper
+    // zerocore leaves out on purpose, so the build stops with a message that
+    // names neither the type nor the reason. Only after a failure: a type the
+    // program never reaches (one used only on ZeroTarget=dotnet) ILC never
+    // lays out, and such a program builds.
+    //
+    // C# marks a type with [ExtendedLayout] by its layout flags (0x18) and
+    // keeps the attribute, whose argument is the kind: CStruct (0) or CUnion
+    // (1). bflat's ILC (.NET 10) lays out neither; the NativeAOT-LLVM ILC of
+    // the C64, X16, Pico 2 and Uno R4 lays out CStruct.
+    private void CheckLayouts()
+    {
+        try
+        {
+            _pe = File.ReadAllBytes(Assembly);
+            ReadHeaders();
+            ReportLayouts();
+        }
+        catch (Exception e)
+        {
+            // The explanation is extra: the build fails with ILC's own message
+            // either way, so IL this reader doesn't follow mustn't add to it.
+            Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the [ExtendedLayout] check (ZERO022) of " + Assembly + " was skipped: " + e.Message);
+        }
+    }
+
+    private void ReportLayouts()
+    {
+        var kinds = new Dictionary<int, int>();
+        for (int row = 1; row <= _rows[CustomAttribute]; row++)
+        {
+            int typeToken = AttributeType(Cell(CustomAttribute, row, 1));
+            int table = typeToken >> 24, typeRow = typeToken & 0xFFFFFF;
+            if ((table != TypeRef && table != TypeDef) || Str(Cell(table, typeRow, 1)) != "ExtendedLayoutAttribute") continue;
+            int parent = Cell(CustomAttribute, row, 0);
+            if ((parent & 31) != 3) continue;    // not a type
+            int length = CompressedLength(_blobs + Cell(CustomAttribute, row, 2), out int p);
+            kinds[parent >> 5] = length >= 6 && U16(p) == 1 ? U32(p + 2) : -1;
+        }
+        bool bitcode = LayoutCheck == "bitcode";
+        for (int type = 1; type <= _rows[TypeDef]; type++)
+        {
+            if ((Cell(TypeDef, type, 0) & 0x18) != 0x18) continue;
+            int kind = kinds.TryGetValue(type, out int k) ? k : -1;
+            if (bitcode && kind == 0) continue;
+            string name = RuntimeTypeName(type).Replace("\\", "").Replace("+", ".");
+            string why;
+            if (kind == 0)
+                why = name + " has [ExtendedLayout(ExtendedLayoutKind.CStruct)], which this target's native compiler can't lay out yet;"
+                    + " the C64, Commander X16, Pico 2 and Uno R4 targets and ZeroTarget=dotnet lay it out."
+                    + " For a struct every target builds, use [StructLayout(LayoutKind.Sequential)]: C's order and alignment for fields of primitive types.";
+            else if (kind == 1)
+                why = name + " has [ExtendedLayout(ExtendedLayoutKind.CUnion)], which no native compiler of the SDK lays out yet; ZeroTarget=dotnet does."
+                    + " For a union every target builds, use [StructLayout(LayoutKind.Explicit)] with [FieldOffset(0)] on each field.";
+            else
+                why = name + " has [ExtendedLayout] with a kind this SDK doesn't know" + (kind < 0 ? "" : " (" + kind + ")")
+                    + "; the native compilers lay out at most ExtendedLayoutKind.CStruct.";
+            Log.LogError(null, "ZERO022", null, Assembly, 0, 0, 0, 0,
+                "The native compiler stopped at a type it can't lay out, which can be this one: " + why);
+        }
     }
 
     // ---- Check: [Comptime] types (ZERO017) ------------------------------------

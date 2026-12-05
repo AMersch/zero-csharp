@@ -18,6 +18,9 @@
 //                                               for the iOS simulator (MachO.cs)
 //   zero-bitcode elf-trim PROGRAM               a Linux program cut after its last
 //                                               segment (Elf.cs)
+//   zero-bitcode name-trace MAP [FILE]          a failing program's trace, named
+//                                               from its link map (NameTrace.cs)
+//   zero-bitcode run-named MAP PROGRAM [ARG...] runs a program, then names its trace
 //
 // They began as Python scripts (c64/ll2mos.py, c64/wasm2mos.py,
 // dos/wasm2i386.py, removed after the port was checked to write the same
@@ -69,6 +72,8 @@ static class Program
                zero-bitcode cuda-clang [CLANG]
                zero-bitcode macho-platform OBJECT macos|ios|ios-simulator MINOS
                zero-bitcode elf-trim PROGRAM
+               zero-bitcode name-trace MAP [FILE]
+               zero-bitcode run-named MAP PROGRAM [ARG...]
         """;
 
     static int Main(string[] args)
@@ -143,6 +148,10 @@ static class Program
                 case "elf-trim":
                     Elf.Trim(args[1..]);
                     return 0;
+                case "name-trace":
+                    return NameTrace.Run(args);
+                case "run-named":
+                    return NameTrace.RunNamed(args);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 1;

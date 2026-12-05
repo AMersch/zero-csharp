@@ -233,6 +233,7 @@ namespace System.Runtime
         public Exception Exception;
         public unsafe void* Handles;
         public bool Inner;
+        public unsafe void* Locks;   // never filled here: a throw unwinds through lock's finally
         public int Claims;           // lib/Arena.cs's DebugChecks claims held when the mark was made
     }
 
@@ -294,19 +295,6 @@ namespace System.Runtime
         }
 
         internal static unsafe CatchFrame* Innermost { get { unsafe { return t_innermost; } } }
-
-        // For lib/Catch.cs's HideMarks: with no mark, ThrowOutOfMemoryIfCaught
-        // lets the caller stop the program, as zero mode's hidden marks do.
-        internal static unsafe void* SwapMarks(void* marks)
-        {
-            unsafe
-            {
-                // SAFETY: marks is null or what an earlier SwapMarks returned, on this thread.
-                CatchFrame* was = t_innermost;
-                t_innermost = (CatchFrame*)marks;
-                return was;
-            }
-        }
     }
 
     // zerocore/Runtime/RuntimeExports.cs's, for an arena made with

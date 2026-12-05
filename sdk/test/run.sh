@@ -1146,6 +1146,53 @@ test_crash_trace() {
     pass "$name"
 }
 
+# The names for that line: Debug builds write the linker's map beside the
+# program, and dotnet run names the trace from it (zero-bitcode run-named:
+# the program runs with the console as it is, and the methods follow its
+# trace line). A saved trace is named with the ZeroNameTrace target. Release
+# builds, with no trace, write no map.
+test_crash_trace_names() {
+    local name="crash trace names" dir exe map out frames frame
+    can_build "$name" || return
+    dir=$(fixture crashtrace)
+    exe=$(exe "$dir/bin/Debug/$TFM/crashtrace")
+    map="$dir/bin/Debug/$TFM/crashtrace.map"
+    # ILC names a method after the native program's assembly (a name of
+    # the SDK's own), then <Type>__<Method>.
+    frames=("_Program__Fail +0x" "_Program__Main +0x")
+    if ! run_in "$dir" crashtrace-names build; then fail "$name" "dotnet build failed"; return; fi
+    if [ ! -s "$map" ]; then fail "$name" "no link map at $map"; return; fi
+    if run_in "$dir" crashtrace-names-run run --no-build; then fail "$name" "dotnet run exited with 0: $(tail -5 "$LOG")"; return; fi
+    out=$(tr -d '\r' < "$LOG")
+    if [[ "$out" != *"Unhandled exception: stopped on purpose"* ]] || ! grep -qE '^at( \+0x[0-9a-f]+)+$' <<< "$out"; then
+        fail "$name" "dotnet run: no message and trace line: '$out'"; return
+    fi
+    for frame in "${frames[@]}"; do
+        if [[ "$out" != *"$frame"* ]]; then fail "$name" "dotnet run didn't name '${frame% +0x}': '$out'"; return; fi
+    done
+    # FailFast and the code that got there aren't the program's: left out.
+    if [[ "$(grep -m1 '^   at ' <<< "$out")" != *"_Program__Fail +0x"* ]]; then fail "$name" "the names don't start at Fail: '$out'"; return; fi
+    "$exe" > /dev/null 2> "$WORK/crashtrace-saved.txt"
+    if ! run_in "$dir" crashtrace-names-saved build -t:ZeroNameTrace -p:ZeroTrace="$WORK/crashtrace-saved.txt"; then fail "$name" "ZeroNameTrace failed: $(tail -5 "$LOG")"; return; fi
+    out=$(tr -d '\r' < "$LOG")
+    for frame in "${frames[@]}"; do
+        if [[ "$out" != *"$frame"* ]]; then fail "$name" "ZeroNameTrace didn't name '${frame% +0x}': '$out'"; return; fi
+    done
+    if ! run_in "$dir" crashtrace-names-release build -c Release; then fail "$name" "the Release build failed"; return; fi
+    if [ -e "$dir/bin/Release/$TFM/crashtrace.map" ]; then fail "$name" "Release wrote a link map"; return; fi
+    # A space in the project's path: the map's path goes to the linker
+    # relative to the project, so it still splits nowhere. A space below the
+    # project (its output folder): no map, and the build still works.
+    dir=$(fixture crashtrace "space dir/crashtrace")
+    if ! run_in "$dir" crashtrace-names-space build; then fail "$name" "the build in a folder with a space failed: $(tail -5 "$LOG")"; return; fi
+    if [ ! -s "$dir/bin/Debug/$TFM/crashtrace.map" ]; then fail "$name" "no link map in a folder with a space"; return; fi
+    if run_in "$dir" crashtrace-names-space-run run --no-build; then fail "$name" "dotnet run in a folder with a space exited with 0"; return; fi
+    if [[ "$(tr -d '\r' < "$LOG")" != *"_Program__Fail +0x"* ]]; then fail "$name" "dotnet run in a folder with a space didn't name Fail: $(tail -5 "$LOG")"; return; fi
+    if ! run_in "$dir" crashtrace-names-spaced-out build "-p:OutDir=out dir/"; then fail "$name" "the build with a space in OutDir failed: $(tail -5 "$LOG")"; return; fi
+    if [ -e "$dir/out dir/crashtrace.map" ] && [ "$(uname)" != Darwin ]; then fail "$name" "a map with a space in its path was written"; return; fi
+    pass "$name"
+}
+
 # ZeroIdeographOrders=false leaves out Chinese's own order of ideographs
 # (bflat --feature): zh-CN then sorts them by radical and strokes, and the
 # program is smaller.
@@ -3257,7 +3304,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols crash_trace ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
+    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder

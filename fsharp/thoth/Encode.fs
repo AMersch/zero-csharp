@@ -20,12 +20,12 @@ module Encode =
             member _.Encode(helpers) = helpers.encodeChar value
         }
 
-#if !ZERO // zerocore can't: guid
+#if !ZERO || ZERO_DOTNET // zerocore can't: guid
     /// <summary>Encode a Guid as a string.</summary>
     let inline guid value = value.ToString() |> string
 #endif
 
-#if !ZERO // zerocore can't: uri
+#if !ZERO || ZERO_DOTNET // zerocore can't: uri
     /// <summary>Encode a Uri as a string, keeping the original form.</summary>
     let inline uri (value: Uri) = value.OriginalString |> string
 #endif
@@ -146,7 +146,7 @@ module Encode =
     let dict (values: Map<string, IEncodable>) : IEncodable =
         values |> Map.toSeq |> object
 
-#if !ZERO // zerocore can't: bigint
+#if !ZERO || ZERO_DOTNET // zerocore can't: bigint
     /// <summary>Encode a bigint as a string.</summary>
     let inline bigint (value: bigint) = value.ToString() |> string
 #endif

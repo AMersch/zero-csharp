@@ -57,16 +57,24 @@ esac
 # it runs. Without them the newest master's are shown, but don't fail the
 # check: what master gained since would count as this build's growth (#218
 # failed for that), or hide what it lost.
+# GitHub's API fails now and then: a failed request is tried three times,
+# so a lost download doesn't count a size-ok merge's growth against a pull
+# request (#357's run lost #254's). No such artifact returns at once.
 fetch_sizes() { # $1: a jq filter picking one artifact, $2: where to put sizes.txt
-    local url
-    url=$(gh api "repos/{owner}/{repo}/actions/artifacts?name=sizes-$target&per_page=100" \
-            --jq "[.artifacts[] | select(.workflow_run.head_branch == \"master\" and (.expired | not))] | $1 | .archive_download_url // empty" \
-            2> /dev/null || true)
-    [ -n "$url" ] || return 1
-    gh api "$url" 2> /dev/null | python3 -c '
+    local url try
+    for try in 1 2 3; do
+        [ "$try" = 1 ] || sleep $(((try - 1) * 5))
+        url=$(gh api "repos/{owner}/{repo}/actions/artifacts?name=sizes-$target&per_page=100" \
+                --jq "[.artifacts[] | select(.workflow_run.head_branch == \"master\" and (.expired | not))] | $1 | .archive_download_url // empty" \
+                2> /dev/null) || continue
+        [ -n "$url" ] || return 1
+        gh api "$url" 2> /dev/null | python3 -c '
 import io, sys, zipfile
 z = zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read()))
-sys.stdout.write(z.read("sizes.txt").decode())' > "$2" 2> /dev/null || { rm -f "$2"; return 1; }
+sys.stdout.write(z.read("sizes.txt").decode())' > "$2" 2> /dev/null && return 0
+        rm -f "$2"
+    done
+    return 1
 }
 baseline=${SIZE_BASELINE:-}
 nearby=no

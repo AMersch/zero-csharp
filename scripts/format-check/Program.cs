@@ -216,8 +216,9 @@ static unsafe class Program
 
     static double RandomDouble()
     {
-        switch (R.Next(8))
+        switch (R.Next(9))
         {
+            case 8: return (double)((R.NextInt64() >> R.Next(0, 63)) * (R.Next(2) == 0 ? 1 : -1)); // whole numbers of every size
             case 0: return BitConverter.UInt64BitsToDouble((ulong)R.NextInt64() ^ ((ulong)R.Next(2) << 63));
             case 1: return R.Next(-100000, 100000) / Math.Pow(10, R.Next(0, 8));
             case 2: return R.Next(-1000, 1000) + R.Next(0, 8) / 8.0;

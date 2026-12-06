@@ -108,7 +108,7 @@ namespace Microsoft.FSharp.Collections
                     try e.Dispose()
                     finally f () }
 
-        let mkSeq (f: unit -> IEnumerator<'T>) =
+        let mkSeq<'T> (f: unit -> IEnumerator<'T>) =
             { new IEnumerable<'T> with
                 member _.GetEnumerator() = f ()
               interface IEnumerable with
@@ -254,7 +254,7 @@ namespace Microsoft.FSharp.Core.CompilerServices
             (FinallyEnumerable((fun () -> match box resource with null -> () | _ -> resource.Dispose()),
                                (fun () -> source resource :> seq<_>)) :> seq<_>)
 
-        let mkConcatSeq (sources: seq<'U :> seq<'T>>) =
+        let mkConcatSeq<'U, 'T when 'U :> seq<'T>> (sources: seq<'U>) =
             mkSeq (fun () -> new ConcatEnumerator<_, _>(sources) :> IEnumerator<'T>)
 
         let EnumerateWhile (guard: unit -> bool) (source: seq<'T>) : seq<'T> =

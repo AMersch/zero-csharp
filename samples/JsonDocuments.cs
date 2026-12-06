@@ -95,14 +95,25 @@ public static class Program
         }
 
         // Names without escapes are compared as UTF-8 bytes, the others
-        // unescaped; a name longer than 256 bytes takes a heap buffer.
+        // unescaped; a name longer than 256 bytes is compared as UTF-16.
         string longName = new string('n', 300);
-        using (JsonDocument names = JsonDocument.Parse("{\"ab\":1,\"abc\":2,\"\u00fcber\":3,\"\\u0041\":4,\"" + longName + "\":5}"))
+        using (JsonDocument names = JsonDocument.Parse("{\"ab\":1,\"abc\":2,\"\u00fcber\":3,\"\\u0041\":4,\"" + longName + "\":5,\""
+            + longName + "\u00fc\":6,\"" + longName + "\\u0041\":7,\"\U0001F600\":8}"))
         {
             JsonElement e = names.RootElement;
             Console.WriteLine($"{e.GetProperty("abc").GetInt32()} {e.GetProperty("ab").GetInt32()} {e.TryGetProperty("a", out _)} {e.TryGetProperty("abcd", out _)}");
             Console.WriteLine($"{e.GetProperty("\u00fcber").GetInt32()} {e.GetProperty("A").GetInt32()} {e.GetProperty("A"u8).GetInt32()} {e.GetProperty(longName).GetInt32()} {e.TryGetProperty(longName + "n", out _)}");
             Console.WriteLine(Encoding.UTF8.GetString(JsonMarshal.GetRawUtf8Value(e.GetProperty("abc"))) + " " + JsonMarshal.GetRawUtf8Value(e).Length);
+            JsonProperty first = default, escapedName = default, emoji = default;
+            foreach (JsonProperty p in e.EnumerateObject())
+            {
+                int v = p.Value.GetInt32();
+                if (v == 1) first = p;
+                if (v == 4) escapedName = p;
+                if (v == 8) emoji = p;
+            }
+            Console.WriteLine($"{e.GetProperty(longName + "\u00fc").GetInt32()} {e.GetProperty(longName + "A").GetInt32()} {e.TryGetProperty(longName + "B", out _)} {e.GetProperty("\U0001F600").GetInt32()}");
+            Console.WriteLine($"{Encoding.UTF8.GetString(JsonMarshal.GetRawUtf8PropertyName(escapedName))} {JsonMarshal.GetRawUtf8PropertyName(first).Length} {escapedName.NameEquals("A")} {first.NameEquals("ab")} {first.NameEquals("a")} {first.NameEquals("\ud800")} {emoji.NameEquals("\U0001F600")}");
         }
 
         // docs:clone

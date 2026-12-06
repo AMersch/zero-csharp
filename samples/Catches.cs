@@ -12,6 +12,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace CatchesSample;
 
@@ -328,6 +329,7 @@ public static class Program
         Words[0] = "a";
         e = Catch.Run(static () => { ((ICollection<object>)RealObjects()).CopyTo(Objects(), 0); });
         Check(e is InvalidCastException, "and copying an int[] into it throws InvalidCastException");
+
         e = Catch.Run(static () => { new List<object> { Boxed("c") }.CopyTo(Objects(), 0); });
         Check(e == null && Words[0] == "c", "and so is a List<object>'s CopyTo into it");
         e = Catch.Run(static () => { new List<object> { Boxed(Numbers) }.CopyTo(0, Objects(), 0, 1); });
@@ -346,6 +348,43 @@ public static class Program
         Check(e == null, "and an object[] of strings into an IComparable[]");
         e = Catch.Run(static () => { ((System.Collections.ICollection)new string[] { "e" }).CopyTo(new int[1], 0); });
         Check(e is ArrayTypeMismatchException, "but a string[] into an int[] throws ArrayTypeMismatchException");
+
+        // What .NET throws for encodings it has no data for, without an
+        // encoding provider.
+        e = Catch.Run(static () => { Words[0] = Encoding.GetEncoding(Words[0] + "windows-1252").WebName; });
+        Check(e is ArgumentException && e.Message == "'awindows-1252' is not a supported encoding name."
+            + " For information on defining a custom encoding, see the documentation for the"
+            + " Encoding.RegisterProvider method. (Parameter 'name')",
+            "Encoding.GetEncoding with a name it doesn't know throws ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding("utf-7".Substring(Opaque(0))).CodePage; });
+        Check(e is NotSupportedException && e.Message == "Support for UTF-7 is disabled."
+            + " See https://aka.ms/dotnet-warnings/SYSLIB0001 for more information.",
+            "with \"utf-7\", NotSupportedException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding("x-unicode-2-0-utf-7".Substring(Opaque(0))).CodePage; });
+        Check(e is NotSupportedException, "and with its alias \"x-unicode-2-0-utf-7\"");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding("ucs-4".Substring(Opaque(0))).CodePage; });
+        Check(e is ArgumentException && e is not ArgumentOutOfRangeException,
+            "\"ucs-4\" isn't a name .NET's GetEncoding knows: ArgumentException");
+        Check(Encoding.GetEncoding("x-unicode-1-1-utf-8".Substring(Opaque(0))) == Encoding.UTF8,
+            "but \"x-unicode-1-1-utf-8\" is UTF-8");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding(Opaque(1252)).CodePage; });
+        Check(e is NotSupportedException && e.Message == "No data is available for encoding 1252."
+            + " For information on defining a custom encoding, see the documentation for the"
+            + " Encoding.RegisterProvider method.",
+            "with a code page it has no data for, NotSupportedException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding(Opaque(65000)).CodePage; });
+        Check(e is NotSupportedException && e.Message.StartsWith("Support for UTF-7 is disabled."),
+            "with UTF-7's code page, NotSupportedException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding(Opaque(42)).CodePage; });
+        Check(e is ArgumentException && e.Message == "42 is not a supported code page. (Parameter 'codepage')",
+            "with code page 42, ArgumentException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding(Opaque(-1)).CodePage; });
+        Check(e is ArgumentOutOfRangeException, "with one outside 0 to 65535, ArgumentOutOfRangeException");
+        Check(Encoding.GetEncoding(Opaque(0)) == Encoding.Default, "and code page 0 is Encoding.Default");
+
+        // A tensor shape whose element count doesn't fit in an nint.
+        e = Catch.Run(static () => { Tensor.Create(Words, 0, [Opaque(int.MaxValue), int.MaxValue, int.MaxValue], []); });
+        Check(e is ArgumentOutOfRangeException, "a tensor shape whose size overflows throws ArgumentOutOfRangeException");
 
         // An array of pointers is no object[], as in .NET.
         e = Catch.Run(static () => { unsafe { Things[0] = Boxed(new int*[1]) is object[] ? "yes" : "no"; } });

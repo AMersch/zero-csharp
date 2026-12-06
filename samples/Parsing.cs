@@ -60,6 +60,18 @@ public static class Program
     static bool s_never;
     [MethodImpl(MethodImplOptions.NoInlining)] static string T(string text) => s_never ? "" : text;
 
+    // UTF-8 longer than the 128 bytes parsing decodes on the stack: 150
+    // spaces, then the text, a byte a char ('\u00FF' is a byte that isn't
+    // UTF-8).
+    const int Pad = 150;
+    static byte[] Long(string text)
+    {
+        var bytes = new byte[Pad + text.Length];
+        for (int i = 0; i < bytes.Length; i++)
+            bytes[i] = i < Pad ? (byte)' ' : (byte)text[i - Pad];
+        return bytes;
+    }
+
     public static int Main()
     {
         s_never = false;
@@ -131,6 +143,13 @@ public static class Program
                 "Input string was not in a correct format.")
             && Throws<FormatException>(() => double.Parse(new byte[] { 0x34, 0xFF }),
                 "Input string was not in a correct format."));
+        Check("UTF-8 past 128 bytes", int.Parse(Long("42")) == 42
+            && int.Parse(Long("1,234"), NumberStyles.Number, null) == 1234
+            && !int.TryParse(Long("4x"), NumberStyles.Number, null, out fromBytes) && fromBytes == 0
+            && Throws<FormatException>(() => int.Parse(Long("4x"), NumberStyles.Number, null),
+                "The input string '" + new string(' ', Pad) + "4x' was not in a correct format.")
+            && Throws<FormatException>(() => int.Parse(Long("4\u00FF"), NumberStyles.Number, null),
+                "Input string was not in a correct format."));
         Section("integers");
 
         // docs:doubles
@@ -170,6 +189,7 @@ public static class Program
         Check("UTF-8", double.Parse("1,000.5"u8) == 1000.5 && float.Parse("0.1"u8) == 0.1f
             && Half.Parse("1.5"u8) == (Half)1.5 && !double.TryParse("2.5.1"u8, out _)
             && double.IsNaN(double.Parse("NaN"u8)));
+        Check("UTF-8 past 128 bytes", double.Parse(Long("1.5")) == 1.5 && !double.TryParse(Long("1.5x"), out _));
         Bits("+Infinity", double.Parse(T(" +infinity ")), 0x7FF0000000000000UL);
         Bits("parentheses and currency", double.Parse(T("(\u00A41,234.50)"), NumberStyles.Currency), 0xC0934A0000000000UL);
         Check("no thousands in Float", !double.TryParse(T("1,000"), NumberStyles.Float, null, out _));
@@ -225,6 +245,7 @@ public static class Program
         Check("1e-40 is 0 at scale 28", decimal.GetBits(decimal.Parse(T("1e-40"), NumberStyles.Float))[3] == 28 << 16);
         Check("a span", decimal.Parse(T("x=1.5").AsSpan(2)) == 1.5m);
         Check("UTF-8", decimal.Parse("12.5"u8) == 12.5m && !decimal.TryParse("1x"u8, out _));
+        Check("UTF-8 past 128 bytes", decimal.Parse(Long("2.5")) == 2.5m && !decimal.TryParse(Long("2.5x"), out _));
         Check("not UTF-8", Throws<FormatException>(() => decimal.Parse(new byte[] { 0x31, 0xC0 }),
                 "Input string was not in a correct format.")
             && Throws<FormatException>(() => decimal.Parse("1x"u8),

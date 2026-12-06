@@ -5,6 +5,7 @@
 // .NET's do; scales, signs of zero and trailing zeros follow .NET's rules,
 // checked against .NET by fuzzing every operation (scripts/decimal-fuzz).
 using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace System
 {
@@ -821,8 +822,9 @@ namespace System
         public static Decimal Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Number, IFormatProvider provider = null)
         {
             Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
-            ReadOnlySpan<char> s = Number.Utf16(utf8Text, space);
+            ReadOnlySpan<char> s = Number.Utf16(utf8Text, space, out char* heap);
             int status = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts, utf8: true);
+            NativeMemory.Free(heap);
             if (status == Number.NotANumber)
                 throw Number.BadNumber(utf8Text);
             if (status == Number.OutOfRange)
@@ -836,7 +838,8 @@ namespace System
         public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out Decimal result)
         {
             Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
-            bool parsed = Number.TryParseDecimal(Number.Utf16(utf8Text, space), style, provider, out Number.DecimalParts parts, utf8: true) == Number.Parsed;
+            bool parsed = Number.TryParseDecimal(Number.Utf16(utf8Text, space, out char* heap), style, provider, out Number.DecimalParts parts, utf8: true) == Number.Parsed;
+            NativeMemory.Free(heap);
             result = new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
             return parsed;
         }

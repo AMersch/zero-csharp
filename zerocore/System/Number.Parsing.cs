@@ -30,6 +30,7 @@
 // program.
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Runtime.CompilerServices;
 
 namespace System
@@ -228,7 +229,9 @@ namespace System
         private static int ParseIntegerCulture(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
         {
             Span<char> space = stackalloc char[Utf16Space(utf8)];
-            return ParseIntegerCulture(Utf16(utf8, space), signed, bits, maxDigits, info, true, out raw);
+            int status = ParseIntegerCulture(Utf16(utf8, space, out char* heap), signed, bits, maxDigits, info, true, out raw);
+            NativeMemory.Free(heap);
+            return status;
         }
 
         // NumberStyles.Integer by a culture's symbols.
@@ -249,7 +252,9 @@ namespace System
         private static int ParseIntegerUtf16(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
         {
             Span<char> space = stackalloc char[Utf16Space(utf8)];
-            return ParseIntegerCore(Utf16(utf8, space), style, signed, bits, maxDigits, info, true, out raw);
+            int status = ParseIntegerCore(Utf16(utf8, space, out char* heap), style, signed, bits, maxDigits, info, true, out raw);
+            NativeMemory.Free(heap);
+            return status;
         }
 
         // NumberStyles.Integer with the invariant culture's signs, the style
@@ -383,27 +388,38 @@ namespace System
 
         // UTF-8 text as the same text in UTF-16, for parsing it: in `space`
         // when it is big enough (a char per byte always is), which the caller
-        // stackallocs Utf16Space(utf8) chars for. As .NET decodes it, an
-        // ill-formed sequence is one U+FFFD for each maximal part of a valid
-        // one, so "4\xFFx" reads (and fails) as "4\uFFFDx". Decoded here, not
-        // by Encoding.UTF8, which would cost a small machine 2.5 KB.
+        // stackallocs Utf16Space(utf8) chars for. Longer text goes to native
+        // memory, `heap`, which the caller frees with NativeMemory.Free once
+        // it has parsed (null when the stack held it): zero mode has no GC, so
+        // a char[] would stay until its arena ends, a parsing loop would keep
+        // growing, and .NET's TryParse allocates nothing. As .NET decodes it,
+        // an ill-formed sequence is one U+FFFD for each maximal part of a
+        // valid one, so "4\xFFx" reads (and fails) as "4\uFFFDx". Decoded
+        // here, not by Encoding.UTF8, which would cost a small machine 2 KB.
         internal static int Utf16Space(ReadOnlySpan<byte> utf8) => utf8.Length <= 128 ? utf8.Length : 0;
 
-        internal static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space) => Utf16(utf8, space, out _);
+        internal static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space, out char* heap) => Utf16(utf8, space, out heap, out _);
 
         // A FormatException for UTF-8 text, with the text as .NET gives it:
         // none when the bytes aren't UTF-8.
         internal static FormatException BadNumber(ReadOnlySpan<byte> utf8)
         {
-            ReadOnlySpan<char> s = Utf16(utf8, default, out bool valid);
-            return valid ? BadNumber(s) : new FormatException("Input string was not in a correct format.");
+            Span<char> space = stackalloc char[Utf16Space(utf8)];
+            ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
+            FormatException e = valid ? BadNumber(s) : new FormatException("Input string was not in a correct format.");
+            NativeMemory.Free(heap);
+            return e;
         }
 
-        private static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space, out bool valid)
+        private static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space, out char* heap, out bool valid)
         {
             valid = true;
+            heap = null;
             if (space.Length < utf8.Length)
-                space = new char[utf8.Length];
+            {
+                heap = (char*)NativeMemory.Alloc((nuint)utf8.Length, sizeof(char));
+                space = new Span<char>(heap, utf8.Length);
+            }
             int count;
             fixed (byte* bytes = utf8)
             fixed (char* chars = space)
@@ -943,7 +959,9 @@ namespace System
         {
             ValidateFloatStyle(style);
             Span<char> space = stackalloc char[Utf16Space(utf8)];
-            return ParseFloatCore(Utf16(utf8, space), style, format, InfoFor(provider), true, out bits);
+            bool parsed = ParseFloatCore(Utf16(utf8, space, out char* heap), style, format, InfoFor(provider), true, out bits);
+            NativeMemory.Free(heap);
+            return parsed;
         }
 
         private static bool ParseFloatCore(ReadOnlySpan<char> s, NumberStyles style, FloatFormat format, NumberFormatInfo info, bool utf8, out ulong bits)

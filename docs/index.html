@@ -263,7 +263,10 @@
           <button class="lang-tab" role="tab" data-lang="csharp" aria-selected="true">C#</button>
           <button class="lang-tab" role="tab" data-lang="fsharp" aria-selected="false">F#</button>
         </div>
-<pre class="code lang-pane" data-lang="csharp" aria-label="C# example"><code><span class="c">// Ordinary .NET code: no arenas, nothing to free.</span>
+<pre class="code lang-pane" data-lang="csharp" aria-label="C# example"><code><span class="k">using</span> System;
+<span class="k">using</span> System.Collections.Generic;
+
+<span class="c">// Ordinary .NET code: no arenas, nothing to free.</span>
 <span class="k">var</span> counts = <span class="k">new</span> <span class="t">Dictionary</span>&lt;<span class="k">string</span>, <span class="k">int</span>&gt;();
 <span class="k">foreach</span> (<span class="k">var</span> word <span class="k">in</span> <span class="s">"the cat saw the dog"</span>.Split(<span class="s">' '</span>))
     counts[word] = counts.GetValueOrDefault(word) + <span class="s">1</span>;

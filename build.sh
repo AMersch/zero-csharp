@@ -1994,12 +1994,16 @@ build_cuda_link() {
 }
 
 # --il: zerocore as each kind of target compiles it, and lib/, as IL only:
-# what scripts/shim-coverage reads the C functions they call from.
+# what scripts/shim-coverage reads the C functions they call from, and what
+# scripts/static-stores and scripts/dead-catches read.
 #   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Android
 #   bin/llp64/System.Private.CoreLib.dll Windows, UEFI (-d LLP64)
 #   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
 #   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
 #   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64 -d MOS6502)
+#   bin/arm/System.Private.CoreLib.dll   the microcontrollers as --pico2/--r4 build them
+#                                        (-d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS)
+#   bin/cx16/System.Private.CoreLib.dll  the Commander X16 (-d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS)
 build_il() {
     check_bflat
     build_core "$CORE"
@@ -2007,6 +2011,8 @@ build_il() {
     build_core "$WASM_CORE" -d WASM -d WASM_SIMD
     build_core "$DOS_CORE" -d WASM
     build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
+    build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
+    build_core "$CX16_CORE" -d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS
     build_lib
 }
 

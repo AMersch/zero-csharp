@@ -1936,16 +1936,19 @@ test_zero_targets_library() {
     # Installed: in a zero program, and in a .NET program without the zero SDK.
     mkdir -p "$dir/PkgZero" "$dir/PkgPlain"
     echo 'printfn "%s" (Greeting.hello "package")' | tee "$dir/PkgZero/Program.fs" > "$dir/PkgPlain/Program.fs"
+    # ZERO only where the zero SDK builds (F# has no #error: a type error).
+    printf 'module Check\n#if ZERO\nlet zeroDefined : int = "ZERO in a plain .NET build"\n#endif\n' > "$dir/PkgPlain/Check.fs"
+    printf 'module Check\n#if !ZERO\nlet zeroMissing : int = "no ZERO in a zero build"\n#endif\n' > "$dir/PkgZero/Check.fs"
     cat > "$dir/PkgZero/PkgZero.fsproj" <<EOF2
 <Project Sdk="ZeroCSharp.Sdk/$VERSION">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
-  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+  <ItemGroup><Compile Include="Check.fs" /><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
 </Project>
 EOF2
     cat > "$dir/PkgPlain/PkgPlain.fsproj" <<'EOF2'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup>
-  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+  <ItemGroup><Compile Include="Check.fs" /><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
 </Project>
 EOF2
     sed -i.bak "s|</packageSources>|<add key=\"greeting\" value=\"$(native_path "$WORK/zerotargets-feed")\" /></packageSources>|" "$dir/nuget.config" && rm -f "$dir/nuget.config.bak"

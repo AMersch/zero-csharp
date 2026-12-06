@@ -27,12 +27,12 @@ module Codec =
     /// <summary>A codec for char, using the same representation as <c>Encode.char</c> and <c>Decode.char</c>.</summary>
     let char: Codec<char> = create Encode.char Decode.char
 
-#if !ZERO // zerocore can't: guid
+#if !ZERO || ZERO_DOTNET // zerocore can't: guid
     /// <summary>A codec for Guid, using the same representation as <c>Encode.guid</c> and <c>Decode.guid</c>.</summary>
     let guid: Codec<Guid> = create Encode.guid Decode.guid
 #endif
 
-#if !ZERO // zerocore can't: uri
+#if !ZERO || ZERO_DOTNET // zerocore can't: uri
     /// <summary>A codec for Uri, using the same representation as <c>Encode.uri</c> and <c>Decode.uri</c>.</summary>
     let uri: Codec<Uri> = create Encode.uri Decode.uri
 #endif
@@ -64,7 +64,7 @@ module Codec =
     /// <summary>A codec for uint64, using the same representation as <c>Encode.uint64</c> and <c>Decode.uint64</c>.</summary>
     let uint64: Codec<uint64> = create Encode.uint64 Decode.uint64
 
-#if !ZERO // zerocore can't: bigint
+#if !ZERO || ZERO_DOTNET // zerocore can't: bigint
     /// <summary>A codec for bigint, using the same representation as <c>Encode.bigint</c> and <c>Decode.bigint</c>.</summary>
     let bigint: Codec<bigint> = create Encode.bigint Decode.bigint
 #endif
@@ -81,13 +81,13 @@ module Codec =
     /// <summary>A codec for decimal, using the same representation as <c>Encode.decimal</c> and <c>Decode.decimal</c>.</summary>
     let decimal: Codec<decimal> = create Encode.decimal Decode.decimal
 
-#if !ZERO // zerocore can't: datetimeOffset
+#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeOffset
     /// <summary>A codec for DateTimeOffset, using the same representation as <c>Encode.datetimeOffset</c> and <c>Decode.datetimeOffset</c>.</summary>
     let datetimeOffset: Codec<DateTimeOffset> =
         create Encode.datetimeOffset Decode.datetimeOffset
 #endif
 
-#if !ZERO // zerocore can't: timespan
+#if !ZERO || ZERO_DOTNET // zerocore can't: timespan
     /// <summary>A codec for TimeSpan, using the same representation as <c>Encode.timespan</c> and <c>Decode.timespan</c>.</summary>
     let timespan: Codec<TimeSpan> = create Encode.timespan Decode.timespan
 #endif
@@ -107,7 +107,7 @@ module Codec =
     let nil (output: 'a) : Codec<'a> =
         create (fun _ -> Encode.nil) (Decode.nil output)
 
-#if !ZERO // Decode.Enum is left out
+#if !ZERO || ZERO_DOTNET // Decode.Enum is left out
     [<RequireQualifiedAccess>]
     module Enum =
 

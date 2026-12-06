@@ -84,7 +84,8 @@ dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:
 
 # Thoth.Json (thoth/): JSON decoders and encoders for F#, on lib/'s
 # JsonDocument and Utf8JsonWriter. Next to lib, as FSharp.Control is, for the
-# same reason. ZERO leaves out what zerocore can't do (thoth/adapt-thoth.py).
+# same reason. ZERO without ZERO_DOTNET (zero mode) leaves out what
+# zerocore can't do (thoth/adapt-thoth.py).
 thoth=$(dirname "$lib")/Thoth.Json.dll
 echo "[fsc]   fsharp/thoth/ -> $thoth"
 dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:netcore \

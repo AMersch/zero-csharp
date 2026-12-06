@@ -784,7 +784,11 @@ public class ZeroFSharpNative : Task
         if (reason.Contains("Instruction limit"))
             return "It runs at most 100,000 IL instructions for a type, and that count includes the static constructors"
                 + " of the other types it reads, which it runs again as part of this one. Do less work in the"
-                + " initializers, or generate the data as a ReadOnlySpan<T> literal.";
+                + " initializers, or generate the finished table (not its input) as a ReadOnlySpan<T> literal, which needs"
+                + " no initializer. Reading a span is a counted call per element read, about 35 instructions in a simple"
+                + " loop, so a few thousand reads in all run out, where reading an array costs a few. For input of up to"
+                + " 8,192 elements, have a method return it as a new array (static int[] Ids() => [1, 2, 3];) and call it"
+                + " once into a local; split bigger input over several such methods.";
         // Using another type's static array: an element (ldelem), a span
         // over it, or its Length (ldlen, which ILC fails with an
         // InvalidProgramException, reported against the static constructor:
@@ -819,7 +823,10 @@ public class ZeroFSharpNative : Task
     }
 
     private const string OtherTypesData = "Make that data a ReadOnlySpan<T> property of the other type"
-        + " (static ReadOnlySpan<int> Table => [1, 2, 3];), which it reads element by element, or compute it in this type.";
+        + " (static ReadOnlySpan<int> Table => [1, 2, 3];), which it reads element by element, or compute it in this type."
+        + " Each element read through a span is a call it counts toward its 100,000 instructions: for a few thousand"
+        + " reads or more, have a method return the data as a new array instead (static int[] Ids() => [1, 2, 3];,"
+        + " 8,192 elements at most), called once into a local.";
 
     private static string Mangle(string name)
     {

@@ -152,7 +152,7 @@ module Decode =
                     ("", BadPrimitive("a char", value)) |> Error
         }
 
-#if !ZERO // zerocore can't: guid
+#if !ZERO || ZERO_DOTNET // zerocore can't: guid
     /// <summary>
     /// Decode a JSON string into an F# Guid.
     /// </summary>
@@ -175,7 +175,7 @@ module Decode =
         }
 #endif
 
-#if !ZERO // zerocore can't: uri
+#if !ZERO || ZERO_DOTNET // zerocore can't: uri
     /// <summary>
     /// Decode a JSON string into a System.Uri.
     /// </summary>
@@ -374,7 +374,7 @@ module Decode =
 
         bigIntegral "an uint64" tryParse
 
-#if !ZERO // zerocore can't: bigint
+#if !ZERO || ZERO_DOTNET // zerocore can't: bigint
     /// <summary>Decode a JSON string or number into a bigint.</summary>
     let bigint: Decoder<bigint> =
         { new Decoder<bigint> with
@@ -482,7 +482,7 @@ module Decode =
                     ("", BadPrimitive("a decimal", value)) |> Error
         }
 
-#if !ZERO // zerocore can't: datetimeUtc
+#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeUtc
     /// Decode a System.DateTime value using Sytem.DateTime.TryParse, then convert it to UTC.
     let datetimeUtc: Decoder<System.DateTime> =
         { new Decoder<System.DateTime> with
@@ -496,7 +496,7 @@ module Decode =
         }
 #endif
 
-#if !ZERO // zerocore can't: datetimeLocal
+#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeLocal
     /// Decode a System.DateTime with DateTime.TryParse; uses default System.DateTimeStyles.
     let datetimeLocal: Decoder<System.DateTime> =
         { new Decoder<System.DateTime> with
@@ -510,7 +510,7 @@ module Decode =
         }
 #endif
 
-#if !ZERO // zerocore can't: datetimeOffset
+#if !ZERO || ZERO_DOTNET // zerocore can't: datetimeOffset
     /// <summary>Decode a JSON string into a DateTimeOffset.</summary>
     let datetimeOffset: Decoder<System.DateTimeOffset> =
         { new Decoder<System.DateTimeOffset> with
@@ -527,7 +527,7 @@ module Decode =
         }
 #endif
 
-#if !ZERO // zerocore can't: timespan
+#if !ZERO || ZERO_DOTNET // zerocore can't: timespan
     /// <summary>Decode a JSON string into a TimeSpan.</summary>
     let timespan: Decoder<System.TimeSpan> =
         { new Decoder<System.TimeSpan> with
@@ -1734,7 +1734,7 @@ module Decode =
     // Enum ///
     /////////
 
-#if !FABLE_REPL_LIB && !ZERO // Enum.IsDefined is reflection
+#if !FABLE_REPL_LIB && (!ZERO || ZERO_DOTNET) // Enum.IsDefined is reflection
     module Enum =
 
         let inline private enumOfValue value =

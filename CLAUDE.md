@@ -94,6 +94,8 @@ Report test results as they were: what ran, on which targets, what failed, what 
 - **Lazy instance fields** (`scripts/static-stores/check.sh`, `allowed-fields.txt`, CI): a field
   filled with a new object after construction must use the owner's home allocator
   (`CollectionHome`) or `Lasting()`; each allowed line says why, or names the pending fix.
+- **Catch blocks** (`scripts/dead-catches/check.sh`, `allowed.txt`, CI): a `catch` in zerocore (any target's build),
+  `lib/` or `libs/` never runs in zero mode; test before failing instead, or use `#if ZERO_DOTNET`.
 - **GC stress on .NET** (`dotnet/test.sh --gc-stress`) finds `lib/` code that keeps an object's
   address; a flaky failure there is still a real bug.
 - **`dotnet/known-differences*.txt`.** Only where .NET is the one that differs or can't do it,

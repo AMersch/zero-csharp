@@ -1,4 +1,12 @@
 <Project>
+  <!-- ZERO: built with this SDK, so lib/'s API is there, on every target
+       including ZeroTarget=dotnet (which adds ZERO_DOTNET). A file shared with
+       a plain Microsoft.NET.Sdk project tells the builds apart with it:
+       !ZERO there, ZERO && !ZERO_DOTNET in zero mode. -->
+  <PropertyGroup>
+    <DefineConstants>$(DefineConstants);ZERO</DefineConstants>
+  </PropertyGroup>
+
   <!-- ZeroTarget=dotnet (see Sdk.props): an ordinary .NET program with lib/
        compiled in. None of what follows about zerocore, bflat and native
        code applies; ZeroDotnet.targets has what does. -->

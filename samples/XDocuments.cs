@@ -97,6 +97,15 @@ public static class Program
         Console.WriteLine(text);
         Console.WriteLine(full.Declaration);
 
+        // Saved to a stream, a declared encoding .NET has no data for (without
+        // an encoding provider) gives way to the default, UTF-8.
+        var stream = new MemoryStream();
+        XDocument.Parse("<?xml version=\"1.0\" encoding=\"windows-1252\"?><a>\u00e9</a>")
+            .Save(stream, SaveOptions.DisableFormatting);
+        byte[] saved = stream.ToArray();
+        Console.WriteLine($"{saved.Length} bytes, {saved[0]:X2} {saved[1]:X2} {saved[2]:X2}, "
+            + Encoding.UTF8.GetString(saved, 3, saved.Length - 3));
+
         // Writing with an XmlWriter, and duplicate namespaces left out.
         var output = new StringBuilder();
         using (XmlWriter w = XmlWriter.Create(output, new XmlWriterSettings { OmitXmlDeclaration = true }))

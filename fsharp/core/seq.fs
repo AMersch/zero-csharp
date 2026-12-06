@@ -52,10 +52,10 @@ namespace Microsoft.FSharp.Collections
 
         let inline noDispose () = ()
 
-        let inline enumerator (step: unit -> 'T voption) dispose =
+        let inline enumerator<'T> (step: unit -> 'T voption) dispose =
             new StepEnumerator<'T>(step, dispose) :> IEnumerator<'T>
 
-        let inline checkNonNull (argName: string) (arg: 'T) =
+        let inline checkNonNull<'T> (argName: string) (arg: 'T) =
             match box arg with
             | null -> nullArg argName
             | _ -> ()
@@ -67,7 +67,7 @@ namespace Microsoft.FSharp.Collections
         let notEnough () = invalidArg "source" "The input sequence has an insufficient number of elements."
         let notFound () = raise (ArgumentException("An index satisfying the predicate was not found in the collection."))
 
-        let toArray (source: seq<'T>) : 'T array =
+        let toArray<'T> (source: seq<'T>) : 'T array =
             match source with
             | :? ('T array) as a -> Array.copy a
             | _ ->
@@ -82,17 +82,17 @@ namespace Microsoft.FSharp.Collections
         open SeqImpl
 
         [<CompiledName("Delay")>]
-        let delay (generator: unit -> seq<'T>) : seq<'T> =
+        let delay<'T> (generator: unit -> seq<'T>) : seq<'T> =
             IEnumerator.mkSeq (fun () -> generator().GetEnumerator())
 
         [<CompiledName("Empty")>]
         let empty<'T> : seq<'T> = IEnumerator.mkSeq (fun () -> IEnumerator.Empty<'T>())
 
         [<CompiledName("Singleton")>]
-        let singleton (value: 'T) : seq<'T> = IEnumerator.mkSeq (fun () -> IEnumerator.Singleton value)
+        let singleton<'T> (value: 'T) : seq<'T> = IEnumerator.mkSeq (fun () -> IEnumerator.Singleton value)
 
         [<CompiledName("Unfold")>]
-        let unfold (generator: 'State -> ('T * 'State) option) (state: 'State) : seq<'T> =
+        let unfold<'State, 'T> (generator: 'State -> ('T * 'State) option) (state: 'State) : seq<'T> =
             IEnumerator.mkSeq (fun () ->
                 let s = ref state
                 enumerator (fun () ->
@@ -103,7 +103,7 @@ namespace Microsoft.FSharp.Collections
                     | None -> ValueNone) noDispose)
 
         [<CompiledName("InitializeInfinite")>]
-        let initInfinite (initializer: int -> 'T) : seq<'T> =
+        let initInfinite<'T> (initializer: int -> 'T) : seq<'T> =
             IEnumerator.mkSeq (fun () ->
                 let i = ref 0
                 enumerator (fun () ->
@@ -112,7 +112,7 @@ namespace Microsoft.FSharp.Collections
                     ValueSome x) noDispose)
 
         [<CompiledName("Initialize")>]
-        let init (count: int) (initializer: int -> 'T) : seq<'T> =
+        let init<'T> (count: int) (initializer: int -> 'T) : seq<'T> =
             if count < 0 then invalidArgInputMustBeNonNegative "count" count
             IEnumerator.mkSeq (fun () ->
                 let i = ref 0
@@ -124,21 +124,21 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) noDispose)
 
         [<CompiledName("Replicate")>]
-        let replicate (count: int) (initial: 'T) : seq<'T> = init count (fun _ -> initial)
+        let replicate<'T> (count: int) (initial: 'T) : seq<'T> = init count (fun _ -> initial)
 
         [<CompiledName("Append")>]
-        let append (source1: seq<'T>) (source2: seq<'T>) : seq<'T> =
+        let append<'T> (source1: seq<'T>) (source2: seq<'T>) : seq<'T> =
             checkNonNull "source1" source1
             checkNonNull "source2" source2
             RuntimeHelpers.mkConcatSeq [ source1; source2 ]
 
         [<CompiledName("Concat")>]
-        let concat (sources: seq<#seq<'T>>) : seq<'T> =
+        let concat<'Collection, 'T when 'Collection :> seq<'T>> (sources: seq<'Collection>) : seq<'T> =
             checkNonNull "sources" sources
             RuntimeHelpers.mkConcatSeq sources
 
         [<CompiledName("Map")>]
-        let map (mapping: 'T -> 'U) (source: seq<'T>) : seq<'U> =
+        let map<'T, 'U> (mapping: 'T -> 'U) (source: seq<'T>) : seq<'U> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -148,11 +148,11 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("Collect")>]
-        let collect (mapping: 'T -> 'Collection) (source: seq<'T>) : seq<'U> when 'Collection :> seq<'U> =
+        let collect<'T, 'Collection, 'U when 'Collection :> seq<'U>> (mapping: 'T -> 'Collection) (source: seq<'T>) : seq<'U> =
             RuntimeHelpers.mkConcatSeq (map mapping source)
 
         [<CompiledName("MapIndexed")>]
-        let mapi (mapping: int -> 'T -> 'U) (source: seq<'T>) : seq<'U> =
+        let mapi<'T, 'U> (mapping: int -> 'T -> 'U) (source: seq<'T>) : seq<'U> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -165,7 +165,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("Map2")>]
-        let map2 (mapping: 'T1 -> 'T2 -> 'U) (source1: seq<'T1>) (source2: seq<'T2>) : seq<'U> =
+        let map2<'T1, 'T2, 'U> (mapping: 'T1 -> 'T2 -> 'U) (source1: seq<'T1>) (source2: seq<'T2>) : seq<'U> =
             checkNonNull "source1" source1
             checkNonNull "source2" source2
             IEnumerator.mkSeq (fun () ->
@@ -177,17 +177,17 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) (fun () -> try e1.Dispose() finally e2.Dispose()))
 
         [<CompiledName("Indexed")>]
-        let indexed (source: seq<'T>) : seq<int * 'T> = mapi (fun i x -> i, x) source
+        let indexed<'T> (source: seq<'T>) : seq<int * 'T> = mapi (fun i x -> i, x) source
 
         [<CompiledName("Zip")>]
-        let zip (source1: seq<'T1>) (source2: seq<'T2>) : seq<'T1 * 'T2> = map2 (fun x y -> x, y) source1 source2
+        let zip<'T1, 'T2> (source1: seq<'T1>) (source2: seq<'T2>) : seq<'T1 * 'T2> = map2 (fun x y -> x, y) source1 source2
 
         [<CompiledName("Zip3")>]
-        let zip3 (source1: seq<'T1>) (source2: seq<'T2>) (source3: seq<'T3>) : seq<'T1 * 'T2 * 'T3> =
+        let zip3<'T1, 'T2, 'T3> (source1: seq<'T1>) (source2: seq<'T2>) (source3: seq<'T3>) : seq<'T1 * 'T2 * 'T3> =
             map2 (fun x (y, z) -> x, y, z) source1 (zip source2 source3)
 
         [<CompiledName("Choose")>]
-        let choose (chooser: 'T -> 'U option) (source: seq<'T>) : seq<'U> =
+        let choose<'T, 'U> (chooser: 'T -> 'U option) (source: seq<'T>) : seq<'U> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -201,7 +201,7 @@ namespace Microsoft.FSharp.Collections
                     res) e.Dispose)
 
         [<CompiledName("Filter")>]
-        let filter (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> =
+        let filter<'T> (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -214,15 +214,15 @@ namespace Microsoft.FSharp.Collections
                     res) e.Dispose)
 
         [<CompiledName("Where")>]
-        let where (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> = filter predicate source
+        let where<'T> (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> = filter predicate source
 
         [<CompiledName("Iterate")>]
-        let iter (action: 'T -> unit) (source: seq<'T>) =
+        let iter<'T> (action: 'T -> unit) (source: seq<'T>) =
             checkNonNull "source" source
             for x in source do action x
 
         [<CompiledName("IterateIndexed")>]
-        let iteri (action: int -> 'T -> unit) (source: seq<'T>) =
+        let iteri<'T> (action: int -> 'T -> unit) (source: seq<'T>) =
             checkNonNull "source" source
             let mutable i = 0
             for x in source do
@@ -230,7 +230,7 @@ namespace Microsoft.FSharp.Collections
                 i <- i + 1
 
         [<CompiledName("Iterate2")>]
-        let iter2 (action: 'T1 -> 'T2 -> unit) (source1: seq<'T1>) (source2: seq<'T2>) =
+        let iter2<'T1, 'T2> (action: 'T1 -> 'T2 -> unit) (source1: seq<'T1>) (source2: seq<'T2>) =
             checkNonNull "source1" source1
             checkNonNull "source2" source2
             use e1 = source1.GetEnumerator()
@@ -257,7 +257,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("Reduce")>]
-        let reduce (reduction: 'T -> 'T -> 'T) (source: seq<'T>) =
+        let reduce<'T> (reduction: 'T -> 'T -> 'T) (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             if not (e.MoveNext()) then emptyInput ()
@@ -283,17 +283,17 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("ToArray")>]
-        let toArray (source: seq<'T>) : 'T array =
+        let toArray<'T> (source: seq<'T>) : 'T array =
             checkNonNull "source" source
             SeqImpl.toArray source
 
         [<CompiledName("OfArray")>]
-        let ofArray (source: 'T array) : seq<'T> =
+        let ofArray<'T> (source: 'T array) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () -> (source :> seq<'T>).GetEnumerator())
 
         [<CompiledName("ToList")>]
-        let toList (source: seq<'T>) : 'T list =
+        let toList<'T> (source: seq<'T>) : 'T list =
             checkNonNull "source" source
             match source with
             | :? ('T list) as l -> l
@@ -303,7 +303,7 @@ namespace Microsoft.FSharp.Collections
                 c.Close()
 
         [<CompiledName("OfList")>]
-        let ofList (source: 'T list) : seq<'T> = (source :> seq<'T>)
+        let ofList<'T> (source: 'T list) : seq<'T> = (source :> seq<'T>)
 
         [<CompiledName("FoldBack")>]
         let foldBack<'T, 'State> (folder: 'T -> 'State -> 'State) (source: seq<'T>) (state: 'State) =
@@ -315,7 +315,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("ReduceBack")>]
-        let reduceBack (reduction: 'T -> 'T -> 'T) (source: seq<'T>) =
+        let reduceBack<'T> (reduction: 'T -> 'T -> 'T) (source: seq<'T>) =
             checkNonNull "source" source
             let items = SeqImpl.toArray source
             let n = Array.length items
@@ -326,7 +326,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("Length")>]
-        let length (source: seq<'T>) =
+        let length<'T> (source: seq<'T>) =
             checkNonNull "source" source
             match source with
             | :? ('T array) as a -> Array.length a
@@ -338,7 +338,7 @@ namespace Microsoft.FSharp.Collections
                 n
 
         [<CompiledName("IsEmpty")>]
-        let isEmpty (source: seq<'T>) =
+        let isEmpty<'T> (source: seq<'T>) =
             checkNonNull "source" source
             match source with
             | :? ('T array) as a -> Array.length a = 0
@@ -348,19 +348,19 @@ namespace Microsoft.FSharp.Collections
                 not (e.MoveNext())
 
         [<CompiledName("Head")>]
-        let head (source: seq<'T>) =
+        let head<'T> (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             if e.MoveNext() then e.Current else emptyInput ()
 
         [<CompiledName("TryHead")>]
-        let tryHead (source: seq<'T>) =
+        let tryHead<'T> (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             if e.MoveNext() then Some e.Current else None
 
         [<CompiledName("Last")>]
-        let last (source: seq<'T>) =
+        let last<'T> (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             if not (e.MoveNext()) then emptyInput ()
@@ -369,7 +369,7 @@ namespace Microsoft.FSharp.Collections
             res
 
         [<CompiledName("TryLast")>]
-        let tryLast (source: seq<'T>) =
+        let tryLast<'T> (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             if e.MoveNext() then
@@ -379,7 +379,7 @@ namespace Microsoft.FSharp.Collections
             else None
 
         [<CompiledName("ExactlyOne")>]
-        let exactlyOne (source: seq<'T>) =
+        let exactlyOne<'T> (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             if not (e.MoveNext()) then emptyInput ()
@@ -388,7 +388,7 @@ namespace Microsoft.FSharp.Collections
             v
 
         [<CompiledName("TryExactlyOne")>]
-        let tryExactlyOne (source: seq<'T>) =
+        let tryExactlyOne<'T> (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             if e.MoveNext() then
@@ -397,7 +397,7 @@ namespace Microsoft.FSharp.Collections
             else None
 
         [<CompiledName("TryItem")>]
-        let tryItem (index: int) (source: seq<'T>) =
+        let tryItem<'T> (index: int) (source: seq<'T>) =
             checkNonNull "source" source
             if index < 0 then None
             else
@@ -410,17 +410,17 @@ namespace Microsoft.FSharp.Collections
                 res
 
         [<CompiledName("Item")>]
-        let item (index: int) (source: seq<'T>) =
+        let item<'T> (index: int) (source: seq<'T>) =
             if index < 0 then invalidArgInputMustBeNonNegative "index" index
             match tryItem index source with
             | Some v -> v
             | None -> notEnough ()
 
         [<CompiledName("Get")>]
-        let nth (index: int) (source: seq<'T>) = item index source
+        let nth<'T> (index: int) (source: seq<'T>) = item index source
 
         [<CompiledName("Exists")>]
-        let exists (predicate: 'T -> bool) (source: seq<'T>) =
+        let exists<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             let mutable state = false
@@ -429,7 +429,7 @@ namespace Microsoft.FSharp.Collections
             state
 
         [<CompiledName("ForAll")>]
-        let forall (predicate: 'T -> bool) (source: seq<'T>) =
+        let forall<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             let mutable state = true
@@ -438,7 +438,7 @@ namespace Microsoft.FSharp.Collections
             state
 
         [<CompiledName("Exists2")>]
-        let exists2 (predicate: 'T1 -> 'T2 -> bool) (source1: seq<'T1>) (source2: seq<'T2>) =
+        let exists2<'T1, 'T2> (predicate: 'T1 -> 'T2 -> bool) (source1: seq<'T1>) (source2: seq<'T2>) =
             use e1 = source1.GetEnumerator()
             use e2 = source2.GetEnumerator()
             let mutable state = false
@@ -447,7 +447,7 @@ namespace Microsoft.FSharp.Collections
             state
 
         [<CompiledName("ForAll2")>]
-        let forall2 (predicate: 'T1 -> 'T2 -> bool) (source1: seq<'T1>) (source2: seq<'T2>) =
+        let forall2<'T1, 'T2> (predicate: 'T1 -> 'T2 -> bool) (source1: seq<'T1>) (source2: seq<'T2>) =
             use e1 = source1.GetEnumerator()
             use e2 = source2.GetEnumerator()
             let mutable state = true
@@ -456,7 +456,7 @@ namespace Microsoft.FSharp.Collections
             state
 
         [<CompiledName("Contains")>]
-        let inline contains (value: 'T) (source: seq<'T>) =
+        let inline contains<'T> (value: 'T) (source: seq<'T>) =
             use e = source.GetEnumerator()
             let mutable state = false
             while not state && e.MoveNext() do
@@ -464,7 +464,7 @@ namespace Microsoft.FSharp.Collections
             state
 
         [<CompiledName("TryFind")>]
-        let tryFind (predicate: 'T -> bool) (source: seq<'T>) =
+        let tryFind<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             let mutable res = None
@@ -474,13 +474,13 @@ namespace Microsoft.FSharp.Collections
             res
 
         [<CompiledName("Find")>]
-        let find (predicate: 'T -> bool) (source: seq<'T>) =
+        let find<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             match tryFind predicate source with
             | Some x -> x
             | None -> notFound ()
 
         [<CompiledName("TryFindBack")>]
-        let tryFindBack (predicate: 'T -> bool) (source: seq<'T>) =
+        let tryFindBack<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             checkNonNull "source" source
             let mutable res = None
             for x in source do
@@ -488,13 +488,13 @@ namespace Microsoft.FSharp.Collections
             res
 
         [<CompiledName("FindBack")>]
-        let findBack (predicate: 'T -> bool) (source: seq<'T>) =
+        let findBack<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             match tryFindBack predicate source with
             | Some x -> x
             | None -> notFound ()
 
         [<CompiledName("TryFindIndex")>]
-        let tryFindIndex (predicate: 'T -> bool) (source: seq<'T>) =
+        let tryFindIndex<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             let mutable res = None
@@ -505,13 +505,13 @@ namespace Microsoft.FSharp.Collections
             res
 
         [<CompiledName("FindIndex")>]
-        let findIndex (predicate: 'T -> bool) (source: seq<'T>) =
+        let findIndex<'T> (predicate: 'T -> bool) (source: seq<'T>) =
             match tryFindIndex predicate source with
             | Some x -> x
             | None -> notFound ()
 
         [<CompiledName("TryPick")>]
-        let tryPick (chooser: 'T -> 'U option) (source: seq<'T>) =
+        let tryPick<'T, 'U> (chooser: 'T -> 'U option) (source: seq<'T>) =
             checkNonNull "source" source
             use e = source.GetEnumerator()
             let mutable res = None
@@ -520,13 +520,13 @@ namespace Microsoft.FSharp.Collections
             res
 
         [<CompiledName("Pick")>]
-        let pick (chooser: 'T -> 'U option) (source: seq<'T>) =
+        let pick<'T, 'U> (chooser: 'T -> 'U option) (source: seq<'T>) =
             match tryPick chooser source with
             | Some x -> x
             | None -> notFound ()
 
         [<CompiledName("Take")>]
-        let take (count: int) (source: seq<'T>) : seq<'T> =
+        let take<'T> (count: int) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             if count < 0 then invalidArgInputMustBeNonNegative "count" count
             IEnumerator.mkSeq (fun () ->
@@ -540,7 +540,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("Truncate")>]
-        let truncate (count: int) (source: seq<'T>) : seq<'T> =
+        let truncate<'T> (count: int) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -552,7 +552,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("Skip")>]
-        let skip (count: int) (source: seq<'T>) : seq<'T> =
+        let skip<'T> (count: int) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -567,7 +567,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("TakeWhile")>]
-        let takeWhile (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> =
+        let takeWhile<'T> (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -577,7 +577,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("SkipWhile")>]
-        let skipWhile (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> =
+        let skipWhile<'T> (predicate: 'T -> bool) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -595,7 +595,7 @@ namespace Microsoft.FSharp.Collections
                     res) e.Dispose)
 
         [<CompiledName("Tail")>]
-        let tail (source: seq<'T>) : seq<'T> =
+        let tail<'T> (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -609,7 +609,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("Pairwise")>]
-        let pairwise (source: seq<'T>) : seq<'T * 'T> =
+        let pairwise<'T> (source: seq<'T>) : seq<'T * 'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -632,7 +632,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("Windowed")>]
-        let windowed (windowSize: int) (source: seq<'T>) : seq<'T array> =
+        let windowed<'T> (windowSize: int) (source: seq<'T>) : seq<'T array> =
             checkNonNull "source" source
             if windowSize <= 0 then invalidArg "windowSize" "The input must be positive."
             IEnumerator.mkSeq (fun () ->
@@ -656,7 +656,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("ChunkBySize")>]
-        let chunkBySize (chunkSize: int) (source: seq<'T>) : seq<'T array> =
+        let chunkBySize<'T> (chunkSize: int) (source: seq<'T>) : seq<'T array> =
             checkNonNull "source" source
             if chunkSize <= 0 then invalidArg "chunkSize" "The input must be positive."
             IEnumerator.mkSeq (fun () ->
@@ -669,7 +669,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) e.Dispose)
 
         [<CompiledName("Reverse")>]
-        let rev (source: seq<'T>) : seq<'T> =
+        let rev<'T> (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             delay (fun () ->
                 let items = SeqImpl.toArray source
@@ -679,7 +679,7 @@ namespace Microsoft.FSharp.Collections
                 r :> seq<'T>)
 
         [<CompiledName("SortWith")>]
-        let sortWith (comparer: 'T -> 'T -> int) (source: seq<'T>) : seq<'T> =
+        let sortWith<'T> (comparer: 'T -> 'T -> int) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             delay (fun () ->
                 let items = SeqImpl.toArray source
@@ -687,21 +687,21 @@ namespace Microsoft.FSharp.Collections
                 items :> seq<'T>)
 
         [<CompiledName("SortBy")>]
-        let sortBy (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> when 'Key: comparison =
+        let inline sortBy<'T, 'Key when 'Key: comparison> ([<InlineIfLambda>] projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
             sortWith (fun x y -> compare (projection x) (projection y)) source
 
         [<CompiledName("Sort")>]
-        let sort (source: seq<'T>) : seq<'T> when 'T: comparison = sortWith compare source
+        let inline sort<'T when 'T: comparison> (source: seq<'T>) : seq<'T> = sortWith (fun (x: 'T) y -> compare x y) source
 
         [<CompiledName("SortByDescending")>]
-        let inline sortByDescending (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
+        let inline sortByDescending<'T, 'Key when 'Key: comparison> (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
             sortWith (fun x y -> compare (projection y) (projection x)) source
 
         [<CompiledName("SortDescending")>]
-        let inline sortDescending (source: seq<'T>) : seq<'T> = sortWith (fun x y -> compare y x) source
+        let inline sortDescending<'T when 'T: comparison> (source: seq<'T>) : seq<'T> = sortWith (fun x y -> compare y x) source
 
         [<CompiledName("Distinct")>]
-        let distinct (source: seq<'T>) : seq<'T> when 'T: equality =
+        let distinct<'T when 'T: equality> (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let seen = HashTable<'T, bool>(LanguagePrimitives.FastGenericEqualityComparer<'T>)
@@ -715,7 +715,7 @@ namespace Microsoft.FSharp.Collections
                     res) e.Dispose)
 
         [<CompiledName("DistinctBy")>]
-        let distinctBy (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> when 'Key: equality =
+        let distinctBy<'T, 'Key when 'Key: equality> (projection: 'T -> 'Key) (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let seen = HashTable<'Key, bool>(LanguagePrimitives.FastGenericEqualityComparer<'Key>)
@@ -729,7 +729,7 @@ namespace Microsoft.FSharp.Collections
                     res) e.Dispose)
 
         [<CompiledName("Except")>]
-        let except (itemsToExclude: seq<'T>) (source: seq<'T>) : seq<'T> when 'T: equality =
+        let except<'T when 'T: equality> (itemsToExclude: seq<'T>) (source: seq<'T>) : seq<'T> =
             checkNonNull "itemsToExclude" itemsToExclude
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
@@ -745,7 +745,7 @@ namespace Microsoft.FSharp.Collections
                     res) e.Dispose)
 
         [<CompiledName("GroupBy")>]
-        let groupBy (projection: 'T -> 'Key) (source: seq<'T>) : seq<'Key * seq<'T>> when 'Key: equality =
+        let groupBy<'T, 'Key when 'Key: equality> (projection: 'T -> 'Key) (source: seq<'T>) : seq<'Key * seq<'T>> =
             checkNonNull "source" source
             delay (fun () ->
                 let groups = HashTable<'Key, Buffer<'T>>(LanguagePrimitives.FastGenericEqualityComparer<'Key>)
@@ -762,7 +762,7 @@ namespace Microsoft.FSharp.Collections
                 result :> seq<'Key * seq<'T>>)
 
         [<CompiledName("CountBy")>]
-        let countBy (projection: 'T -> 'Key) (source: seq<'T>) : seq<'Key * int> when 'Key: equality =
+        let countBy<'T, 'Key when 'Key: equality> (projection: 'T -> 'Key) (source: seq<'T>) : seq<'Key * int> =
             checkNonNull "source" source
             delay (fun () ->
                 let counts = HashTable<'Key, int>(LanguagePrimitives.FastGenericEqualityComparer<'Key>)
@@ -777,7 +777,7 @@ namespace Microsoft.FSharp.Collections
                 result :> seq<'Key * int>)
 
         [<CompiledName("Sum")>]
-        let inline sum (source: seq< ^T >) : ^T =
+        let inline sum< ^T when ^T: (static member (+): ^T * ^T -> ^T) and ^T: (static member Zero: ^T)> (source: seq< ^T >) : ^T =
             use e = source.GetEnumerator()
             let mutable acc = LanguagePrimitives.GenericZero< ^T>
             while e.MoveNext() do
@@ -785,7 +785,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("SumBy")>]
-        let inline sumBy ([<InlineIfLambda>] projection: 'T -> ^U) (source: seq<'T>) : ^U =
+        let inline sumBy<'T, ^U when ^U: (static member (+): ^U * ^U -> ^U) and ^U: (static member Zero: ^U)> ([<InlineIfLambda>] projection: 'T -> ^U) (source: seq<'T>) : ^U =
             use e = source.GetEnumerator()
             let mutable acc = LanguagePrimitives.GenericZero< ^U>
             while e.MoveNext() do
@@ -793,7 +793,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("Average")>]
-        let inline average (source: seq< ^T >) : ^T =
+        let inline average< ^T when ^T: (static member (+): ^T * ^T -> ^T) and ^T: (static member Zero: ^T) and ^T: (static member DivideByInt: ^T * int -> ^T)> (source: seq< ^T >) : ^T =
             use e = source.GetEnumerator()
             let mutable acc = LanguagePrimitives.GenericZero< ^T>
             let mutable count = 0
@@ -804,7 +804,7 @@ namespace Microsoft.FSharp.Collections
             LanguagePrimitives.DivideByInt< ^T> acc count
 
         [<CompiledName("AverageBy")>]
-        let inline averageBy ([<InlineIfLambda>] projection: 'T -> ^U) (source: seq<'T>) : ^U =
+        let inline averageBy<'T, ^U when ^U: (static member (+): ^U * ^U -> ^U) and ^U: (static member Zero: ^U) and ^U: (static member DivideByInt: ^U * int -> ^U)> ([<InlineIfLambda>] projection: 'T -> ^U) (source: seq<'T>) : ^U =
             use e = source.GetEnumerator()
             let mutable acc = LanguagePrimitives.GenericZero< ^U>
             let mutable count = 0
@@ -815,7 +815,7 @@ namespace Microsoft.FSharp.Collections
             LanguagePrimitives.DivideByInt< ^U> acc count
 
         [<CompiledName("Min")>]
-        let inline min (source: seq<'T>) =
+        let inline min<'T> (source: seq<'T>) =
             use e = source.GetEnumerator()
             if not (e.MoveNext()) then invalidArg "source" "The input sequence was empty."
             let mutable acc = e.Current
@@ -825,7 +825,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("MinBy")>]
-        let inline minBy ([<InlineIfLambda>] projection: 'T -> 'U) (source: seq<'T>) : 'T =
+        let inline minBy<'T, 'U> ([<InlineIfLambda>] projection: 'T -> 'U) (source: seq<'T>) : 'T =
             use e = source.GetEnumerator()
             if not (e.MoveNext()) then invalidArg "source" "The input sequence was empty."
             let first = e.Current
@@ -839,7 +839,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("Max")>]
-        let inline max (source: seq<'T>) =
+        let inline max<'T> (source: seq<'T>) =
             use e = source.GetEnumerator()
             if not (e.MoveNext()) then invalidArg "source" "The input sequence was empty."
             let mutable acc = e.Current
@@ -849,7 +849,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("MaxBy")>]
-        let inline maxBy ([<InlineIfLambda>] projection: 'T -> 'U) (source: seq<'T>) : 'T =
+        let inline maxBy<'T, 'U> ([<InlineIfLambda>] projection: 'T -> 'U) (source: seq<'T>) : 'T =
             use e = source.GetEnumerator()
             if not (e.MoveNext()) then invalidArg "source" "The input sequence was empty."
             let first = e.Current
@@ -863,7 +863,7 @@ namespace Microsoft.FSharp.Collections
             acc
 
         [<CompiledName("CompareWith")>]
-        let compareWith (comparer: 'T -> 'T -> int) (source1: seq<'T>) (source2: seq<'T>) : int =
+        let compareWith<'T> (comparer: 'T -> 'T -> int) (source1: seq<'T>) (source2: seq<'T>) : int =
             use e1 = source1.GetEnumerator()
             use e2 = source2.GetEnumerator()
             let mutable res = 0
@@ -885,7 +885,7 @@ namespace Microsoft.FSharp.Collections
             res
 
         [<CompiledName("AllPairs")>]
-        let allPairs (source1: seq<'T1>) (source2: seq<'T2>) : seq<'T1 * 'T2> =
+        let allPairs<'T1, 'T2> (source1: seq<'T1>) (source2: seq<'T2>) : seq<'T1 * 'T2> =
             checkNonNull "source1" source1
             checkNonNull "source2" source2
             delay (fun () ->
@@ -908,7 +908,7 @@ namespace Microsoft.FSharp.Collections
 
         // Enumerates the source once, however many times the result is.
         [<CompiledName("Cache")>]
-        let cache (source: seq<'T>) : seq<'T> =
+        let cache<'T> (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             let items = Buffer<'T>()
             let sourceEnum: IEnumerator<'T> ref = ref null
@@ -935,12 +935,12 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) noDispose)
 
         [<CompiledName("ReadOnly")>]
-        let readonly (source: seq<'T>) : seq<'T> =
+        let readonly<'T> (source: seq<'T>) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () -> source.GetEnumerator())
 
         [<CompiledName("Cast")>]
-        let cast (source: IEnumerable) : seq<'T> =
+        let cast<'T> (source: IEnumerable) : seq<'T> =
             checkNonNull "source" source
             IEnumerator.mkSeq (fun () ->
                 let e = source.GetEnumerator()
@@ -950,7 +950,7 @@ namespace Microsoft.FSharp.Collections
                     else ValueNone) noDispose)
 
         [<CompiledName("SplitInto")>]
-        let splitInto (count: int) (source: seq<'T>) : seq<'T array> =
+        let splitInto<'T> (count: int) (source: seq<'T>) : seq<'T array> =
             checkNonNull "source" source
             if count <= 0 then invalidArg "count" "The input must be positive."
             delay (fun () ->
@@ -968,10 +968,10 @@ namespace Microsoft.FSharp.Collections
                 result :> seq<'T array>)
 
         [<CompiledName("Transpose")>]
-        let transpose (source: seq<#seq<'T>>) : seq<seq<'T>> =
+        let transpose<'Collection, 'T when 'Collection :> seq<'T>> (source: seq<'Collection>) : seq<seq<'T>> =
             checkNonNull "source" source
             delay (fun () ->
-                let rows = SeqImpl.toArray (map (fun (r: #seq<'T>) -> SeqImpl.toArray (r :> seq<'T>)) source)
+                let rows = SeqImpl.toArray (map (fun (r: 'Collection) -> SeqImpl.toArray (r :> seq<'T>)) source)
                 let nrows = Array.length rows
                 if nrows = 0 then (Array.zeroCreateUnchecked 0 : seq<'T> array) :> seq<seq<'T>>
                 else

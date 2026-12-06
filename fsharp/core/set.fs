@@ -1003,66 +1003,66 @@ type Set<[<EqualityConditionalOn>] 'T when 'T: comparison> internal (comparer: I
 module Set =
 
     [<CompiledName("IsEmpty")>]
-    let isEmpty (set: Set<'T>) =
+    let isEmpty<'T when 'T: comparison> (set: Set<'T>) =
         set.IsEmpty
 
     [<CompiledName("Contains")>]
-    let contains element (set: Set<'T>) =
+    let contains<'T when 'T: comparison> (element: 'T) (set: Set<'T>) =
         set.Contains element
 
     [<CompiledName("Add")>]
-    let add value (set: Set<'T>) =
+    let add<'T when 'T: comparison> (value: 'T) (set: Set<'T>) =
         set.Add value
 
     [<CompiledName("Singleton")>]
-    let singleton value =
+    let singleton<'T when 'T: comparison> (value: 'T) =
         Set<'T>.Singleton value
 
     [<CompiledName("Remove")>]
-    let remove value (set: Set<'T>) =
+    let remove<'T when 'T: comparison> (value: 'T) (set: Set<'T>) =
         set.Remove value
 
     [<CompiledName("Union")>]
-    let union (set1: Set<'T>) (set2: Set<'T>) =
+    let union<'T when 'T: comparison> (set1: Set<'T>) (set2: Set<'T>) =
         set1 + set2
 
     [<CompiledName("UnionMany")>]
-    let unionMany sets =
+    let unionMany<'T when 'T: comparison> (sets: seq<Set<'T>>) =
         Set.Union sets
 
     [<CompiledName("Intersect")>]
-    let intersect (set1: Set<'T>) (set2: Set<'T>) =
+    let intersect<'T when 'T: comparison> (set1: Set<'T>) (set2: Set<'T>) =
         Set<'T>.Intersection(set1, set2)
 
     [<CompiledName("IntersectMany")>]
-    let intersectMany sets =
+    let intersectMany<'T when 'T: comparison> (sets: seq<Set<'T>>) =
         Set.Intersection sets
 
     [<CompiledName("Iterate")>]
-    let iter action (set: Set<'T>) =
+    let iter<'T when 'T: comparison> (action: 'T -> unit) (set: Set<'T>) =
         set.Iterate action
 
     [<CompiledName("Empty")>]
     let empty<'T when 'T: comparison> : Set<'T> = Set<'T>.Empty
 
     [<CompiledName("ForAll")>]
-    let forall predicate (set: Set<'T>) =
+    let forall<'T when 'T: comparison> (predicate: 'T -> bool) (set: Set<'T>) =
         set.ForAll predicate
 
     [<CompiledName("Exists")>]
-    let exists predicate (set: Set<'T>) =
+    let exists<'T when 'T: comparison> (predicate: 'T -> bool) (set: Set<'T>) =
         set.Exists predicate
 
     [<CompiledName("Filter")>]
-    let filter predicate (set: Set<'T>) =
+    let filter<'T when 'T: comparison> (predicate: 'T -> bool) (set: Set<'T>) =
         set.Filter predicate
 
     [<CompiledName("Partition")>]
-    let partition predicate (set: Set<'T>) =
+    let partition<'T when 'T: comparison> (predicate: 'T -> bool) (set: Set<'T>) =
         set.Partition predicate
 
     [<CompiledName("PartitionWith")>]
-    let partitionWith (partitioner: 'T -> Choice<'T1, 'T2>) (set: Set<'T>) =
+    let partitionWith<'T, 'T1, 'T2 when 'T: comparison and 'T1: comparison and 'T2: comparison> (partitioner: 'T -> Choice<'T1, 'T2>) (set: Set<'T>) =
         set.PartitionWith partitioner
 
     [<CompiledName("Fold")>]
@@ -1074,61 +1074,61 @@ module Set =
         SetTree.foldBack folder set.Tree state
 
     [<CompiledName("Map")>]
-    let map mapping (set: Set<'T>) =
+    let map<'T, 'Result when 'T: comparison and 'Result: comparison> (mapping: 'T -> 'Result) (set: Set<'T>) =
         set.Map mapping
 
     [<CompiledName("Count")>]
-    let count (set: Set<'T>) =
+    let count<'T when 'T: comparison> (set: Set<'T>) =
         set.Count
 
     [<CompiledName("OfList")>]
-    let ofList elements =
+    let ofList<'T when 'T: comparison> (elements: 'T list) =
         Set(List.toSeq elements)
 
     [<CompiledName("OfArray")>]
-    let ofArray (array: 'T array) =
+    let ofArray<'T when 'T: comparison> (array: 'T array) =
         Set<'T>.FromArray array
 
     [<CompiledName("ToList")>]
-    let toList (set: Set<'T>) =
+    let toList<'T when 'T: comparison> (set: Set<'T>) =
         set.ToList()
 
     [<CompiledName("ToArray")>]
-    let toArray (set: Set<'T>) =
+    let toArray<'T when 'T: comparison> (set: Set<'T>) =
         set.ToArray()
 
     [<CompiledName("ToSeq")>]
-    let toSeq (set: Set<'T>) =
+    let toSeq<'T when 'T: comparison> (set: Set<'T>) =
         (set :> seq<'T>)
 
     [<CompiledName("OfSeq")>]
-    let ofSeq (elements: seq<_>) =
+    let ofSeq<'T when 'T: comparison> (elements: seq<'T>) =
         Set elements
 
     [<CompiledName("Difference")>]
-    let difference (set1: Set<'T>) (set2: Set<'T>) =
+    let difference<'T when 'T: comparison> (set1: Set<'T>) (set2: Set<'T>) =
         set1 - set2
 
     [<CompiledName("IsSubset")>]
-    let isSubset (set1: Set<'T>) (set2: Set<'T>) =
+    let isSubset<'T when 'T: comparison> (set1: Set<'T>) (set2: Set<'T>) =
         SetTree.subset set1.Comparer set1.Tree set2.Tree
 
     [<CompiledName("IsSuperset")>]
-    let isSuperset (set1: Set<'T>) (set2: Set<'T>) =
+    let isSuperset<'T when 'T: comparison> (set1: Set<'T>) (set2: Set<'T>) =
         SetTree.subset set1.Comparer set2.Tree set1.Tree
 
     [<CompiledName("IsProperSubset")>]
-    let isProperSubset (set1: Set<'T>) (set2: Set<'T>) =
+    let isProperSubset<'T when 'T: comparison> (set1: Set<'T>) (set2: Set<'T>) =
         SetTree.properSubset set1.Comparer set1.Tree set2.Tree
 
     [<CompiledName("IsProperSuperset")>]
-    let isProperSuperset (set1: Set<'T>) (set2: Set<'T>) =
+    let isProperSuperset<'T when 'T: comparison> (set1: Set<'T>) (set2: Set<'T>) =
         SetTree.properSubset set1.Comparer set2.Tree set1.Tree
 
     [<CompiledName("MinElement")>]
-    let minElement (set: Set<'T>) =
+    let minElement<'T when 'T: comparison> (set: Set<'T>) =
         set.MinimumElement
 
     [<CompiledName("MaxElement")>]
-    let maxElement (set: Set<'T>) =
+    let maxElement<'T when 'T: comparison> (set: Set<'T>) =
         set.MaximumElement

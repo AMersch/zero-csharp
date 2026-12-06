@@ -982,65 +982,65 @@ and ValueCollection<'Key, 'Value when 'Key: comparison>(parent: Map<'Key, 'Value
 module Map =
 
     [<CompiledName("IsEmpty")>]
-    let isEmpty (table: Map<_, _>) =
+    let isEmpty<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.IsEmpty
 
     [<CompiledName("Add")>]
-    let add key value (table: Map<_, _>) =
+    let add<'Key, 'T when 'Key: comparison> (key: 'Key) (value: 'T) (table: Map<'Key, 'T>) =
         table.Add(key, value)
 
     [<CompiledName("Change")>]
-    let change key f (table: Map<_, _>) =
+    let change<'Key, 'T when 'Key: comparison> (key: 'Key) (f: 'T option -> 'T option) (table: Map<'Key, 'T>) =
         table.Change(key, f)
 
     [<CompiledName("Find")>]
-    let find key (table: Map<_, _>) =
+    let find<'Key, 'T when 'Key: comparison> (key: 'Key) (table: Map<'Key, 'T>) =
         table.[key]
 
     [<CompiledName("TryFind")>]
-    let tryFind key (table: Map<_, _>) =
+    let tryFind<'Key, 'T when 'Key: comparison> (key: 'Key) (table: Map<'Key, 'T>) =
         table.TryFind key
 
     [<CompiledName("Remove")>]
-    let remove key (table: Map<_, _>) =
+    let remove<'Key, 'T when 'Key: comparison> (key: 'Key) (table: Map<'Key, 'T>) =
         table.Remove key
 
     [<CompiledName("ContainsKey")>]
-    let containsKey key (table: Map<_, _>) =
+    let containsKey<'Key, 'T when 'Key: comparison> (key: 'Key) (table: Map<'Key, 'T>) =
         table.ContainsKey key
 
     [<CompiledName("Iterate")>]
-    let iter action (table: Map<_, _>) =
+    let iter<'Key, 'T when 'Key: comparison> (action: 'Key -> 'T -> unit) (table: Map<'Key, 'T>) =
         table.Iterate action
 
     [<CompiledName("TryPick")>]
-    let tryPick chooser (table: Map<_, _>) =
+    let tryPick<'Key, 'T, 'Result when 'Key: comparison> (chooser: 'Key -> 'T -> 'Result option) (table: Map<'Key, 'T>) =
         table.TryPick chooser
 
     [<CompiledName("Pick")>]
-    let pick chooser (table: Map<_, _>) =
+    let pick<'Key, 'T, 'Result when 'Key: comparison> (chooser: 'Key -> 'T -> 'Result option) (table: Map<'Key, 'T>) =
         match tryPick chooser table with
         | None -> raise (KeyNotFoundException())
         | Some res -> res
 
     [<CompiledName("Exists")>]
-    let exists predicate (table: Map<_, _>) =
+    let exists<'Key, 'T when 'Key: comparison> (predicate: 'Key -> 'T -> bool) (table: Map<'Key, 'T>) =
         table.Exists predicate
 
     [<CompiledName("Filter")>]
-    let filter predicate (table: Map<_, _>) =
+    let filter<'Key, 'T when 'Key: comparison> (predicate: 'Key -> 'T -> bool) (table: Map<'Key, 'T>) =
         table.Filter predicate
 
     [<CompiledName("Partition")>]
-    let partition predicate (table: Map<_, _>) =
+    let partition<'Key, 'T when 'Key: comparison> (predicate: 'Key -> 'T -> bool) (table: Map<'Key, 'T>) =
         table.Partition predicate
 
     [<CompiledName("ForAll")>]
-    let forall predicate (table: Map<_, _>) =
+    let forall<'Key, 'T when 'Key: comparison> (predicate: 'Key -> 'T -> bool) (table: Map<'Key, 'T>) =
         table.ForAll predicate
 
     [<CompiledName("Map")>]
-    let map mapping (table: Map<_, _>) =
+    let map<'Key, 'T, 'Result when 'Key: comparison> (mapping: 'Key -> 'T -> 'Result) (table: Map<'Key, 'T>) =
         table.Map mapping
 
     [<CompiledName("Fold")>]
@@ -1052,11 +1052,11 @@ module Map =
         MapTree.foldBack folder table.Tree state
 
     [<CompiledName("ToSeq")>]
-    let toSeq (table: Map<_, _>) =
+    let toSeq<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table |> Seq.map (fun kvp -> kvp.Key, kvp.Value)
 
     [<CompiledName("FindKey")>]
-    let findKey predicate (table: Map<_, _>) =
+    let findKey<'Key, 'T when 'Key: comparison> (predicate: 'Key -> 'T -> bool) (table: Map<'Key, 'T>) =
         table
         |> Seq.pick (fun kvp ->
             let k = kvp.Key in
@@ -1067,7 +1067,7 @@ module Map =
                 None)
 
     [<CompiledName("TryFindKey")>]
-    let tryFindKey predicate (table: Map<_, _>) =
+    let tryFindKey<'Key, 'T when 'Key: comparison> (predicate: 'Key -> 'T -> bool) (table: Map<'Key, 'T>) =
         table
         |> Seq.tryPick (fun kvp ->
             let k = kvp.Key in
@@ -1078,45 +1078,45 @@ module Map =
                 None)
 
     [<CompiledName("OfList")>]
-    let ofList (elements: ('Key * 'Value) list) =
+    let ofList<'Key, 'T when 'Key: comparison> (elements: ('Key * 'T) list) =
         Map<_, _>.ofList elements
 
     [<CompiledName("OfSeq")>]
-    let ofSeq elements =
+    let ofSeq<'Key, 'T when 'Key: comparison> (elements: seq<'Key * 'T>) =
         Map<_, _>.Create elements
 
     [<CompiledName("OfArray")>]
-    let ofArray (elements: ('Key * 'Value) array) =
+    let ofArray<'Key, 'T when 'Key: comparison> (elements: ('Key * 'T) array) =
         let comparer = LanguagePrimitives.FastGenericComparer<'Key>
         Map<_, _>(comparer, MapTree.ofArray comparer elements)
 
     [<CompiledName("ToList")>]
-    let toList (table: Map<_, _>) =
+    let toList<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.ToList()
 
     [<CompiledName("ToArray")>]
-    let toArray (table: Map<_, _>) =
+    let toArray<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.ToArray()
 
     [<CompiledName("Empty")>]
     let empty<'Key, 'Value when 'Key: comparison> = Map<'Key, 'Value>.Empty
 
     [<CompiledName("Count")>]
-    let count (table: Map<_, _>) =
+    let count<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.Count
 
     [<CompiledName("Keys")>]
-    let keys (table: Map<_, _>) =
+    let keys<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.Keys
 
     [<CompiledName("Values")>]
-    let values (table: Map<_, _>) =
+    let values<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.Values
 
     [<CompiledName("MinKeyValue")>]
-    let minKeyValue (table: Map<_, _>) =
+    let minKeyValue<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.MinKeyValue
 
     [<CompiledName("MaxKeyValue")>]
-    let maxKeyValue (table: Map<_, _>) =
+    let maxKeyValue<'Key, 'T when 'Key: comparison> (table: Map<'Key, 'T>) =
         table.MaxKeyValue

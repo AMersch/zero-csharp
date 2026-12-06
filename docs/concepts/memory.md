@@ -928,9 +928,7 @@ nothing may keep a reference to one. The compiler can break that rule for you in
   was created, `Reset`, `Restore` and `Destroy` check every static field and stop the program if one
   points into the memory they are about to free. Static constructors are safe: whatever one creates
   is allocated outside every scope, since it's kept for the rest of the program. A cache of your own
-  that a static fills on first use is safe the same way when it is made inside
-  `using (ObjectAllocator.Lasting())` (in `System.Runtime`), which allocates with `calloc` until it
-  ends.
+  has the same problem; [Caches filled on first use](#caches-filled-on-first-use) shows the fix.
 - **Captured variables from outside.** A lambda that captures a variable declared outside the scope is
   cached in the object that holds that variable, which the check can't see. Declare what a lambda
   captures inside the scope, or in a method called from it. `CountAbove` declares the variable its
@@ -999,6 +997,65 @@ thread's queues too, and stop the program naming what is still waiting:
 Arena "frame":
 Arena.Restore: a Task.Delay made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.
 ```
+
+### Caches filled on first use
+
+A static field that is filled the first time it's needed, a table or a lookup, is filled by whichever
+code needs it first. If that code runs inside an object scope, the table goes into the scope's arena,
+the arena frees it, and the static field is left pointing at freed memory:
+
+```text
+ scope opens ── Unit(1) finds s_units empty, makes the table in the arena
+ Reset       ── arena memory freed; s_units still points at it
+ Unit(2)     ── reads freed memory, or what the arena put there since
+```
+
+Make the cache inside `using (ObjectAllocator.Lasting())` (in `System.Runtime`). Until it ends, `new`
+on this thread allocates with `calloc`, as in a static constructor, so the cache lasts for the whole
+program wherever its first use comes from. Outside every object scope it changes nothing.
+
+<!-- sample: samples/Arena.cs lasting -->
+```csharp
+// A cache a static fills the first time it's needed. That first time
+// may be inside an object scope, whose arena frees what it made;
+// Lasting() makes the cache with calloc instead, for the whole program.
+static string[] s_units;
+
+static string Unit(int power)
+{
+    if (s_units == null)
+        using (System.Runtime.ObjectAllocator.Lasting())
+            s_units = new string[] { "B", "KB", "MB", "GB" };
+    return s_units[power];
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Memory.fs lasting -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// A cache a module fills the first time it's needed. That first time may
+// be inside an object scope, whose arena frees what it made; Lasting()
+// makes the cache with calloc instead, for the whole program.
+let mutable units: string[] = null
+
+let unitOf (power: int) =
+    if isNull units then
+        use _ = System.Runtime.ObjectAllocator.Lasting()
+        units <- [| "B"; "KB"; "MB"; "GB" |]
+    units[power]
+```
+
+zerocore and `lib/` fill their own caches this way: the invariant culture, time zones, number
+formats. Without `Lasting()`, `Arena.DebugChecks` catches it when the arena is freed:
+
+```text
+Arena "frame":
+Arena.Reset: a static field points at an object it is about to free: a lambda that captures nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).
+```
+
+A static constructor needs none of this: what it makes is always kept outside every scope. Prefer one
+when the cache can be made at startup.
 
 ### Freeing objects when the block ends
 

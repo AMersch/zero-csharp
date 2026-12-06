@@ -1513,8 +1513,9 @@ public partial struct Arena
                 byte* start = from != null ? from : block->Start;
                 byte* end = block == state->Current ? state->Ptr : block->End;
                 if (start < end && System.Runtime.ObjectAllocator.StaticsReferInto(start, end))
-                    Fail(state, name + ": a static field points at an object it is about to free. "
-                        + "A C# lambda that captures nothing probably ran for the first time inside an object scope; run it once before.");
+                    // FailFast keeps 255 bytes: keep this short.
+                    Fail(state, name + ": a static field points at an object it is about to free: a lambda that captures "
+                        + "nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).");
                 string work = start < end && QueuedWork.s_into != null ? QueuedWork.s_into(start, end) : null;
                 if (work != null)
                     Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");

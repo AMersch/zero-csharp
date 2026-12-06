@@ -18,6 +18,7 @@ Usage: Guards <case>, where the case is one of:
   buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)
   lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
   lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
+  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)
   scope-not-created    AllocateObjectsHere on an arena that was never created
   destroy-in-scope     an arena destroyed inside its own object scope
   copyout-after-close  CopyOut on an object scope's variable after `using` closed it

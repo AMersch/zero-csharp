@@ -71,7 +71,8 @@ While it is on:
   buffer; `StrDict` checks only that its table's start is still allocated.
 - **Statics and queued work are checked before memory is freed.** For an arena an object scope has
   used, `Reset`, `Restore` and `Destroy` first stop the program if a static field points into what
-  they free (a lambda cached the first time it ran inside the scope, say), or if async work made in
+  they free (a lambda cached the first time it ran inside the scope, say, or a cache a static filled
+  there without `ObjectAllocator.Lasting()`), or if async work made in
   it is still queued: an async method waiting to resume, a `Task.Delay` still pending. See
   [Ordinary objects in an arena](../concepts/memory.html#ordinary-objects-in-an-arena).
 - **Two threads at once are caught.** Arenas, `ArenaList` and `Dict` aren't thread-safe: two threads

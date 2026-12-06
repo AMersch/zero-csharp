@@ -122,19 +122,29 @@ namespace System.Runtime
                 System.Threading.Interlocked.Decrement(ref s_threadsWithSetting);
         }
 
-        // For the caches zerocore and lib/ fill on first use (the invariant
-        // culture, a culture GetCultureInfo looked up, the collation tables,
-        // lib/'s worker threads): a static keeps
-        // what is made there for the rest of the program, so it mustn't land in
-        // an arena an object scope will free (lib/Arena.cs), which would leave
-        // the static pointing at freed memory. Between Lasting() and Dispose,
-        // this thread allocates with calloc, as a static constructor does:
-        //
-        //   if (s_cache == null)
-        //       using (ObjectAllocator.Lasting())
-        //           s_cache = new Thing();
-        // scripts/static-stores finds statics filled outside a static
-        // constructor without this.
+        /// <summary>
+        /// Makes objects that last for the whole program, even inside an object
+        /// scope: until the returned scope is disposed, this thread's
+        /// <c>new</c> allocates with calloc instead of in the scope's arena,
+        /// as a static constructor's does.
+        /// </summary>
+        /// <remarks>
+        /// Use it for a cache a static field fills the first time it's used.
+        /// Whoever uses it first decides where the cache goes: inside an
+        /// object scope (Arena.AllocateObjectsHere, OpenObjectScope) it would
+        /// go in the scope's arena, which frees it, and the static field would
+        /// point at freed memory.
+        /// <code>
+        /// if (s_cache == null)
+        ///     using (ObjectAllocator.Lasting())
+        ///         s_cache = new Thing();
+        /// </code>
+        /// Outside every object scope it changes nothing. It covers this
+        /// thread only. With Arena.DebugChecks on, an arena's Reset, Restore
+        /// and Destroy stop the program if a static field points into what
+        /// they free; scripts/static-stores finds statics filled outside a
+        /// static constructor without it.
+        /// </remarks>
         public static LastingScope Lasting()
         {
             LastingScope scope = default;
@@ -148,12 +158,13 @@ namespace System.Runtime
             return scope;
         }
 
-        public ref struct LastingScope
+        /// <summary>What <see cref="Lasting"/> returns: disposing it puts back the allocator that was in effect.</summary>
+        public ref struct LastingScope : System.IDisposable
         {
             internal delegate*<void*, nuint, void*> Allocate;
             internal void* Context;
 
-            // Puts back the allocator that was in effect (an object scope's, if any).
+            /// <summary>Puts back the allocator that was in effect (an object scope's, if any).</summary>
             public void Dispose()
             {
                 if (Allocate != null)

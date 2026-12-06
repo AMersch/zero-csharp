@@ -233,14 +233,14 @@ public static class Program
         Parallel.For(5, 5, counter, static (c, i) => c.Hits[0] = -1);
         Check("an empty range runs nothing", counter.Hits[0] == 100000);
 
-        var last = new int[64];
+        // A prime length leaves a partial chunk at the end on every processor count.
+        var last = new int[1031];
         Parallel.For(int.MaxValue - last.Length, int.MaxValue, last, static (hits, i) =>
         {
             int index = i - (int.MaxValue - hits.Length);
-            if ((uint)index < (uint)hits.Length)
-                Interlocked.Increment(ref hits[index]);
-            else
-                Interlocked.Add(ref hits[0], 2);
+            if ((uint)index >= (uint)hits.Length)
+                Environment.FailFast("Parallel.For ran an index outside the requested range");
+            Interlocked.Increment(ref hits[index]);
         });
         bool lastOnce = true;
         foreach (int hit in last)

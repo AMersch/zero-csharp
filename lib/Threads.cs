@@ -134,6 +134,7 @@ public static class Parallel
                 int start = Volatile.Read(ref job->Next);
                 if (start >= end)
                     return;
+                // Cap the claim before publishing it, so Next never wraps.
                 int stop = (int)Math.Min((long)start + chunk, end);
                 if (Interlocked.CompareExchange(ref job->Next, stop, start) == start)
                     job->RunRange(job, start, stop);

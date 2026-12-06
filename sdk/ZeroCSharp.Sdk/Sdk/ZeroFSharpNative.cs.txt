@@ -625,7 +625,6 @@ public class ZeroFSharpNative : Task
     private void CheckComptime()
     {
         HashSet<int> marked = AttributeParents("ComptimeAttribute");
-        if (marked.Count == 0) return;
         var compiled = new HashSet<string>();
         IEnumerable<string> names;
         if (!string.IsNullOrEmpty(ComptimeElf))
@@ -684,9 +683,9 @@ public class ZeroFSharpNative : Task
         int methods = _rows[MethodDef];
         _methodOwner = Owners(5, methods);
         Pdb pdb = null;
+        var runtimeInitializers = new HashSet<int>();
         for (int type = 1; type <= _rows[TypeDef]; type++)
         {
-            if (!marked.Contains(type << 5 | 3)) continue;
             string runtimeName = RuntimeTypeName(type).Replace("\\", "");
             string key = "[" + logAssembly + "]" + runtimeName;
             string reason = null;
@@ -697,6 +696,8 @@ public class ZeroFSharpNative : Task
             foreach (string name in compiled)
                 if (!kept && name.StartsWith(prefix + "<") && name.EndsWith(">")) kept = true;
             if (reason == null && !kept) continue;
+            runtimeInitializers.Add(type);
+            if (!marked.Contains(type << 5 | 3)) continue;
             // Where: the static constructor's first line, or (F#, whose
             // static constructors have none) the type's first method that has one.
             string file = Assembly;
@@ -717,6 +718,7 @@ public class ZeroFSharpNative : Task
                     : (reason != null ? "ILC stopped at: " + reason + "." : "ILC didn't say why.")
                         + " Rewrite the initializers, or generate the data as a ReadOnlySpan<T> literal."));
         }
+        CheckModuleTables(runtimeInitializers);
     }
 
     // The names in an ELF file's symbol table (.symtab), 32- or 64-bit,
@@ -779,8 +781,9 @@ public class ZeroFSharpNative : Task
             return "It called a native function, which it can't (Math's functions are native calls). Work the values"
                 + " out beforehand and write them out, or generate them as a ReadOnlySpan<T> literal.";
         if (reason.Contains("Store into other static"))
-            return "F# sets a type's and a module's static values from its file's startup class, which ILC doesn't run"
-                + " while compiling: write the table out, or put it in a C# library.";
+            return "F# sets type statics through its file's startup class; writing that other type's init@ guard"
+                + " stops ILC. Plain module array literals can fold, but guarded type statics can't:"
+                + " put the table in a C# library, preferably as a ReadOnlySpan<T> literal property.";
         if (reason.Contains("Instruction limit"))
             return "It runs at most 100,000 IL instructions for a type, and that count includes the static constructors"
                 + " of the other types it reads, which it runs again as part of this one. Do less work in the"
@@ -834,6 +837,139 @@ public class ZeroFSharpNative : Task
         foreach (char c in name)
             mangled.Append(c < 128 && (char.IsLetterOrDigit(c) || c == '_') ? c : '_');
         return mangled.ToString();
+    }
+
+    // ---- Check: F# constant module tables (ZERO024) ---------------------------
+
+    // fsc puts primitive array literals in RVA data, then copies them with
+    // InitializeArray in the file's startup method. Other constant literals
+    // use dup/index/value/stelem. Follow only those straight-line forms: a
+    // computed array, or a local array inside a function, isn't a table.
+    private void CheckModuleTables(HashSet<int> runtimeInitializers)
+    {
+        _methodOwner = Owners(5, _rows[MethodDef]);
+        _fieldOwner = Owners(4, _rows[Field]);
+        var bindings = new Dictionary<int, string>();
+        for (int m = 1; m <= _rows[MethodDef]; m++)
+        {
+            if (!MethodName(m).StartsWith("get_")) continue;
+            int p, end;
+            if (!MethodCode(m, out p, out end)) continue;
+            while (p < end)
+            {
+                int op = _pe[p++];
+                if (op == 0xFE) op = 0xFE00 | _pe[p++];
+                int size = OperandSize(op, p);
+                if (op == 0x7E && p + 4 < end && _pe[p + 4] == 0x2A)
+                {
+                    int token = U32(p);
+                    if ((uint)token >> 24 == Field && !bindings.ContainsKey(token))
+                        bindings[token] = DisplayName(RuntimeTypeName(_methodOwner[m]).Replace("+", "."), MethodName(m));
+                }
+                p += size;
+            }
+        }
+        Pdb pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
+        var reported = new HashSet<int>();
+        for (int m = 1; m <= _rows[MethodDef]; m++)
+        {
+            if (!runtimeInitializers.Contains(_methodOwner[m])) continue;
+            if (!Str(Cell(TypeDef, _methodOwner[m], 2)).StartsWith("<StartupCode$")) continue;
+            int p, end;
+            if (!MethodCode(m, out p, out end)) continue;
+            int code = p;
+            while (p < end)
+            {
+                int start = p, count;
+                if (Int32Literal(ref p, end, out count) && count >= 64 && p + 5 <= end && _pe[p] == 0x8D)
+                {
+                    int after = ConstantArrayEnd(p + 5, end, count);
+                    if (after >= 0 && after + 5 <= end && _pe[after] == 0x80)
+                    {
+                        int token = U32(after + 1), field = token & 0xFFFFFF;
+                        if ((uint)token >> 24 == Field && field > 0 && field <= _rows[Field] && reported.Add(token))
+                        {
+                            string name;
+                            if (!bindings.TryGetValue(token, out name))
+                                name = RuntimeTypeName(_fieldOwner[field]) + "." + Str(Cell(Field, field, 1));
+                            string file = Assembly;
+                            int line = 0, column = 0;
+                            if (pdb == null || !pdb.Locate(m, start - code, out file, out line, out column)) file = Assembly;
+                            Log.LogWarning(null, "ZERO024", null, file, line, column, 0, 0,
+                                name + " is a module-level constant array of " + count + " elements. F# initializes it at startup,"
+                                + " because the native compiler couldn't fold its file's startup constructor;"
+                                + " the array allocation and copying code remain in the program."
+                                + " For a read-only table, generate a C# ReadOnlySpan<T> literal property"
+                                + " (static ReadOnlySpan<byte> Table => [1, 2, 3];), and read it from F#."
+                                + " For strings, generate UTF-8 data and offsets instead."
+                                + " Wrapping an F# array in ReadOnlySpan<T> still allocates.");
+                        }
+                    }
+                }
+                p = start;
+                int op = _pe[p++];
+                if (op == 0xFE) op = 0xFE00 | _pe[p++];
+                p += OperandSize(op, p);
+            }
+        }
+    }
+
+    private bool MethodCode(int method, out int p, out int end)
+    {
+        p = end = 0;
+        int rva = Cell(MethodDef, method, 0);
+        if (rva == 0) return false;
+        p = FileOffset(rva);
+        if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
+        else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
+        return true;
+    }
+
+    private bool Int32Literal(ref int p, int end, out int value)
+    {
+        value = 0;
+        if (p >= end) return false;
+        int op = _pe[p];
+        if (op >= 0x15 && op <= 0x1E) { value = op - 0x16; p++; return true; }
+        if (op == 0x1F && p + 2 <= end) { value = (sbyte)_pe[p + 1]; p += 2; return true; }
+        if (op == 0x20 && p + 5 <= end) { value = U32(p + 1); p += 5; return true; }
+        return false;
+    }
+
+    private int ConstantArrayEnd(int p, int end, int count)
+    {
+        if (p + 11 <= end && _pe[p] == 0x25 && _pe[p + 1] == 0xD0 && _pe[p + 6] == 0x28)
+        {
+            int data = U32(p + 2), call = U32(p + 7);
+            int row = call & 0xFFFFFF;
+            if ((uint)data >> 24 == Field && (uint)call >> 24 == MemberRef
+                && row > 0 && row <= _rows[MemberRef] && Str(Cell(MemberRef, row, 1)) == "InitializeArray")
+            {
+                int parent = Cell(MemberRef, row, 0);
+                if (MemberRefParent[parent % 8] == TypeRef
+                    && CSharpTypeRefName(parent >> 3) == "global::System.Runtime.CompilerServices.RuntimeHelpers")
+                    return p + 11;
+            }
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (p >= end || _pe[p++] != 0x25) return -1;
+            int index, value;
+            if (!Int32Literal(ref p, end, out index) || index != i || p >= end) return -1;
+            if (!Int32Literal(ref p, end, out value))
+            {
+                int op = _pe[p++];
+                if (op != 0x14 && op != 0x21 && op != 0x22 && op != 0x23 && op != 0x72) return -1;
+                int size = OperandSize(op, p);
+                if (size > end - p) return -1;
+                p += size;
+            }
+            if (p < end && _pe[p] >= 0x67 && _pe[p] <= 0x6E) p++;    // conv for a numeric literal
+            if (p + 5 <= end && _pe[p] == 0xA4) { p += 5; continue; }    // stelem type
+            if (p >= end || _pe[p] < 0x9B || _pe[p] > 0xA2) return -1;
+            p++;
+        }
+        return p;
     }
 
     // ---- Check: calls to unsafe members (ZERO007) -----------------------------

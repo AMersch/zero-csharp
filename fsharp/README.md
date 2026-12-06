@@ -21,6 +21,64 @@ Not there yet: `%A` (the compiler refuses it without reflection), `asin`/`acos`/
 2. The SDK reads the entry point from the IL (an `[<EntryPoint>]` function, or the `main@` fsc makes for top-level code) and writes a C# `Main` that calls it through `[UnsafeAccessor]`. For a native library it writes a C# export for each `[<UnmanagedCallersOnly(EntryPoint = ...)>]` F# function instead.
 3. bflat compiles that C# with the F# IL, FSharp.Core and the libraries as references, into one native program, as for C#.
 
+## Module tables and build-time initialization
+
+F# module arrays do **not** universally run at startup. In an optimized
+build, a plain `let table = [| ... |]` of bytes or integers can fold: fsc
+stores the array in `<StartupCode$assembly>.$File`, whose constructor writes
+its own field, and ILC can store that array as frozen data. The SDK's
+`fstables` test checks this case. There is no IL rewrite here.
+
+What prevents folding is the rest of the initialization:
+
+- A type's `static let` uses a constructor that writes the file startup
+  class's `init@` guard. ILC rejects that with **Store into other static**.
+- All a file's module initializers share its startup constructor. A native
+  call (such as printing), a computed value ILC cannot interpret, or an array
+  of references can prevent that constructor from folding, including the
+  constant tables in it.
+- Unoptimized native builds do not preinitialize statics. NativeAOT-LLVM
+  always optimizes the C64 and microcontroller builds, including Debug.
+
+**ZERO017** is an error only for types explicitly marked `[<Comptime>]`.
+It already covers F# type statics and reports the `init@` barrier with
+ILC's reason; it does not automatically report unannotated module arrays.
+Marking the public module is not a way to check its table: the field is in
+the generated startup class, not the public module.
+
+**ZERO024** warns about constant module array literals of **64 elements or
+more** when compiler output or the linked program shows their startup
+constructor could not fold. It names the binding and its source location.
+Folded tables, smaller arrays, function-local arrays, and computed arrays
+are not reported. The check recognizes RVA literals and direct constant
+element stores, not arbitrary initializer code. It runs with the native
+build's ZERO017 check, not on .NET or unoptimized native builds.
+`WarningsAsErrors=ZERO024` makes it an error; `NoWarn=ZERO024` suppresses it.
+
+For a read-only numeric table, put the finished data in a C# zero library as
+a literal property, for example
+`static ReadOnlySpan<byte> Table => [1, 2, 3];`, and index `Tables.Table.[i]`
+from F#. That has no static constructor or array allocation. Merely wrapping
+an F# array in `ReadOnlySpan<byte>` does not remove its initialization.
+For strings, generate UTF-8 data and numeric offsets instead; a
+`ReadOnlySpan<string>` literal still needs an array of references.
+
+### C64 comparison
+
+`sdk/test/fixtures/fstables/` contains the same 256-byte table in F# and as
+a C# span property. Both programs sum every element; the lookup is marked
+`NoInlining` so it remains in the native program. `TableEffect=true` adds
+the same startup write to both, preventing the F# array from folding.
+
+Run `sdk/test/run.sh fsharp_tables_c64` to build both C64 versions. The test
+prints their `.prg` sizes before and after, requires the span version to be
+smaller, and checks both ELF symbol tables for the lookup. The warning
+itself changes no program size: the saving comes from moving the data.
+The initial Linux validation could not measure these sizes: downloading
+the pinned NativeAOT-LLVM package failed because its Azure blob hostname
+did not resolve. The comparison remains an executable SDK regression,
+rather than an estimated or invented size.
+
 ## Why it's done this way
 
 - fsc takes .NET types (`Tuple`, `IStructuralEquatable`) only from assemblies on its list of system assembly names, so the shim is named `System.Runtime.Extensions`.

@@ -229,7 +229,9 @@
          program bflat compiled is the C# sources, named after its output
          file (F#: the F# IL, under its own name). Not in unoptimized builds
          (Debug): ILC runs no static constructor while compiling then. bflat's
-         output is deleted when the check fails, so the next build checks again. -->
+         output is deleted when the check fails, so the next build checks again.
+         ZERO024 warns about large F# constant module tables in startup
+         constructors the compiler couldn't fold, without requiring [Comptime]. -->
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ComptimeMap="$(ZeroComptimeMap)"
                       ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLog="$(_ZeroBflatText)"
                       ContinueOnError="ErrorAndContinue"

@@ -77,21 +77,26 @@ sys.exit(23)
 """)
             program.chmod(0o755)
             program.with_suffix(".map").write_text(ELF)
+            stub = Path(directory) / "dotnet"
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+            broken_dotnet = {**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"]}
             # Enough ".." components to reach / from both bin/ and bin/sym/.
             name = "../" * 16 + str(program).lstrip("/")
-            for interrupt in ("none", "wrapper", "group"):
+            for interrupt in ("none", "wrapper", "group", "broken-group"):
                 with self.subTest(interrupt=interrupt):
                     process = subprocess.Popen(
                         [str(ROOT / "run.sh"), name], cwd=ROOT, stdin=subprocess.PIPE,
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                         start_new_session=True,
+                        env=broken_dotnet if interrupt == "broken-group" else None,
                     )
                     try:
                         with selectors.DefaultSelector() as selector:
                             selector.register(process.stdout, selectors.EVENT_READ)
                             self.assertTrue(selector.select(15), "prompt was held back")
                             self.assertEqual(os.read(process.stdout.fileno(), 8), b"prompt: ")
-                        if interrupt == "group":
+                        if interrupt in ("group", "broken-group"):
                             os.killpg(process.pid, signal.SIGINT)
                         elif interrupt == "wrapper":
                             os.kill(process.pid, signal.SIGINT)
@@ -101,7 +106,8 @@ sys.exit(23)
                         process.wait(timeout=15)
                         output, _ = process.communicate(timeout=15)
                         self.assertEqual(process.returncode, 23 if interrupt == "none" else 42)
-                        self.assertEqual(output, (b"\xff\n" if interrupt == "none" else b"interrupted\n") + NAMED)
+                        trace = b"at +0x121 +0x131\n" if interrupt == "broken-group" else NAMED
+                        self.assertEqual(output, (b"\xff\n" if interrupt == "none" else b"interrupted\n") + trace)
                     finally:
                         if process.poll() is None:
                             os.killpg(process.pid, signal.SIGKILL)
@@ -113,13 +119,10 @@ sys.exit(23)
             self.assertEqual(result.returncode, 23)
             self.assertEqual(result.stdout, b"")
             self.assertEqual(result.stderr, b"prompt: \xff\n" + NAMED)
-            stub = Path(directory) / "dotnet"
-            stub.write_text("#!/bin/sh\nexit 1\n")
-            stub.chmod(0o755)
             result = subprocess.run(
                 [str(ROOT / "run.sh"), name], cwd=ROOT, input=b"x",
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15,
-                env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"]},
+                env=broken_dotnet,
             )
             self.assertEqual(result.returncode, 23)
             self.assertEqual(result.stderr, b"prompt: \xff\nat +0x121 +0x131\n")

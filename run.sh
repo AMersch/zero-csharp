@@ -67,11 +67,11 @@ with_names() {
     # Keep copying after Ctrl-C; if the tool cannot start, pass the bytes on.
     local ignore_int=(perl -e '$SIG{INT} = "IGNORE"; exec @ARGV or die "$ARGV[0]: $!\n"')
     if [ ${#joined[@]} -gt 0 ] && [ ! -t 1 ]; then
-        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || cat; } < "$fifo" &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || "${ignore_int[@]}" cat; } < "$fifo" &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin > "$fifo" 2>&1 &
     else
-        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || cat; } < "$fifo" >&2 &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || "${ignore_int[@]}" cat; } < "$fifo" >&2 &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin 2> "$fifo" &
     fi

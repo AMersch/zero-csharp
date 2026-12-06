@@ -27,6 +27,7 @@ static class Program
         int seed = args.Length > 1 ? int.Parse(args[1]) : 12345;
         s_random = new Random(seed);
         CheckLongExponents();
+        DocumentTests.Run();
         CheckInvalidUtf8AndCase();
         for (int i = 0; i < iterations && s_failures < 30; i++)
         {

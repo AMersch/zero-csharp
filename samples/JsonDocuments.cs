@@ -30,6 +30,7 @@ public static class Program
 
     public static void Main()
     {
+        DeepReaderScope();
         // docs:parse
         string text = """
             {
@@ -167,5 +168,27 @@ public static class Program
         // A default JsonElement is Undefined.
         JsonElement none = default;
         Console.WriteLine($"{(int)none.ValueKind} [{none}]");
+    }
+
+    static void DeepReaderScope()
+    {
+        byte[] text = Encoding.UTF8.GetBytes(new string('[', 65) +
+            "[{\"a\":[0],\"b\":1},[0]]" + new string(']', 65));
+        var reader = new Utf8JsonReader(text, new JsonReaderOptions { MaxDepth = 200 });
+        for (int i = 0; i < 60; i++) reader.Read();
+        var copy = reader;
+        Arena arena = Arena.Create(4096);
+        Arena.ObjectScope objects;
+        // SAFETY: the reader and its input were created outside the scope.
+        unsafe { objects = arena.OpenObjectScope(); }
+        using (objects)
+        {
+            while (reader.Read() && reader.TokenType != JsonTokenType.StartObject) { }
+            while (copy.Read() &&
+                !(copy.TokenType == JsonTokenType.StartArray && copy.CurrentDepth == 66)) { }
+        }
+        while (reader.Read()) { }
+        while (copy.Read()) { }
+        unsafe { arena.Destroy(); } // SAFETY: no values from the arena are retained.
     }
 }

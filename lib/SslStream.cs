@@ -28,7 +28,8 @@
 //   throws (scripts/tls-interop.sh checks hang-ups). A stream of your own that
 //   throws still ends the program. After the handshake, Read and Write throw
 //   IOException for a record that fails its check or an alert, as .NET's do;
-//   a connection that just ends reads as 0.
+//   a fatal error leaves the stream unusable. A connection that just ends
+//   reads as 0.
 // - ApplicationProtocols is an array, not a List.
 // - Dispose doesn't send close_notify, as in .NET; ShutdownAsync does.
 // - EnabledSslProtocols may only be None (the default) or include Tls13.
@@ -160,6 +161,7 @@ namespace System.Net.Security
         SslApplicationProtocol _alpn;
         string _targetHost;
         bool _authenticated;
+        string _failure;
         bool _receivedClose, _sentClose, _disposed;
         byte[] _pending;                    // decrypted application data not yet read
         int _pendingStart, _pendingEnd;
@@ -345,8 +347,8 @@ namespace System.Net.Security
 
         // ---- Stream ----
 
-        public override bool CanRead => _authenticated && !_disposed;
-        public override bool CanWrite => _authenticated && !_disposed;
+        public override bool CanRead => _authenticated && !_disposed && _failure == null;
+        public override bool CanWrite => _authenticated && !_disposed && _failure == null;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
         public override long Position
@@ -428,7 +430,8 @@ namespace System.Net.Security
                     }
                     if (fragment[1] == TlsAlert.UserCanceled)
                         return true;
-                    throw new IOException(string.Concat("SslStream: the server reported an error: ", TlsAlert.Name(fragment[1])));
+                    _failure = string.Concat("the server reported an error: ", TlsAlert.Name(fragment[1]));
+                    throw new IOException(string.Concat("SslStream: ", _failure));
                 case TlsRecordLayer.Handshake:
                     PostHandshake(fragment);
                     return true;
@@ -497,6 +500,7 @@ namespace System.Net.Security
 
         void Fatal(byte alert, string message)
         {
+            _failure = message;
             if (!_sentClose && alert != 0)
             {
                 _sentClose = true;
@@ -550,6 +554,8 @@ namespace System.Net.Security
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(SslStream));
+            if (_failure != null)
+                throw new IOException(string.Concat("SslStream: ", _failure));
             if (!_authenticated)
                 throw new InvalidOperationException("SslStream: not authenticated: call AuthenticateAsClient first.");
         }

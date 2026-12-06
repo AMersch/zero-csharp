@@ -232,6 +232,20 @@ public static class Program
 
         Parallel.For(5, 5, counter, static (c, i) => c.Hits[0] = -1);
         Check("an empty range runs nothing", counter.Hits[0] == 100000);
+
+        var last = new int[64];
+        Parallel.For(int.MaxValue - last.Length, int.MaxValue, last, static (hits, i) =>
+        {
+            int index = i - (int.MaxValue - hits.Length);
+            if ((uint)index < (uint)hits.Length)
+                Interlocked.Increment(ref hits[index]);
+            else
+                Interlocked.Add(ref hits[0], 2);
+        });
+        bool lastOnce = true;
+        foreach (int hit in last)
+            lastOnce &= hit == 1;
+        Check("every index near int.MaxValue runs exactly once", lastOnce);
         Section("Parallel.For");
 
         // docs:arena-per-part

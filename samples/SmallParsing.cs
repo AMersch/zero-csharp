@@ -2,8 +2,9 @@
 // machine. Parsing.cs checks far more, doubles too, and is far too big for a
 // Commodore 64 (./build.sh --c64): double.Parse alone doesn't fit in one
 // beside a test, as a 6502 does its 64-bit and floating-point arithmetic a
-// byte at a time. Every expected value is what .NET 10 gives. It runs on
-// every target.
+// byte at a time. Only the default style, which most programs use: other
+// styles are in SmallUtf8Parsing.cs. Every expected value is what .NET 10
+// gives. It runs on every target.
 // Exit code = number of failed checks.
 // Build: ./build.sh SmallParsing
 //
@@ -11,7 +12,6 @@
 // a line costs a small machine several KB, and these are about what fits.
 
 using System;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace SmallParsingSample;
@@ -61,9 +61,10 @@ public static class Program
         Check("long", long.Parse(T("-9223372036854775808")) == long.MinValue);
         Check("ulong", ulong.Parse(T("18446744073709551615")) == ulong.MaxValue);
         Check("byte", byte.Parse(T("255")) == 255 && !byte.TryParse(T("256"), out _));
-        Check("hex", int.Parse(T("7fffFFFF"), NumberStyles.HexNumber) == int.MaxValue);
-        Check("hex is the bits", short.Parse(T("FFFF"), NumberStyles.HexNumber) == -1);
-        Check("thousands", int.Parse(T("1,234"), NumberStyles.Number) == 1234);
+        Check("short", short.Parse(T("-32768")) == short.MinValue && !short.TryParse(T("-32769"), out _));
+        Check("ushort", ushort.Parse(T("0000065535")) == ushort.MaxValue && !ushort.TryParse(T("99999"), out _));
+        Check("sbyte", sbyte.Parse(T("+127")) == 127 && !sbyte.TryParse(T("128"), out _));
+        Check("negative ushort", ushort.Parse(T("-0")) == 0 && !ushort.TryParse(T("-1"), out _));
         End("integers");
 
 

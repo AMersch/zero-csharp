@@ -16,8 +16,13 @@
 #   compile as they are.
 # - Decoders, encoders and codecs of types zerocore doesn't have (Guid, Uri,
 #   bigint) or can't parse (DateTime, DateTimeOffset, TimeSpan), and the Enum
-#   module (Enum.IsDefined is reflection), are left out in zero mode: #if !ZERO || ZERO_DOTNET (the SDK defines ZERO
-#   on .NET too, where they work).
+#   module (Enum.IsDefined is reflection), are left out in zero mode:
+#   #if !ZERO || ZERO_DOTNET (the SDK defines ZERO on .NET too, where they work).
+# - Three speed fixes (speed_fixes below), with the same results and errors:
+#   Decode.list adds each item at the front and reverses once (Thoth appends,
+#   copying the list for every item); Decode.field makes its error path only
+#   on an error; Encode.object maps a list as a list, not as a lazy seq,
+#   and is no longer inline, so that code isn't copied into each caller.
 # Nothing else: the decoders' logic and error messages are Thoth's.
 import re
 import sys
@@ -165,6 +170,46 @@ def getters_as_classes(s):
     return replace_once(s, "                let result = builder getters\n", "                let result = builder getters.Getters\n")
 
 
+def speed_fixes(name, s):
+    if name == "Decode.fs":
+        s = replace_once(s, """                        match decoder.Decode(helpers, value) with
+                        | Ok value -> result <- result @ [ value ]""", """                        match decoder.Decode(helpers, value) with
+                        | Ok value -> result <- value :: result""")
+        s = replace_once(s, """                    if error.IsNone then
+                        Ok result
+                    else
+                        Error error.Value
+                else
+                    ("", BadPrimitive("a list", value)) |> Error""", """                    if error.IsNone then
+                        Ok(List.rev result)
+                    else
+                        Error error.Value
+                else
+                    ("", BadPrimitive("a list", value)) |> Error""")
+        s = replace_once(s, """                        decoder.Decode(helpers, fieldValue)
+                        |> Helpers.prependPathToResult ("." + fieldName)
+""", """                        match decoder.Decode(helpers, fieldValue) with
+                        | Ok _ as ok -> ok
+                        | Error er -> Error(Helpers.prependPath ("." + fieldName) er)
+""")
+    if name == "Encode.fs":
+        # Not inline: the type test and both maps once, not in every caller.
+        s = replace_once(s, """    let inline object (values: seq<string * IEncodable>) =""",
+                         """    let object (values: seq<string * IEncodable>) =""")
+        s = replace_once(s, """                values
+                |> Seq.map (fun (k, v) -> (k, v.Encode(helpers)))
+                |> helpers.encodeObject""", """                match values with
+                | :? ((string * IEncodable) list) as properties ->
+                    properties
+                    |> List.map (fun (k, v) -> (k, v.Encode(helpers)))
+                    |> helpers.encodeObject
+                | _ ->
+                    values
+                    |> Seq.map (fun (k, v) -> (k, v.Encode(helpers)))
+                    |> helpers.encodeObject""")
+    return s
+
+
 def replace_once(s, old, new):
     if s.count(old) != 1:
         sys.exit(f"adapt-thoth.py: expected once in the source, found {s.count(old)} times:\n{old}")
@@ -181,6 +226,7 @@ def main():
         else:
             s = concretize(s, "Json" if name == "Encode.fs" else ELEMENT)
         s = fence(s, LEFT_OUT.get(name, []))
+        s = speed_fixes(name, s)
         if name == "Decode.fs":
             s = replace_once(s, "#if !FABLE_REPL_LIB\n", "#if !FABLE_REPL_LIB && (!ZERO || ZERO_DOTNET) // Enum.IsDefined is reflection\n")
             s = getters_as_classes(s)

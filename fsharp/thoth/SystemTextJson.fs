@@ -13,6 +13,7 @@ open System
 open System.IO
 open System.Text
 open System.Text.Json
+open System.Runtime.InteropServices
 open Thoth.Json.Core
 
 [<RequireQualifiedAccess>]
@@ -38,11 +39,17 @@ module Decode =
 
             member _.isIntegralValue jsonValue =
                 jsonValue.ValueKind = JsonValueKind.Number
-                && jsonValue.GetRawText().IndexOf('.') = -1
+                && JsonMarshal.GetRawUtf8Value(jsonValue).IndexOf(byte '.') = -1
 
             member _.asString jsonValue = jsonValue.GetString()
             member _.asBoolean jsonValue = jsonValue.GetBoolean()
-            member _.asArray jsonValue = jsonValue.EnumerateArray() |> Seq.toArray
+            member _.asArray jsonValue =
+                let items = Array.zeroCreate (jsonValue.GetArrayLength())
+                let mutable i = 0
+                for item in jsonValue.EnumerateArray() do
+                    items.[i] <- item
+                    i <- i + 1
+                items
             member _.asFloat jsonValue = jsonValue.GetDouble()
             member _.asFloat32 jsonValue = jsonValue.GetSingle()
             member _.asInt jsonValue = jsonValue.GetInt32()

@@ -65,13 +65,15 @@ with_names() {
     # standard input, and perl gives the program SIGINT's default back.
     local default_int=(perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "$ARGV[0]: $!\n"')
     # Keep copying after Ctrl-C; if the tool cannot start, pass the bytes on.
+    # Its own errors go nowhere: an old tool left in bin/ by another branch
+    # prints its usage, which would land in front of the program's output.
     local ignore_int=(perl -e '$SIG{INT} = "IGNORE"; exec @ARGV or die "$ARGV[0]: $!\n"')
     if [ ${#joined[@]} -gt 0 ] && [ ! -t 1 ]; then
-        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || "${ignore_int[@]}" cat; } < "$fifo" &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" 2> /dev/null || "${ignore_int[@]}" cat; } < "$fifo" &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin > "$fifo" 2>&1 &
     else
-        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || "${ignore_int[@]}" cat; } < "$fifo" >&2 &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" 2> /dev/null || "${ignore_int[@]}" cat; } < "$fifo" >&2 &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin 2> "$fifo" &
     fi

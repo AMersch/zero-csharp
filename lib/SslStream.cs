@@ -431,9 +431,9 @@ namespace System.Net.Security
                     }
                     if (fragment[1] == TlsAlert.UserCanceled)
                         return true;
+                    _failure = "the server reported an error";
                     _failureAlert = fragment[1];
-                    _failure = "the server reported an error: ";
-                    throw FailureException();
+                    throw new IOException(FailureMessage());
                 case TlsRecordLayer.Handshake:
                     PostHandshake(fragment);
                     return true;
@@ -561,16 +561,13 @@ namespace System.Net.Security
             if (_disposed)
                 throw new ObjectDisposedException(nameof(SslStream));
             if (_failure != null)
-                throw FailureException();
+                throw new IOException(FailureMessage());
             if (!_authenticated)
                 throw new InvalidOperationException("SslStream: not authenticated: call AuthenticateAsClient first.");
         }
 
-        IOException FailureException()
-        {
-            return new IOException(_failureAlert != 0
-                ? string.Concat("SslStream: ", _failure, TlsAlert.Name(_failureAlert))
-                : string.Concat("SslStream: ", _failure));
-        }
+        string FailureMessage() => _failureAlert == 0
+            ? string.Concat("SslStream: ", _failure)
+            : string.Concat("SslStream: ", _failure, ": ", TlsAlert.Name(_failureAlert));
     }
 }

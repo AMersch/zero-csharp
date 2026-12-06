@@ -147,6 +147,7 @@ symbols in the linker's map on Linux, Android, Windows, macOS and iOS
 (`bin/sym/<Sample>.map`, `bin/android/sym/`, `bin/win/<Sample>.map`,
 `bin/mac/sym/`, `bin/ios/sym/`). `run.sh` turns the line into method names with
 `zero-bitcode name-trace`. `test.sh` checks that `Guards throw` names `Throw` and `Main`.
+Building the naming tool needs the .NET SDK; without it, these builds still work but show offsets.
 
 On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.
 `ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`, `--pico2`, `--r4`) builds the runtimes to fill the

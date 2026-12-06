@@ -113,6 +113,16 @@ sys.exit(23)
             self.assertEqual(result.returncode, 23)
             self.assertEqual(result.stdout, b"")
             self.assertEqual(result.stderr, b"prompt: \xff\n" + NAMED)
+            stub = Path(directory) / "dotnet"
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o755)
+            result = subprocess.run(
+                [str(ROOT / "run.sh"), name], cwd=ROOT, input=b"x",
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15,
+                env={**os.environ, "PATH": directory + os.pathsep + os.environ["PATH"]},
+            )
+            self.assertEqual(result.returncode, 23)
+            self.assertEqual(result.stderr, b"prompt: \xff\nat +0x121 +0x131\n")
             program.with_suffix(".map").unlink()
             result = subprocess.run(
                 [str(ROOT / "run.sh"), name], cwd=ROOT, input=b"x",

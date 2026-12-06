@@ -64,12 +64,14 @@ with_names() {
     # which bash can't undo there: the explicit redirection keeps run.sh's
     # standard input, and perl gives the program SIGINT's default back.
     local default_int=(perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "$ARGV[0]: $!\n"')
+    # Keep copying after Ctrl-C; if the tool cannot start, pass the bytes on.
+    local ignore_int=(perl -e '$SIG{INT} = "IGNORE"; exec @ARGV or die "$ARGV[0]: $!\n"')
     if [ ${#joined[@]} -gt 0 ] && [ ! -t 1 ]; then
-        dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" < "$fifo" &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || cat; } < "$fifo" &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin > "$fifo" 2>&1 &
     else
-        dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" < "$fifo" >&2 &
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" || cat; } < "$fifo" >&2 &
         filter=$!
         "${default_int[@]}" "$@" < /dev/stdin 2> "$fifo" &
     fi

@@ -990,6 +990,13 @@ build_bitcode_tool() {
     fi
 }
 
+build_trace_tool() {
+    if ! (build_bitcode_tool); then
+        rm -rf bin/tools/zero-bitcode
+        echo "Warning: crash traces will not be named without zero-bitcode." >&2
+    fi
+}
+
 zero_bitcode() {
     dotnet bin/tools/zero-bitcode/zero-bitcode.dll "$@"
 }
@@ -2429,14 +2436,14 @@ case "$TARGET" in
         exit "$status" ;;
     wasm)   run wasm "$@" ;;
     native)
-        build_bitcode_tool
+        build_trace_tool
         if [ "$(uname -s)" = Darwin ]; then in_container --native "$@"; else build_native "$@"; fi ;;
     mac)
         if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
             echo "Error: --mac builds on a Mac with Apple Silicon: it links with Apple's linker." >&2
             exit 1
         fi
-        build_bitcode_tool
+        build_trace_tool
         run mac-objects "$@"
         build_mac_link "${MAC_CC:-clang}" "$@"
         ;;
@@ -2485,7 +2492,7 @@ case "$TARGET" in
         fi
         ;;
     win | win-arm64)
-        build_bitcode_tool
+        build_trace_tool
         if ! WIN_CLANG=$(find_dos_clang "${WIN_TARGET[1]}"); then
             echo "Error: no clang that can compile for Windows. Install clang (Xcode's works)." >&2
             exit 1
@@ -2494,7 +2501,7 @@ case "$TARGET" in
         run "$TARGET" "$@"
         ;;
     android)
-        build_bitcode_tool
+        build_trace_tool
         if ! ANDROID_CLANG=$(find_dos_clang); then
             echo "Error: no clang that can compile for arm64 Android. Install clang (Xcode's works)." >&2
             exit 1

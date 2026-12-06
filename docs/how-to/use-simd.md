@@ -5,11 +5,59 @@ index: 8
 
 # Use SIMD
 
-zerocore declares `Vector64<T>`, `Vector128<T>` and `Vector256<T>` and a subset of .NET's hardware
-intrinsics, under the names .NET gives them: `AdvSimd` and `Dp` (SDOT) on arm64, and `Sse`, `Sse2`,
-`Avx`, `Avx2` and `Fma` on x64. The compiler replaces each call with its instruction. What differs from .NET is when
-`IsSupported` is decided: zero mode has no run-time CPU detection, so it is decided at build time,
-from the `-m` flags.
+zerocore has two kinds of SIMD, under the names .NET gives them:
+
+- **`Vector64<T>`, `Vector128<T>` and `Vector256<T>`**, with .NET's cross-platform operations
+  (`+`, `Sqrt`, `Min`, `GreaterThan`, `Sum`, `LoadUnsafe`, ...). One source for every target.
+- **The hardware intrinsics**, a subset: `AdvSimd` and `Dp` (SDOT) on arm64, and `Sse`, `Sse2`,
+  `Avx`, `Avx2` and `Fma` on x64. One path per instruction set.
+
+The compiler replaces each call with its instruction. What differs from .NET is when `IsSupported`
+is decided: zero mode has no run-time CPU detection, so it is decided at build time, from the `-m`
+flags.
+
+## Write it once with `Vector128<T>`
+
+A loop written with `AdvSimd` runs on arm64 only, one with `Avx` on x64 only, and every other
+target needs a scalar copy. `Vector128<T>` says what to do, not which instruction to use:
+
+<!-- sample: samples/Vectors.cs portable -->
+```csharp
+// y = a * x + y, four floats at a time; the last few one by one.
+static void ScaleAdd(float a, ReadOnlySpan<float> x, Span<float> y)
+{
+    int i = 0;
+    for (; i + Vector128<float>.Count <= x.Length; i += 4)
+    {
+        Vector128<float> xs = Vector128.Create(x[i..]);
+        Vector128<float> ys = Vector128.Create((ReadOnlySpan<float>)y[i..]);
+        (a * xs + ys).CopyTo(y[i..]);
+    }
+    for (; i < x.Length; i++)
+        y[i] = a * x[i] + y[i];
+}
+```
+
+The same method compiles to each target's own code:
+
+| Target | `Vector128<T>` | `Vector256<T>` |
+|---|---|---|
+| arm64 | NEON instructions | two NEON halves |
+| x64 | SSE2 instructions | two SSE2 halves; AVX with `-m x86-64-v3` |
+| WebAssembly, DOS, C64, microcontrollers | the operation's C# body, element by element | the same |
+
+`Vector128.IsHardwareAccelerated` says which applies (a constant, like `IsSupported`). Each
+operation answers as .NET 11's does on every target, including float details: `Min` and `Max`
+order -0 below +0 and return NaN when either side is NaN, and conversions from float saturate.
+`samples/Vectors.cs` runs every operation for each element type and checks the output against .NET's.
+
+What's there: arithmetic and bitwise operators, comparisons (and their `All`/`Any` forms), `Abs`,
+`Sqrt`, `Min`, `Max`, `Floor`, `Ceiling`, `Round`, `Truncate`, shifts, `ConditionalSelect`, `Sum`,
+`Dot`, `ExtractMostSignificantBits`, the conversions between int and float types, `Create` in all its
+forms, elements and halves, `As*`, and loads and stores (`LoadUnsafe`, `StoreUnsafe`, `CopyTo`).
+What's not yet: `Shuffle`, `Narrow`, `Widen`, the math functions (`Exp`, `Log`, `Sin`, ...),
+`FusedMultiplyAdd`, the `*Native` and saturating forms, the `IsNaN` family, `IndexOf`, and
+`Vector512<T>`.
 
 ## Know what `IsSupported` means here
 
@@ -147,10 +195,16 @@ Silicon, per the README). `test.sh` checks only their exit codes, since timings 
 
 ## Watch out for
 
-- **Only the declared operations exist.** zerocore declares the operations zerocore and `lib/` use. To
-  add one, declare it in `zerocore/Intrinsics/` with the name and signature it has in .NET; the
-  compiler does the rest.
-- **WebAssembly's SIMD is in C.** NativeAOT-LLVM can't compile vector operations for WebAssembly,
+- **Only some hardware intrinsics exist.** zerocore declares the `AdvSimd`, `Avx` and other
+  instruction-set operations that zerocore and `lib/` use. To add one, declare it in
+  `zerocore/Intrinsics/` with the name and signature it has in .NET; the compiler does the rest.
+  `Vector64`, `Vector128` and `Vector256` are written by `scripts/gen-vectors.py`: add their
+  operations there.
+- **zerocore doesn't mark methods `unsafe` for callers.** .NET 11 does, under the updated memory
+  safety rules: `Vector128.LoadUnsafe` and `StoreUnsafe` need an `unsafe` block there and not here.
+  Write the block, so the code builds on both.
+- **WebAssembly's SIMD is in C.** NativeAOT-LLVM can't compile vector instructions for WebAssembly
+  (`Vector128<T>` runs there, as its C# bodies),
   and it can't vectorize C# loops either: it checks every memory access for null, and the loop
   vectorizer won't touch a loop that can leave from the middle. So `wasm/simd.c` holds simd128
   kernels for `TensorPrimitives` and `Kernels.cs`, and they call them when

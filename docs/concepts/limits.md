@@ -310,7 +310,8 @@ They differ from .NET in three ways:
 
 - **They are plain structs.** .NET hands the vectors to the processor's SIMD registers; zero mode's
   compiler does that only for types marked `[Intrinsic]`, so here each operation is scalar code,
-  which works on every target. Use `lib/Kernels.cs` for SIMD loops.
+  which works on every target. Use `Vector128<T>` or `lib/Kernels.cs` for SIMD loops
+  ([Use SIMD](../how-to/use-simd.html)).
 - **`Complex.Tan`, `Tanh` and `Atan` are more accurate.** .NET's formulas cancel near `Tan`'s poles
   (where its results are off in the fourth digit) and for `Atan` of small values; zerocore's don't,
   and agree with a 40-digit reference. Elsewhere the results agree with .NET's to within a few units
@@ -742,7 +743,8 @@ library with that name is .NET's and looks for its reflection support, hence `--
 without `-i`, bflat binds a `[DllImport]` function when it is first called, which needs runtime support
 zerocore doesn't have; with `-i`, it is bound at link time.
 
-The other targets add limits of their own: no SIMD in C#, no callbacks from native code and no fibers
+The other targets add limits of their own: no SIMD instructions from C# (`Vector128<T>` runs as
+scalar code), no callbacks from native code and no fibers
 on WebAssembly, one thread and a 387 for floating point on DOS, one thread and no C library on UEFI,
 and one thread and 50 KB for program, heap and stack on the C64.
 [Targets](targets.html) covers them.

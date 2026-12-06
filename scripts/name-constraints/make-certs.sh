@@ -12,9 +12,9 @@ serial=100
 key() { $O genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$1.key"; }
 sign() { # name issuer|- subject extfile-body
     local name=$1 issuer=$2 subj=$3
-    printf '[ext]\n%s\n[dir_sect]\nC=US\nO=Acme\n[dir_sect2]\nC=US\nO=Acme\nCN=x\n' "$4" > ext.cnf
+    printf '[ext]\n%s\n[dir_sect]\nC=US\nO=Acme\n[dir_sect2]\nC=US\nO=Acme\nCN=x\n[dir_other]\nC=US\nO=Other\n' "$4" > ext.cnf
     key "$name"
-    $O req -new -key "$name.key" -subj "$subj" -config /dev/null -out "$name.csr" 2> /dev/null
+    $O req -new -key "$name.key" -subj "$subj" -multivalue-rdn -config /dev/null -out "$name.csr" 2> /dev/null
     if [ "$issuer" = - ]; then
         $O x509 -req -in "$name.csr" -key "$name.key" -sha256 "${DATES[@]}" -set_serial $((serial++)) -extfile ext.cnf -extensions ext -out "$name.pem" 2> /dev/null
     else
@@ -108,7 +108,27 @@ leaf lI4 iName "/CN=leaf" "DNS:www.example.com"; c "inter-cn-not-checked rDns iN
 ca iDir "/C=US/O=Other/CN=Inter" rDir -
 leaf lI5 iDir "/C=US/O=Acme/CN=leaf" -; c "inter-dir-out rDir iDir lI5"
 
-# Self-issued intermediate (a key rollover): skipped as a subject, not as a constraint.
+# Directory names in the alternative names, compared in canonical form too.
+leaf lDirSan1 rDir "/C=US/O=Acme/CN=leaf" "dirName:dir_sect2"; c "dir-san-in rDir lDirSan1"
+leaf lDirSan2 rDir "/C=US/O=Acme/CN=leaf" "dirName:dir_other"; c "dir-san-out rDir lDirSan2"
+ca rDirEx "/CN=Root DirEx" - "excluded;dirName:dir_sect"
+leaf lDirEx1 rDirEx "/CN=leaf" "dirName:dir_sect2"; c "dir-san-excluded rDirEx lDirEx1"
+leaf lDirEx2 rDirEx "/C=US/O=Acme/CN=leaf" -; c "dir-subject-excluded rDirEx lDirEx2"
+leaf lDirEx3 rDirEx "/C=US/O=Other/CN=leaf" "dirName:dir_other"; c "dir-excluded-other rDirEx lDirEx3"
+
+# A multi-valued RDN: the constraint's SET is written O before C, which
+# isn't DER order; both sides are sorted before they are compared.
+ca rMulti "/CN=Root Multi" - "DER:3022a020301ea41c301a3118300b060355040a0c0441636d653009060355040613025553"
+leaf lMulti1 rMulti "/C=US+O=Acme/CN=leaf" -; c "multi-rdn-in rMulti lMulti1"
+leaf lMulti2 rMulti "/C=US+O=Other/CN=leaf" -; c "multi-rdn-out rMulti lMulti2"
+
+# Excluded e-mail, URI and IP subtrees.
+ca rExMail "/CN=Root ExMail" - "excluded;email:.bad.org,excluded;URI:bad.org,excluded;IP:192.168.0.0/255.255.0.0"
+leaf lExM1 rExMail "/CN=leaf" "email:a@x.bad.org"; c "excl-mail rExMail lExM1"
+leaf lExM2 rExMail "/CN=leaf" "URI:https://bad.org/x"; c "excl-uri rExMail lExM2"
+leaf lExM3 rExMail "/CN=leaf" "IP:192.168.1.1"; c "excl-ip rExMail lExM3"
+leaf lExM4 rExMail "/CN=leaf" "email:a@good.org,URI:https://good.org/,IP:10.0.0.1"; c "excl-none rExMail lExM4"
+
 # Subtrees with a minimum or a maximum, which nobody supports.
 ca rMin "/CN=Root Min" - "DER:3014a0123010820b6578616d706c652e636f6d800101"
 ca rMax "/CN=Root Max" - "DER:3014a0123010820b6578616d706c652e636f6d810105"

@@ -86,9 +86,12 @@ internal static class NameConstraints
                     continue;
                 }
                 ReadOnlySpan<byte> nc = path[j].NameConstraintsEncoded;
-                Result r = subject == null ? Result.BadSyntax : CheckNames(x, subject, nc);
+                // Each directory-name subtree in canonical form, made once
+                // (on first use) for every name compared with it.
+                byte[][] bases = new byte[CountSubtrees(nc, 0) + CountSubtrees(nc, 1)][];
+                Result r = subject == null ? Result.BadSyntax : CheckNames(x, subject, nc, bases);
                 if (r == Result.Ok && i == 0 && !HasDnsName(x.SubjectAlternativeNames))
-                    r = CheckCommonNames(x, nc);
+                    r = CheckCommonNames(x, nc, bases);
                 flags[i] |= ToFlag(r);
             }
         }
@@ -105,7 +108,7 @@ internal static class NameConstraints
 
     // OpenSSL's NAME_CONSTRAINTS_check: the subject, its e-mail attributes,
     // then the alternative names; the first broken rule is the answer.
-    static Result CheckNames(X509Certificate2 x, byte[] subject, ReadOnlySpan<byte> nc)
+    static Result CheckNames(X509Certificate2 x, byte[] subject, ReadOnlySpan<byte> nc, byte[][] bases)
     {
         int subjectEntries = CountEntries(x.SubjectEncoded);
         int names = subjectEntries + CountElements(x.SubjectAlternativeNames);
@@ -115,7 +118,7 @@ internal static class NameConstraints
 
         if (subjectEntries > 0)
         {
-            Result r = Match(DirectoryName, subject, default, nc);
+            Result r = Match(DirectoryName, subject, default, nc, bases);
             if (r != Result.Ok)
                 return r;
             DerReader outer = new DerReader(x.SubjectEncoded);
@@ -132,7 +135,7 @@ internal static class NameConstraints
                         continue;
                     if (tag != DerReader.Ia5String)
                         return Result.BadSyntax;
-                    r = Match(Rfc822Name, value, default, nc);
+                    r = Match(Rfc822Name, value, default, nc, bases);
                     if (r != Result.Ok)
                         return r;
                 }
@@ -158,7 +161,17 @@ internal static class NameConstraints
                     continue;
                 }
             }
-            Result r = Match(kind, value, otherType, nc);
+            Result r;
+            if (kind == DirectoryName)
+            {
+                // [4] holds a Name, compared in canonical form as the subject is.
+                byte[] canonical = Canonical(value);
+                r = canonical == null ? Result.BadSyntax : Match(kind, canonical, default, nc, bases);
+            }
+            else
+            {
+                r = Match(kind, value, otherType, nc, bases);
+            }
             if (r != Result.Ok)
                 return r;
         }
@@ -166,7 +179,7 @@ internal static class NameConstraints
     }
 
     // OpenSSL's NAME_CONSTRAINTS_check_CN: the common names that look like DNS names.
-    static Result CheckCommonNames(X509Certificate2 x, ReadOnlySpan<byte> nc)
+    static Result CheckCommonNames(X509Certificate2 x, ReadOnlySpan<byte> nc, byte[][] bases)
     {
         DerReader outer = new DerReader(x.SubjectEncoded);
         DerReader rdns = outer.ReadSequence();
@@ -191,7 +204,7 @@ internal static class NameConstraints
                     return Result.BadSyntax;
                 if (!LooksLikeDnsName(name))
                     continue;
-                Result r = Match(DnsName, name, default, nc);
+                Result r = Match(DnsName, name, default, nc, bases);
                 if (r != Result.Ok)
                     return r;
             }
@@ -225,16 +238,19 @@ internal static class NameConstraints
     }
 
     // OpenSSL's nc_match: subtrees of the name's kind only.
-    static Result Match(int kind, ReadOnlySpan<byte> name, ReadOnlySpan<byte> otherType, ReadOnlySpan<byte> nc)
+    static Result Match(int kind, ReadOnlySpan<byte> name, ReadOnlySpan<byte> otherType, ReadOnlySpan<byte> nc,
+        byte[][] bases)
     {
         DerReader outer = new DerReader(nc);
         DerReader constraints = outer.ReadSequence();
         int match = 0; // 0: no subtree of this kind, 1: none matched yet, 2: matched
+        int k = -1;    // the subtree's place, permitted then excluded
         if (constraints.TryRead(DerReader.Context(0), out ReadOnlySpan<byte> permitted))
         {
             DerReader subtrees = new DerReader(permitted);
             while (subtrees.HasData)
             {
+                k++;
                 if (!ReadSubtree(ref subtrees, kind, otherType, out ReadOnlySpan<byte> b, out bool minMax))
                     continue;
                 if (minMax)
@@ -242,7 +258,7 @@ internal static class NameConstraints
                 if (match == 2)
                     continue;
                 match = 1;
-                Result r = MatchOne(kind, name, b);
+                Result r = MatchOne(kind, name, b, bases, k);
                 if (r == Result.Ok)
                     match = 2;
                 else if (r != Result.NotPermitted)
@@ -256,11 +272,12 @@ internal static class NameConstraints
             DerReader subtrees = new DerReader(excluded);
             while (subtrees.HasData)
             {
+                k++;
                 if (!ReadSubtree(ref subtrees, kind, otherType, out ReadOnlySpan<byte> b, out bool minMax))
                     continue;
                 if (minMax)
                     return Result.NotSupported;
-                Result r = MatchOne(kind, name, b);
+                Result r = MatchOne(kind, name, b, bases, k);
                 if (r == Result.Ok)
                     return Result.Excluded;
                 if (r != Result.NotPermitted)
@@ -295,7 +312,7 @@ internal static class NameConstraints
     }
 
     // OpenSSL's nc_match_single.
-    static Result MatchOne(int kind, ReadOnlySpan<byte> name, ReadOnlySpan<byte> baseName)
+    static Result MatchOne(int kind, ReadOnlySpan<byte> name, ReadOnlySpan<byte> baseName, byte[][] bases, int k)
     {
         switch (kind)
         {
@@ -305,8 +322,8 @@ internal static class NameConstraints
             case IPAddress: return MatchAddress(name, baseName);
             case DirectoryName:
             {
-                byte[] b = Canonical(baseName);
-                if (b == null)
+                byte[] b = bases[k] ??= Canonical(baseName) ?? Array.Empty<byte>();
+                if (b.Length == 0 && !IsEmptyName(baseName))
                     return Result.BadSyntax;
                 return b.Length <= name.Length && name.Slice(0, b.Length).SequenceEqual(b)
                     ? Result.Ok : Result.NotPermitted;
@@ -445,6 +462,15 @@ internal static class NameConstraints
         return false;
     }
 
+    // A Name with no RDNs: canonically empty, which every name starts with.
+    static bool IsEmptyName(ReadOnlySpan<byte> name)
+    {
+        DerReader outer = new DerReader(name);
+        DerReader rdns = outer.ReadSequence();
+        outer.End();
+        return !outer.Failed && !rdns.HasData;
+    }
+
     static int CountSubtrees(ReadOnlySpan<byte> nc, int which)
     {
         DerReader outer = new DerReader(nc);
@@ -534,22 +560,29 @@ internal static class NameConstraints
         return result.Span.ToArray();
     }
 
-    // A SET OF's elements in DER order (OpenSSL's der_cmp: bytes, then length).
+    // A SET OF's elements in DER order (OpenSSL's der_cmp: bytes, then
+    // length), by merge sort: an RDN can hold thousands of attributes.
     static void AddSorted(ref Bytes result, ReadOnlySpan<byte> encoded, int[] starts, int count)
     {
         int[] order = new int[count];
+        int[] spare = new int[count];
         for (int i = 0; i < count; i++)
             order[i] = i;
-        for (int i = 1; i < count; i++)
+        for (int width = 1; width < count; width *= 2)
         {
-            int item = order[i];
-            int j = i - 1;
-            while (j >= 0 && Compare(Element(encoded, starts, order[j]), Element(encoded, starts, item)) > 0)
+            for (int left = 0; left < count; left += 2 * width)
             {
-                order[j + 1] = order[j];
-                j--;
+                int middle = Math.Min(left + width, count), right = Math.Min(left + 2 * width, count);
+                int a = left, b = middle, to = left;
+                while (a < middle && b < right)
+                    spare[to++] = Compare(Element(encoded, starts, order[b]), Element(encoded, starts, order[a])) < 0
+                        ? order[b++] : order[a++];
+                while (a < middle)
+                    spare[to++] = order[a++];
+                while (b < right)
+                    spare[to++] = order[b++];
             }
-            order[j + 1] = item;
+            (order, spare) = (spare, order);
         }
         for (int i = 0; i < count; i++)
             result.Add(Element(encoded, starts, order[i]));

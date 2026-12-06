@@ -652,7 +652,8 @@ public sealed class X509Certificate2 : X509Certificate
         // on either side. (Name constraints check only common names that
         // look like plain DNS names, as OpenSSL does; a wildcard here would
         // let "*.google.com" under a root limited to example.com through.)
-        string commonName = DistinguishedName.Find(SubjectEncoded, DistinguishedName.CommonName);
+        // Only a single common name, alone in its RDN, as on .NET.
+        string commonName = DistinguishedName.FindOnly(SubjectEncoded, DistinguishedName.CommonName);
         return commonName != null && commonName.Equals(hostname, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -1015,6 +1016,40 @@ internal static class DistinguishedName
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// The value of the one attribute of this type, if there is exactly one and
+    /// it is alone in its RDN (not "CN=a + O=b"); else null.
+    /// </summary>
+    internal static string FindOnly(ReadOnlySpan<byte> name, ReadOnlySpan<byte> type)
+    {
+        string found = null;
+        int count = 0;
+        DerReader outer = new DerReader(name);
+        DerReader rdns = outer.ReadSequence();
+        while (rdns.HasData)
+        {
+            DerReader set = new DerReader(rdns.Read(DerReader.Set));
+            int inSet = 0;
+            bool hasType = false;
+            while (set.HasData)
+            {
+                DerReader attribute = set.ReadSequence();
+                ReadOnlySpan<byte> oid = attribute.ReadOid();
+                ReadOnlySpan<byte> value = attribute.ReadAny(out int tag, out _);
+                inSet++;
+                if (!attribute.Failed && DerReader.Same(oid, type))
+                {
+                    hasType = true;
+                    count++;
+                    found = DecodeString(tag, value);
+                }
+            }
+            if (hasType && inSet > 1)
+                return null;
+        }
+        return count == 1 ? found : null;
     }
 
     /// <summary>.NET's format: the most specific part first, "CN=a, O=b, C=US".</summary>

@@ -93,9 +93,13 @@ namespace System
         public static nuint Min(nuint a, nuint b) => a < b ? a : b;
         public static nuint Max(nuint a, nuint b) => a > b ? a : b;
 
-        // As in .NET, the result is NaN if either argument is.
-        public static double Min(double a, double b) => a != a ? a : b != b ? b : a < b ? a : b;
-        public static double Max(double a, double b) => a != a ? a : b != b ? b : a > b ? a : b;
+        // As in .NET, the result is NaN if either argument is, and -0 is less
+        // than +0. Written as .NET does: few comparisons, which are library
+        // calls on the C64; the sign decides only between equal numbers.
+        public static double Min(double a, double b)
+            => a != b ? (double.IsNaN(a) ? a : a < b ? a : b) : double.IsNegative(a) ? a : b;
+        public static double Max(double a, double b)
+            => a != b ? (double.IsNaN(a) ? a : b < a ? a : b) : double.IsNegative(b) ? a : b;
 
         public static int Clamp(int value, int min, int max) => value < min ? min : value > max ? max : value;
         public static long Clamp(long value, long min, long max) => value < min ? min : value > max ? max : value;
@@ -412,8 +416,11 @@ namespace System
         [Intrinsic]
         public static float Abs(float value) => Platform.fabsf(value);
 
-        public static float Min(float a, float b) => a != a ? a : b != b ? b : a < b ? a : b;
-        public static float Max(float a, float b) => a != a ? a : b != b ? b : a > b ? a : b;
+        // As Math.Min and Math.Max: NaN wins, and -0 is less than +0.
+        public static float Min(float a, float b)
+            => a != b ? (float.IsNaN(a) ? a : a < b ? a : b) : float.IsNegative(a) ? a : b;
+        public static float Max(float a, float b)
+            => a != b ? (float.IsNaN(a) ? a : b < a ? a : b) : float.IsNegative(b) ? a : b;
 
         [Intrinsic]
         public static float Sqrt(float value) => Platform.sqrtf(value);

@@ -72,6 +72,7 @@ public sealed class X509Certificate2 : X509Certificate
     int _subjectStart, _subjectLength;
     int _spkiStart, _spkiLength;
     int _sanStart, _sanLength; // the GeneralNames SEQUENCE's contents, if present
+    int _ncStart, _ncLength;   // the NameConstraints SEQUENCE, if present
 
     internal int VersionNumber;
     internal SignatureKind SignatureAlgorithmKind;
@@ -81,7 +82,7 @@ public sealed class X509Certificate2 : X509Certificate
     internal int KeyUsageFlags = -1;                  // -1: no key usage extension
     internal bool HasExtendedKeyUsage, ExtendedKeyUsageAny, ExtendedKeyUsageServer, ExtendedKeyUsageClient;
     internal bool HasUnsupportedCriticalExtension;
-    internal bool HasNameConstraints;
+    internal bool HasNameConstraints, NameConstraintsReadable;
 
     RSA _rsa;
     ECDsa _ecdsa;
@@ -265,7 +266,7 @@ public sealed class X509Certificate2 : X509Certificate
                     case 15: if (!ParseKeyUsage(value)) return false; continue;
                     case 37: if (!ParseExtendedKeyUsage(value)) return false; continue;
                     case 17: if (!ParseSubjectAlternativeName(value)) return false; continue;
-                    case 30: HasNameConstraints = true; break; // not checked: see X509Chain
+                    case 30: ParseNameConstraints(value); continue; // checked by X509Chain (NameConstraints)
                 }
             }
             if (critical)
@@ -310,6 +311,46 @@ public sealed class X509Certificate2 : X509Certificate
             else if (DerReader.Same(oid, AnyExtendedKeyUsageOid)) ExtendedKeyUsageAny = true;
         }
         return !list.Failed && !outer.Failed;
+    }
+
+    // NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL,
+    //     excludedSubtrees [1] GeneralSubtrees OPTIONAL }
+    // GeneralSubtree ::= SEQUENCE { base GeneralName, minimum [0] DEFAULT 0, maximum [1] OPTIONAL }
+    // One that can't be read still loads, as on .NET; X509Chain refuses it
+    // (NameConstraintsReadable false).
+    void ParseNameConstraints(ReadOnlySpan<byte> value)
+    {
+        HasNameConstraints = true;
+        DerReader outer = new DerReader(value);
+        outer.Read(DerReader.Sequence, out ReadOnlySpan<byte> whole);
+        outer.End();
+        DerReader constraints = new DerReader(whole);
+        DerReader fields = constraints.ReadSequence();
+        for (int which = 0; which < 2; which++)
+        {
+            if (!fields.TryRead(DerReader.Context(which), out ReadOnlySpan<byte> list))
+                continue;
+            DerReader subtrees = new DerReader(list);
+            if (!subtrees.HasData)
+                return; // SIZE (1..MAX)
+            while (subtrees.HasData)
+            {
+                DerReader subtree = subtrees.ReadSequence();
+                subtree.ReadAny(out _, out _);
+                subtree.TryRead(DerReader.ContextPrimitive(0), out _);
+                subtree.TryRead(DerReader.ContextPrimitive(1), out _);
+                subtree.End();
+                if (subtree.Failed)
+                    return;
+            }
+            if (subtrees.Failed)
+                return;
+        }
+        fields.End();
+        if (outer.Failed || fields.Failed)
+            return;
+        NameConstraintsReadable = true;
+        Locate(whole, out _ncStart, out _ncLength);
     }
 
     bool ParseSubjectAlternativeName(ReadOnlySpan<byte> value)
@@ -395,6 +436,8 @@ public sealed class X509Certificate2 : X509Certificate
     internal ReadOnlySpan<byte> SubjectEncoded => _raw.AsSpan(_subjectStart, _subjectLength);
     internal ReadOnlySpan<byte> SubjectPublicKeyInfo => _raw.AsSpan(_spkiStart, _spkiLength);
     internal bool IsSelfIssued => DerReader.Same(IssuerEncoded, SubjectEncoded);
+    internal ReadOnlySpan<byte> NameConstraintsEncoded => _raw.AsSpan(_ncStart, _ncLength);
+    internal ReadOnlySpan<byte> SubjectAlternativeNames => _raw.AsSpan(_sanStart, _sanLength); // the GeneralNames' contents
 
     /// <summary>The certificate's DER encoding.</summary>
     public byte[] RawData => _raw.AsSpan().ToArray();

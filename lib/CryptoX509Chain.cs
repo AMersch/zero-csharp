@@ -34,11 +34,11 @@
 //
 // Not done: revocation (CRLs, OCSP). With RevocationMode left at Online, as
 // .NET has it, Build reports RevocationStatusUnknown and refuses the chain
-// (it doesn't throw); set NoCheck to go without. Also not done: name
-// constraints (a CA certificate with them is refused, as
-// HasNotSupportedNameConstraint), policy constraints, and signatures other
-// than RSA PKCS #1 v1.5 and ECDSA P-256/P-384 with SHA-2 (SHA-1 isn't
-// accepted, as browsers don't).
+// (it doesn't throw); set NoCheck to go without. Also not done: policy
+// constraints, and signatures other than RSA PKCS #1 v1.5 and ECDSA
+// P-256/P-384 with SHA-2 (SHA-1 isn't accepted, as browsers don't). Name
+// constraints are checked as .NET on Linux checks them
+// (CryptoX509NameConstraints.cs).
 
 using System;
 using System.Security.Cryptography;
@@ -367,14 +367,14 @@ public class X509Chain : IDisposable
                 flags[i] |= X509ChainStatusFlags.NotTimeValid;
             if (c.HasUnsupportedCriticalExtension)
                 flags[i] |= X509ChainStatusFlags.HasNotSupportedCriticalExtension;
-            if (c.HasNameConstraints)
-                flags[i] |= X509ChainStatusFlags.HasNotSupportedNameConstraint;
             if (!AllowsPurposes(c))
                 flags[i] |= X509ChainStatusFlags.NotValidForUsage;
         }
         // The trusted root: its dates only.
         if (trusted && (now < path[count - 1].NotBeforeSeconds || now > path[count - 1].NotAfterSeconds))
             flags[count - 1] |= X509ChainStatusFlags.NotTimeValid;
+        // The names under every CA with name constraints, the root's included.
+        NameConstraints.Check(path, count, flags);
         // Every issuer, the trusted root included, must be a CA that may sign certificates.
         for (int i = 1; i < count; i++)
         {
@@ -468,6 +468,10 @@ public class X509Chain : IDisposable
             overlooked |= X509ChainStatusFlags.UntrustedRoot | X509ChainStatusFlags.PartialChain;
         if ((flags & X509VerificationFlags.IgnoreWrongUsage) != 0)
             overlooked |= X509ChainStatusFlags.NotValidForUsage;
+        if ((flags & X509VerificationFlags.IgnoreInvalidName) != 0)
+            overlooked |= X509ChainStatusFlags.InvalidNameConstraints | X509ChainStatusFlags.HasNotSupportedNameConstraint
+                | X509ChainStatusFlags.HasNotDefinedNameConstraint | X509ChainStatusFlags.HasNotPermittedNameConstraint
+                | X509ChainStatusFlags.HasExcludedNameConstraint;
         return overlooked;
     }
 
@@ -539,7 +543,10 @@ public class X509Chain : IDisposable
         X509ChainStatusFlags.UntrustedRoot => "The chain ends at a root certificate that isn't trusted.",
         X509ChainStatusFlags.Cyclic => "The chain goes in a circle.",
         X509ChainStatusFlags.InvalidBasicConstraints => "An issuer isn't a certificate authority, or is too far from the certificate.",
-        X509ChainStatusFlags.HasNotSupportedNameConstraint => "An issuer has name constraints, which aren't checked here.",
+        X509ChainStatusFlags.HasNotSupportedNameConstraint => "An issuer has a name constraint of a kind, or with a minimum or maximum, that isn't supported.",
+        X509ChainStatusFlags.HasNotPermittedNameConstraint => "A certificate has a name outside its issuers' permitted name constraints.",
+        X509ChainStatusFlags.HasExcludedNameConstraint => "A certificate has a name its issuers' name constraints exclude.",
+        X509ChainStatusFlags.InvalidNameConstraints => "A certificate has a name that can't be compared with its issuers' name constraints.",
         X509ChainStatusFlags.PartialChain => "The chain doesn't reach a root certificate: an issuer is missing, or the certificate by its name didn't sign this one (or signed it with an algorithm this doesn't support).",
         X509ChainStatusFlags.RevocationStatusUnknown => "Whether a certificate was revoked wasn't checked: there is no revocation checking here (set RevocationMode to NoCheck).",
         X509ChainStatusFlags.OfflineRevocation => "Revocation wasn't checked: no revocation server was asked.",

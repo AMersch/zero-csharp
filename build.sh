@@ -172,6 +172,7 @@ ALL_SAMPLES=(
     Crypto
     CryptoErrors
     Certificates
+    NameConstraints
     Https
     CryptoRandom
     Formats

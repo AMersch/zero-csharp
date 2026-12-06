@@ -357,7 +357,7 @@ CX16_SAMPLES=(
 )
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
 # Registers, Interrupts, Spi, Shared and PioAsm are theirs only, and check
-# themselves (Pins, Buses, Cores and Pio too, but they need the real chip:
+# themselves (Pins, Buses, Cores, Pio and Oled too, but they need the real chip:
 # ./run.sh --pico2 --board Pins).
 # The Uno R4
 # has 32 KB of RAM for a program's data, stacks and heap: these fit.

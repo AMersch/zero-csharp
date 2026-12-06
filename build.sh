@@ -376,7 +376,8 @@ CX16_SAMPLES=(
 # buses, second core, PIO, DMA and USB, and Power for sleeping with the
 # clocks stopped: Pico 2 only, and run only on the chip: test.sh leaves
 # them out), and PicoHardware (the examples of
-# docs/how-to/use-pico2-hardware.md, also only on the chip). The Uno R4
+# docs/how-to/use-pico2-hardware.md, also only on the chip), and Oled (an
+# SSD1306 screen on I2C, only on the chip). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -458,6 +459,7 @@ ARM_SAMPLES=(
     Pio
     UsbConsole
     PicoHardware
+    Oled
     Power
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,

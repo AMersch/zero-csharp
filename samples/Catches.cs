@@ -360,6 +360,13 @@ public static class Program
         Check(e is NotSupportedException && e.Message == "Support for UTF-7 is disabled."
             + " See https://aka.ms/dotnet-warnings/SYSLIB0001 for more information.",
             "with \"utf-7\", NotSupportedException");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding("x-unicode-2-0-utf-7".Substring(Opaque(0))).CodePage; });
+        Check(e is NotSupportedException, "and with its alias \"x-unicode-2-0-utf-7\"");
+        e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding("ucs-4".Substring(Opaque(0))).CodePage; });
+        Check(e is ArgumentException && e is not ArgumentOutOfRangeException,
+            "\"ucs-4\" isn't a name .NET's GetEncoding knows: ArgumentException");
+        Check(Encoding.GetEncoding("x-unicode-1-1-utf-8".Substring(Opaque(0))) == Encoding.UTF8,
+            "but \"x-unicode-1-1-utf-8\" is UTF-8");
         e = Catch.Run(static () => { Numbers[0] = Encoding.GetEncoding(Opaque(1252)).CodePage; });
         Check(e is NotSupportedException && e.Message == "No data is available for encoding 1252."
             + " For information on defining a custom encoding, see the documentation for the"

@@ -91,7 +91,7 @@ namespace System.Text
         // for them, not ArgumentException.
         internal static bool IsUtf7Name(string name)
             => NameIs(name, "utf-7") || NameIs(name, "unicode-1-1-utf-7") || NameIs(name, "unicode-2-0-utf-7")
-                || NameIs(name, "csunicode11utf7");
+                || NameIs(name, "csunicode11utf7") || NameIs(name, "x-unicode-1-1-utf-7") || NameIs(name, "x-unicode-2-0-utf-7");
 
         // By the names .NET knows these encodings by, ignoring case:
         // "utf-8", "us-ascii", "iso-8859-1", "utf-16", "utf-16BE", "utf-32", ...
@@ -112,7 +112,7 @@ namespace System.Text
         internal static Encoding Find(string name)
         {
             if (NameIs(name, "utf-8") || NameIs(name, "unicode-1-1-utf-8") || NameIs(name, "unicode-2-0-utf-8")
-                || NameIs(name, "x-unicode20utf8"))
+                || NameIs(name, "x-unicode-1-1-utf-8") || NameIs(name, "x-unicode-2-0-utf-8"))
                 return UTF8;
             if (NameIs(name, "us-ascii") || NameIs(name, "ascii") || NameIs(name, "us") || NameIs(name, "ansi_x3.4-1968")
                 || NameIs(name, "ansi_x3.4-1986") || NameIs(name, "cp367") || NameIs(name, "csascii") || NameIs(name, "ibm367")
@@ -123,11 +123,11 @@ namespace System.Text
                 || NameIs(name, "iso_8859-1") || NameIs(name, "iso_8859-1:1987"))
                 return Latin1;
             if (NameIs(name, "utf-16") || NameIs(name, "utf-16le") || NameIs(name, "unicode") || NameIs(name, "ucs-2")
-                || NameIs(name, "iso-10646-ucs-2") || NameIs(name, "unicode-1-1-utf-16") || NameIs(name, "unicode-2-0-utf-16"))
+                || NameIs(name, "iso-10646-ucs-2"))
                 return Unicode;
             if (NameIs(name, "utf-16be") || NameIs(name, "unicodefffe"))
                 return BigEndianUnicode;
-            if (NameIs(name, "utf-32") || NameIs(name, "utf-32le") || NameIs(name, "ucs-4"))
+            if (NameIs(name, "utf-32") || NameIs(name, "utf-32le"))
                 return UTF32;
             if (NameIs(name, "utf-32be"))
                 return Utf32BigEndian.Value;

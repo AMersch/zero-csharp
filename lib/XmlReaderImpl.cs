@@ -13555,7 +13555,6 @@ namespace System.Xml
         // CheckEncoding turns into Xml_UnknownEncoding).
         internal static Encoding? EncodingByName(string name)
         {
-#if ZERO_DOTNET
             switch (name.ToLowerInvariant())
             {
                 case "utf-8":
@@ -13605,9 +13604,6 @@ namespace System.Xml
                     return Encoding.GetEncoding(12001);
             }
             return null;
-#else
-            return Encoding.Find(name);
-#endif
         }
 
         // The decoder for an encoding, as .NET's SetupEncoding and Encoding.GetDecoder give it.

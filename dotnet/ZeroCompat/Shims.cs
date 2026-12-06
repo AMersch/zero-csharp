@@ -196,7 +196,7 @@ namespace System.Runtime
             return scope;
         }
 
-        public ref struct LastingScope
+        public ref struct LastingScope : System.IDisposable
         {
             internal nint Allocate;
             internal nint Context;

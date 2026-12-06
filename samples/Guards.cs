@@ -42,6 +42,7 @@ public static class Program
             Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)");
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
+            Console.WriteLine("  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
             Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
@@ -145,6 +146,7 @@ public static class Program
             case "buffer-full": BufferFull(); break;
             case "lambda-in-scope": LambdaInScope(); break;
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
+            case "cache-in-scope": CacheInScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
             case "copyout-after-close": CopyOutAfterClose(); break;
@@ -469,6 +471,24 @@ public static class Program
             twice(21);
         }
         // The check runs here, before the lambda's memory is freed.
+        unsafe { frame.Reset(); }
+    }
+
+    static string[] s_cache;
+
+    static void CacheInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+        {
+            // Filled on first use, inside the scope: the array is in the
+            // arena (ObjectAllocator.Lasting() would put it outside).
+            if (s_cache == null)
+                s_cache = new string[] { "B", "KB" };
+        }
         unsafe { frame.Reset(); }
     }
 

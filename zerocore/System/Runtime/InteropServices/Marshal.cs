@@ -17,13 +17,27 @@ namespace System.Runtime.InteropServices
 
         public static nint AllocHGlobal(nint cb) => (nint)NativeMemory.Alloc((nuint)cb);
 
-        public static void FreeHGlobal(nint hglobal) => NativeMemory.Free((void*)hglobal);
+        public static void FreeHGlobal(nint hglobal)
+        {
+            if (!IsNullOrWin32Atom(hglobal))
+                NativeMemory.Free((void*)hglobal);
+        }
 
         public static nint ReAllocHGlobal(nint pv, nint cb) => (nint)NativeMemory.Realloc((void*)pv, (nuint)cb);
 
         public static nint AllocCoTaskMem(int cb) => (nint)NativeMemory.Alloc((nuint)(uint)cb);
 
-        public static void FreeCoTaskMem(nint ptr) => NativeMemory.Free((void*)ptr);
+        public static void FreeCoTaskMem(nint ptr)
+        {
+            if (!IsNullOrWin32Atom(ptr))
+                NativeMemory.Free((void*)ptr);
+        }
+
+        // As in .NET: on Windows a value below 64 KB is an atom, not an
+        // address, so it isn't freed or read. Elsewhere (the C64 too) a low
+        // address is an address; IsWindows is false at build time there.
+        static bool IsNullOrWin32Atom(nint ptr) =>
+            ptr == 0 || (OperatingSystem.IsWindows() && (nuint)ptr < 0x10000);
 
         // A size of 0 frees the block and returns 0, as CoTaskMemRealloc does.
         public static nint ReAllocCoTaskMem(nint pv, int cb)
@@ -117,7 +131,7 @@ namespace System.Runtime.InteropServices
         // A null pointer is a null string, as in .NET.
         public static string? PtrToStringUTF8(nint ptr)
         {
-            if (ptr == 0)
+            if (IsNullOrWin32Atom(ptr))
                 return null;
             byte* start = (byte*)ptr;
             int length = 0;
@@ -141,7 +155,7 @@ namespace System.Runtime.InteropServices
             if (s == null)
                 return 0;
             int count = Text.Encoding.UTF8.GetByteCount(s);
-            byte* block = (byte*)NativeMemory.Alloc((nuint)count + 1);
+            byte* block = (byte*)AllocCoTaskMem(count + 1);
             fixed (char* chars = s)
                 Text.Encoding.UTF8.GetBytes(chars, s.Length, block, count);
             block[count] = 0;

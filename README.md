@@ -48,11 +48,14 @@ For F#, `dotnet new zero -lang F# -o Hello` makes the same kind of program in `P
 
 Add `-p:ZeroTarget=win-x64` (or `win-arm64`, `linux-x64`, `linux-arm64`, `osx-arm64`, `uefi-x64`, `uefi-arm64`) to
 build for another system, or `c64`, `pico2` (Raspberry Pi Pico 2) or `r4` (Arduino Uno R4) for a
-machine without one; `dotnet new zeropico` starts a microcontroller project.
+machine without one; `dotnet new zeropico` starts a microcontroller project. `-p:ZeroTarget=dotnet`
+builds the same source as an ordinary .NET 11 program, and `<ZeroTargets>linux-x64;c64;dotnet</ZeroTargets>`
+builds several targets from one `dotnet build`.
 A library project with `<NativeLib>Shared</NativeLib>` builds a `.so`, `.dylib` or `.dll` that .NET and
 C programs can call. The project comes with a VS Code setup for debugging.
 On an Apple Silicon Mac, `dotnet new zerogpu` makes a program whose C# kernels run on the GPU, through
-Metal (`<ZeroGpu>Metal</ZeroGpu>`; it needs Xcode, its Metal Toolchain and Docker).
+Metal (`<ZeroGpu>Metal</ZeroGpu>`; it needs Xcode, its Metal Toolchain and Docker). On Linux,
+`<ZeroGpu>Cuda</ZeroGpu>` runs them on NVIDIA GPUs instead (experimental; it needs a clang 18 or later).
 
 More: [Coming from .NET](https://onurgumus.github.io/zero-csharp/get-started/coming-from-dotnet.html),
 [Install with dotnet](https://onurgumus.github.io/zero-csharp/get-started/install-with-dotnet.html),
@@ -72,6 +75,7 @@ and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus
 | iOS simulator, Apple Silicon | `./build.sh --ios`, on a Mac with Xcode | from 50 KB |
 | Android arm64 (command-line programs) | `./build.sh --android` | 15 KB (Tiny) to 148 KB (Collections) |
 | macOS with C# kernels on the GPU (Metal), experimental | `./build.sh --gpu`, on a Mac | 181 KB (the Gpu sample) |
+| Linux with C# kernels on NVIDIA GPUs (CUDA), experimental: never run on a real NVIDIA GPU | `./build.sh --cuda` | 131 KB (the Gpu sample, arm64) |
 | Windows x64 | `./build.sh --win`, from Linux or macOS | 17 KB (Tiny) to 127 KB (Collections) |
 | Windows arm64 | `./build.sh --win-arm64`, from Linux or macOS | 14 KB (Tiny) to 135 KB (Collections) |
 | WebAssembly (WASI) | `./build.sh --wasm` | 17 KB (Tiny) to 178 KB (Collections) |
@@ -81,6 +85,8 @@ and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus
 | Commander X16 (65C02, 38 KB of fixed RAM), in x16emu, with `lib/CX16.cs` and more: text, graphics, sprites, mouse, sound; community-maintained | `./build.sh --cx16` | 5 KB to 34 KB |
 | Raspberry Pi Pico 2 (Cortex-M33), in QEMU | `./build.sh --pico2` | 8 KB (Tiny) to 138 KB (Collections) of flash |
 | Arduino Uno R4 (Cortex-M4, 32 KB of RAM), in QEMU | `./build.sh --r4` | 8 KB (Tiny) to 214 KB (Guards) of flash |
+| 32-bit RISC-V (the Pico 2's Hazard3 cores), in QEMU | `./build.sh --riscv` | 20 KB (Tiny) to 168 KB (Collections) of flash |
+| .NET 11 (CoreCLR): the same source as a .NET program | `dotnet/test.sh` runs every sample there | an ordinary .NET assembly |
 
 The sizes are examples, not bounds: Tiny, the smallest program, and Collections, a mid-sized one
 (for the Commodore 64, the Commander X16 and the R4, the smallest and largest that build there).
@@ -105,6 +111,13 @@ Metal compiler reads (`zero-bitcode ll2air`); `lib/Gpu.cs` launches them. It nee
 (`xcodebuild -downloadComponent MetalToolchain`). AIR isn't documented by Apple, so a new Xcode can break
 it. A kernel can use buffers and values, 2D grids, threadgroup memory, barriers and atomics, and nothing
 that needs the runtime: no allocation, strings, `double` or calls into other methods.
+`./build.sh --cuda` takes the same kernels to PTX for NVIDIA GPUs (`zero-bitcode ll2ptx`), in a Linux
+program that loads CUDA's driver at run time; CI checks the PTX with `ptxas`, but no NVIDIA GPU has
+run it yet. RISC-V reuses the microcontrollers' bitcode and runs in QEMU, with no real board or SDK
+target yet. On .NET, `lib/` is compiled into the program and keeps its own types (`ZeroDotnetTypes=Net`
+swaps in .NET's), so a program can be checked on CoreCLR, under a moving GC (`dotnet/test.sh
+--gc-stress`), against the same expected output; `dotnet/known-differences*.txt` lists where .NET
+answers differently ([Build for .NET](https://onurgumus.github.io/zero-csharp/how-to/build-for-dotnet.html)).
 [Targets](https://onurgumus.github.io/zero-csharp/concepts/targets.html) explains how each one is built.
 
 ## What works

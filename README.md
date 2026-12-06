@@ -2,12 +2,13 @@
 
 ![F# and Thoth.Json on a Raspberry Pi Pico 2: the code, the board, and its output, the same as on desktop .NET](pico-thoth.png)
 
-C# compiled to small native programs with no .NET runtime and no garbage collector. On Linux a hello
+C# and F# compiled to small native programs with no .NET runtime and no garbage collector. On Linux a hello
 world is 14 KB. It builds on [bflat](https://flattened.net/)'s zero mode, uses C# 15 with the updated
 memory safety rules, and runs on Linux, macOS, Windows, WebAssembly, DOS on a 386, and UEFI with no
 operating system at all. Programs that are small enough run on a Commodore 64.
 
-You keep C#'s syntax, generics, spans, interfaces and lambdas. You lose the garbage collector,
+You keep C#'s syntax, generics, spans, interfaces and lambdas, and F#'s unions, pattern matching,
+`async` and `task` (see [F#](#f) below). You lose the garbage collector,
 catchable exceptions, reflection and almost all of the base class library. Memory you want back goes in
 an arena and is freed all at once.
 
@@ -42,6 +43,8 @@ Console.Write("Hello, ");
 Console.Write(name);
 Console.WriteLine("!");
 ```
+
+For F#, `dotnet new zero -lang F# -o Hello` makes the same kind of program in `Program.fs`.
 
 Add `-p:ZeroTarget=win-x64` (or `win-arm64`, `linux-x64`, `linux-arm64`, `osx-arm64`, `uefi-x64`, `uefi-arm64`) to
 build for another system, or `c64`, `pico2` (Raspberry Pi Pico 2) or `r4` (Arduino Uno R4) for a
@@ -114,7 +117,7 @@ that needs the runtime: no allocation, strings, `double` or calls into other met
 - `CultureInfo` with the invariant culture and about 80 built-in ones (numbers, dates, names,
   Turkish casing, sorting in each language's order), and formats of your own
 - Casts (`is`, `as`, `(T)x`), boxing, records, anonymous types, tuples
-- Lambdas and delegates, `try`/`finally`, `using`
+- Lambdas and delegates, `try`/`finally`, `using` (after a `throw`, `finally` blocks don't run)
 - Static fields and static constructors, `Main(string[] args)`, top-level statements
 - P/Invoke and `[UnmanagedCallersOnly]` callbacks
 - `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`, `TimeZoneInfo` and `Stopwatch`,
@@ -126,9 +129,27 @@ that needs the runtime: no allocation, strings, `double` or calls into other met
   streams, timeouts, signals and pipes between them (Linux, macOS, Android, Windows)
 
 Every `new` is a `calloc` that is never freed. There is no LINQ from .NET (`lib/Seq.cs`
-has `Where`, `Select` and friends without allocating), no collation (comparing is ordinal), and casts that need
+has `Where`, `Select` and friends without allocating), and casts that need
 variance stop the program. [Limits](https://onurgumus.github.io/zero-csharp/concepts/limits.html) has
 the full list.
+
+### F#
+
+An `.fsproj` with `ZeroCSharp.Sdk` builds the same way, against a small FSharp.Core made for zero mode:
+
+- Records, unions (struct ones too), pattern matching, active patterns and units of measure
+- `option`, `Result`, lists, `Map` and `Set`, `seq { }` and list and array comprehensions, and the
+  `Seq`, `List`, `Array` and `String` modules
+- `printfn`, `sprintf`, `failwithf` and the rest of printf, checked and built at compile time
+- `async`, `task` and `MailboxProcessor`, on `lib/`'s tasks and fibers, with `try ... with` inside them
+- `arena frame { }` for object scopes, and Thoth.Json's decoders, encoders and codecs
+- The rest of `lib/` (collections, files, sockets, JSON, dates, cultures) from F# as from C#
+
+Not there yet: `%A` (it needs reflection), `dict` and `ResizeArray` (.NET's `List` and
+`Dictionary` are there), and `try ... with` outside `async` and `task` (it compiles, but a raised
+exception ends the program; `Catch.result` gets it back).
+[Write a program in F#](https://onurgumus.github.io/zero-csharp/how-to/write-fsharp.html) has the
+details.
 
 ## Memory
 

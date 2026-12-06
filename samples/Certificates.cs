@@ -240,7 +240,7 @@ public static class Program
         int at = 0;
         foreach (byte[] part in parts)
         {
-            part.CopyTo(joined.AsSpan(at));
+            part.AsSpan().CopyTo(joined.AsSpan(at));
             at += part.Length;
         }
         return joined;

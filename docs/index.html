@@ -113,6 +113,15 @@
     .code .s { color: #a5d6ff; }
     .code-caption { margin: 12px 4px 0; font-size: .875rem; }
     .code-caption a { color: var(--amber-ink); font-weight: 600; }
+    .lang-tabbar { display: flex; gap: 4px; }
+    .lang-tabbar[hidden], .lang-pane[hidden] { display: none; }
+    .lang-tab {
+      padding: 6px 16px; border: 0; border-radius: 8px 8px 0 0; background: var(--code-bg); color: var(--code-ink);
+      font: 600 .8125rem var(--mono); opacity: .55; cursor: pointer;
+    }
+    .lang-tab[aria-selected="true"] { opacity: 1; }
+    .lang-tabbar:not([hidden]) ~ .lang-pane { border-top-left-radius: 0; }
+    .lang-pane + .lang-pane { margin-top: 16px; }
 
     /* What you keep and what you leave behind: the page's one dark band. */
     .ledger { background: var(--navy); color: #c5cce0; padding: 56px 0 60px; }
@@ -242,7 +251,7 @@
       <div>
         <h1>C# and F# with nothing underneath</h1>
         <p class="lede">A fork of bflat compiles C# and F# straight to a small native program: no .NET runtime, no garbage collector, nothing to install where it runs.</p>
-        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="how-to/write-fsharp.html">write F#</a>). Memory comes from arenas you free all at once, and a small library gives you strings, collections, input and output on those terms. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
+        <p>You keep the language's syntax, type checking and generics: C#'s records and pattern matching, or F#'s unions, active patterns and units of measure (<a href="how-to/write-fsharp.html">write F#</a>). Ordinary code works as it is: <code>new</code>, lists, dictionaries and strings, with memory freed when the program ends. When memory matters, put the busy part in a scope, and everything it made is freed at once. The same source runs on Linux, macOS and Windows, on Android and iOS, on WebAssembly, on DOS on a 386, on a bare PC with no operating system, started by its UEFI firmware, on Pico 2 and Uno R4 microcontrollers, and on a Commodore 64. Kernels run on the GPU, and the same program also builds for .NET.</p>
         <div class="actions">
           <a class="button primary" href="get-started/index.html">Get started</a>
           <a class="button" href="tutorial/index.html">Build the quiz tutorial</a>
@@ -250,16 +259,28 @@
         </div>
       </div>
       <div>
-<pre class="code" aria-label="C# example"><code><span class="c">// Read into a stack buffer: nothing allocated per answer.</span>
-<span class="t">Span</span>&lt;<span class="k">char</span>&gt; buffer = <span class="k">stackalloc char</span>[<span class="s">32</span>];
+<div class="lang-tabbar" role="tablist" aria-label="Example language" hidden>
+          <button class="lang-tab" role="tab" data-lang="csharp" aria-selected="true">C#</button>
+          <button class="lang-tab" role="tab" data-lang="fsharp" aria-selected="false">F#</button>
+        </div>
+<pre class="code lang-pane" data-lang="csharp" aria-label="C# example"><code><span class="c">// Ordinary .NET code: no arenas, nothing to free.</span>
+<span class="k">var</span> counts = <span class="k">new</span> <span class="t">Dictionary</span>&lt;<span class="k">string</span>, <span class="k">int</span>&gt;();
+<span class="k">foreach</span> (<span class="k">var</span> word <span class="k">in</span> <span class="s">"the cat saw the dog"</span>.Split(<span class="s">' '</span>))
+    counts[word] = counts.GetValueOrDefault(word) + <span class="s">1</span>;
 
-<span class="t">Out</span>.Write(<span class="s">$"Q</span>{i}<span class="s">: </span>{a}<span class="s"> + </span>{b}<span class="s"> = "</span>);
-<span class="k">int</span> length = <span class="t">In</span>.ReadLine(buffer);
+<span class="k">foreach</span> (<span class="k">var</span> (word, n) <span class="k">in</span> counts)
+    <span class="t">Console</span>.WriteLine(<span class="s">$"</span>{word}<span class="s">: </span>{n}<span class="s">"</span>);</code></pre>
+<pre class="code lang-pane" data-lang="fsharp" aria-label="F# example"><code><span class="c">// Ordinary F#: no arenas, nothing to free.</span>
+<span class="k">type</span> <span class="t">Count</span> = { Word: <span class="t">string</span>; Times: <span class="t">int</span> }
 
-<span class="c">// Kept until the end, so it goes into an arena.</span>
-mistakes.Add(<span class="t">Str</span>.Format(keep,
-    <span class="s">$"</span>{a}<span class="s"> + </span>{b}<span class="s"> = </span>{a + b}<span class="s">, not </span>{value}<span class="s">"</span>));</code></pre>
-        <p class="code-caption">From the quiz the <a href="tutorial/index.html">tutorial</a> builds, step by step.</p>
+<span class="k">let</span> counts =
+    <span class="s">"the cat saw the dog"</span>.Split <span class="s">' '</span>
+    |&gt; <span class="t">Array</span>.countBy id
+    |&gt; <span class="t">Array</span>.map (<span class="k">fun</span> (w, n) -&gt; { Word = w; Times = n })
+
+<span class="k">for</span> c <span class="k">in</span> counts <span class="k">do</span>
+    printfn <span class="s">$"</span>{c.Word}<span class="s">: </span>{c.Times}<span class="s">"</span></code></pre>
+        <p class="code-caption">Built with <code>dotnet build</code> and run as it is. Memory is freed when the program ends; <a href="concepts/memory.html">a scope</a> frees it sooner.</p>
       </div>
     </section>
 
@@ -283,7 +304,7 @@ mistakes.Add(<span class="t">Str</span>.Format(keep,
           <div class="gone">
             <h3>You do without</h3>
             <ul>
-              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Garbage collector</b><span>Arenas free their memory all at once, when you say.</span></li>
+              <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Garbage collector</b><span>Memory is freed when the program ends, or all at once when a scope ends.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>.NET runtime</b><span>Hello world is 11 KB on Windows and 40 KB on Linux, with nothing to install.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>catch and finally blocks</b><span>A <code>throw</code> jumps back to <code>Catch.Run</code>, or ends the program. Return errors as unions.</span></li>
               <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="none" stroke="#ff9e8a" stroke-width="2"/><path d="M12 12l10 10M22 12L12 22" fill="none" stroke="#ff9e8a" stroke-width="2.6" stroke-linecap="round"/></svg><b>Reflection</b><span>A type can be compared, but it has no name.</span></li>
@@ -374,8 +395,8 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
         <p class="section-intro">Without a runtime, a few things work differently. Each has a page that explains why and what to do instead.</p>
         <ul class="idea-list">
           <li>
-            <h3>Memory is yours to free</h3>
-            <p>There is no garbage collector, so <code>new</code> is never freed. Arenas hand out memory and free it all at once, one per lifetime.</p>
+            <h3>Memory is freed all at once</h3>
+            <p>Without a scope, nothing is freed until the program ends, which suits tools and short programs. Put a loop or a request in a scope, and everything it allocated, in your code and in the libraries it calls, is freed when the scope ends.</p>
             <a href="concepts/memory.html">Memory without a garbage collector</a>
           </li>
           <li>
@@ -415,5 +436,30 @@ D:\&gt;<span class="cursor" aria-hidden="true"></span></pre>
   <footer>
     <div class="wrap">MIT licensed (see the README), including the core library. Built on <a href="https://github.com/OnurGumus/bflat">a fork of bflat</a>, which is AGPL-3.0. Source on <a href="https://github.com/OnurGumus/zero-csharp">GitHub</a>.</div>
   </footer>
+  <script>
+    // C# and F# tabs over the example, sharing the other pages' choice (content/csharp.js).
+    // Without JavaScript both examples show, one above the other.
+    (() => {
+      const key = 'zero-lang';
+      let language = 'csharp';
+      try { language = localStorage.getItem(key) === 'fsharp' ? 'fsharp' : 'csharp'; } catch (_) {}
+      const requested = (new URLSearchParams(location.search).get('lang') || '').toLowerCase();
+      if (['fsharp', 'fs', 'f#'].includes(requested)) language = 'fsharp';
+      if (['csharp', 'cs', 'c#'].includes(requested)) language = 'csharp';
+      const tabs = document.querySelectorAll('.lang-tab');
+      function apply(value) {
+        language = value;
+        try { localStorage.setItem(key, value); } catch (_) {}
+        tabs.forEach(tab => {
+          tab.setAttribute('aria-selected', String(tab.dataset.lang === value));
+          tab.tabIndex = tab.dataset.lang === value ? 0 : -1;
+        });
+        document.querySelectorAll('.lang-pane').forEach(pane => { pane.hidden = pane.dataset.lang !== value; });
+      }
+      tabs.forEach(tab => tab.addEventListener('click', () => apply(tab.dataset.lang)));
+      document.querySelector('.lang-tabbar').hidden = false;
+      apply(language);
+    })();
+  </script>
 </body>
 </html>

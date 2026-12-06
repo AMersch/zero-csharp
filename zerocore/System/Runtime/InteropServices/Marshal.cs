@@ -4,10 +4,15 @@ namespace System.Runtime.InteropServices
     // between arrays and native memory, reads and writes at an address, and
     // UTF-8 strings. No marshalling of structs or delegates (that needs
     // reflection), and no Ansi strings (a code page on Windows).
+    //
+    // Every block comes from the C library's heap (malloc, realloc, free), as
+    // .NET's do on Unix. On Windows .NET uses LocalAlloc and CoTaskMemAlloc
+    // instead, so there a block a Windows API returned must not be freed
+    // here, nor one from here passed to CoTaskMemFree.
     public static unsafe class Marshal
     {
-        // As in .NET on Unix, the HGlobal and CoTaskMem blocks are both
-        // malloc's. Running out is as for NativeMemory.Alloc.
+        // Running out is as for NativeMemory.Alloc. A negative int is a large
+        // size, as in .NET, which zero-extends it.
         public static nint AllocHGlobal(int cb) => AllocHGlobal((nint)cb);
 
         public static nint AllocHGlobal(nint cb) => (nint)NativeMemory.Alloc((nuint)cb);
@@ -16,11 +21,20 @@ namespace System.Runtime.InteropServices
 
         public static nint ReAllocHGlobal(nint pv, nint cb) => (nint)NativeMemory.Realloc((void*)pv, (nuint)cb);
 
-        public static nint AllocCoTaskMem(int cb) => (nint)NativeMemory.Alloc((nuint)cb);
+        public static nint AllocCoTaskMem(int cb) => (nint)NativeMemory.Alloc((nuint)(uint)cb);
 
         public static void FreeCoTaskMem(nint ptr) => NativeMemory.Free((void*)ptr);
 
-        public static nint ReAllocCoTaskMem(nint pv, int cb) => (nint)NativeMemory.Realloc((void*)pv, (nuint)cb);
+        // A size of 0 frees the block and returns 0, as CoTaskMemRealloc does.
+        public static nint ReAllocCoTaskMem(nint pv, int cb)
+        {
+            if (cb == 0)
+            {
+                NativeMemory.Free((void*)pv);
+                return 0;
+            }
+            return (nint)NativeMemory.Realloc((void*)pv, (nuint)(uint)cb);
+        }
 
         public static void Copy(byte[] source, int startIndex, nint destination, int length) => CopyIn(source, startIndex, destination, length);
         public static void Copy(char[] source, int startIndex, nint destination, int length) => CopyIn(source, startIndex, destination, length);
@@ -62,14 +76,11 @@ namespace System.Runtime.InteropServices
                 NativeMemory.Copy((void*)source, start + startIndex, (nuint)length * (nuint)sizeof(T));
         }
 
+        // With no parameter name: .NET leaves the check to a span's constructor.
         static void CheckRange(int arrayLength, int startIndex, int length)
         {
-            if (startIndex < 0)
-                throw new ArgumentOutOfRangeException(nameof(startIndex));
-            if (length < 0)
-                throw new ArgumentOutOfRangeException(nameof(length));
-            if (length > arrayLength - startIndex)
-                throw new ArgumentOutOfRangeException(nameof(length));
+            if ((uint)startIndex > (uint)arrayLength || (uint)length > (uint)(arrayLength - startIndex))
+                throw new ArgumentOutOfRangeException();
         }
 
         // Unaligned, as .NET's are: a native struct's fields need not be.
@@ -94,6 +105,8 @@ namespace System.Runtime.InteropServices
         public static void WriteByte(nint ptr, int ofs, byte val) => *(byte*)(ptr + ofs) = val;
         public static void WriteInt16(nint ptr, short val) => WriteInt16(ptr, 0, val);
         public static void WriteInt16(nint ptr, int ofs, short val) => Store(ptr + ofs, val);
+        public static void WriteInt16(nint ptr, char val) => WriteInt16(ptr, 0, (short)val);
+        public static void WriteInt16(nint ptr, int ofs, char val) => WriteInt16(ptr, ofs, (short)val);
         public static void WriteInt32(nint ptr, int val) => WriteInt32(ptr, 0, val);
         public static void WriteInt32(nint ptr, int ofs, int val) => Store(ptr + ofs, val);
         public static void WriteInt64(nint ptr, long val) => WriteInt64(ptr, 0, val);

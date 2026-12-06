@@ -910,8 +910,10 @@ namespace Microsoft.FSharp.Control
         /// The same as task { } here: there's one thread.
         let backgroundTask = TaskBuilder()
 
+#if ZERO
     /// FSharp.Core's lock, here because Monitor is lib/'s, which FSharp.Core
-    /// doesn't reference.
+    /// doesn't reference. Zero mode only: on .NET (dotnet/ZeroLib.FSharp)
+    /// FSharp.Core has its own.
     [<AutoOpen>]
     module Locking =
         /// Runs action holding lockObj's monitor, as C#'s lock statement does.
@@ -923,6 +925,7 @@ namespace Microsoft.FSharp.Control
                 action ()
             finally
                 if lockTaken then Monitor.Exit(box lockObj)
+#endif
 
 namespace Microsoft.FSharp
     [<assembly: AutoOpen("Microsoft.FSharp.Control")>]

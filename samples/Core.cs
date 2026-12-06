@@ -190,6 +190,11 @@ public static class Program
         Check("UTF-8 with a length", Marshal.PtrToStringUTF8(text, 3) == "hé");
         Marshal.FreeCoTaskMem(text);
         Check("null strings", Marshal.PtrToStringUTF8(0) == null && Marshal.StringToCoTaskMemUTF8(null) == 0);
+
+        nint task = Marshal.AllocCoTaskMem(4);
+        Marshal.WriteInt16(task, 2, 'x');
+        Check("WriteInt16 with a char", Marshal.ReadInt16(task, 2) == 'x');
+        Check("ReAllocCoTaskMem to 0 frees", Marshal.ReAllocCoTaskMem(task, 0) == 0);
     }
 
     static void Section(string section)

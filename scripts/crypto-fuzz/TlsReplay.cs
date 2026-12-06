@@ -20,6 +20,7 @@ static partial class Program
         readonly MemoryStream _from;
         internal readonly MemoryStream Written = new MemoryStream();
         internal bool ThrowOnWrite;
+        internal int WriteBeforeThrow, WriteAttempts, FlushCount;
         internal ReplayStream(byte[] server) { _from = new MemoryStream(server); }
         internal long BytesRead => _from.Position;
         public override bool CanRead => true;
@@ -27,11 +28,16 @@ static partial class Program
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
+        public override void Flush() { FlushCount++; }
         public override int Read(byte[] buffer, int offset, int count) => _from.Read(buffer, offset, count);
         public override void Write(byte[] buffer, int offset, int count)
         {
-            if (ThrowOnWrite) throw new IOException("transport write failed");
+            WriteAttempts++;
+            if (ThrowOnWrite)
+            {
+                Written.Write(buffer, offset, Math.Min(count, WriteBeforeThrow));
+                throw new IOException("transport write failed");
+            }
             Written.Write(buffer, offset, count);
         }
         public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
@@ -271,6 +277,50 @@ static partial class Program
                     Fail("the client didn't write under its updated key");
                 if (updating.Read(got, 0, got.Length) != 0)
                     Fail("close_notify under the updated key wasn't the end");
+            }
+
+            // The response can fail before or after a partial transport write.
+            // Neither case may let the caller use the now-uncertain connection.
+            foreach (int partial in new[] { 0, 3 })
+            {
+                var broken = ReplayClient(all, out ReplayStream brokenWire, out bool brokenOk, out string brokenError);
+                runs++;
+                if (!brokenOk)
+                {
+                    Fail("KeyUpdate transport handshake: " + brokenError);
+                    continue;
+                }
+                long before = brokenWire.Written.Length;
+                brokenWire.ThrowOnWrite = true;
+                brokenWire.WriteBeforeThrow = partial;
+                byte[] got = new byte[100];
+                try { broken.Read(got, 0, got.Length); Fail("KeyUpdate response failure didn't throw"); }
+                catch (IOException e)
+                {
+                    if (e.Message != "transport write failed")
+                        Fail("KeyUpdate response masked the transport exception");
+                }
+                long consumed = brokenWire.BytesRead, written = brokenWire.Written.Length;
+                int writes = brokenWire.WriteAttempts, flushes = brokenWire.FlushCount;
+                if (consumed != flight.Length + update.Length || written != before + partial)
+                    Fail("KeyUpdate response failure didn't reach the expected point");
+                brokenWire.ThrowOnWrite = false;
+                bool ThrowsIo(Action action)
+                {
+                    try { action(); return false; }
+                    catch (IOException) { return true; }
+                }
+                if (broken.CanRead || broken.CanWrite ||
+                    !ThrowsIo(() => broken.Read(got, 0, got.Length)) ||
+                    !ThrowsIo(() => broken.Read(got, 0, 0)) ||
+                    !ThrowsIo(() => broken.Write(got, 0, 1)) ||
+                    !ThrowsIo(() => broken.Write(got, 0, 0)) ||
+                    !ThrowsIo(() => broken.Flush()) ||
+                    !ThrowsIo(() => broken.ShutdownAsync()))
+                    Fail("KeyUpdate response failure didn't permanently fail the stream");
+                if (brokenWire.BytesRead != consumed || brokenWire.Written.Length != written ||
+                    brokenWire.WriteAttempts != writes || brokenWire.FlushCount != flushes)
+                    Fail("KeyUpdate response failure continued to use the transport");
             }
         }
 

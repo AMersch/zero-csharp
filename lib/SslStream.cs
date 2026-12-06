@@ -467,6 +467,9 @@ namespace System.Net.Security
                         Fatal(TlsAlert.DecodeError, "a malformed KeyUpdate");
                     bool requested = _handshake[4] == 1;
                     _handshakeLength = 0;
+                    // Set this before any operation can throw: zero mode skips
+                    // catch and finally blocks on a throw caught by Catch.Run.
+                    _failure = "the KeyUpdate didn't complete";
                     NextSecret(_readSecret);
                     _records.SetReadKey(_suite, _readSecret);
                     if (requested && !_sentClose)
@@ -481,6 +484,7 @@ namespace System.Net.Security
                         NextSecret(_writeSecret);
                         _records.SetWriteKey(_suite, _writeSecret);
                     }
+                    _failure = null;
                     return;
                 }
                 if (type != 4) // NewSessionTicket

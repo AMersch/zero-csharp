@@ -1998,6 +1998,7 @@ namespace System.Xml.Linq
             XmlWriterSettings ws = GetXmlWriterSettings(options);
             if (_declaration != null && !string.IsNullOrEmpty(_declaration.Encoding))
             {
+#if ZERO_DOTNET
                 try
                 {
                     ws.Encoding = Encoding.GetEncoding(_declaration.Encoding);
@@ -2005,6 +2006,17 @@ namespace System.Xml.Linq
                 catch (ArgumentException)
                 {
                 }
+#else
+                // No catch in zero mode: an encoding zerocore doesn't have
+                // keeps the default, as .NET's swallowed ArgumentException does.
+                // UTF-7 throws NotSupportedException there, which .NET lets
+                // through: GetEncoding throws it here too.
+                Encoding declared = Encoding.Find(_declaration.Encoding);
+                if (declared == null && Encoding.IsUtf7Name(_declaration.Encoding))
+                    declared = Encoding.GetEncoding(_declaration.Encoding);
+                if (declared != null)
+                    ws.Encoding = declared;
+#endif
             }
             using (XmlWriter w = XmlWriter.Create(stream, ws))
             {

@@ -266,7 +266,13 @@ public sealed class X509Certificate2 : X509Certificate
                     case 15: if (!ParseKeyUsage(value)) return false; continue;
                     case 37: if (!ParseExtendedKeyUsage(value)) return false; continue;
                     case 17: if (!ParseSubjectAlternativeName(value)) return false; continue;
-                    case 30: ParseNameConstraints(value); continue; // checked by X509Chain (NameConstraints)
+                    case 30:
+                        // Checked by X509Chain (NameConstraints); a critical one
+                        // that can't be read is refused as unsupported.
+                        ParseNameConstraints(value);
+                        if (NameConstraintsReadable)
+                            continue;
+                        break;
                 }
             }
             if (critical)
@@ -604,7 +610,8 @@ public sealed class X509Certificate2 : X509Certificate
     /// the subject alternative names, and against the common name only if there are none
     /// (and <paramref name="allowCommonName"/>). A wildcard "*.example.com" stands for one
     /// whole label: it matches "www.example.com", not "example.com" or "a.b.example.com".
-    /// Host names compare without regard to ASCII case, and a final dot is ignored.
+    /// Against the alternative names, host names compare without regard to ASCII case, and
+    /// a final dot is ignored; the common name must be the host name, ignoring case only.
     /// </summary>
     public bool MatchesHostname(string hostname, bool allowWildcards = true, bool allowCommonName = true)
     {
@@ -640,17 +647,13 @@ public sealed class X509Certificate2 : X509Certificate
         }
         if (anyNames || !allowCommonName || isAddress)
             return false;
+        // As .NET: the common name is compared with the host name as a
+        // whole, ignoring case only: no wildcard, and no final dot dropped
+        // on either side. (Name constraints check only common names that
+        // look like plain DNS names, as OpenSSL does; a wildcard here would
+        // let "*.google.com" under a root limited to example.com through.)
         string commonName = DistinguishedName.Find(SubjectEncoded, DistinguishedName.CommonName);
-        if (commonName == null)
-            return false;
-        Span<byte> name = commonName.Length <= 256 ? stackalloc byte[commonName.Length] : new byte[commonName.Length];
-        for (int i = 0; i < commonName.Length; i++)
-        {
-            if (commonName[i] > 0x7F)
-                return false;
-            name[i] = (byte)commonName[i];
-        }
-        return HostMatches(name, host, allowWildcards);
+        return commonName != null && commonName.Equals(hostname, StringComparison.OrdinalIgnoreCase);
     }
 
     // A DNS name from the certificate (ASCII) against the host name.

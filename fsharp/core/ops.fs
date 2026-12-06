@@ -1241,3 +1241,10 @@ namespace Microsoft.FSharp.Core
         let inline (.. ..) (start: ^T) (step: ^Step) (finish: ^T) : seq< ^T > =
             OperatorIntrinsics.RangeStepGeneric (GenericZero< ^Step >) (fun x y -> x + y) start step finish
             when ^T : int32 and ^Step : int32 = retype (OperatorIntrinsics.RangeInt32 (retype start) (retype step) (retype finish))
+
+    /// What a match with no case for its value raises: the file, line and
+    /// column of the match. fsc emits it for every incomplete match, so
+    /// without it such a program doesn't build.
+    [<StructuralEquality; NoComparison>]
+    exception MatchFailureException of string * int * int with
+        override _.Message = "The match cases were incomplete"

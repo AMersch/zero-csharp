@@ -910,6 +910,20 @@ namespace Microsoft.FSharp.Control
         /// The same as task { } here: there's one thread.
         let backgroundTask = TaskBuilder()
 
+    /// FSharp.Core's lock, here because Monitor is lib/'s, which FSharp.Core
+    /// doesn't reference.
+    [<AutoOpen>]
+    module Locking =
+        /// Runs action holding lockObj's monitor, as C#'s lock statement does.
+        [<CompiledName("Lock")>]
+        let inline lock (lockObj: 'Lock when 'Lock: not struct) ([<InlineIfLambda>] action: unit -> 'T) : 'T =
+            let mutable lockTaken = false
+            try
+                Monitor.Enter(box lockObj, &lockTaken)
+                action ()
+            finally
+                if lockTaken then Monitor.Exit(box lockObj)
+
 namespace Microsoft.FSharp
     [<assembly: AutoOpen("Microsoft.FSharp.Control")>]
     do ()

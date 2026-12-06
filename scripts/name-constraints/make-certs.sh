@@ -14,7 +14,7 @@ sign() { # name issuer|- subject extfile-body
     local name=$1 issuer=$2 subj=$3
     printf '[ext]\n%s\n[dir_sect]\nC=US\nO=Acme\n[dir_sect2]\nC=US\nO=Acme\nCN=x\n[dir_other]\nC=US\nO=Other\n' "$4" > ext.cnf
     key "$name"
-    $O req -new -key "$name.key" -subj "$subj" -multivalue-rdn -config /dev/null -out "$name.csr" 2> /dev/null
+    $O req -new -key "$name.key" -subj "$subj" -utf8 -multivalue-rdn -config /dev/null -out "$name.csr" 2> /dev/null
     if [ "$issuer" = - ]; then
         $O x509 -req -in "$name.csr" -key "$name.key" -sha256 "${DATES[@]}" -set_serial $((serial++)) -extfile ext.cnf -extensions ext -out "$name.pem" 2> /dev/null
     else
@@ -98,6 +98,7 @@ leaf lCn8 rDns "/CN=x_y.other.org" -; c "cn-underscore rDns lCn8"
 
 leaf lCn9 rDns "/CN=www.other.org." -; c "cn-trailing-dot rDns lCn9"
 leaf lCn10 rDns "/CN=*.other.org" -; c "cn-wildcard rDns lCn10"
+leaf lCnLongS rDns "/CN=microſoft.com" -; c "cn-long-s rDns lCnLongS"
 leaf lDnsDot rDns "/CN=leaf" "DNS:www.other.org."; c "dns-trailing-dot rDns lDnsDot"
 leaf lDnsStar rDns "/CN=leaf" "DNS:*.other.org"; c "dns-wildcard rDns lDnsStar"
 

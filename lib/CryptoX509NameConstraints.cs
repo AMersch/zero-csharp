@@ -246,6 +246,11 @@ internal static class NameConstraints
         DerReader constraints = outer.ReadSequence();
         int match = 0; // 0: no subtree of this kind, 1: none matched yet, 2: matched
         int k = -1;    // the subtree's place, permitted then excluded
+        // What an e-mail address or a URI is split into, once per name,
+        // not once per subtree: a peer's chain may hold thousands of them.
+        int emailAt = kind == Rfc822Name ? name.LastIndexOf((byte)'@') : -1;
+        ReadOnlySpan<byte> uriHost = default;
+        bool uriRead = kind == Uri && UriHost(name, out uriHost);
         if (constraints.TryRead(DerReader.Context(0), out ReadOnlySpan<byte> permitted))
         {
             DerReader subtrees = new DerReader(permitted);
@@ -259,7 +264,7 @@ internal static class NameConstraints
                 if (match == 2)
                     continue;
                 match = 1;
-                Result r = MatchOne(kind, name, b, bases, k);
+                Result r = MatchOne(kind, name, b, bases, k, emailAt, uriRead, uriHost);
                 if (r == Result.Ok)
                     match = 2;
                 else if (r != Result.NotPermitted)
@@ -278,7 +283,7 @@ internal static class NameConstraints
                     continue;
                 if (minMax)
                     return Result.NotSupported;
-                Result r = MatchOne(kind, name, b, bases, k);
+                Result r = MatchOne(kind, name, b, bases, k, emailAt, uriRead, uriHost);
                 if (r == Result.Ok)
                     return Result.Excluded;
                 if (r != Result.NotPermitted)
@@ -313,13 +318,14 @@ internal static class NameConstraints
     }
 
     // OpenSSL's nc_match_single.
-    static Result MatchOne(int kind, ReadOnlySpan<byte> name, ReadOnlySpan<byte> baseName, byte[][] bases, int k)
+    static Result MatchOne(int kind, ReadOnlySpan<byte> name, ReadOnlySpan<byte> baseName, byte[][] bases, int k,
+        int emailAt, bool uriRead, ReadOnlySpan<byte> uriHost)
     {
         switch (kind)
         {
-            case Rfc822Name: return MatchEmail(name, baseName);
+            case Rfc822Name: return MatchEmail(name, emailAt, baseName);
             case DnsName: return MatchDns(name, baseName);
-            case Uri: return MatchUri(name, baseName);
+            case Uri: return uriRead ? MatchUriHost(uriHost, baseName) : Result.BadSyntax;
             case IPAddress: return MatchAddress(name, baseName);
             case DirectoryName:
             {
@@ -352,10 +358,9 @@ internal static class NameConstraints
     }
 
     // nc_email
-    static Result MatchEmail(ReadOnlySpan<byte> email, ReadOnlySpan<byte> b)
+    static Result MatchEmail(ReadOnlySpan<byte> email, int emailAt, ReadOnlySpan<byte> b)
     {
         int baseAt = b.LastIndexOf((byte)'@');
-        int emailAt = email.LastIndexOf((byte)'@');
         if (emailAt < 0)
             return Result.BadSyntax;
         if (baseAt < 0 && b.Length > 0 && b[0] == '.')
@@ -383,10 +388,8 @@ internal static class NameConstraints
 
     // nc_uri: the host OpenSSL's URL parser (http_lib.c OSSL_parse_url) finds,
     // compared as a DNS name is, or with a leading '.' any host under it.
-    static Result MatchUri(ReadOnlySpan<byte> uri, ReadOnlySpan<byte> b)
+    static Result MatchUriHost(ReadOnlySpan<byte> host, ReadOnlySpan<byte> b)
     {
-        if (!UriHost(uri, out ReadOnlySpan<byte> host))
-            return Result.BadSyntax;
         if (b.Length > 0 && b[0] == '.')
         {
             return host.Length > b.Length && SameIgnoringCase(host.Slice(host.Length - b.Length), b)

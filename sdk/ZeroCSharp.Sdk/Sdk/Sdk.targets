@@ -585,8 +585,16 @@
   </Target>
 
   <!-- ZERO024 runs even when native compilation was skipped: changing
-       NoWarn or WarningsAsErrors must take effect without recompiling. -->
-  <Target Name="ZeroFSharpTableCheck" AfterTargets="ZeroNativeBuild;ZeroC64Build;ZeroArmBuild"
+       NoWarn or WarningsAsErrors must take effect without recompiling.
+       AfterTargets also runs after a target skipped by its condition, so
+       select the matching build before running the shared check. -->
+  <Target Name="_ZeroFSharpTableCheckNative" AfterTargets="ZeroNativeBuild"
+          Condition="'$(_ZeroBitcodeTarget)' != 'true'" DependsOnTargets="ZeroFSharpTableCheck" />
+  <Target Name="_ZeroFSharpTableCheckC64" AfterTargets="ZeroC64Build"
+          Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'" DependsOnTargets="ZeroFSharpTableCheck" />
+  <Target Name="_ZeroFSharpTableCheckArm" AfterTargets="ZeroArmBuild"
+          Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'" DependsOnTargets="ZeroFSharpTableCheck" />
+  <Target Name="ZeroFSharpTableCheck"
           Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroBuildsNative)' == 'true' and ('$(ZeroOptimizeFor)' != 'None' or '$(_ZeroBitcodeTarget)' == 'true')">
     <PropertyGroup>
       <_ZeroTableElf Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).elf</_ZeroTableElf>

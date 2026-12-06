@@ -4120,11 +4120,21 @@ test_fsharp_tables_c64() {
         fail "$name" "array build failed"; return
     fi
     if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "C64 symbol table not read"; return; fi
     before=$(wc -c < "$program" | tr -d ' ')
     symbols=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION/payload/tools/zero-bitcode/zero-bitcode.dll" tools llvm-mos)/bin/llvm-nm
     symbols=$(exe "$symbols")
     "$symbols" "$program.elf" > "$WORK/fstables-c64-before.nm"
     if ! grep -q 'Program__at' "$WORK/fstables-c64-before.nm"; then fail "$name" "array lookup folded away"; return; fi
+    if ! run_in "$dir" fstables-c64-again build -c Release -p:ZeroTarget=c64 -p:TableEffect=true; then
+        fail "$name" "incremental build failed"; return
+    fi
+    if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no incremental C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "incremental C64 symbol table not read"; return; fi
+    if run_in "$dir" fstables-c64-error build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
+        fail "$name" "C64 WarningsAsErrors passed"; return
+    fi
+    if ! grep -q 'error ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 ZERO024 error"; return; fi
     if ! run_in "$dir" fstables-c64-after build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableSpan=true; then
         fail "$name" "span build failed"; return
     fi

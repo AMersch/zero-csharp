@@ -96,6 +96,11 @@ leaf lCn6 rDns "/CN=a-.b.org" -; c "cn-bad-hyphen rDns lCn6"
 leaf lCn7 rDns "/CN=other.org" "IP:10.0.0.1"; c "cn-ip-san rDns lCn7"
 leaf lCn8 rDns "/CN=x_y.other.org" -; c "cn-underscore rDns lCn8"
 
+leaf lCn9 rDns "/CN=www.other.org." -; c "cn-trailing-dot rDns lCn9"
+leaf lCn10 rDns "/CN=*.other.org" -; c "cn-wildcard rDns lCn10"
+leaf lDnsDot rDns "/CN=leaf" "DNS:www.other.org."; c "dns-trailing-dot rDns lDnsDot"
+leaf lDnsStar rDns "/CN=leaf" "DNS:*.other.org"; c "dns-wildcard rDns lDnsStar"
+
 # Constraints on an intermediate, and on the root above it.
 ca iNc "/CN=Inter NC" rDns - ; ca iNc2 "/CN=Inter NC2" rDns "permitted;DNS:www.example.com"
 leaf lI1 iNc2 "/CN=leaf" "DNS:www.example.com"; c "inter-ok rDns iNc2 lI1"
@@ -122,11 +127,22 @@ ca rMulti "/CN=Root Multi" - "DER:3022a020301ea41c301a3118300b060355040a0c044163
 leaf lMulti1 rMulti "/C=US+O=Acme/CN=leaf" -; c "multi-rdn-in rMulti lMulti1"
 leaf lMulti2 rMulti "/C=US+O=Other/CN=leaf" -; c "multi-rdn-out rMulti lMulti2"
 
+# A URI's host is what OpenSSL's URL parser says it is: without user
+# information, and ending at '?' or '#'.
+leaf lUri6 rUri "/CN=leaf" "URI:https://evil.com?.example.com"; c "uri-query rUri lUri6"
+leaf lUri7 rUri "/CN=leaf" "URI:https://evil.com#.example.com"; c "uri-fragment rUri lUri7"
+leaf lUri8 rUri "/CN=leaf" "URI:https://u@a.example.com/"; c "uri-userinfo rUri lUri8"
+leaf lUri9 rUri "/CN=leaf" "URI:https://a.example.com?x"; c "uri-query-in rUri lUri9"
+leaf lUri10 rUri "/CN=leaf" "URI:https://[::1]/"; c "uri-ipv6 rUri lUri10"
+leaf lUri11 rUri "/CN=leaf" "URI:https://a.example.com:8443/x?y#z"; c "uri-port-path rUri lUri11"
+
 # Excluded e-mail, URI and IP subtrees.
 ca rExMail "/CN=Root ExMail" - "excluded;email:.bad.org,excluded;URI:bad.org,excluded;IP:192.168.0.0/255.255.0.0"
 leaf lExM1 rExMail "/CN=leaf" "email:a@x.bad.org"; c "excl-mail rExMail lExM1"
 leaf lExM2 rExMail "/CN=leaf" "URI:https://bad.org/x"; c "excl-uri rExMail lExM2"
 leaf lExM3 rExMail "/CN=leaf" "IP:192.168.1.1"; c "excl-ip rExMail lExM3"
+leaf lExM5 rExMail "/CN=leaf" "URI:https://x@bad.org/"; c "excl-uri-userinfo rExMail lExM5"
+leaf lExM6 rExMail "/CN=leaf" "URI:https://bad.org?q"; c "excl-uri-query rExMail lExM6"
 leaf lExM4 rExMail "/CN=leaf" "email:a@good.org,URI:https://good.org/,IP:10.0.0.1"; c "excl-none rExMail lExM4"
 
 # Subtrees with a minimum or a maximum, which nobody supports.

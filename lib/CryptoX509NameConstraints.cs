@@ -20,10 +20,11 @@
 //   matches "www.example.com"; ".example.com" only the names under it),
 //   ignoring ASCII case. E-mail addresses match a whole address (local part
 //   case-sensitive), a host, or with a leading '.' any host under it. URIs
-//   match by their host, as DNS names do. IP addresses match by address and
-//   mask. Directory names match when the subtree's name is a prefix of the
-//   subject, both in OpenSSL's canonical form: strings as UTF-8, lowercase
-//   ASCII, spaces trimmed and runs of spaces made one.
+//   match by the host OpenSSL's URL parser finds (no user information, up to
+//   ':', '/', '?' or '#'), as DNS names do. IP addresses match by address
+//   and mask. Directory names match when the subtree's name is a prefix of
+//   the subject, both in OpenSSL's canonical form: strings as UTF-8,
+//   lowercase ASCII, spaces trimmed and runs of spaces made one.
 // - What .NET reports: a name outside the permitted subtrees is
 //   HasNotPermittedNameConstraint, one inside an excluded subtree
 //   HasExcludedNameConstraint, a subtree with a minimum or maximum, or of a
@@ -380,19 +381,11 @@ internal static class NameConstraints
         return SameIgnoringCase(baseHost, emailHost) ? Result.Ok : Result.NotPermitted;
     }
 
-    // nc_uri: the host between "scheme://" and the next ':' or '/'.
+    // nc_uri: the host OpenSSL's URL parser (http_lib.c OSSL_parse_url) finds,
+    // compared as a DNS name is, or with a leading '.' any host under it.
     static Result MatchUri(ReadOnlySpan<byte> uri, ReadOnlySpan<byte> b)
     {
-        int colon = uri.IndexOf((byte)':');
-        if (colon < 0 || uri.Length - colon < 3 || uri[colon + 1] != '/' || uri[colon + 2] != '/')
-            return Result.BadSyntax;
-        ReadOnlySpan<byte> host = uri.Slice(colon + 3);
-        int end = host.IndexOf((byte)':');
-        if (end < 0)
-            end = host.IndexOf((byte)'/');
-        if (end >= 0)
-            host = host.Slice(0, end);
-        if (host.IsEmpty)
+        if (!UriHost(uri, out ReadOnlySpan<byte> host))
             return Result.BadSyntax;
         if (b.Length > 0 && b[0] == '.')
         {
@@ -400,6 +393,63 @@ internal static class NameConstraints
                 ? Result.Ok : Result.NotPermitted;
         }
         return SameIgnoringCase(host, b) ? Result.Ok : Result.NotPermitted;
+    }
+
+    // OSSL_parse_url as nc_uri uses it: "scheme://[userinfo@]host[:port]"
+    // then nothing or '/', '?' or '#'. The text ends at a NUL (strndup).
+    // The userinfo runs to the first '@' anywhere after "://"; the host to
+    // the first ':', else the first '/', else '?', else '#' (not the
+    // earliest of them); an IPv6 host is "[...]". False where OpenSSL's
+    // parse fails or there is no scheme.
+    static bool UriHost(ReadOnlySpan<byte> uri, out ReadOnlySpan<byte> host)
+    {
+        host = default;
+        int nul = uri.IndexOf((byte)0);
+        if (nul >= 0)
+            uri = uri.Slice(0, nul);
+        int schemeEnd = uri.IndexOf("://"u8);
+        if (schemeEnd <= 0)
+            return false; // no "://" (no scheme), or an empty scheme
+        ReadOnlySpan<byte> rest = uri.Slice(schemeEnd + 3);
+        int at = rest.IndexOf((byte)'@');
+        if (at >= 0)
+            rest = rest.Slice(at + 1);
+        int hostEnd;
+        if (rest.Length > 0 && rest[0] == '[')
+        {
+            int close = rest.Slice(1).IndexOf((byte)']');
+            if (close < 0)
+                return false;
+            hostEnd = close + 2;
+        }
+        else
+        {
+            hostEnd = rest.IndexOf((byte)':');
+            if (hostEnd < 0)
+                hostEnd = rest.IndexOf((byte)'/');
+            if (hostEnd < 0)
+                hostEnd = rest.IndexOf((byte)'?');
+            if (hostEnd < 0)
+                hostEnd = rest.IndexOf((byte)'#');
+            if (hostEnd < 0)
+                hostEnd = rest.Length;
+        }
+        host = rest.Slice(0, hostEnd);
+        ReadOnlySpan<byte> after = rest.Slice(hostEnd);
+        if (after.Length > 0 && after[0] == ':')
+        {
+            // A decimal port up to 65535, right after the ':'.
+            int digits = 0, port = 0;
+            while (digits < after.Length - 1 && after[1 + digits] >= '0' && after[1 + digits] <= '9')
+            {
+                port = Math.Min(port * 10 + (after[1 + digits] - '0'), 65536);
+                digits++;
+            }
+            if (digits == 0 || port > 65535)
+                return false;
+            after = after.Slice(1 + digits);
+        }
+        return after.IsEmpty || after[0] == '/' || after[0] == '?' || after[0] == '#';
     }
 
     // nc_ip: base is an address and a mask of the same length.

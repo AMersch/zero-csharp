@@ -1117,7 +1117,7 @@ check_dispatch_stub() {
             status=1
         fi
     done
-    symbols=$(nm bin/Minimal)
+    symbols=$(nm bin/Minimal) || return 1
     for helper in RhpNewFast RhpResolveInterfaceMethod RhpThrowEx; do
         if grep -q " $helper\$" <<< "$symbols"; then
             echo "FAIL helpers on demand: $helper in Minimal, which doesn't call it"

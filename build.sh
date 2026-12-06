@@ -102,6 +102,7 @@ SMALL_SAMPLES=(
     SmallParsing
     SmallGuids
     SmallGuidParsing
+    SmallUtf8Parsing
     SmallKeys
     SmallFibers
     SmallChannels

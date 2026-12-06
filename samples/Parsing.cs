@@ -50,9 +50,27 @@ public static class Program
     static void Bits(string text, Half value, ushort expected) =>
         Check($"{text} is 0x{expected:X4}, got 0x{BitConverter.HalfToUInt16Bits(value):X4}", BitConverter.HalfToUInt16Bits(value) == expected);
 
+    // Whether body throws a TException with this message. WebAssembly can't
+    // catch a throw (Catch.Run, as test.sh's NOT_WASM says), so there these
+    // checks pass without running.
+    static bool Throws<TException>(Action body, string message) where TException : Exception =>
+        OperatingSystem.IsWasi() || Catch.Run(body) is TException e && e.Message == message;
+
     // Text the optimizer can't see through.
     static bool s_never;
     [MethodImpl(MethodImplOptions.NoInlining)] static string T(string text) => s_never ? "" : text;
+
+    // UTF-8 longer than the 128 bytes parsing decodes on the stack: 150
+    // spaces, then the text, a byte a char ('\u00FF' is a byte that isn't
+    // UTF-8).
+    const int Pad = 150;
+    static byte[] Long(string text)
+    {
+        var bytes = new byte[Pad + text.Length];
+        for (int i = 0; i < bytes.Length; i++)
+            bytes[i] = i < Pad ? (byte)' ' : (byte)text[i - Pad];
+        return bytes;
+    }
 
     public static int Main()
     {
@@ -102,6 +120,49 @@ public static class Program
             && sbyte.Parse(T("10000000"), NumberStyles.BinaryNumber) == sbyte.MinValue);
         Check("trailing nulls", int.Parse(T("7\0\0")) == 7);
         Check("a span", int.Parse(T("x=99").AsSpan(2)) == 99);
+        Check("20 digits past ulong", !ulong.TryParse(T("99999999999999999999"), out _)
+            && !ulong.TryParse(T("18446744073709551620"), out _));
+        Check("UTF-8", int.Parse("-42"u8) == -42 && int.Parse(" 7 "u8) == 7
+            && !int.TryParse("4x"u8, out int fromBytes) && fromBytes == 0
+            && !int.TryParse(new byte[] { 0x34, 0xFF }, out _));
+        Check("UTF-8, every type", sbyte.Parse("-128"u8) == sbyte.MinValue
+            && byte.Parse("255"u8) == 255 && short.Parse("-32768"u8) == short.MinValue
+            && ushort.Parse("65535"u8) == ushort.MaxValue && uint.Parse("4294967295"u8) == uint.MaxValue
+            && long.Parse("-9223372036854775808"u8) == long.MinValue
+            && ulong.Parse("18446744073709551615"u8) == ulong.MaxValue
+            && nint.Parse("-5"u8) == -5 && nuint.Parse("5"u8) == 5);
+        Check("UTF-8 styles", int.Parse("ff"u8, NumberStyles.HexNumber) == 255
+            && int.Parse("1,234"u8, NumberStyles.Number, null) == 1234
+            && int.TryParse("(42)"u8, NumberStyles.AllowParentheses, null, out fromBytes) && fromBytes == -42);
+        Check("UTF-8 FormatException", Throws<FormatException>(() => int.Parse("4x"u8),
+            "The input string '4x' was not in a correct format."));
+        Check("UTF-8 OverflowException", Throws<OverflowException>(() => ushort.Parse("65536"u8),
+            "Value was either too large or too small for a UInt16."));
+        // Bytes that aren't UTF-8 aren't quoted.
+        Check("not UTF-8", Throws<FormatException>(() => int.Parse(new byte[] { 0x34, 0xFF }),
+                "Input string was not in a correct format.")
+            && Throws<FormatException>(() => double.Parse(new byte[] { 0x34, 0xFF }),
+                "Input string was not in a correct format."));
+        Check("UTF-8 past 128 bytes", int.Parse(Long("42")) == 42
+            && int.Parse(Long("1,234"), NumberStyles.Number, null) == 1234
+            && !int.TryParse(Long("4x"), NumberStyles.Number, null, out fromBytes) && fromBytes == 0
+            && Throws<FormatException>(() => int.Parse(Long("4x"), NumberStyles.Number, null),
+                "The input string '" + new string(' ', Pad) + "4x' was not in a correct format.")
+            && Throws<FormatException>(() => int.Parse(Long("4\u00FF"), NumberStyles.Number, null),
+                "Input string was not in a correct format."));
+        // .NET compares UTF-8 bytes, so bytes that aren't UTF-8 match no
+        // symbol, not even one that is U+FFFD, which they decode to.
+        var replacementSign = new NumberFormatInfo { NegativeSign = "\uFFFD" };
+        byte[] badSign = { 0xFF, 0x31 };
+        Check("bytes that aren't UTF-8 are no sign",
+            int.TryParse("\uFFFD1"u8, NumberStyles.Integer, replacementSign, out fromBytes) && fromBytes == -1
+            && !int.TryParse(badSign, NumberStyles.Integer, replacementSign, out fromBytes) && fromBytes == 0
+            && !int.TryParse(badSign, replacementSign, out fromBytes)
+            && !int.TryParse(badSign, NumberStyles.Number, replacementSign, out fromBytes)
+            && !double.TryParse(badSign, NumberStyles.Float, replacementSign, out double badDouble) && badDouble == 0
+            && !decimal.TryParse(badSign, NumberStyles.Number, replacementSign, out decimal badDecimal) && badDecimal == 0
+            && Throws<FormatException>(() => int.Parse(badSign, NumberStyles.Integer, replacementSign),
+                "Input string was not in a correct format."));
         Section("integers");
 
         // docs:doubles
@@ -138,6 +199,10 @@ public static class Program
         Bits("halfway above 1", double.Parse(T(halfway)), 0x3FF0000000000000UL);
         Bits("a hair above halfway", double.Parse(T(new StringBuilder(halfway).Append('0', 760).Append('1').ToString())), 0x3FF0000000000001UL);
         Bits("NaN", double.Parse(T("nan")), 0xFFF8000000000000UL);
+        Check("UTF-8", double.Parse("1,000.5"u8) == 1000.5 && float.Parse("0.1"u8) == 0.1f
+            && Half.Parse("1.5"u8) == (Half)1.5 && !double.TryParse("2.5.1"u8, out _)
+            && double.IsNaN(double.Parse("NaN"u8)));
+        Check("UTF-8 past 128 bytes", double.Parse(Long("1.5")) == 1.5 && !double.TryParse(Long("1.5x"), out _));
         Bits("+Infinity", double.Parse(T(" +infinity ")), 0x7FF0000000000000UL);
         Bits("parentheses and currency", double.Parse(T("(\u00A41,234.50)"), NumberStyles.Currency), 0xC0934A0000000000UL);
         Check("no thousands in Float", !double.TryParse(T("1,000"), NumberStyles.Float, null, out _));
@@ -193,6 +258,11 @@ public static class Program
         Check("1e-40 is 0 at scale 28", decimal.GetBits(decimal.Parse(T("1e-40"), NumberStyles.Float))[3] == 28 << 16);
         Check("a span", decimal.Parse(T("x=1.5").AsSpan(2)) == 1.5m);
         Check("UTF-8", decimal.Parse("12.5"u8) == 12.5m && !decimal.TryParse("1x"u8, out _));
+        Check("UTF-8 past 128 bytes", decimal.Parse(Long("2.5")) == 2.5m && !decimal.TryParse(Long("2.5x"), out _));
+        Check("not UTF-8", Throws<FormatException>(() => decimal.Parse(new byte[] { 0x31, 0xC0 }),
+                "Input string was not in a correct format.")
+            && Throws<FormatException>(() => decimal.Parse("1x"u8),
+                "The input string '1x' was not in a correct format."));
         Check("TryParse sets 0", !decimal.TryParse(T("abc"), out decimal none) && none == 0m);
         Section("decimal");
 

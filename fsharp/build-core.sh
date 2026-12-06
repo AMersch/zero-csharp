@@ -60,6 +60,18 @@ dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:
     "$here/core/event.fs" "$here/core/seqcore.fs" "$here/core/seq.fs" "$here/core/collections.fs" "$here/core/map.fs" "$here/core/set.fs" "$here/core/string.fs" "$here/core/option.fs" "$here/core/lazy.fs" \
     "$here/core/nativeptr.fs" "$here/core/printf.fs"
 
+# Explicit type arguments (Array.zeroCreate<int>) must compile without FS0686,
+# and bind in the standard FSharp.Core's order (check/TypeArgs.fs and
+# check/TyparOrder.fsx say why).
+echo "[check] explicit type arguments"
+check=$(mktemp -d)
+trap 'rm -rf "$check"' EXIT
+dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:netcore --reflectionfree \
+    --warnaserror+:686 --nowarn:3370 --target:library \
+    -r:"$out/System.Runtime.dll" -r:"$out/System.Runtime.Extensions.dll" -r:"$out/FSharp.Core.dll" \
+    --out:"$check/TypeArgs.dll" "$here/check/TypeArgs.fs"
+dotnet "$ZERO_FSHARP_SDK/FSharp/fsi.dll" --quiet "$here/check/TyparOrder.fsx" "$ZERO_FSHARP_SDK/FSharp/FSharp.Core.dll" "$out/FSharp.Core.dll"
+
 # printf and the others: a library of their own (see printf/Printf.fs), as
 # any F# library, against FSharp.Core and lib/ (Out, and the scratch arena it
 # formats in). Next to lib, as FSharp.Control below is: its signatures name
@@ -84,7 +96,8 @@ dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:
 
 # Thoth.Json (thoth/): JSON decoders and encoders for F#, on lib/'s
 # JsonDocument and Utf8JsonWriter. Next to lib, as FSharp.Control is, for the
-# same reason. ZERO leaves out what zerocore can't do (thoth/adapt-thoth.py).
+# same reason. ZERO without ZERO_DOTNET (zero mode) leaves out what
+# zerocore can't do (thoth/adapt-thoth.py).
 thoth=$(dirname "$lib")/Thoth.Json.dll
 echo "[fsc]   fsharp/thoth/ -> $thoth"
 dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:netcore \

@@ -286,14 +286,12 @@ namespace System.Numerics.Tensors
 
         private static nint CheckedShapeMultiply(nint left, nint right)
         {
-            try
-            {
-                return checked(left * right);
-            }
-            catch (OverflowException)
-            {
+            // .NET 11 catches checked()'s OverflowException and throws this
+            // instead; a catch never runs in zero mode, so test first. Both
+            // are never negative: lengths and strides are checked before.
+            if (left != 0 && right > nint.MaxValue / left)
                 throw new ArgumentOutOfRangeException();
-            }
+            return left * right;
         }
 
         internal static nint GetProduct(ReadOnlySpan<nint> lengths)
@@ -314,14 +312,10 @@ namespace System.Numerics.Tensors
 
         private static nint CheckedShapeAdd(nint left, nint right)
         {
-            try
-            {
-                return checked(left + right);
-            }
-            catch (OverflowException)
-            {
+            // As above.
+            if (right > nint.MaxValue - left)
                 throw new ArgumentOutOfRangeException();
-            }
+            return left + right;
         }
 
         private TensorShape(nint flattenedLength, nint linearLength, scoped ReadOnlySpan<nint> lengths, scoped ReadOnlySpan<nint> strides, TensorFlags flags)

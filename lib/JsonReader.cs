@@ -872,17 +872,25 @@ namespace System.Text.Json
             if (!utf8Text.StartsWith(value.Slice(0, escape)))
                 return false;
             CheckEscapedSurrogates(value);
-            byte[] bytes = new byte[value.Length];
+            // Unescaped text is shorter than the escaped: on the stack when
+            // short, so a lookup in a loop doesn't fill the arena.
+            Span<byte> bytes = value.Length <= 256 ? stackalloc byte[value.Length] : new byte[value.Length];
             TryUnescapeUtf8(value, bytes, out int count, out _, checkUtf8: false);
-            return new ReadOnlySpan<byte>(bytes, 0, count).SequenceEqual(utf8Text);
+            return bytes.Slice(0, count).SequenceEqual(utf8Text);
         }
 
         /// <summary>Whether the string or property name, unescaped, is <paramref name="text"/>.</summary>
         public readonly bool ValueTextEquals(ReadOnlySpan<char> text)
         {
             CheckComparable();
-            // As UTF-8; text that isn't valid UTF-16 matches nothing.
-            byte[] utf8 = new byte[text.Length * 3];
+            ReadOnlySpan<byte> value = ValueSpan;
+            if (!_escaped)
+                return Utf8EqualsUtf16(value, text);
+            // As UTF-8, then as the bytes are compared (which turns down text
+            // that can't match before it looks at the escapes, as .NET does);
+            // text that isn't valid UTF-16 matches nothing.
+            int max = text.Length * 3;
+            Span<byte> utf8 = max <= 256 ? stackalloc byte[max] : new byte[max];
             int n = 0;
             for (int i = 0; i < text.Length; i++)
             {
@@ -899,7 +907,42 @@ namespace System.Text.Json
                 else if (cp < 0x10000) { utf8[n++] = (byte)(0xE0 | (cp >> 12)); utf8[n++] = (byte)(0x80 | ((cp >> 6) & 0x3F)); utf8[n++] = (byte)(0x80 | (cp & 0x3F)); }
                 else { utf8[n++] = (byte)(0xF0 | (cp >> 18)); utf8[n++] = (byte)(0x80 | ((cp >> 12) & 0x3F)); utf8[n++] = (byte)(0x80 | ((cp >> 6) & 0x3F)); utf8[n++] = (byte)(0x80 | (cp & 0x3F)); }
             }
-            return ValueTextEquals(new ReadOnlySpan<byte>(utf8, 0, n));
+            return ValueTextEquals(utf8.Slice(0, n));
+        }
+
+        // Whether UTF-8 text is the UTF-16 text, compared one code point
+        // at a time, without a copy. Text that isn't valid UTF-16 matches
+        // nothing.
+        internal static bool Utf8EqualsUtf16(ReadOnlySpan<byte> utf8, ReadOnlySpan<char> text)
+        {
+            if (utf8.Length < text.Length || utf8.Length > text.Length * 3)
+                return false;
+            int n = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                int cp = text[i];
+                if (char.IsSurrogate(text[i]))
+                {
+                    if (!char.IsHighSurrogate(text[i]) || i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1]))
+                        return false;
+                    cp = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                int length = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+                if (n + length > utf8.Length)
+                    return false;
+                bool same = length switch
+                {
+                    1 => utf8[n] == cp,
+                    2 => utf8[n] == (byte)(0xC0 | (cp >> 6)) && utf8[n + 1] == (byte)(0x80 | (cp & 0x3F)),
+                    3 => utf8[n] == (byte)(0xE0 | (cp >> 12)) && utf8[n + 1] == (byte)(0x80 | ((cp >> 6) & 0x3F)) && utf8[n + 2] == (byte)(0x80 | (cp & 0x3F)),
+                    _ => utf8[n] == (byte)(0xF0 | (cp >> 18)) && utf8[n + 1] == (byte)(0x80 | ((cp >> 12) & 0x3F)) && utf8[n + 2] == (byte)(0x80 | ((cp >> 6) & 0x3F)) && utf8[n + 3] == (byte)(0x80 | (cp & 0x3F)),
+                };
+                if (!same)
+                    return false;
+                n += length;
+            }
+            return n == utf8.Length;
         }
 
         /// <summary>Whether the string or property name, unescaped, is <paramref name="text"/>.</summary>

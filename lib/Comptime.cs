@@ -29,7 +29,10 @@
 // recursion, more than 100,000 IL instructions, and arrays of more than
 // 8,192 elements. The instruction count is per type and includes the static
 // constructors of the types it reads, which ILC runs again inside this one
-// (TypePreinit's TryGetNestedPreinitResult doesn't reset the counter). For
+// (TypePreinit's TryGetNestedPreinitResult doesn't reset the counter). Each
+// element read from a span is a call it counts, about 35 instructions in a
+// simple loop, so a few thousand reads run out; an array a method returns
+// new costs a few per read, up to its 8,192 elements. For
 // another type's array's Length, ILC says only "Invalid IL or CLR metadata"
 // (its ldlen handles no such array). ZERO017 says what each reason means and
 // quotes ILC's own words (bflat --verbose). Within that, loops, calls, arrays

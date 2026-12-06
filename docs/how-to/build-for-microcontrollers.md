@@ -206,8 +206,10 @@ itself, at 150 MHz from its 12 MHz crystal, and talks over a serial console inst
 - **Console:** UART0, 115200 baud, on GP0 (TX, pin 1) and GP1 (RX, pin 2), with GND on pin 3. The
   Raspberry Pi Debug Probe has a UART port for exactly this; any 3.3 V USB-serial adapter works too.
   What you type is echoed, backspace works, and Ctrl-D on an empty line ends the input.
-- **No files and no arguments:** there is no host to keep them. `File.Open` fails, as it would on a
-  full disk.
+- **No files:** there is no host to keep them. `File.Open` fails, as it would on a full disk.
+- **Arguments:** a board has no command line, so `run.sh` writes the arguments into a copy of the
+  program before installing it (`./run.sh --pico2 --board PicoHardware button`). A `.uf2` copied by
+  hand runs with none.
 - **The end:** the program prints `--- exit code N ---` and the core stops.
 
 To install a program, hold BOOTSEL while plugging the Pico 2 in, so that it shows up as a drive named
@@ -219,7 +221,8 @@ screen /dev/cu.usbmodem* 115200     # to type to a program, such as Quiz
 ```
 
 With a Debug Probe wired to the Pico 2's debug pins, `run.sh` writes the program over it with OpenOCD
-(`brew install open-ocd`), and no button is needed.
+and no button is needed. OpenOCD 0.12.0, the last release, predates the RP2350: install a newer
+one (`brew install --HEAD open-ocd` builds the current source, which has it).
 
 Without a board, [Wokwi](https://wokwi.com)'s simulated Pico 2 runs the same file. It needs a free
 Wokwi CI token, and the script downloads Wokwi's command-line tool on first use:
@@ -234,9 +237,60 @@ three bugs. Not for arithmetic: Wokwi gets `double` division wrong in the last b
 Collections differs), while QEMU runs the same code correctly. Blink, Llama and most samples print
 exactly what they print in QEMU.
 
-This part hasn't met a real board yet. The switch to 150 MHz changes the flash interface's timing
-too; if a board stays silent, `PICO2_CLOCK=12 ./build.sh --pico2` keeps it on its crystal, which
-tells a clock problem from a wiring one.
+Blink, Pins and PicoHardware's button pass on a real Pico 2 (an RP2350 of stepping A2), installed
+both ways: from the RP2350 drive and over a Debug Probe. The switch
+to 150 MHz changes the flash interface's timing too; if a board stays silent,
+`PICO2_CLOCK=12 ./build.sh --pico2` keeps it on its crystal, which tells a clock problem from a
+wiring one.
+
+## Debug on a Pico 2
+
+A program on a board can't be stopped from a print statement: to see why a value is wrong, you want to
+stop it at a line, step, and look at its variables. The Debug Probe does that over the Pico 2's
+3-pin debug connector (SWD), and VS Code drives it as it drives a debugger on the Mac.
+
+```text
+  Mac ──USB── Debug Probe  D ──(3-pin cable)── Pico 2 DEBUG    stop, step, read memory
+                           U ──(3 wires)────── GP0 GP1 GND     the console
+  Mac ──USB── Pico 2                                           power
+```
+
+What's needed, besides the wiring:
+
+- **OpenOCD with RP2350 support.** Its last release, 0.12.0, predates the chip:
+  `brew install --HEAD open-ocd` builds the current source, which has it.
+- **A GDB for Arm:** `brew install arm-none-eabi-gdb`.
+- **VS Code's [Cortex-Debug](https://marketplace.visualstudio.com/items?itemName=marus25.cortex-debug)
+  extension.**
+
+Then build with debug information and start the repository's launch entry, **Debug Blink on a Pico 2
+(Debug Probe)**: it builds Blink so, writes it to flash over the probe, and stops at `Main`.
+Breakpoints go on C# lines, and the call stack shows an interrupt handler under the code it
+interrupted.
+
+```bash
+ARM_DEBUG=1 ./build.sh --pico2 Blink   # what the launch entry runs first
+```
+
+`ARM_DEBUG=1` has the compiler write line and variable information (ILC `-g`), which costs some flash,
+as less gets inlined: Blink grows by 752 bytes, about 2.6%. Without it, programs are as before.
+
+Static fields need one more step, because the compiler leaves them out of that information. Next to
+each program, the build writes `<Sample>.statics.elf`, only for the debugger: each class's statics,
+at the addresses the compiler's layout gives them. Watch them by name, as
+`BlinkSample::Program::s_ticks`, or plain `s_ticks` when no other class has a field of that name
+(that is also what hovering shows). A string shows its characters, an array its `Length` and
+`Items`: `*s_words->Items[0]`.
+
+Not described there:
+
+- statics of generic classes (`Comparer<string>`), and of the classes the compiler makes (`<>c`);
+- the fields after one whose type isn't worked out: a generic struct, or a struct with references,
+  which the compiler lays out as it likes. A wrong guess would show a believable wrong number, so
+  these are left out instead.
+
+The program is still optimized, so stepping can jump between lines, and a local can show as
+unavailable where the compiler keeps it in no fixed place.
 
 ## float, not double
 

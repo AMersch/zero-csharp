@@ -45,6 +45,17 @@ ok   which throws InvalidCastException for an item that isn't a string
 ok   copying a string[] into an object[] works, as in .NET
 ok   and an object[] of strings into an IComparable[]
 ok   but a string[] into an int[] throws ArrayTypeMismatchException
+ok   Encoding.GetEncoding with a name it doesn't know throws ArgumentException
+ok   with "utf-7", NotSupportedException
+ok   and with its alias "x-unicode-2-0-utf-7"
+ok   "ucs-4" isn't a name .NET's GetEncoding knows: ArgumentException
+ok   but "x-unicode-1-1-utf-8" is UTF-8
+ok   with a code page it has no data for, NotSupportedException
+ok   with UTF-7's code page, NotSupportedException
+ok   with code page 42, ArgumentException
+ok   with one outside 0 to 65535, ArgumentOutOfRangeException
+ok   and code page 0 is Encoding.Default
+ok   a tensor shape whose size overflows throws ArgumentOutOfRangeException
 ok   an int*[] isn't an object[]
 ok   and storing one in an object[][] throws ArrayTypeMismatchException
 ok   a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException

@@ -1936,16 +1936,19 @@ test_zero_targets_library() {
     # Installed: in a zero program, and in a .NET program without the zero SDK.
     mkdir -p "$dir/PkgZero" "$dir/PkgPlain"
     echo 'printfn "%s" (Greeting.hello "package")' | tee "$dir/PkgZero/Program.fs" > "$dir/PkgPlain/Program.fs"
+    # ZERO only where the zero SDK builds (F# has no #error: a type error).
+    printf 'module Check\n#if ZERO\nlet zeroDefined : int = "ZERO in a plain .NET build"\n#endif\n' > "$dir/PkgPlain/Check.fs"
+    printf 'module Check\n#if !ZERO\nlet zeroMissing : int = "no ZERO in a zero build"\n#endif\n' > "$dir/PkgZero/Check.fs"
     cat > "$dir/PkgZero/PkgZero.fsproj" <<EOF2
 <Project Sdk="ZeroCSharp.Sdk/$VERSION">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
-  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+  <ItemGroup><Compile Include="Check.fs" /><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
 </Project>
 EOF2
     cat > "$dir/PkgPlain/PkgPlain.fsproj" <<'EOF2'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup>
-  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+  <ItemGroup><Compile Include="Check.fs" /><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
 </Project>
 EOF2
     sed -i.bak "s|</packageSources>|<add key=\"greeting\" value=\"$(native_path "$WORK/zerotargets-feed")\" /></packageSources>|" "$dir/nuget.config" && rm -f "$dir/nuget.config.bak"
@@ -4012,8 +4015,9 @@ EOF
 
 # [Comptime]'s limits a user found one build at a time: an element's address,
 # another type's static array (whose Length ILC reports only as "Invalid IL"),
-# and the 100,000-instruction count, which includes the static constructors
-# of the types read. Each ZERO017 says what stopped ILC and what to do, and
+# the 100,000-instruction count, which includes the static constructors
+# of the types read, and a span read element by element, which uses it up
+# far sooner than an array. Each ZERO017 says what stopped ILC and what to do, and
 # quotes ILC; the types that show the way around each are worked out.
 test_comptime_limits() {
     local name="[Comptime] limits" dir type
@@ -4023,7 +4027,8 @@ test_comptime_limits() {
     if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: AddressFails is marked \[Comptime\].*can't take an array element's address.*Span<T>.*(ILC stopped at: Method 'AddressFails.Make()', opcode 'ldelema'.)" "$LOG"; then fail "$name" "no ZERO017 for an element's address"; return; fi
     if ! grep -q "error ZERO017: OtherArrayFails is marked \[Comptime\].*gave up without saying where.*Other.Table.Length.*ReadOnlySpan<T> property.*(ILC stopped at: Method 'OtherArrayFails..cctor()': Invalid IL or CLR metadata.)" "$LOG"; then fail "$name" "no ZERO017 explaining Invalid IL"; return; fi
     if ! grep -q "error ZERO017: BothFails is marked \[Comptime\].*100,000 IL instructions.*includes the static constructors of the other types it reads.*(ILC stopped at: Method 'Work.Loop(int32)': Instruction limit.)" "$LOG"; then fail "$name" "no ZERO017 for the shared instruction count"; return; fi
-    for type in ThroughSpan OtherSpan Half Alone; do
+    if ! grep -q "error ZERO017: SpanLoopFails is marked \[Comptime\].*finished table (not its input).*counted call per element read.*8,192 elements.*static int\[\] Ids() => \[1, 2, 3\];.*once into a local" "$LOG"; then fail "$name" "no ZERO017 for reading a span too often, or without the advice to use an array"; return; fi
+    for type in ThroughSpan OtherSpan Half Alone ArrayLoop; do
         if grep -q "ZERO017: $type " "$LOG"; then fail "$name" "ZERO017 for $type, which ILC works out"; return; fi
     done
     pass "$name"

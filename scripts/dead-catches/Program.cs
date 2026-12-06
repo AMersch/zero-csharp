@@ -7,9 +7,12 @@
 // in #if ZERO_DOTNET, which this doesn't see.
 //
 // Usage: <allowed.txt> <assembly.dll> ...
-// allowed.txt: "Type::Method # why" per line. Fails on a catch block not
-// listed, and on a line that no longer matches one.
+// allowed.txt: "Type::Method(parameter types) # why" per line. Fails on a
+// catch block not listed, on a line that no longer matches one, and on a
+// line given twice. A method in several assemblies (zerocore's builds for
+// each target) is reported once.
 
+using System.Collections.Immutable;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 
@@ -31,7 +34,11 @@ foreach (string raw in File.ReadAllLines(args[0]))
         Console.Error.WriteLine($"{args[0]}: no reason (\" # why\") on: {line}");
         return 2;
     }
-    allowed[line[..hash].Trim()] = line[(hash + 3)..].Trim();
+    if (!allowed.TryAdd(line[..hash].Trim(), line[(hash + 3)..].Trim()))
+    {
+        Console.Error.WriteLine($"{args[0]}: given twice: {line[..hash].Trim()}");
+        return 2;
+    }
 }
 
 var found = new SortedSet<string>(StringComparer.Ordinal);
@@ -45,20 +52,23 @@ foreach (string path in args.Skip(1))
         if (method.RelativeVirtualAddress == 0)
             continue;
         MethodBodyBlock body = pe.GetMethodBody(method.RelativeVirtualAddress);
-        string type = TypeName(reader, method.GetDeclaringType());
+        TypeDefinitionHandle declaring = method.GetDeclaringType();
+        string type = TypeName(reader, declaring);
         // The C# compiler wraps an async method's (or async iterator's) whole
-        // body, MoveNext of its state machine <Name>d__N, in one catch that
-        // hands the exception to SetException. Zero mode reports those
+        // body, MoveNext of its IAsyncStateMachine, in one catch (Exception)
+        // that hands the exception to SetException. Zero mode reports those
         // throws through Catch.RunStep instead: that outermost catch is
-        // expected. A catch written in the method is still reported.
+        // expected. A catch written in the method is still reported, and so
+        // is any catch in an iterator's MoveNext (the compiler adds none).
         int skip = -1;
-        if (reader.GetString(method.Name) == "MoveNext" && type.Contains("+<", StringComparison.Ordinal))
+        if (reader.GetString(method.Name) == "MoveNext" && IsAsyncStateMachine(reader, declaring))
         {
             int longest = -1;
             for (int i = 0; i < body.ExceptionRegions.Length; i++)
             {
                 ExceptionRegion r = body.ExceptionRegions[i];
-                if (r.Kind == ExceptionRegionKind.Catch && r.TryLength > longest)
+                if (r.Kind == ExceptionRegionKind.Catch && r.TryLength > longest
+                    && HandleName(reader, r.CatchType) == "System.Exception")
                 {
                     longest = r.TryLength;
                     skip = i;
@@ -70,7 +80,8 @@ foreach (string path in args.Skip(1))
             ExceptionRegion region = body.ExceptionRegions[i];
             if (i != skip && region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter)
             {
-                found.Add(type + "::" + reader.GetString(method.Name));
+                MethodSignature<string> signature = method.DecodeSignature(Names.Instance, null);
+                found.Add(type + "::" + reader.GetString(method.Name) + "(" + string.Join(", ", signature.ParameterTypes) + ")");
                 break;
             }
         }
@@ -106,6 +117,34 @@ else
 }
 return problems == 0 ? 0 : 1;
 
+static bool IsAsyncStateMachine(MetadataReader reader, TypeDefinitionHandle h)
+{
+    foreach (InterfaceImplementationHandle i in reader.GetTypeDefinition(h).GetInterfaceImplementations())
+    {
+        if (HandleName(reader, reader.GetInterfaceImplementation(i).Interface)
+            == "System.Runtime.CompilerServices.IAsyncStateMachine")
+            return true;
+    }
+    return false;
+}
+
+static string HandleName(MetadataReader reader, EntityHandle h) => h.Kind switch
+{
+    HandleKind.TypeDefinition => TypeName(reader, (TypeDefinitionHandle)h),
+    HandleKind.TypeReference => RefName(reader, (TypeReferenceHandle)h),
+    _ => "",
+};
+
+static string RefName(MetadataReader reader, TypeReferenceHandle h)
+{
+    TypeReference type = reader.GetTypeReference(h);
+    string name = reader.GetString(type.Name);
+    if (type.ResolutionScope.Kind == HandleKind.TypeReference)
+        return RefName(reader, (TypeReferenceHandle)type.ResolutionScope) + "+" + name;
+    string ns = reader.GetString(type.Namespace);
+    return ns.Length == 0 ? name : ns + "." + name;
+}
+
 static string TypeName(MetadataReader reader, TypeDefinitionHandle h)
 {
     TypeDefinition type = reader.GetTypeDefinition(h);
@@ -115,4 +154,27 @@ static string TypeName(MetadataReader reader, TypeDefinitionHandle h)
         return TypeName(reader, outer) + "+" + name;
     string ns = reader.GetString(type.Namespace);
     return ns.Length == 0 ? name : ns + "." + name;
+}
+
+// Parameter types as names, for telling overloads apart: enough to be
+// unique and readable, not C# syntax.
+sealed class Names : ISignatureTypeProvider<string, object>
+{
+    public static readonly Names Instance = new Names();
+    public string GetPrimitiveType(PrimitiveTypeCode code) => code.ToString();
+    public string GetTypeFromDefinition(MetadataReader reader, TypeDefinitionHandle h, byte kind) => Short(reader.GetString(reader.GetTypeDefinition(h).Name));
+    public string GetTypeFromReference(MetadataReader reader, TypeReferenceHandle h, byte kind) => Short(reader.GetString(reader.GetTypeReference(h).Name));
+    public string GetTypeFromSpecification(MetadataReader reader, object context, TypeSpecificationHandle h, byte kind)
+        => reader.GetTypeSpecification(h).DecodeSignature(this, context);
+    public string GetSZArrayType(string element) => element + "[]";
+    public string GetArrayType(string element, ArrayShape shape) => element + "[" + new string(',', shape.Rank - 1) + "]";
+    public string GetByReferenceType(string element) => "ref " + element;
+    public string GetPointerType(string element) => element + "*";
+    public string GetPinnedType(string element) => element;
+    public string GetGenericInstantiation(string generic, ImmutableArray<string> arguments) => generic + "<" + string.Join(",", arguments) + ">";
+    public string GetGenericTypeParameter(object context, int index) => "!" + index;
+    public string GetGenericMethodParameter(object context, int index) => "!!" + index;
+    public string GetFunctionPointerType(MethodSignature<string> signature) => "fnptr";
+    public string GetModifiedType(string modifier, string unmodified, bool isRequired) => unmodified;
+    static string Short(string name) { int tick = name.IndexOf('`'); return tick < 0 ? name : name[..tick]; }
 }

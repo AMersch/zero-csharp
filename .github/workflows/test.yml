@@ -217,23 +217,6 @@ jobs:
       - name: Cryptography and TLS against .NET and RFC 8448
         working-directory: zero-csharp
         run: scripts/crypto-fuzz/fuzz-crypto.sh 3000
-      # Statics zerocore and lib/ fill on first use, outside a static
-      # constructor and ObjectAllocator.Lasting(): filled for the first time
-      # inside an object scope, they'd point into memory the scope frees.
-      # Also instance fields filled with a new object after construction,
-      # outside the owner's home allocator (scripts/static-stores/Fields.cs).
-      # Reads the IL ./test.sh built (scripts/static-stores).
-      - name: Statics and fields filled on first use
-        if: matrix.arch == 'x64'
-        working-directory: zero-csharp
-        run: scripts/static-stores/check.sh
-      # Catch blocks zerocore and lib/ compile for zero mode, where a throw
-      # never reaches one: code that silently never runs, usually ported
-      # from .NET (scripts/dead-catches). Reads the IL ./test.sh built.
-      - name: Catch blocks that never run
-        if: matrix.arch == 'x64'
-        working-directory: zero-csharp
-        run: scripts/dead-catches/check.sh
       # lib/Rp2350Registers.cs is what scripts/svd2cs/generate.sh writes from
       # the pinned SVD, and every block address, register offset and field
       # in it matches the pico-sdk's hardware/regs headers.
@@ -257,6 +240,26 @@ jobs:
           sudo apt-get install -y --no-install-recommends llvm
           ./build.sh --il
           scripts/shim-coverage/check.sh
+      # Statics zerocore and lib/ fill on first use, outside a static
+      # constructor and ObjectAllocator.Lasting(): filled for the first time
+      # inside an object scope, they'd point into memory the scope frees.
+      # Also instance fields filled with a new object after construction,
+      # outside the owner's home allocator (scripts/static-stores/Fields.cs).
+      # Reads the IL the step above built with ./build.sh --il: not ./test.sh's
+      # bin, which the steps after the test rebuilt with ZERO_* switches
+      # (ZERO_TEST_HOOKS compiles other #if code) (scripts/static-stores).
+      - name: Statics and fields filled on first use
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/static-stores/check.sh
+      # Catch blocks zerocore and lib/ compile for zero mode, where a throw
+      # never reaches one: code that silently never runs, usually ported
+      # from .NET (scripts/dead-catches). Reads the same IL, every zerocore
+      # build (one per kind of target) included.
+      - name: Catch blocks that never run
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/dead-catches/check.sh
       - name: TLS against OpenSSL
         working-directory: zero-csharp
         env:

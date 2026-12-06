@@ -15,25 +15,25 @@ namespace Microsoft.FSharp.Core
     module Operators =
 
         [<CompiledName("Unbox")>]
-        let inline unbox (value: obj) = UnboxGeneric(value)
+        let inline unbox<'T> (value: obj) : 'T = UnboxGeneric(value)
 
         [<CompiledName("Box")>]
-        let inline box (value: 'T) = (# "box !0" type ('T) value : obj #)
+        let inline box<'T> (value: 'T) = (# "box !0" type ('T) value : obj #)
 
         [<CompiledName("TryUnbox")>]
-        let inline tryUnbox (value:obj) =
+        let inline tryUnbox<'T> (value: obj) : 'T option =
             match value with
             | :? 'T as v -> Some v
             | _ -> None
 
         [<CompiledName("IsNull")>]
-        let inline isNull (value : 'T when 'T : null) =
+        let inline isNull<'T when 'T: null> (value: 'T) =
             match box value with
             | null -> true
             | _ -> false
 
         [<CompiledName("Raise")>]
-        let inline raise (exn: exn) = (# "throw" exn : 'T #)
+        let inline raise<'T> (exn: exn) = (# "throw" exn : 'T #)
 
         [<CompiledName("Not")>]
         let inline not (value: bool) = (# "ceq" value false : bool #)
@@ -54,25 +54,25 @@ namespace Microsoft.FSharp.Core
         let inline (<>) x y = not (GenericEquality x y)
 
         [<CompiledName("Compare")>]
-        let inline compare (e1: 'T) (e2: 'T) = GenericComparison e1 e2
+        let inline compare<'T when 'T: comparison> (e1: 'T) (e2: 'T) = GenericComparison e1 e2
 
         [<CompiledName("Max")>]
-        let inline max e1 e2 = if GenericLessThan e1 e2 then e2 else e1
+        let inline max<'T when 'T: comparison> (e1: 'T) (e2: 'T) = if GenericLessThan e1 e2 then e2 else e1
 
         [<CompiledName("Min")>]
-        let inline min e1 e2 = if GenericLessThan e1 e2 then e1 else e2
+        let inline min<'T when 'T: comparison> (e1: 'T) (e2: 'T) = if GenericLessThan e1 e2 then e1 else e2
 
         [<CompiledName("FailWith")>]
-        let inline failwith message = raise (Failure(message))
+        let inline failwith<'T> (message: string) : 'T = raise (Failure(message))
 
         [<CompiledName("InvalidArg")>]
-        let inline invalidArg (argumentName:string) (message:string) = raise (new ArgumentException(message))
+        let inline invalidArg<'T> (argumentName: string) (message: string) : 'T = raise (new ArgumentException(message))
 
         [<CompiledName("NullArg")>]
-        let inline nullArg (argumentName:string) = raise (new ArgumentNullException(argumentName))
+        let inline nullArg<'T> (argumentName: string) : 'T = raise (new ArgumentNullException(argumentName))
 
         [<CompiledName("InvalidOp")>]
-        let inline invalidOp message = raise (InvalidOperationException(message))
+        let inline invalidOp<'T> (message: string) : 'T = raise (InvalidOperationException(message))
 
         [<CompiledName("Infinity")>]
         let infinity = Double.PositiveInfinity
@@ -89,24 +89,24 @@ namespace Microsoft.FSharp.Core
         /// Ends the program with an exit code, as Environment.Exit does: output
         /// is flushed and the hooks the program added run first.
         [<CompiledName("Exit")>]
-        let exit (exitcode: int) : 'T =
+        let exit<'T> (exitcode: int) : 'T =
             Environment.Exit(exitcode)
             failwith "Environment.Exit returned"
 
         [<CompiledName("Reraise")>]
-        let inline reraise() = unbox(# "rethrow ldnull" : obj #)
+        let inline reraise<'T> () : 'T = unbox(# "rethrow ldnull" : obj #)
 
         [<CompiledName("Fst")>]
-        let inline fst (a, _) = a
+        let inline fst<'T1, 'T2> ((a, _): 'T1 * 'T2) = a
 
         [<CompiledName("Snd")>]
-        let inline snd (_, b) = b
+        let inline snd<'T1, 'T2> ((_, b): 'T1 * 'T2) = b
 
         [<CompiledName("Ignore")>]
-        let inline ignore _ = ()
+        let inline ignore<'T> (_: 'T) = ()
 
         [<CompiledName("Ref")>]
-        let ref value = { contents = value }
+        let ref<'T> (value: 'T) : 'T ref = { contents = value }
 
         let (:=) cell value = cell.contents <- value
         let (!) cell = cell.contents
@@ -123,16 +123,16 @@ namespace Microsoft.FSharp.Core
         let (^) (s1: string) (s2: string) = String.Concat(s1, s2)
 
         [<CompiledName("DefaultArg")>]
-        let defaultArg arg defaultValue = match arg with None -> defaultValue | Some v -> v
+        let defaultArg<'T> (arg: 'T option) (defaultValue: 'T) = match arg with None -> defaultValue | Some v -> v
 
         [<CompiledName("DefaultValueArg")>]
-        let defaultValueArg arg defaultValue = match arg with ValueNone -> defaultValue | ValueSome v -> v
+        let defaultValueArg<'T> (arg: 'T voption) (defaultValue: 'T) = match arg with ValueNone -> defaultValue | ValueSome v -> v
 
         [<CompiledName("Identity")>]
-        let id x = x
+        let id<'T> (x: 'T) = x
 
         [<CompiledName("Hash")>]
-        let inline hash (obj: 'T) = GenericHash obj
+        let inline hash<'T when 'T: equality> (obj: 'T) = GenericHash obj
 
         [<CompiledName("Sizeof")>]
         let inline sizeof<'T> = (# "sizeof !0" type('T) : int #)
@@ -140,10 +140,10 @@ namespace Microsoft.FSharp.Core
         [<CompiledName("Unchecked.DefaultOf")>]
         let inline defaultof<'T> = (# "ilzero !0" type ('T) : 'T #)
 
-        let inline castToString (x:'T) = (# "" x : string #)
+        let inline castToString<'T> (x:'T) = (# "" x : string #)
 
         [<CompiledName("CreateSequence")>]
-        let seq (sequence: seq<'T>) = sequence
+        let seq<'T> (sequence: seq<'T>) = sequence
 
         [<CompiledName("TypeOf")>]
         let inline typeof<'T> = Type.GetTypeFromHandle((# "ldtoken !0" type('T) : RuntimeTypeHandle #))
@@ -153,10 +153,10 @@ namespace Microsoft.FSharp.Core
         let inline typedefof<'T> = Type.GetTypeFromHandle((# "ldtoken !0" type('T) : RuntimeTypeHandle #))
 
         [<CompiledName("NameOf")>]
-        let inline nameof (_: 'T) : string = raise (Exception "nameof is handled by the compiler")
+        let inline nameof<'T> (_: 'T) : string = raise (Exception "nameof is handled by the compiler")
 
         [<CompiledName("MethodHandleOf")>]
-        let methodhandleof (_call: ('T -> 'TResult)) : RuntimeMethodHandle = raise (NotSupportedException("methodhandleof"))
+        let methodhandleof<'T, 'TResult> (_call: ('T -> 'TResult)) : RuntimeMethodHandle = raise (NotSupportedException("methodhandleof"))
 
         [<CompiledName("Exponentiation")>]
         let inline ( ** ) (x: ^T) (y: ^U) : ^T =
@@ -705,7 +705,7 @@ namespace Microsoft.FSharp.Core
         let inline enum< ^T when ^T : enum<int32> > (value:int32) : ^T = EnumOfValue value
 
         [<CompiledName("ToString")>]
-        let inline string (value: 'T) =
+        let inline string<'T> (value: 'T) =
              match box value with
              | null -> ""
              | o -> o.ToString()
@@ -1144,14 +1144,17 @@ namespace Microsoft.FSharp.Core
             [<CompiledName("DefaultOf")>]
             let inline defaultof<'T> = (# "ilzero !0" type ('T) : 'T #)
 
+            [<CompiledName("Unbox")>]
+            let inline unbox<'T> (value: obj) : 'T = UnboxFast<'T>(value)
+
             [<CompiledName("Compare")>]
-            let inline compare (x: 'T) (y: 'T) = GenericComparison x y
+            let inline compare<'T> (x: 'T) (y: 'T) = GenericComparison x y
 
             [<CompiledName("Equals")>]
-            let inline equals (x: 'T) (y: 'T) = GenericEquality x y
+            let inline equals<'T> (x: 'T) (y: 'T) = GenericEquality x y
 
             [<CompiledName("Hash")>]
-            let inline hash (x: 'T) = GenericHash x
+            let inline hash<'T> (x: 'T) = GenericHash x
 
         module OperatorIntrinsics =
             [<Sealed>]

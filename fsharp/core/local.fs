@@ -13,19 +13,19 @@ namespace Microsoft.FSharp.Primitives.Basics
 
     module internal Array =
 
-        let inline zeroCreateUnchecked (count: int) : 'T array = (# "newarr !0" type ('T) count : 'T array #)
+        let inline zeroCreateUnchecked<'T> (count: int) : 'T array = (# "newarr !0" type ('T) count : 'T array #)
 
-        let inline length (array: 'T array) = (# "ldlen conv.i4" array : int #)
+        let inline length<'T> (array: 'T array) = (# "ldlen conv.i4" array : int #)
 
-        let copyRange (source: 'T array) (start: int) (count: int) : 'T array =
+        let copyRange<'T> (source: 'T array) (start: int) (count: int) : 'T array =
             let result = zeroCreateUnchecked count
             for i in 0 .. count - 1 do result.[i] <- source.[start + i]
             result
 
-        let copy (source: 'T array) = copyRange source 0 (length source)
+        let copy<'T> (source: 'T array) = copyRange source 0 (length source)
 
         // Stable: equal items keep their order (List.sort and Seq.sort promise it).
-        let stableSortInPlace (cmp: 'T -> 'T -> int) (items: 'T array) =
+        let stableSortInPlace<'T> (cmp: 'T -> 'T -> int) (items: 'T array) =
             let n = length items
             if n > 1 then
                 let mutable src = items
@@ -140,7 +140,7 @@ namespace Microsoft.FSharp.Primitives.Basics
     module internal Text =
 
         // Map's and Set's ToString show their items this way.
-        let anyToStringShowingNull (x: 'T) =
+        let anyToStringShowingNull<'T> (x: 'T) =
             match box x with
             | null -> "null"
             | o -> o.ToString()

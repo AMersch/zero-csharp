@@ -36,6 +36,26 @@ namespace System.Runtime
         internal static LastingScope Lasting() => default;
     }
 }
+// zerocore's Encoding.Find and Encoding.IsUtf7Name, which XDocument.Save
+// uses in place of a catch, from .NET's GetEncoding.
+static class EncodingShims
+{
+    extension(System.Text.Encoding)
+    {
+        public static System.Text.Encoding Find(string name)
+        {
+            try { return System.Text.Encoding.GetEncoding(name); }
+            catch (System.ArgumentException) { return null; }
+            catch (System.NotSupportedException) { return null; }
+        }
+        public static bool IsUtf7Name(string name)
+        {
+            try { System.Text.Encoding.GetEncoding(name); return false; }
+            catch (System.NotSupportedException) { return true; }
+            catch (System.ArgumentException) { return false; }
+        }
+    }
+}
 // lib/'s Catch.Run, which XmlSerializer and XmlDocument use, as try/catch.
 delegate void CatchAction<TState>(ref TState state);
 static class Catch

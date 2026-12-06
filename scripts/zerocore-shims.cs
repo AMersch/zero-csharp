@@ -70,3 +70,13 @@ namespace Internal.Runtime.CompilerHelpers
         };
     }
 }
+
+// zerocore's 6502 constants: false outside the C64 and the X16.
+namespace System.Runtime.Intrinsics.Mos
+{
+    public abstract class Mos6502
+    {
+        public static bool IsSupported => false;
+        public static bool IsProcessor => false;
+    }
+}

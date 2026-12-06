@@ -147,4 +147,6 @@ ok   string.CopyTo names a count past the end as .NET does
 ok   string.ToCharArray compares a negative start as uint, as .NET does
 ok   a throw inside string.Join comes back, and Join still works
 ok   an empty ToCharArray is the shared empty array
+ok   ToDictionary throws on a key that comes twice
+ok   an OrderBy whose key selector threw has no items left
 All checks passed.

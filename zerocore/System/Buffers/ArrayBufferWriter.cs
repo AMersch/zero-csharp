@@ -113,9 +113,12 @@ namespace System.Buffers
             long newSize = (long)currentLength + growBy;
             if (newSize > 0x7FFFFFC7)
             {
-                newSize = (long)currentLength + sizeHint;
-                if (newSize > 0x7FFFFFC7)
+                // As .NET: what the written items and the hint need, or the
+                // largest array there can be.
+                long needed = (long)_index + sizeHint;
+                if (needed > 0x7FFFFFC7)
                     System.Runtime.RuntimeExports.OutOfMemory(); // as .NET: OutOfMemoryException
+                newSize = 0x7FFFFFC7;
             }
 
             T[] grown = new T[(int)newSize];

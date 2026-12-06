@@ -84,8 +84,9 @@ public sealed class X509Certificate2 : X509Certificate
     internal bool HasUnsupportedCriticalExtension;
     internal bool HasNameConstraints, NameConstraintsReadable;
 
-    // Made on first use, from the certificate's home (ObjectHome): a root
-    // made for good is first used by a chain built inside an object scope.
+    // Only heap certificates cache these: an arena's allocator does not
+    // distinguish nested marks, so a scoped certificate cannot safely cache
+    // an object made on first use inside a nested scope on the same arena.
     RSA _rsa;
     ECDsa _ecdsa;
     bool _keyLoaded;
@@ -462,6 +463,9 @@ public sealed class X509Certificate2 : X509Certificate
     {
         get
         {
+            if (!_home.IsHeap)
+                using (_home.Enter())
+                    return DistinguishedName.Format(SubjectEncoded);
             if (_subject == null)
                 using (_home.Enter())
                     _subject = DistinguishedName.Format(SubjectEncoded);
@@ -474,6 +478,9 @@ public sealed class X509Certificate2 : X509Certificate
     {
         get
         {
+            if (!_home.IsHeap)
+                using (_home.Enter())
+                    return DistinguishedName.Format(IssuerEncoded);
             if (_issuer == null)
                 using (_home.Enter())
                     _issuer = DistinguishedName.Format(IssuerEncoded);
@@ -530,49 +537,61 @@ public sealed class X509Certificate2 : X509Certificate
     /// <summary>The RSA public key, or null if the key isn't RSA.</summary>
     public RSA GetRSAPublicKey()
     {
-        LoadKey();
-        return _rsa;
+        LoadKey(out RSA rsa, out _);
+        return rsa;
     }
 
     /// <summary>The ECDSA public key, or null if the key isn't a P-256 or P-384 one.</summary>
     public ECDsa GetECDsaPublicKey()
     {
-        LoadKey();
-        return _ecdsa;
+        LoadKey(out _, out ECDsa ecdsa);
+        return ecdsa;
     }
 
-    void LoadKey()
+    void LoadKey(out RSA rsa, out ECDsa ecdsa)
     {
-        if (_keyLoaded)
+        if (System.Threading.Volatile.Read(ref _keyLoaded))
+        {
+            rsa = _rsa;
+            ecdsa = _ecdsa;
             return;
-        _keyLoaded = true;
+        }
         using (_home.Enter())
         {
-            RSA rsa = RSA.Create();
+            rsa = RSA.Create();
+            ecdsa = null;
             if (rsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
             {
-                _rsa = rsa;
-                return;
+                if (_home.IsHeap)
+                    _rsa = rsa;
             }
-            ECDsa ecdsa = ECDsa.Create();
-            if (ecdsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
-                _ecdsa = ecdsa;
+            else
+            {
+                rsa = null;
+                ecdsa = ECDsa.Create();
+                if (!ecdsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+                    ecdsa = null;
+                if (_home.IsHeap)
+                    _ecdsa = ecdsa;
+            }
+            if (_home.IsHeap)
+                System.Threading.Volatile.Write(ref _keyLoaded, true);
         }
     }
 
     /// <summary>True if this certificate's key signed <paramref name="child"/>.</summary>
     internal bool Signed(X509Certificate2 child)
     {
-        LoadKey();
+        LoadKey(out RSA rsa, out ECDsa ecdsa);
         ReadOnlySpan<byte> tbs = child.Tbs, signature = child.SignatureBytes;
         switch (child.SignatureAlgorithmKind)
         {
-            case SignatureKind.RsaSha256: return _rsa != null && _rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            case SignatureKind.RsaSha384: return _rsa != null && _rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1);
-            case SignatureKind.RsaSha512: return _rsa != null && _rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1);
-            case SignatureKind.EcdsaSha256: return _ecdsa != null && _ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
-            case SignatureKind.EcdsaSha384: return _ecdsa != null && _ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
-            case SignatureKind.EcdsaSha512: return _ecdsa != null && _ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, DSASignatureFormat.Rfc3279DerSequence);
+            case SignatureKind.RsaSha256: return rsa != null && rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            case SignatureKind.RsaSha384: return rsa != null && rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1);
+            case SignatureKind.RsaSha512: return rsa != null && rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1);
+            case SignatureKind.EcdsaSha256: return ecdsa != null && ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+            case SignatureKind.EcdsaSha384: return ecdsa != null && ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
+            case SignatureKind.EcdsaSha512: return ecdsa != null && ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, DSASignatureFormat.Rfc3279DerSequence);
             default: return false;
         }
     }

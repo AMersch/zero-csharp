@@ -52,6 +52,7 @@ namespace ZeroTest.Net.Sockets
     internal readonly struct ObjectHome
     {
         internal static ObjectHome Here() => default;
+        internal bool IsHeap => true;
         internal System.IDisposable Enter() => EmptyScope.Instance;
 
         sealed class EmptyScope : System.IDisposable

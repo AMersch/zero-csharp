@@ -148,8 +148,35 @@ public static class Program
             rootKept &= connections.Used == 0;
         }
         rootKept &= root.Subject == rootName && root.Issuer == rootName;
+        bool nestedKept = true;
+        Arena.ObjectScope outer;
+        unsafe { outer = connections.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (outer)
+        {
+            X509Certificate2 rsaRoot = X509Certificate2.CreateFromPem(RootPem);
+            X509Certificate2 ecRoot = X509Certificate2.CreateFromPem(RootEPem);
+            Arena.ObjectScope inner;
+            unsafe { inner = connections.OpenObjectScope(); } // SAFETY: no inner objects are kept
+            using (inner)
+            {
+                nestedKept &= rsaRoot.Subject == "CN=Zero Test Root R1, O=Zero Test, C=US";
+                nestedKept &= rsaRoot.Issuer == rsaRoot.Subject;
+                nestedKept &= rsaRoot.GetRSAPublicKey().KeySize == 2048;
+                nestedKept &= ecRoot.Subject.Length > 0 && ecRoot.Issuer == ecRoot.Subject;
+                nestedKept &= ecRoot.GetECDsaPublicKey().KeySize == 256;
+            }
+            nestedKept &= rsaRoot.Subject == "CN=Zero Test Root R1, O=Zero Test, C=US";
+            nestedKept &= rsaRoot.Issuer == rsaRoot.Subject;
+            RSAParameters rsa = rsaRoot.GetRSAPublicKey().ExportParameters(false);
+            nestedKept &= rsa.Modulus.Length == 256 && rsa.Exponent.Length == 3;
+            nestedKept &= ecRoot.Subject.Length > 0 && ecRoot.Issuer == ecRoot.Subject;
+            ECParameters ec = ecRoot.GetECDsaPublicKey().ExportParameters(false);
+            nestedKept &= ec.Q.X.Length == 32 && ec.Q.Y.Length == 32;
+        }
+        nestedKept &= connections.Used == 0;
         Arena.DebugChecks = false;
         Check("a lasting root's key and names last", rootKept);
+        Check("outer certificate after a nested scope", nestedKept);
         unsafe { connections.Destroy(); } // SAFETY: nothing from it is kept
         Section("Memory");
     }

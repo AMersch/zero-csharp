@@ -150,6 +150,19 @@ public static class Program
                 "The input string '" + new string(' ', Pad) + "4x' was not in a correct format.")
             && Throws<FormatException>(() => int.Parse(Long("4\u00FF"), NumberStyles.Number, null),
                 "Input string was not in a correct format."));
+        // .NET compares UTF-8 bytes, so bytes that aren't UTF-8 match no
+        // symbol, not even one that is U+FFFD, which they decode to.
+        var replacementSign = new NumberFormatInfo { NegativeSign = "\uFFFD" };
+        byte[] badSign = { 0xFF, 0x31 };
+        Check("bytes that aren't UTF-8 are no sign",
+            int.TryParse("\uFFFD1"u8, NumberStyles.Integer, replacementSign, out fromBytes) && fromBytes == -1
+            && !int.TryParse(badSign, NumberStyles.Integer, replacementSign, out fromBytes) && fromBytes == 0
+            && !int.TryParse(badSign, replacementSign, out fromBytes)
+            && !int.TryParse(badSign, NumberStyles.Number, replacementSign, out fromBytes)
+            && !double.TryParse(badSign, NumberStyles.Float, replacementSign, out double badDouble) && badDouble == 0
+            && !decimal.TryParse(badSign, NumberStyles.Number, replacementSign, out decimal badDecimal) && badDecimal == 0
+            && Throws<FormatException>(() => int.Parse(badSign, NumberStyles.Integer, replacementSign),
+                "Input string was not in a correct format."));
         Section("integers");
 
         // docs:doubles

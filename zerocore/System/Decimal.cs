@@ -821,9 +821,11 @@ namespace System
 
         public static Decimal Parse(ReadOnlySpan<byte> utf8Text, NumberStyles style = NumberStyles.Number, IFormatProvider provider = null)
         {
+            Number.ValidateDecimalStyle(style);
             Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
-            ReadOnlySpan<char> s = Number.Utf16(utf8Text, space, out char* heap);
-            int status = Number.TryParseDecimal(s, style, provider, out Number.DecimalParts parts, utf8: true);
+            ReadOnlySpan<char> s = Number.Utf16(utf8Text, space, out char* heap, out bool valid);
+            Number.DecimalParts parts = default;
+            int status = valid ? Number.TryParseDecimal(s, style, provider, out parts, utf8: true) : Number.NotANumber;
             NativeMemory.Free(heap);
             if (status == Number.NotANumber)
                 throw Number.BadNumber(utf8Text);
@@ -837,8 +839,11 @@ namespace System
 
         public static bool TryParse(ReadOnlySpan<byte> utf8Text, NumberStyles style, IFormatProvider provider, out Decimal result)
         {
+            Number.ValidateDecimalStyle(style);
             Span<char> space = stackalloc char[Number.Utf16Space(utf8Text)];
-            bool parsed = Number.TryParseDecimal(Number.Utf16(utf8Text, space, out char* heap), style, provider, out Number.DecimalParts parts, utf8: true) == Number.Parsed;
+            ReadOnlySpan<char> s = Number.Utf16(utf8Text, space, out char* heap, out bool valid);
+            Number.DecimalParts parts = default;
+            bool parsed = valid && Number.TryParseDecimal(s, style, provider, out parts, utf8: true) == Number.Parsed;
             NativeMemory.Free(heap);
             result = new Decimal(parts.Lo64, parts.Hi32, parts.Scale, parts.Negative);
             return parsed;

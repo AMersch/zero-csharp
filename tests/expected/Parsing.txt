@@ -1,4 +1,4 @@
-PASS integers (44 checks)
+PASS integers (45 checks)
 PASS double (31 checks)
 PASS float and Half (17 checks)
 PASS decimal (22 checks)

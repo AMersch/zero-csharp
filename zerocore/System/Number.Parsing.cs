@@ -229,7 +229,9 @@ namespace System
         private static int ParseIntegerCulture(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
         {
             Span<char> space = stackalloc char[Utf16Space(utf8)];
-            int status = ParseIntegerCulture(Utf16(utf8, space, out char* heap), signed, bits, maxDigits, info, true, out raw);
+            ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
+            raw = 0;
+            int status = valid ? ParseIntegerCulture(s, signed, bits, maxDigits, info, true, out raw) : NotANumber;
             NativeMemory.Free(heap);
             return status;
         }
@@ -252,7 +254,9 @@ namespace System
         private static int ParseIntegerUtf16(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
         {
             Span<char> space = stackalloc char[Utf16Space(utf8)];
-            int status = ParseIntegerCore(Utf16(utf8, space, out char* heap), style, signed, bits, maxDigits, info, true, out raw);
+            ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
+            raw = 0;
+            int status = valid ? ParseIntegerCore(s, style, signed, bits, maxDigits, info, true, out raw) : NotANumber;
             NativeMemory.Free(heap);
             return status;
         }
@@ -398,7 +402,6 @@ namespace System
         // here, not by Encoding.UTF8, which would cost a small machine 2 KB.
         internal static int Utf16Space(ReadOnlySpan<byte> utf8) => utf8.Length <= 128 ? utf8.Length : 0;
 
-        internal static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space, out char* heap) => Utf16(utf8, space, out heap, out _);
 
         // A FormatException for UTF-8 text, with the text as .NET gives it:
         // none when the bytes aren't UTF-8.
@@ -411,7 +414,10 @@ namespace System
             return e;
         }
 
-        private static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space, out char* heap, out bool valid)
+        // `valid` is false when the bytes aren't UTF-8: then they are never a
+        // number, as .NET matches UTF-8 bytes, which a U+FFFD that stands for
+        // bad bytes doesn't (it could be a culture's sign or symbol here).
+        internal static ReadOnlySpan<char> Utf16(ReadOnlySpan<byte> utf8, Span<char> space, out char* heap, out bool valid)
         {
             valid = true;
             heap = null;
@@ -781,11 +787,16 @@ namespace System
         }
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out DecimalParts value, bool utf8 = false)
+        internal static void ValidateDecimalStyle(NumberStyles style)
         {
             if ((style & (NumberStyles.AllowHexSpecifier | NumberStyles.AllowBinarySpecifier)) != 0 && (style & ~AllStyles) == 0)
                 throw new ArgumentException("The number styles AllowHexSpecifier and AllowBinarySpecifier are not supported on the decimal type.", "style");
             ValidateFloatStyle(style);
+        }
+
+        internal static int TryParseDecimal(ReadOnlySpan<char> s, NumberStyles style, IFormatProvider provider, out DecimalParts value, bool utf8 = false)
+        {
+            ValidateDecimalStyle(style);
             value = default;
             NumberFormatInfo info = InfoFor(provider);
             byte* digits = stackalloc byte[DecimalDigits];
@@ -959,7 +970,9 @@ namespace System
         {
             ValidateFloatStyle(style);
             Span<char> space = stackalloc char[Utf16Space(utf8)];
-            bool parsed = ParseFloatCore(Utf16(utf8, space, out char* heap), style, format, InfoFor(provider), true, out bits);
+            ReadOnlySpan<char> s = Utf16(utf8, space, out char* heap, out bool valid);
+            bits = 0;
+            bool parsed = valid && ParseFloatCore(s, style, format, InfoFor(provider), true, out bits);
             NativeMemory.Free(heap);
             return parsed;
         }

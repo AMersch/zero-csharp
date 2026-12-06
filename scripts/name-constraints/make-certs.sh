@@ -99,6 +99,8 @@ leaf lCn8 rDns "/CN=x_y.other.org" -; c "cn-underscore rDns lCn8"
 leaf lCn9 rDns "/CN=www.other.org." -; c "cn-trailing-dot rDns lCn9"
 leaf lCn10 rDns "/CN=*.other.org" -; c "cn-wildcard rDns lCn10"
 leaf lCnLongS rDns "/CN=microſoft.com" -; c "cn-long-s rDns lCnLongS"
+leaf lCnTwo rDns "/CN=foo/CN=www.other.org" -; c "cn-two rDns lCnTwo"
+leaf lCnMulti rDns "/CN=www.other.org+O=x" -; c "cn-multi-valued rDns lCnMulti"
 leaf lDnsDot rDns "/CN=leaf" "DNS:www.other.org."; c "dns-trailing-dot rDns lDnsDot"
 leaf lDnsStar rDns "/CN=leaf" "DNS:*.other.org"; c "dns-wildcard rDns lDnsStar"
 
@@ -134,6 +136,8 @@ leaf lUri6 rUri "/CN=leaf" "URI:https://evil.com?.example.com"; c "uri-query rUr
 leaf lUri7 rUri "/CN=leaf" "URI:https://evil.com#.example.com"; c "uri-fragment rUri lUri7"
 leaf lUri8 rUri "/CN=leaf" "URI:https://u@a.example.com/"; c "uri-userinfo rUri lUri8"
 leaf lUri9 rUri "/CN=leaf" "URI:https://a.example.com?x"; c "uri-query-in rUri lUri9"
+leaf lUri12 rUri "/CN=leaf" "URI:https://a.example.com/x:1"; c "uri-colon-in-path rUri lUri12"
+leaf lUri13 rUri "/CN=leaf" "URI:https://a.example.com/x@evil.com"; c "uri-at-in-path rUri lUri13"
 leaf lUri10 rUri "/CN=leaf" "URI:https://[::1]/"; c "uri-ipv6 rUri lUri10"
 leaf lUri11 rUri "/CN=leaf" "URI:https://a.example.com:8443/x?y#z"; c "uri-port-path rUri lUri11"
 
@@ -144,6 +148,8 @@ leaf lExM2 rExMail "/CN=leaf" "URI:https://bad.org/x"; c "excl-uri rExMail lExM2
 leaf lExM3 rExMail "/CN=leaf" "IP:192.168.1.1"; c "excl-ip rExMail lExM3"
 leaf lExM5 rExMail "/CN=leaf" "URI:https://x@bad.org/"; c "excl-uri-userinfo rExMail lExM5"
 leaf lExM6 rExMail "/CN=leaf" "URI:https://bad.org?q"; c "excl-uri-query rExMail lExM6"
+leaf lExM7 rExMail "/CN=leaf" "URI:https://bad.org/x:1"; c "excl-uri-colon-in-path rExMail lExM7"
+leaf lExM8 rExMail "/CN=leaf" "URI:https://bad.org?a:1"; c "excl-uri-colon-in-query rExMail lExM8"
 leaf lExM4 rExMail "/CN=leaf" "email:a@good.org,URI:https://good.org/,IP:10.0.0.1"; c "excl-none rExMail lExM4"
 
 # Subtrees with a minimum or a maximum, which nobody supports.

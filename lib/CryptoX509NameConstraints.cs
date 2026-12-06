@@ -398,12 +398,12 @@ internal static class NameConstraints
         return SameIgnoringCase(host, b) ? Result.Ok : Result.NotPermitted;
     }
 
-    // OSSL_parse_url as nc_uri uses it: "scheme://[userinfo@]host[:port]"
-    // then nothing or '/', '?' or '#'. The text ends at a NUL (strndup).
-    // The userinfo runs to the first '@' anywhere after "://"; the host to
-    // the first ':', else the first '/', else '?', else '#' (not the
-    // earliest of them); an IPv6 host is "[...]". False where OpenSSL's
-    // parse fails or there is no scheme.
+    // OSSL_parse_url as nc_uri uses it in OpenSSL 3.5.5 (what .NET's Linux
+    // images have): "scheme://[userinfo@]host[:port]" then nothing or '/',
+    // '?' or '#'. The text ends at a NUL (strndup). The userinfo runs to the
+    // first '@' anywhere after "://"; the host to the first of ':', '/', '?'
+    // and '#'; an IPv6 host is "[...]". False where OpenSSL's parse fails or
+    // there is no scheme. (OpenSSL 3.6 looks for '@' only before the path.)
     static bool UriHost(ReadOnlySpan<byte> uri, out ReadOnlySpan<byte> host)
     {
         host = default;
@@ -427,13 +427,7 @@ internal static class NameConstraints
         }
         else
         {
-            hostEnd = rest.IndexOf((byte)':');
-            if (hostEnd < 0)
-                hostEnd = rest.IndexOf((byte)'/');
-            if (hostEnd < 0)
-                hostEnd = rest.IndexOf((byte)'?');
-            if (hostEnd < 0)
-                hostEnd = rest.IndexOf((byte)'#');
+            hostEnd = rest.IndexOfAny(":/?#"u8);
             if (hostEnd < 0)
                 hostEnd = rest.Length;
         }

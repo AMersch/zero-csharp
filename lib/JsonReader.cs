@@ -3,11 +3,12 @@
 // differs from .NET).
 //
 // It is a ref struct over the whole document: ValueSpan points into the text.
-// With MaxDepth over 64 it allocates a depth stack at construction, not while
-// reading: up to one int per input byte after the first 64. In zero mode the
-// reader and its copies must not outlive the object scope in which they were
-// constructed. GetString makes a string (on the heap, or in an arena);
-// ValueTextEquals and CopyString compare or copy without one.
+// Reading at depths beyond 64 allocates a stack. In zero mode this is an
+// unresolved lifetime hazard: if Read allocates or grows the stack in an
+// object scope, the reader and its copies must not use it after that scope
+// closes. Copies also share the stack and can interfere when they diverge.
+// GetString makes a string (on the heap, or in an arena); ValueTextEquals and
+// CopyString compare or copy without one.
 //
 // Text that isn't JSON throws JsonException with .NET's message, which says
 // where: "'x' is an invalid start of a value. LineNumber: 2 |
@@ -43,10 +44,7 @@ namespace System.Text.Json
 
         private int _depth;
         private ulong _kinds;      // bit d-1 set: the container at depth d is an object
-        // Indexed by opening-byte position, not depth: copies may share it,
-        // since a given opening byte always has the same parent.
-        private readonly int[] _deepParents;
-        private int _deepTop;      // byte offset of the innermost container past depth 64
+        private byte[] _deepKinds; // the same past depth 64
         private bool _inObject;
         internal IJsonPath _path; // JsonSerializer's, while it reads
         private int _errorAt;     // ValueReaderAt's: where its conversion errors are
@@ -71,10 +69,7 @@ namespace System.Text.Json
             _extraLineStart = 0;
             _depth = 0;
             _kinds = 0;
-            // No deep opening can occur before byte 64. One int per remaining
-            // byte bounds both work and memory even when copies diverge.
-            _deepParents = _maxDepth > 64 && jsonData.Length > 64 ? new int[jsonData.Length - 64] : null;
-            _deepTop = -1;
+            _deepKinds = null;
             _inObject = false;
             _path = null;
             _errorAt = -1;
@@ -615,9 +610,15 @@ namespace System.Text.Json
             }
             else
             {
-                int position = _consumed - 1;
-                _deepParents[position - 64] = _deepTop;
-                _deepTop = position;
+                int index = _depth - 64;
+                if (_deepKinds == null || index >= _deepKinds.Length)
+                {
+                    byte[] grown = new byte[_deepKinds == null ? 64 : _deepKinds.Length * 2];
+                    if (_deepKinds != null)
+                        new ReadOnlySpan<byte>(_deepKinds).CopyTo(grown);
+                    _deepKinds = grown;
+                }
+                _deepKinds[index] = isObject ? (byte)1 : (byte)0;
             }
             _depth++;
             _inObject = isObject;
@@ -625,15 +626,13 @@ namespace System.Text.Json
 
         private void Pop()
         {
-            if (_depth > 64)
-                _deepTop = _deepParents[_deepTop - 64];
             _depth--;
             if (_depth == 0)
                 _inObject = false;
             else if (_depth <= 64)
                 _inObject = (_kinds & (1UL << (_depth - 1))) != 0;
             else
-                _inObject = _buffer[_deepTop] == '{';
+                _inObject = _deepKinds[_depth - 1 - 64] != 0;
         }
 
         private static bool IsDigit(byte b) => b >= '0' && b <= '9';

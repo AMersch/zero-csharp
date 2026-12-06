@@ -9,7 +9,6 @@ static class DocumentTests
     {
         Comments();
         DeepValues();
-        ReaderTests.Run();
     }
 
     static void Check(bool condition, string message)

@@ -162,6 +162,7 @@ namespace System.Net.Security
         string _targetHost;
         bool _authenticated;
         string _failure;
+        byte _failureAlert;
         bool _receivedClose, _sentClose, _disposed;
         byte[] _pending;                    // decrypted application data not yet read
         int _pendingStart, _pendingEnd;
@@ -430,8 +431,9 @@ namespace System.Net.Security
                     }
                     if (fragment[1] == TlsAlert.UserCanceled)
                         return true;
-                    _failure = string.Concat("the server reported an error: ", TlsAlert.Name(fragment[1]));
-                    throw new IOException(string.Concat("SslStream: ", _failure));
+                    _failureAlert = fragment[1];
+                    _failure = "the server reported an error: ";
+                    throw FailureException();
                 case TlsRecordLayer.Handshake:
                     PostHandshake(fragment);
                     return true;
@@ -559,9 +561,16 @@ namespace System.Net.Security
             if (_disposed)
                 throw new ObjectDisposedException(nameof(SslStream));
             if (_failure != null)
-                throw new IOException(string.Concat("SslStream: ", _failure));
+                throw FailureException();
             if (!_authenticated)
                 throw new InvalidOperationException("SslStream: not authenticated: call AuthenticateAsClient first.");
+        }
+
+        IOException FailureException()
+        {
+            return new IOException(_failureAlert != 0
+                ? string.Concat("SslStream: ", _failure, TlsAlert.Name(_failureAlert))
+                : string.Concat("SslStream: ", _failure));
         }
     }
 }

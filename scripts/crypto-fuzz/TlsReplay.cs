@@ -439,6 +439,41 @@ static partial class Program
             }
         }
 
+        // Server alerts permanently fail the stream, including unknown alert codes.
+        foreach (byte code in new byte[] { 40, 255 })
+        {
+            var suite = new ZN.TlsSuite(0x1301);
+            byte[] secret = H("a11af9f05531f856ad47116b45a950328204b4f44bfb6b3a4b4f1f3fcb631643");
+            var serverCipher = new ZN.TlsCipher(suite, secret);
+            SealRecord(serverCipher, 22, new byte[5]); // ticket uses sequence 0
+            byte[] alert = SealRecord(serverCipher, 21, new byte[] { 2, code });
+            byte[] flight = H(ServerHelloRecord, ServerFlightRecord, NewSessionTicketRecord);
+            byte[] all = new byte[flight.Length + alert.Length];
+            flight.CopyTo(all, 0);
+            alert.CopyTo(all, flight.Length);
+            var failed = ReplayClient(all, out ReplayStream alertWire, out bool authenticated, out string failure);
+            runs++;
+            if (!authenticated)
+                Fail("server alert handshake: " + failure);
+            else
+            {
+                string expected = "SslStream: the server reported an error: " +
+                    (code == 40 ? "handshake_failure" : "alert 255");
+                byte[] buffer = new byte[1];
+                for (int i = 0; i < 2; i++)
+                {
+                    try { failed.Read(buffer, 0, buffer.Length); Fail("server alert didn't throw"); }
+                    catch (IOException e)
+                    {
+                        if (e.Message != expected)
+                            Fail("server alert message: " + e.Message);
+                    }
+                }
+                if (failed.CanRead || failed.CanWrite || alertWire.BytesRead != all.Length)
+                    Fail("server alert didn't permanently fail the stream");
+            }
+        }
+
         // Any damage to the server's handshake records: refused, without an exception.
         byte[] handshake = H(ServerHelloRecord, ServerFlightRecord);
         for (int i = 0; i < iterations; i++, runs++)

@@ -39,7 +39,6 @@ namespace System
         internal const int Parsed = 0;
         internal const int NotANumber = 1;
         internal const int OutOfRange = 2;
-        private const int LongNumber = 3;
 
         // ---- styles ----------------------------------------------------------
 
@@ -84,14 +83,14 @@ namespace System
         {
             ValidateIntegerStyle(style);
             NumberFormatInfo info = InfoFor(provider);
-            int status = LongNumber;
-            ulong raw = 0;
+            int status;
+            ulong raw;
             if (style == NumberStyles.Integer && info == null)
             {
                 fixed (char* p = s)
                     status = ParseIntegerStyle(p, p + s.Length, signed, bits, maxDigits, out raw);
             }
-            if (status == LongNumber)
+            else
                 status = ParseIntegerCore(s, style, signed, bits, maxDigits, info, false, out raw);
             if (status == NotANumber)
                 throw BadNumber(s);
@@ -105,14 +104,13 @@ namespace System
         {
             ValidateIntegerStyle(style);
             NumberFormatInfo info = InfoFor(provider);
-            int status = LongNumber;
-            raw = 0;
+            int status;
             if (style == NumberStyles.Integer && info == null)
             {
                 fixed (char* p = s)
                     status = ParseIntegerStyle(p, p + s.Length, signed, bits, maxDigits, out raw);
             }
-            if (status == LongNumber)
+            else
                 status = ParseIntegerCore(s, style, signed, bits, maxDigits, info, false, out raw);
             if (status == Parsed)
                 return true;
@@ -127,14 +125,14 @@ namespace System
         {
             ValidateIntegerStyle(style);
             NumberFormatInfo info = InfoFor(provider);
-            int status = LongNumber;
-            ulong raw = 0;
+            int status;
+            ulong raw;
             if (style == NumberStyles.Integer && info == null)
             {
                 fixed (byte* p = utf8)
                     status = ParseIntegerStyle(p, p + utf8.Length, signed, bits, maxDigits, out raw);
             }
-            if (status == LongNumber)
+            else
                 status = ParseIntegerUtf16(utf8, style, signed, bits, maxDigits, info, out raw);
             if (status == NotANumber)
                 throw BadNumber(utf8);
@@ -148,19 +146,104 @@ namespace System
         {
             ValidateIntegerStyle(style);
             NumberFormatInfo info = InfoFor(provider);
-            int status = LongNumber;
-            raw = 0;
+            int status;
             if (style == NumberStyles.Integer && info == null)
             {
                 fixed (byte* p = utf8)
                     status = ParseIntegerStyle(p, p + utf8.Length, signed, bits, maxDigits, out raw);
             }
-            if (status == LongNumber)
+            else
                 status = ParseIntegerUtf16(utf8, style, signed, bits, maxDigits, info, out raw);
             if (status == Parsed)
                 return true;
             raw = 0;
             return false;
+        }
+
+        // The same in the default style, NumberStyles.Integer, which Parse and
+        // TryParse without a style take. These never reach the general
+        // scanner: a program that parses only so doesn't carry it (on a 6502,
+        // most of what int.TryParse costs). A culture's own signs go through
+        // its scanner, which only a culture brings.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static ulong ParseInteger(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
+        {
+            int status = ParseIntegerDefault(s, signed, bits, maxDigits, provider, out ulong raw);
+            if (status == NotANumber)
+                throw BadNumber(s);
+            if (status == OutOfRange)
+                throw new OverflowException(overflowMessage);
+            return raw;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool TryParseInteger(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        {
+            if (ParseIntegerDefault(s, signed, bits, maxDigits, provider, out raw) == Parsed)
+                return true;
+            raw = 0;
+            return false;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static ulong ParseInteger(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, string overflowMessage, IFormatProvider provider)
+        {
+            int status = ParseIntegerDefault(utf8, signed, bits, maxDigits, provider, out ulong raw);
+            if (status == NotANumber)
+                throw BadNumber(utf8);
+            if (status == OutOfRange)
+                throw new OverflowException(overflowMessage);
+            return raw;
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        internal static bool TryParseInteger(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        {
+            if (ParseIntegerDefault(utf8, signed, bits, maxDigits, provider, out raw) == Parsed)
+                return true;
+            raw = 0;
+            return false;
+        }
+
+        private static int ParseIntegerDefault(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        {
+            NumberFormatInfo info = InfoFor(provider);
+            if (info != null)
+                return ParseIntegerCulture(s, signed, bits, maxDigits, info, false, out raw);
+            fixed (char* p = s)
+                return ParseIntegerStyle(p, p + s.Length, signed, bits, maxDigits, out raw);
+        }
+
+        private static int ParseIntegerDefault(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, IFormatProvider provider, out ulong raw)
+        {
+            NumberFormatInfo info = InfoFor(provider);
+            if (info != null)
+                return ParseIntegerCulture(utf8, signed, bits, maxDigits, info, out raw);
+            fixed (byte* p = utf8)
+                return ParseIntegerStyle(p, p + utf8.Length, signed, bits, maxDigits, out raw);
+        }
+
+        // (Its own method: the stackalloc would cost the fast path too.)
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int ParseIntegerCulture(ReadOnlySpan<byte> utf8, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
+        {
+            Span<char> space = stackalloc char[Utf16Space(utf8)];
+            return ParseIntegerCulture(Utf16(utf8, space), signed, bits, maxDigits, info, true, out raw);
+        }
+
+        // NumberStyles.Integer by a culture's symbols.
+        private static int ParseIntegerCulture(ReadOnlySpan<char> s, bool signed, int bits, int maxDigits, NumberFormatInfo info, bool utf8, out ulong raw)
+        {
+            raw = 0;
+            byte* digits = stackalloc byte[maxDigits];
+            NumberText n = default;
+            n.Digits = digits;
+            n.Capacity = maxDigits;
+            n.Integer = true;
+            n.Utf8 = utf8;
+            if (!s_culture.Scan(s, NumberStyles.Integer, ref n, info))
+                return NotANumber;
+            return ToInteger(ref n, signed, bits, maxDigits, out raw);
         }
 
         private static int ParseIntegerUtf16(ReadOnlySpan<byte> utf8, NumberStyles style, bool signed, int bits, int maxDigits, NumberFormatInfo info, out ulong raw)
@@ -173,9 +256,9 @@ namespace System
         // Parse and TryParse take by default, read as .NET's own fast path
         // reads it: whitespace, a sign, digits, whitespace (and '\0's), in
         // chars or UTF-8 bytes. The same answers as ParseIntegerCore, without
-        // its scanner, buffer and style tests, and in 32 bits, which on a 6502
-        // is several times faster than 64. A number of 10 significant digits
-        // or more is LongNumber, for ParseIntegerCore to read.
+        // its scanner, buffer and style tests, in 16 bits for 8- and 16-bit
+        // types and otherwise in 32 bits up to 9
+        // significant digits, which on a 6502 is several times faster than 64.
         private static int ParseIntegerStyle<TChar>(TChar* p, TChar* end, bool signed, int bits, int maxDigits, out ulong raw)
             where TChar : unmanaged
         {
@@ -189,6 +272,40 @@ namespace System
                 p++;
             }
             TChar* start = p;
+            if (bits <= 16)
+            {
+                // 8- and 16-bit types in 16 bits, 15% faster on a 6502. Only
+                // the 5th significant digit can pass 65,535; past it the
+                // number is too large, but the rest must still be digits.
+                ushort value = 0;
+                byte digits = 0;
+                bool tooLarge = false;
+                for (; p < end; p++)
+                {
+                    uint digit = Unit(p) - '0';
+                    if (digit > 9)
+                        break;
+                    if (digits >= 5 || digits == 4 && (value > 6553 || value == 6553 && digit > 5))
+                        tooLarge = true;
+                    else
+                    {
+                        value = (ushort)(value * 10 + digit);
+                        if (value != 0)
+                            digits++;
+                    }
+                }
+                if (p == start || !OnlyWhite(p, end))
+                    return NotANumber;
+                uint limit = bits == 8 ? 0xFFu : 0xFFFFu;
+                if (signed)
+                    limit = (limit >> 1) + (negative ? 1u : 0u);
+                else if (negative && value != 0)
+                    return OutOfRange;
+                if (tooLarge || value > limit)
+                    return OutOfRange;
+                raw = negative ? 0 - (ulong)value : value;
+                return Parsed;
+            }
             uint small = 0;
             byte count = 0; // significant digits: leading zeros aren't
             for (; p < end; p++)
@@ -197,22 +314,47 @@ namespace System
                 if (digit > 9)
                     break;
                 if (count == 9)
-                    return LongNumber;
+                    return ParseLongInteger(p, end, small, signed, bits, maxDigits, negative, out raw);
                 small = small * 10 + digit;
                 if (small != 0)
                     count++;
             }
             if (p == start || !OnlyWhite(p, end))
                 return NotANumber;
-            // At most 999,999,999: past only an 8- or 16-bit type's limit.
-            uint max = bits == 8 ? 0xFFu : bits == 16 ? 0xFFFFu : 0xFFFFFFFFu;
-            if (signed)
-                max = (max >> 1) + (negative ? 1u : 0u);
-            else if (negative && small != 0)
-                return OutOfRange;
-            if (small > max)
+            // At most 999,999,999, which every 32- and 64-bit type holds:
+            // only a negative unsigned number can be out of range.
+            if (!signed && negative && small != 0)
                 return OutOfRange;
             raw = negative ? 0 - (ulong)small : small;
+            return Parsed;
+        }
+
+        // From the 10th significant digit, at p, on: in a ulong. Up to 19
+        // digits always fit, so only a 20th can overflow it.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static int ParseLongInteger<TChar>(TChar* p, TChar* end, uint small, bool signed, int bits, int maxDigits, bool negative, out ulong raw)
+            where TChar : unmanaged
+        {
+            raw = 0;
+            ulong value = small;
+            int count = 9;
+            bool overflow = false;
+            for (; p < end; p++)
+            {
+                uint digit = Unit(p) - '0';
+                if (digit > 9)
+                    break;
+                if (count >= maxDigits || count == 19 && (value > ulong.MaxValue / 10 || value == ulong.MaxValue / 10 && digit > ulong.MaxValue % 10))
+                    overflow = true;
+                else if (!overflow)
+                    value = value * 10 + digit;
+                count++;
+            }
+            if (!OnlyWhite(p, end))
+                return NotANumber;
+            if (overflow || value > Limit(signed, bits, negative) || !signed && negative)
+                return OutOfRange;
+            raw = negative ? 0 - value : value;
             return Parsed;
         }
 
@@ -325,8 +467,15 @@ namespace System
             n.Utf8 = utf8;
             if (!(info == null ? Scan(s, style, ref n) : s_culture.Scan(s, style, ref n, info)))
                 return NotANumber;
+            return ToInteger(ref n, signed, bits, maxDigits, out raw);
+        }
 
-            // The digits, then Scale - Count zeros; nothing may follow the point.
+        // The integer a scanned number is: the digits, then Scale - Count
+        // zeros; nothing may follow the point.
+        private static int ToInteger(ref NumberText n, bool signed, int bits, int maxDigits, out ulong raw)
+        {
+            raw = 0;
+            byte* digits = n.Digits;
             if (n.Scale > maxDigits || n.Scale < n.Count || (!signed && n.Negative) || n.NonZeroTail)
                 return OutOfRange;
             ulong limit = Limit(signed, bits, n.Negative);

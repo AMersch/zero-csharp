@@ -145,6 +145,15 @@ static class Program
         string actualTry = TryOutcome(() => { bool ok = Number.TryParseInteger(s, style, k.Signed, k.Bits, k.MaxDigits, null, out ulong raw); return (ok, raw & mask); });
         Compare(k.Name + ".Try", s, style, expectedTry, actualTry);
         Compare(k.Name + ".Try/Parse", s, style, TryOf(expected), expectedTry);
+        // The default style's own entry points (Parse and TryParse without a
+        // NumberStyles).
+        if (style == NumberStyles.Integer)
+        {
+            Compare(k.Name + " default", s, style, expected,
+                Outcome(() => Number.ParseInteger(s, k.Signed, k.Bits, k.MaxDigits, k.Overflow, null) & mask));
+            Compare(k.Name + ".Try default", s, style, expectedTry,
+                TryOutcome(() => { bool ok = Number.TryParseInteger(s, k.Signed, k.Bits, k.MaxDigits, null, out ulong raw); return (ok, raw & mask); }));
+        }
 
         // The same from UTF-8 bytes, and now and then from bytes that aren't.
         byte[] bytes = Encoding.UTF8.GetBytes(s);
@@ -161,6 +170,13 @@ static class Program
         string expectedTry = TryOutcome(() => k.TryParse8(bytes, style));
         string actualTry = TryOutcome(() => { bool ok = Number.TryParseInteger(bytes, style, k.Signed, k.Bits, k.MaxDigits, null, out ulong raw); return (ok, raw & mask); });
         Compare(k.Name + ".Try UTF-8 " + Convert.ToHexString(bytes), s, style, expectedTry, actualTry);
+        if (style == NumberStyles.Integer)
+        {
+            Compare(k.Name + " UTF-8 default " + Convert.ToHexString(bytes), s, style, expected,
+                Outcome(() => Number.ParseInteger(bytes, k.Signed, k.Bits, k.MaxDigits, k.Overflow, null) & mask));
+            Compare(k.Name + ".Try UTF-8 default " + Convert.ToHexString(bytes), s, style, expectedTry,
+                TryOutcome(() => { bool ok = Number.TryParseInteger(bytes, k.Signed, k.Bits, k.MaxDigits, null, out ulong raw); return (ok, raw & mask); }));
+        }
     }
 
     static void CheckFloat(FloatKind k, string s, NumberStyles style)

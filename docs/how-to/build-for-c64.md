@@ -207,8 +207,10 @@ it (the collections and strings on top of an arena):
 | Printing a `float` or a `double` (`ToString`) | 24.5 KB |
 | `char.IsLetter`, `IsDigit`, `IsUpper`, `IsLower`, `GetUnicodeCategory` (their Unicode table) | 16.5 KB |
 | `char.ToUpper`, `ToLower` above ASCII (their table) | 2 KB |
-| `int.TryParse` (`int.Parse`, with its exceptions) | 8 KB (11 KB) |
-| `int.TryParse` from UTF-8 bytes (`ReadOnlySpan<byte>`) | 10.5 KB |
+| `int.TryParse(s, out v)` (`int.Parse(s)`, with its exceptions) | 4 KB (7 KB) |
+| `int.TryParse` from UTF-8 bytes (`ReadOnlySpan<byte>`) | 4 KB |
+| `ushort.TryParse(s, out v)`, or another 8- or 16-bit type | 2 KB |
+| Parsing an integer with a `NumberStyles` (on top) | 10 KB |
 | `double.Parse` | 42 KB |
 | `Math.Round` (on top of arithmetic on `double`) | 2 KB |
 | `Math.Exp`, `Math.Atan2` | 6.5 KB each |
@@ -220,8 +222,12 @@ Floating point is the expensive one: the 6502 has none, and the software that st
 larger for `double` than for `float`. Printing either brings the code that prints a value exactly,
 with big-number arithmetic. A program that computes with `double` and prints the result doesn't fit;
 with `float` it does, with about 6 KB to spare. Reading a `double` from text (`double.Parse`) leaves
-room for little else, as it divides big numbers exactly; `int.TryParse` is cheap. Every kind of
-collection (each set of type arguments) is compiled separately and costs again.
+room for little else, as it divides big numbers exactly; `int.TryParse` is cheap. The integer
+costs are for the default style, `TryParse(s, out v)` and `Parse(s)`, from a string or a span. A
+`NumberStyles` argument brings the general parser, and so does `int.Parse(span)`, whose style is
+an optional argument: prefer `TryParse(span, out v)`. A program that makes both kinds of call
+carries both parsers, about 3.5 KB more than the general one alone. Every kind of collection (each
+set of type arguments) is compiled separately and costs again.
 
 `Math`'s functions come from musl's math library, the one UEFI programs use, and give the same bits
 as on a PC (`tests/c64-libm` checks that on llvm-mos's 6502 simulator), with two exceptions that make

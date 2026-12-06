@@ -32,7 +32,7 @@ dotnet build "$work" -c Release -o "$work/out" -v quiet -nologo > "$work/build.l
 # zerocore's build for each kind of target (./build.sh --il makes them all;
 # ./test.sh only the ones it ran), lib/ and libs/.
 dlls=()
-for dll in "$bin/System.Private.CoreLib.dll" "$bin"/{llp64,wasm,dos,c64}/System.Private.CoreLib.dll \
+for dll in "$bin/System.Private.CoreLib.dll" "$bin"/{llp64,wasm,dos,c64,arm,cx16}/System.Private.CoreLib.dll \
            "$bin/BflatLib.dll" "$bin"/libs/*.dll; do
     [ -f "$dll" ] && dlls+=("$dll")
 done

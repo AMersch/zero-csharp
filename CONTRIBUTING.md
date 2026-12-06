@@ -88,6 +88,14 @@ Asahi Linux).
 - writes Mach-O objects with `--os macos -c`, which a Mac's clang links
 - ships the .NET 10 GA JIT, since the RC1 JIT miscompiles some static-field stores on x64
 - ships LLVM 20's lld, which needs no `libtinfo.so.5`
+- compiles zerocore's `Rhp*` runtime helpers (`RhpNewFast`, `RhpResolveInterfaceMethod`,
+  `RhpThrowEx`...) into a program only when its code calls them (`src/bflat/ZeroHelperExports.cs`)
+
+`ZeroHelperExports` reaches ILC internals by reflection (`Compilation._dependencyGraph` and its
+`NewMarkedNode` event): ILC has no public way to see which helpers the code refers to. When the fork
+updates ILC, look at that file first. A broken hook stops the build or the link, or shows in
+`./test.sh`'s "helpers on demand" lines: Minimal must have none of the helpers, and Casts, which
+allocates and makes interface calls, must have `RhpNewFast` and `RhpResolveInterfaceMethod` and pass.
 
 The fork's zerolib also gained strings, arrays, static reference fields, class casts, `Interlocked`,
 `Half` and a WASI build. Those only matter with `--stdlib:zero`, which `build.sh` doesn't use.

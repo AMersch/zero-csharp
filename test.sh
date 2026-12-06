@@ -1079,11 +1079,20 @@ run_all() {
 # zerocore/native puts the interface dispatch stub in a section of its own,
 # which lld drops from a program that makes no interface call (with the
 # resolver it calls), even when it uses the write barriers beside it, as
-# ModuleInitializers does. Checked on symbols, so built again with them and
-# then without, as the other tests expect.
+# ModuleInitializers does.
+#
+# The fork compiles zerocore's Rhp* helpers in only when the code calls them
+# (src/bflat/ZeroHelperExports.cs, which reaches ILC's private dependency
+# graph by reflection): Minimal, which only calls puts, must have none of
+# them, and Casts, which allocates and makes interface calls, must have
+# RhpNewFast and RhpResolveInterfaceMethod (run_all runs it). A newer ILC that
+# breaks that hook shows up here or at the link.
+#
+# Checked on symbols, so built again with them and then without, as the other
+# tests expect.
 check_dispatch_stub() {
-    local status=0 symbols
-    KEEP_SYMBOLS=1 ./build.sh ModuleInitializers Casts > /dev/null
+    local status=0 symbols helper
+    KEEP_SYMBOLS=1 ./build.sh ModuleInitializers Casts Minimal > /dev/null
     # nm's output read first: grep -q stopping at a match would end nm with
     # SIGPIPE, which pipefail counts as the pipeline failing.
     symbols=$(nm bin/ModuleInitializers)
@@ -1100,7 +1109,24 @@ check_dispatch_stub() {
         echo "FAIL dispatch stub: Casts makes interface calls but hasn't got it"
         status=1
     fi
-    ./build.sh ModuleInitializers Casts > /dev/null
+    for helper in RhpNewFast RhpResolveInterfaceMethod; do
+        if grep -q " $helper\$" <<< "$symbols"; then
+            echo "ok   helpers on demand: $helper in Casts, which calls it"
+        else
+            echo "FAIL helpers on demand: Casts calls $helper but hasn't got it"
+            status=1
+        fi
+    done
+    symbols=$(nm bin/Minimal)
+    for helper in RhpNewFast RhpResolveInterfaceMethod RhpThrowEx; do
+        if grep -q " $helper\$" <<< "$symbols"; then
+            echo "FAIL helpers on demand: $helper in Minimal, which doesn't call it"
+            status=1
+        else
+            echo "ok   helpers on demand: $helper left out of Minimal"
+        fi
+    done
+    ./build.sh ModuleInitializers Casts Minimal > /dev/null
     return $status
 }
 

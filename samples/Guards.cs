@@ -43,6 +43,8 @@ public static class Program
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)");
+            Console.WriteLine("  culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)");
+            Console.WriteLine("  ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
             Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
@@ -153,6 +155,8 @@ public static class Program
             case "lambda-in-scope": LambdaInScope(); break;
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "cache-in-scope": CacheInScope(); break;
+            case "culture-in-scope": CultureInScope(); break;
+            case "ui-culture-in-scope": UICultureInScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
             case "copyout-after-close": CopyOutAfterClose(); break;
@@ -547,6 +551,34 @@ public static class Program
         unsafe { objects = never.AllocateObjectsHere(); }
         using (objects)
             Opaque(new int[4].Length);
+    }
+
+    static void CultureInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "culture");
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("");
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("");
+        unsafe { frame.Reset(); }
+    }
+
+    static void UICultureInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "UI culture");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("");
     }
 
     static void DestroyInScope()

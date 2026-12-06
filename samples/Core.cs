@@ -2,7 +2,7 @@
 // Interlocked, Volatile, interface calls from one call site to many classes,
 // extension members, C# 15 unions (zerocore/System/Exceptions.cs and Unions.cs
 // explain what those two need from the library), caller-info attributes,
-// indices and ranges, and NativeMemory.
+// indices and ranges, NativeMemory and Marshal.
 // Exit code = number of failed checks.
 // Build: ./build.sh Core
 
@@ -163,6 +163,44 @@ public static class Program
     static int s_failures;
     static int s_sectionChecks;
     static int s_sectionFailures;
+
+    // Marshal: a native block, copies both ways, reads and writes at offsets
+    // (unaligned too), and UTF-8 strings, with .NET's results.
+    static void CheckMarshal()
+    {
+        // SAFETY: every address is a live block from Marshal, read and
+        // written inside its size (.NET 11 marks these methods unsafe).
+        unsafe
+        {
+            nint block = Marshal.AllocHGlobal(32);
+            int[] numbers = { 10, 20, 30, 40 };
+            Marshal.Copy(numbers, 1, block, 3);
+            Check("Copy in, ReadInt32", Marshal.ReadInt32(block) == 20 && Marshal.ReadInt32(block, 8) == 40);
+            int[] back = new int[5];
+            Marshal.Copy(block, back, 2, 3);
+            Check("Copy out", back[0] == 0 && back[2] == 20 && back[3] == 30 && back[4] == 40);
+            Marshal.WriteInt64(block, 3, 0x0102030405060708);
+            Check("unaligned Int64", Marshal.ReadInt64(block, 3) == 0x0102030405060708 && Marshal.ReadByte(block, 3) == 8);
+            Marshal.WriteInt16(block, 1, -2);
+            Check("Int16", Marshal.ReadInt16(block, 1) == -2);
+            Marshal.WriteIntPtr(block, 16, block);
+            Check("IntPtr", Marshal.ReadIntPtr(block, 16) == block);
+            block = Marshal.ReAllocHGlobal(block, 64);
+            Check("ReAllocHGlobal keeps", Marshal.ReadIntPtr(block, 16) != 0 && Marshal.ReadInt16(block, 1) == -2);
+            Marshal.FreeHGlobal(block);
+
+            nint text = Marshal.StringToCoTaskMemUTF8("héllo");
+            Check("UTF-8 round trip", Marshal.PtrToStringUTF8(text) == "héllo" && Marshal.ReadByte(text, 6) == 0);
+            Check("UTF-8 with a length", Marshal.PtrToStringUTF8(text, 3) == "hé");
+            Marshal.FreeCoTaskMem(text);
+            Check("null strings", Marshal.PtrToStringUTF8(0) == null && Marshal.StringToCoTaskMemUTF8(null) == 0);
+
+            nint task = Marshal.AllocCoTaskMem(4);
+            Marshal.WriteInt16(task, 2, 'x');
+            Check("WriteInt16 with a char", Marshal.ReadInt16(task, 2) == 'x');
+            Check("ReAllocCoTaskMem to 0 frees", Marshal.ReAllocCoTaskMem(task, 0) == 0);
+        }
+    }
 
     static void Section(string section)
     {
@@ -841,6 +879,9 @@ public static class Program
         Check("AlignedRealloc keeps the bytes and the alignment", ReallocatesAligned(Opaque(100)));
         Check("Clear, Copy, Fill", ClearsCopiesFills(Opaque(200)));
         Section("NativeMemory");
+
+        CheckMarshal();
+        Section("Marshal");
 
         Console.WriteLine();
         if (s_failures == 0)

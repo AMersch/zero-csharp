@@ -1,6 +1,6 @@
 # Zero C#
 
-![Debugging a zero-mode program in VS Code](bflat.png)
+![F# and Thoth.Json on a Raspberry Pi Pico 2: the code, the board, and its output, the same as on desktop .NET](pico-thoth.png)
 
 C# compiled to small native programs with no .NET runtime and no garbage collector. On Linux a hello
 world is 14 KB. It builds on [bflat](https://flattened.net/)'s zero mode, uses C# 15 with the updated

@@ -193,6 +193,19 @@ A change here can turn that job red without breaking anything in zero mode:
   `Unsafe.AsPointer`, a pointer used after its `fixed` block, or a reference kept in native
   memory (`dotnet/README.md`, "Objects move").
 
+## Designing `lib/` APIs
+
+- **Hand out short-lived things as `ref struct`s or spans.** Something that must not outlive an
+  arena scope (a view into arena memory, a formatting buffer, a parser over a slice, the scope
+  itself) can't be kept by mistake if it is a `ref struct` or a `Span`: C#'s escape rules refuse
+  storing it in a static or a field, returning it past its scope, boxing it and capturing it in a
+  lambda, at compile time, with no run-time check. `Arena.Scope`, `ObjectScope`, `ScratchScope`
+  and the scoped-callback pattern (`docs/concepts/memory.md`) work this way. The price is that a
+  `ref struct` can't go into an ordinary collection, a class field, a lambda or an `async`
+  method, so keep ordinary objects for things users store. F# keeps byref-like types in place
+  too, but has no `scoped` (ZERO006), so check the F# form of a new API as well. Everything else
+  relies on the run-time scope checks, and on #390's escape analyzer once it exists.
+
 ## Editor setup
 
 The `.csproj` files and `BflatTest.slnx` exist only for IntelliSense; bflat ignores them.

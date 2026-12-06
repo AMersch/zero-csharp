@@ -4063,8 +4063,10 @@ test_fsharp_tables() {
         out=$("$(exe "$dir/bin/$config/$TFM/fstables")" | tr -d '\r\n')
         if [ "$out" != "table: 32640" ]; then fail "$name" "printed: $out"; return; fi
     done
+    if ! run_in "$dir" fstables-again build -c Release -p:TableEffect=true; then fail "$name" "incremental build failed"; return; fi
+    if ! grep -q 'warning ZERO024' "$LOG"; then fail "$name" "no incremental warning"; return; fi
     for config in first second; do
-        if run_in "$dir" "fstables-error-$config" build -c Release -p:TableEffect=true -p:WarningsAsErrors=ZERO024 -t:Rebuild; then
+        if run_in "$dir" "fstables-error-$config" build -c Release -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
             fail "$name" "WarningsAsErrors passed ($config)"; return
         fi
         if ! grep -q 'error ZERO024' "$LOG"; then fail "$name" "no ZERO024 error ($config)"; return; fi

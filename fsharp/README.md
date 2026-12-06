@@ -54,6 +54,8 @@ are not reported. The check recognizes RVA literals and direct constant
 element stores, not arbitrary initializer code. It runs with the native
 build's ZERO017 check, not on .NET or unoptimized native builds.
 `WarningsAsErrors=ZERO024` makes it an error; `NoWarn=ZERO024` suppresses it.
+It is checked again on incremental builds, without recompiling the program.
+The linked program's F# zero-library references are checked too.
 
 For a read-only numeric table, put the finished data in a C# zero library as
 a literal property, for example

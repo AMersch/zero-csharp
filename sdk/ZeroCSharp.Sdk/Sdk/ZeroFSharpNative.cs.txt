@@ -43,6 +43,9 @@
 // targets NativeAOT-LLVM compiles (the C64, the microcontrollers), whose map
 // lists no methods, ComptimeElf and ComptimeLogFile take their place: the
 // linked program's symbols, and NativeAOT-LLVM's own --verbose output.
+// ModuleTablesOnly reuses those maps after every F# native build, including
+// incremental ones: ZERO024 for large constant module arrays whose startup
+// constructor couldn't fold, without requiring [Comptime].
 //
 // System.Reflection.Metadata isn't available to inline tasks, so the tables
 // are read here; only what these files need.
@@ -99,6 +102,8 @@ public class ZeroFSharpNative : Task
     // Bitcode targets: NativeAOT-LLVM's output with --verbose (zero-bitcode's
     // ilc.log), instead of ComptimeLog.
     public string ComptimeLogFile { get; set; }
+    // Replay table warnings after an incremental native build as well.
+    public bool ModuleTablesOnly { get; set; }
     // After ILC failed on a type it can't lay out: name the types with an
     // [ExtendedLayout] (ZERO022) the compiler of the target doesn't know: "bflat" (ILC of .NET 10: none) or "bitcode" (NativeAOT-LLVM:
     // CStruct, not CUnion).
@@ -214,7 +219,7 @@ public class ZeroFSharpNative : Task
             }
             return ok;
         }
-        if (!string.IsNullOrEmpty(ComptimeMap) || !string.IsNullOrEmpty(ComptimeElf))
+        if (ModuleTablesOnly || !string.IsNullOrEmpty(ComptimeMap) || !string.IsNullOrEmpty(ComptimeElf))
         {
             CheckComptime();
             return !Log.HasLoggedErrors;
@@ -625,6 +630,7 @@ public class ZeroFSharpNative : Task
     private void CheckComptime()
     {
         HashSet<int> marked = AttributeParents("ComptimeAttribute");
+        if (marked.Count == 0 && !ModuleTablesOnly) return;
         var compiled = new HashSet<string>();
         IEnumerable<string> names;
         if (!string.IsNullOrEmpty(ComptimeElf))
@@ -697,7 +703,7 @@ public class ZeroFSharpNative : Task
                 if (!kept && name.StartsWith(prefix + "<") && name.EndsWith(">")) kept = true;
             if (reason == null && !kept) continue;
             runtimeInitializers.Add(type);
-            if (!marked.Contains(type << 5 | 3)) continue;
+            if (ModuleTablesOnly || !marked.Contains(type << 5 | 3)) continue;
             // Where: the static constructor's first line, or (F#, whose
             // static constructors have none) the type's first method that has one.
             string file = Assembly;
@@ -718,7 +724,7 @@ public class ZeroFSharpNative : Task
                     : (reason != null ? "ILC stopped at: " + reason + "." : "ILC didn't say why.")
                         + " Rewrite the initializers, or generate the data as a ReadOnlySpan<T> literal."));
         }
-        CheckModuleTables(runtimeInitializers);
+        if (ModuleTablesOnly) CheckModuleTables(runtimeInitializers);
     }
 
     // The names in an ELF file's symbol table (.symtab), 32- or 64-bit,

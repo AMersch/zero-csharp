@@ -6,8 +6,8 @@
     <DefineConstants Condition="'$(TableCases)' == 'true'">$(DefineConstants);TABLE_CASES</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Cases.fs" Condition="'$(TableCases)' == 'true'" />
     <Compile Include="Program.fs" />
     <ProjectReference Include="Tables/Tables.csproj" />
+    <ProjectReference Include="Cases/Cases.fsproj" Condition="'$(TableCases)' == 'true'" />
   </ItemGroup>
 </Project>

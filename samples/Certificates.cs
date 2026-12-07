@@ -70,6 +70,7 @@ public static class Program
         Memory(); // first, so lib's caches are first made inside an object scope
         Signatures();
         Reading();
+        Names();
         HostNames();
         Chains();
         Refusals();
@@ -159,6 +160,25 @@ public static class Program
                 FromHex(LargeExponentSignature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
         }
 
+#if !ZERO_DOTNET
+        byte[] modulus = FromHex(BoundedExponentModulus);
+        using (RSA bounded = RSA.Create(new RSAParameters { Modulus = modulus, Exponent = FromHex(Exponent64) }))
+            Check("2048-bit key, 64-bit exponent", bounded.VerifyData("bounded exponent"u8,
+                FromHex(Exponent64Signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        using (RSA excessive = RSA.Create(new RSAParameters { Modulus = modulus, Exponent = FromHex(Exponent65) }))
+            Check("2048-bit key, 65-bit exponent: refused", !excessive.VerifyData("bounded exponent"u8,
+                FromHex(Exponent65Signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        // With e=1 the encoded message itself would otherwise verify.
+        byte[] encoded = new byte[256];
+        encoded[1] = 1;
+        encoded.AsSpan(2, 202).Fill(0xff);
+        FromHex("3031300d060960864801650304020105000420cd831b907937e6f6e616c069a71df3fe868f52651ca8694784dd8d632c8a1e85")
+            .AsSpan().CopyTo(encoded.AsSpan(205));
+        using (RSA one = RSA.Create(new RSAParameters { Modulus = modulus, Exponent = new byte[] { 1 } }))
+            Check("exponent one refused", !one.VerifyData("bounded exponent"u8, encoded,
+                HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+#endif
+
         // A certificate's signature, checked by hand with its issuer's key.
         X509Certificate2 inter = X509Certificate2.CreateFromPem(InterPem);
         X509Certificate2 leaf = X509Certificate2.CreateFromPem(LeafPem);
@@ -216,6 +236,115 @@ public static class Program
         Section("Reading certificates");
     }
 
+    // DER: a tag, its length, its contents.
+    static byte[] Der(byte tag, ReadOnlySpan<byte> contents)
+    {
+        int n = contents.Length;
+        int lengthBytes = n < 0x80 ? 0 : n < 0x100 ? 1 : n < 0x10000 ? 2 : 3;
+        byte[] der = new byte[2 + lengthBytes + n];
+        der[0] = tag;
+        der[1] = (byte)(lengthBytes == 0 ? n : 0x80 | lengthBytes);
+        for (int i = 0; i < lengthBytes; i++)
+            der[2 + i] = (byte)(n >> 8 * (lengthBytes - 1 - i));
+        contents.CopyTo(der.AsSpan(2 + lengthBytes));
+        return der;
+    }
+
+    static byte[] Join(params byte[][] parts)
+    {
+        int n = 0;
+        foreach (byte[] part in parts)
+            n += part.Length;
+        byte[] joined = new byte[n];
+        int at = 0;
+        foreach (byte[] part in parts)
+        {
+            part.AsSpan().CopyTo(joined.AsSpan(at));
+            at += part.Length;
+        }
+        return joined;
+    }
+
+    // An attribute of a name: 2.5.4.<type> and its value.
+    static byte[] Attribute(byte type, byte[] value) => Der(0x30, Join(new byte[] { 6, 3, 0x55, 4, type }, value));
+
+    // The length of the header of the DER element at `at`, and of its contents.
+    static int Header(byte[] der, int at, out int length)
+    {
+        length = der[at + 1];
+        if (length < 0x80)
+            return 2;
+        int bytes = length & 0x7f;
+        length = 0;
+        for (int i = 0; i < bytes; i++)
+            length = length << 8 | der[at + 2 + i];
+        return 2 + bytes;
+    }
+
+    // A certificate with another subject (its signature no longer matches,
+    // which reading it doesn't check).
+    static byte[] WithSubject(byte[] cert, byte[] subject)
+    {
+        int start = Header(cert, 0, out _);
+        start += Header(cert, start, out int tbsLength);
+        int tbsEnd = start + tbsLength, at = start;
+        // version, serial number, signature algorithm, issuer, validity
+        for (int i = 0; i < 5; i++)
+        {
+            at += Header(cert, at, out int n);
+            at += n;
+        }
+        int subjectEnd = at + Header(cert, at, out int length) + length;
+        byte[] tbs = Der(0x30, Join(cert.AsSpan(start, at - start).ToArray(), subject,
+            cert.AsSpan(subjectEnd, tbsEnd - subjectEnd).ToArray()));
+        return Der(0x30, Join(tbs, cert.AsSpan(tbsEnd).ToArray()));
+    }
+
+    static void Names()
+    {
+        byte[] leaf = X509Certificate2.CreateFromPem(LeafPem).RawData;
+
+        // Several attributes in one RDN, and an empty RDN, as .NET writes them.
+        byte[] multi = Der(0x30, Join(
+            Der(0x31, Attribute(6, Der(0x13, "US"u8))),
+            Der(0x31, Join(Attribute(3, Der(0x0c, "a"u8)), Attribute(10, Der(0x0c, "b, c"u8)))),
+            Der(0x31, ReadOnlySpan<byte>.Empty),
+            Der(0x31, Attribute(3, Der(0x0c, "x"u8)))));
+        CheckText("several attributes in an RDN",
+            X509CertificateLoader.LoadCertificate(WithSubject(leaf, multi)).Subject,
+            "CN=x, , CN=a + O=\"b, c\", C=US");
+        byte[] two = Der(0x30, Join(
+            Der(0x31, Attribute(6, Der(0x13, "US"u8))),
+            Der(0x31, Join(Attribute(3, Der(0x0c, "a"u8)), Attribute(10, Der(0x0c, "b"u8))))));
+        CheckText("CN + O", X509CertificateLoader.LoadCertificate(WithSubject(leaf, two)).Subject,
+            "CN=a + O=b, C=US");
+
+        // 2,000 empty RDNs (2 bytes each) make a subject of 3,998 characters.
+        // Writing it takes memory in proportion to its length, not to its
+        // square (8 MB, past this arena's cap): a peer's certificate can't
+        // make Subject take all memory.
+        const int rdns = 2000;
+        Arena capped = Arena.Create(16 * 1024, "names", maxCapacity: 1024 * 1024);
+        Arena.ObjectScope objects;
+        unsafe { objects = capped.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (objects)
+        {
+            byte[] empties = new byte[2 * rdns];
+            for (int i = 0; i < rdns; i++)
+                empties[2 * i] = 0x31;
+            X509Certificate2 many = X509CertificateLoader.LoadCertificate(WithSubject(leaf, Der(0x30, empties)));
+            nuint before = capped.Used;
+            int length = many.Subject.Length;
+            nuint used = capped.Used - before;
+            Check("2,000 empty RDNs", length == 2 * (rdns - 1));
+            Check("2,000 empty RDNs: memory", used < (nuint)(4 * length * sizeof(char)));
+            if (used >= (nuint)(4 * length * sizeof(char)))
+                Out.Line($"    used {(long)used} bytes");
+        }
+        unsafe { capped.Destroy(); } // SAFETY: nothing from it is kept
+        Section("Names");
+    }
+
     static void HostNames()
     {
         X509Certificate2 leaf = X509Certificate2.CreateFromPem(LeafPem);
@@ -242,7 +371,6 @@ public static class Program
         chain.ChainPolicy.CustomTrustStore.Add(X509Certificate2.CreateFromPem(rootPem));
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         chain.ChainPolicy.VerificationTime = at;
-        chain.ChainPolicy.VerificationTimeIgnored = false;
         return chain;
     }
 
@@ -287,6 +415,49 @@ public static class Program
         using X509Chain anyUse = NewChain(RootPem, june);
         anyUse.ChainPolicy.ExtraStore.Add(inter);
         Check("no purpose asked", anyUse.Build(X509Certificate2.CreateFromPem(ClientPem)));
+
+        using X509Chain atTime = NewChain(RootPem, Day(2025, 12, 31));
+        atTime.ChainPolicy.ExtraStore.Add(inter);
+        Check("setting verification time enables it", !atTime.ChainPolicy.VerificationTimeIgnored
+            && !atTime.Build(leaf) && (Flags(atTime) & X509ChainStatusFlags.NotTimeValid) != 0);
+        atTime.ChainPolicy.VerificationTime = june;
+        Check("verification time in range", atTime.Build(leaf));
+        atTime.ChainPolicy.VerificationTimeIgnored = true;
+        Check("verification time can be ignored", atTime.ChainPolicy.VerificationTimeIgnored);
+        atTime.ChainPolicy.VerificationTime = june;
+        Check("setting time again enables it", !atTime.ChainPolicy.VerificationTimeIgnored);
+        X509ChainPolicy copied = atTime.ChainPolicy.Clone();
+        Check("clone preserves verification time", !copied.VerificationTimeIgnored && copied.VerificationTime == june);
+        copied.Reset();
+        Check("reset ignores verification time", copied.VerificationTimeIgnored);
+
+#if !ZERO_DOTNET
+        using X509Chain constrained = NewChain(ConstrainedRootPem, june);
+        // The root permits only .corp.example; the leaf is www.bank.com.
+        Check("root name constraints are checked", !constrained.Build(X509Certificate2.CreateFromPem(ConstrainedLeafPem))
+            && (Flags(constrained) & X509ChainStatusFlags.HasNotPermittedNameConstraint) != 0
+            && constrained.ChainElements[0].ChainElementStatus[0].Status == X509ChainStatusFlags.HasNotPermittedNameConstraint);
+        Check("constrained root alone", constrained.Build(X509Certificate2.CreateFromPem(ConstrainedRootPem)));
+
+        X509Certificate2 decoy = X509Certificate2.CreateFromPem(DecoyIssuerPem);
+        using X509Chain budget = NewChain(RootPem, june);
+        for (int i = 0; i < 30; i++)
+            budget.ChainPolicy.ExtraStore.Add(decoy);
+        budget.ChainPolicy.ExtraStore.Add(inter);
+        Check("signature budget at boundary", budget.Build(leaf));
+        budget.ChainPolicy.ExtraStore.Clear();
+        for (int i = 0; i < 31; i++)
+            budget.ChainPolicy.ExtraStore.Add(decoy);
+        budget.ChainPolicy.ExtraStore.Add(inter);
+        budget.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+        Check("signature budget fails closed", !budget.Build(leaf)
+            && (Flags(budget) & X509ChainStatusFlags.NotSignatureValid) != 0);
+        budget.ChainPolicy.ExtraStore.Clear();
+        for (int i = 0; i < 33; i++)
+            budget.ChainPolicy.ExtraStore.Add(decoy);
+        Check("extra store budget fails closed", !budget.Build(leaf)
+            && (Flags(budget) & X509ChainStatusFlags.NotSignatureValid) != 0);
+#endif
 
         Section("Chains");
     }
@@ -405,6 +576,56 @@ public static class Program
     // A 4096-bit RSA key with a 72-bit public exponent (made with Python's pow):
     // its modulus, its exponent, and its PKCS #1 SHA-256 signature of
     // "large exponent".
+#if !ZERO_DOTNET
+    // Generated public test keys and certificates; none contain private keys.
+    const string ConstrainedRootPem = """
+        -----BEGIN CERTIFICATE-----
+        MIIBYzCCAQmgAwIBAgIBATAKBggqhkjOPQQDAjAgMR4wHAYDVQQDDBVDb25zdHJh
+        aW5lZCBUZXN0IFJvb3QwHhcNMjYwMTAxMDAwMDAwWhcNMjcwMTAxMDAwMDAwWjAg
+        MR4wHAYDVQQDDBVDb25zdHJhaW5lZCBUZXN0IFJvb3QwWTATBgcqhkjOPQIBBggq
+        hkjOPQMBBwNCAARFcSfPb2gKesaG6UGJ8AcIoYZggK+bKuddjUBOyaLSVbq6W6Im
+        fvZjNRFLrzg2UrB2PWBmtvT+zXNCwVPm0Qi6ozQwMjAPBgNVHRMBAf8EBTADAQH/
+        MB8GA1UdHgEB/wQVMBOgETAPgg0uY29ycC5leGFtcGxlMAoGCCqGSM49BAMCA0gA
+        MEUCIQCvY1BDX+NuOzrKRuhYrD6ADRgMLHsndiLQoFKpgX7F/wIgHe1GOKxT1DNy
+        VZNGmJUPde5tB4jbQP9lfYLZdghiGOQ=
+        -----END CERTIFICATE-----
+        """;
+    const string ConstrainedLeafPem = """
+        -----BEGIN CERTIFICATE-----
+        MIIBTzCB9aADAgECAgECMAoGCCqGSM49BAMCMCAxHjAcBgNVBAMMFUNvbnN0cmFp
+        bmVkIFRlc3QgUm9vdDAeFw0yNjAxMDEwMDAwMDBaFw0yNzAxMDEwMDAwMDBaMBcx
+        FTATBgNVBAMMDHd3dy5iYW5rLmNvbTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA
+        BIXDmOywLCa4sxaRw5XlZTre0il45z2rMe3dx9dQZ0t5cd1nMdBExkD3nWKIFJ0p
+        0+///8jGzXvQ7Ev/KMv4qgujKTAnMAwGA1UdEwEB/wQCMAAwFwYDVR0RBBAwDoIM
+        d3d3LmJhbmsuY29tMAoGCCqGSM49BAMCA0kAMEYCIQCJKrkW8GU/YZ+iYjfB9jix
+        JgpU6IwWMq5yKWDd2n4lXQIhALBWzTlh7XV9XgQFqfYKWPtbsFcE+/4dMCW+4ojF
+        KZ/o
+        -----END CERTIFICATE-----
+        """;
+    const string DecoyIssuerPem = """
+        -----BEGIN CERTIFICATE-----
+        MIIBtjCCATugAwIBAgIBAzAKBggqhkjOPQQDAjA7MQswCQYDVQQGEwJVUzESMBAG
+        A1UECgwJWmVybyBUZXN0MRgwFgYDVQQDDA9aZXJvIFRlc3QgQ0EgRTEwHhcNMjYw
+        MTAxMDAwMDAwWhcNMjcwMTAxMDAwMDAwWjA7MQswCQYDVQQGEwJVUzESMBAGA1UE
+        CgwJWmVybyBUZXN0MRgwFgYDVQQDDA9aZXJvIFRlc3QgQ0EgRTEwdjAQBgcqhkjO
+        PQIBBgUrgQQAIgNiAAQL8BtQzLxu0fC03LWFL1NyUX8Zf9oedtBCNMmqaUxHopie
+        m+KxK9qdwD7PSDJbmmn+cW3hMJ7+A7oYrMySc9LxCaePq/U5hyDnAgNhIfv1lQ0H
+        22LQ/BLqfd/Ri0HVzhejEzARMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwID
+        aQAwZgIxAPAMa/4yz9sYwhswlypOdDobq5DJGRfIr17uJKtVVjUzOi5SChSKZsuH
+        8KajZaN2RAIxAKDHRfGW3OXrlbFGzUh/A9jBDqZtbS3S1jHZXLq25ofZ5g1XbPvT
+        ENMKXJTZd+Z7oA==
+        -----END CERTIFICATE-----
+        """;
+    const string BoundedExponentModulus =
+        "bbf39ff36f3169648f16ad657741f313917b1d2dffbc28bafe72b36ace712bb5bba34286abe120c5e873e9c40e483ec8a1e36ec71e8649411fd5037dacaa5386c4be9ffed63d5d802acfd06369390a0604c3d81099ad9e58738a37a45fa35381aad6362f1d3bfb21e6892a567f5aa7ba033ad6f91088e8c4bf123d3b619b13b97c053c2021fc9713011a31beb6ac187f845cbe07abbec0025b8bc56c8c5a3a7b8cae38b7ea719a7be79e931a01b519898bc76d957880ee735f222be1a3fcdd006f13698964b1925b53be1a0087eedce4e96b9274f609e3cb6c09df8a80a73337d61c880c6d538ee5d7074c73f4385c3b701ccbf50390ea45cdbd61eef5935939";
+    const string Exponent64 = "8000000000000003";
+    const string Exponent64Signature =
+        "4c2a4256da20ef68626a764a2a29423a796dae92d660f038748fc8ecc79bc1a8649ddd471fad4d61c472d19f3a8f2cd9d6edb49639708e9585f03ba3fd14d515263325891dd1139d09d892019bd2032673af451b25052009c874aa3b7697a4ca3bba76449acb78972cdecf88be72f78271664a0afb968f2e99d5b6d0a14f6268e1e1bf69615ab07d9544fddb7ab1d87ff8aa6e97542b3a23995b0f6d4994426d359154ab5bbe05c7a7e06545e71eeeb554be8a6c4f7075729338255e54c05725c7411f0628d3f0370c02d61d74c2e14008bf58b48bd3bf8689c7a4e80fdcf7bff15a240480b8198fac08e051a2b6717db1bb59baae5e252c997f0a8f934d2fa3";
+    const string Exponent65 = "010000000000000001";
+    const string Exponent65Signature =
+        "4b07615cb12a789463af770734ce2208bd3888898c23b5c4cea72f8df40ade51d5041fff87ae437c25f389955a69bbc2f5693661eb47a85d18d4546d33ba992f67abee707ebeeb15630bc6255b30d0cedf5d04a6b6974528305c118a292d31a2ab4cb527e62df98124173f96c975cf5e27a9646208f2b3026668240e9993aba6ec4b5a7bfd396f6a0ea40c4a2ec03c4ad657e17e1f7d0db6d8225c31927cb65d8de4eb0ff8768697736cea9920f80ab17b2d94c4c79a9e1665fe34728177e4ed237a4cad6d0b5ee827e7f8be0c8edb8a9a7ce0da7f49583b40a19d9202f38f67813f981f3b07116d46fb7e466ddb616a33e5291d5ab6ae27926b11140ec2e429";
+#endif
+
     const string LargeExponentModulus =
         "abff8c7c038244111f3c8fa1047b213fd86885eb6c206642f0ebcfad6a5785bd498fdcf0a5a88b4409d42b097fc89c00" +
         "118ef6d59a1a1604b780daae2eab77f7525ed8fb82ded925fbbaa9f57db63decc4647d171e91b55fd1d39e315ac66fe2" +

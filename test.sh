@@ -680,7 +680,7 @@ run_all() {
         name=${fields[0]}
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
-        { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && [ "$name" = list-after-reset ] && continue
+        { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && { [ "$name" = list-after-reset ] || [ "$name" = order-after-reset ]; } && continue
         # The threads- cases need threads: two of them inside a list at once.
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then
@@ -734,24 +734,24 @@ run_all() {
 
     # A program stopped by a mistake prints where it was, and run.sh names the
     # methods from the symbols the build kept (Environment.FailFast,
-    # scripts/symbolize.py): Guards' "throw" case throws in Throw, which Main
+    # zero-bitcode name-trace): Guards' "throw" case throws in Throw, which Main
     # called. (The other targets print no trace, or the C64's own.)
-    # Naming needs python3, and on macOS and iOS nm (Xcode's); without them
-    # run.sh shows the offsets only, and the check is skipped.
+    # Naming needs dotnet, zero-bitcode and perl; without them run.sh shows
+    # the offsets only, and the check is skipped.
     local symbols= why=
     case "$target" in
         native) symbols=bin/sym/Guards.map ;;
         android) symbols=bin/android/sym/Guards.map ;;
-        mac|ios) symbols=bin/$target/sym/Guards ;;
+        mac|ios) symbols=bin/$target/sym/Guards.map ;;
         win) symbols=bin/win/Guards.map ;;
     esac
     if [ -n "$symbols" ]; then
-        if ! command -v python3 > /dev/null; then
-            why="no python3"
+        if ! command -v dotnet > /dev/null || [ ! -f bin/tools/zero-bitcode/zero-bitcode.dll ]; then
+            why="no zero-bitcode or dotnet"
+        elif ! command -v perl > /dev/null; then
+            why="no perl"
         elif [ ! -e "$symbols" ]; then
             why="no $symbols"
-        elif [[ "$symbols" != *.map ]] && ! "${NM:-nm}" "$symbols" > /dev/null 2>&1; then
-            why="${NM:-nm} can't read $symbols (set NM=llvm-nm)"
         fi
     fi
     case "$target" in

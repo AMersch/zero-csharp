@@ -96,15 +96,17 @@ namespace System
         // As in .NET, the result is NaN if either argument is, and -0 is less
         // than +0. Written as .NET does: few comparisons, which are library
         // calls on the C64; the sign decides only between equal numbers.
-        // Native RyuJIT otherwise leaves these as calls. Keep the bitcode
-        // targets' size-oriented inlining policy unchanged.
+        // [Intrinsic], as in .NET: RyuJIT then writes one fmin/fmax on arm64
+        // and a branch-free sequence on x64, with these same rules, instead
+        // of a call. Not on the bitcode targets (WASM), where the compiler
+        // could lower it to LLVM's minnum/maxnum, which ignore NaN.
 #if !WASM
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [Intrinsic]
 #endif
         public static double Min(double a, double b)
             => a != b ? (double.IsNaN(a) ? a : a < b ? a : b) : double.IsNegative(a) ? a : b;
 #if !WASM
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [Intrinsic]
 #endif
         public static double Max(double a, double b)
             => a != b ? (double.IsNaN(a) ? a : b < a ? a : b) : double.IsNegative(b) ? a : b;
@@ -426,12 +428,12 @@ namespace System
 
         // As Math.Min and Math.Max: NaN wins, and -0 is less than +0.
 #if !WASM
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [Intrinsic]
 #endif
         public static float Min(float a, float b)
             => a != b ? (float.IsNaN(a) ? a : a < b ? a : b) : float.IsNegative(a) ? a : b;
 #if !WASM
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        [Intrinsic]
 #endif
         public static float Max(float a, float b)
             => a != b ? (float.IsNaN(a) ? a : b < a ? a : b) : float.IsNegative(b) ? a : b;

@@ -433,9 +433,10 @@ public static class Program
 
 #if !ZERO_DOTNET
         using X509Chain constrained = NewChain(ConstrainedRootPem, june);
-        Check("root name constraints fail closed", !constrained.Build(X509Certificate2.CreateFromPem(ConstrainedLeafPem))
-            && (Flags(constrained) & X509ChainStatusFlags.HasNotSupportedNameConstraint) != 0
-            && constrained.ChainElements[1].ChainElementStatus[0].Status == X509ChainStatusFlags.HasNotSupportedNameConstraint);
+        // The root permits only .corp.example; the leaf is www.bank.com.
+        Check("root name constraints are checked", !constrained.Build(X509Certificate2.CreateFromPem(ConstrainedLeafPem))
+            && (Flags(constrained) & X509ChainStatusFlags.HasNotPermittedNameConstraint) != 0
+            && constrained.ChainElements[0].ChainElementStatus[0].Status == X509ChainStatusFlags.HasNotPermittedNameConstraint);
         Check("constrained root alone", constrained.Build(X509Certificate2.CreateFromPem(ConstrainedRootPem)));
 
         X509Certificate2 decoy = X509Certificate2.CreateFromPem(DecoyIssuerPem);

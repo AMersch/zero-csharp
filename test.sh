@@ -155,6 +155,7 @@ SAMPLES=(
     Crypto
     CryptoErrors
     Certificates
+    NameConstraints
     CryptoRandom
     Formats
     Parsing

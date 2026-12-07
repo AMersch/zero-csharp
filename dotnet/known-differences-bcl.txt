@@ -68,3 +68,6 @@ NameConstraints|?uri-query-in|as above
 NameConstraints|?uri-colon-in-path|as above
 NameConstraints|?uri-at-in-path|as above
 NameConstraints|?excl-uri-userinfo|as above
+NameConstraints|?excl-uri-query|as above
+NameConstraints|?excl-uri-colon-in-path|as above
+NameConstraints|?excl-uri-colon-in-query|as above

@@ -62,8 +62,8 @@
 // ToLookup is GroupBy's groups found by key; Distinct and DistinctBy keep
 // the keys seen so far in an arena set. OrderBy, ThenBy and Order copy the
 // items into an arena and sort them there when the query runs, stable as
-// .NET's; followed by Take(n), they keep only n in order (TopSource), and
-// copy only those from a source with a span.
+// .NET's; followed by Take(n), they keep only n positions in order
+// (TopSource).
 //
 // A query reads its span as it runs, so the span must stay valid until it
 // ends, and a query can't be stored in a field (it's a ref struct).
@@ -1731,9 +1731,10 @@ public static partial class Seq
 
     /// <summary>
     /// The first <paramref name="count"/> items of an ordered query. As .NET's,
-    /// only those are put in order: the sort keeps <paramref name="count"/>
-    /// positions, and a source with a span (an array, a list) isn't copied,
-    /// only the items taken are.
+    /// only those are put in order: the items are copied and each key computed
+    /// once, as for OrderBy, but the sort keeps only <paramref name="count"/>
+    /// positions. Taken from a query that has started (TryFirst), the items
+    /// after the ones it gave.
     /// </summary>
     public static Query<T, TopSource<T, TSource, TLevels>> Take<T, TSource, TLevels>(this Query<T, OrderSource<T, TSource, TLevels>> query, int count)
         where T : unmanaged where TSource : ISeqSource<T>, allows ref struct where TLevels : struct, ISortLevel<T>
@@ -3113,8 +3114,9 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
         _sorted = false;
     }
 
-    // Take: the first count items in order, from a source that sorts only those.
-    internal TopSource<T, TSource, TLevels> Top(int count) => new(_source, _arena, _levels, count);
+    // Take: the first count items in order, from a source that sorts only
+    // those; one already sorted (TryFirst on the query) goes on from there.
+    internal TopSource<T, TSource, TLevels> Top(int count) => new(_source, _arena, _levels, count, _items, _order, _index, _sorted);
 
     // ThenBy: the same query with one more level, before it has run.
     internal OrderSource<T, TSource, ThenLevel<T, TLevels, TNext>> Then<TNext>(TNext next) where TNext : struct, ISortLevel<T>
@@ -3140,37 +3142,22 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
     void Sort()
     {
         _sorted = true;
+        ArenaList<T> items = Ordering.Collect<T, TSource>(ref _source, _arena);
         // Nothing to sort: no memory taken, as .NET's.
-        if (!_source.MoveNext())
+        if (!items.IsCreated)
             return;
-        ArenaList<T> items = _source.TryGetCount(out int left) && left > 0
-            ? ArenaList<T>.Create(_arena, left + 1)
-            : ArenaList<T>.Create(_arena);
-        if (!items.IsCreated || !items.Add(_source.Current))
-            OutOfMemory();
-        while (_source.MoveNext())
-        {
-            if (!items.Add(_source.Current))
-                OutOfMemory();
-        }
         int count = items.Count;
         ReadOnlySpan<T> span;
         unsafe { span = items.AsSpan(); } // SAFETY: the list isn't changed while the span is used
         if (!_levels.Prepare(span, _arena))
-            OutOfMemory();
-        int* order = _arena.AllocArray<int>(count, Arena.DefaultAlign, zero: false);
-        if (order == null)
-            OutOfMemory();
+            Ordering.OutOfMemory();
+        int* order = Ordering.Positions(_arena, count);
         Span<int> positions;
-        unsafe { positions = new Span<int>(order, count); } // SAFETY: order holds count ints
-        for (int i = 0; i < count; i++)
-            positions[i] = i;
+        unsafe { positions = new Span<int>(order, count); } // SAFETY: Positions made count ints
         Sorting.HeapSort(positions, new ByPosition<T, TLevels>(_levels));
         _items = items;
         _order = order;
     }
-
-    static void OutOfMemory() => throw new OutOfMemoryException();
 
     public bool TryGetSpan(out ReadOnlySpan<T> span)
     {
@@ -3220,80 +3207,75 @@ public ref struct TopSource<T, TSource, TLevels> : ISeqSource<T>
     readonly Arena _arena;
     TLevels _levels;
     readonly int _limit;
-    // Read through Get, whose checks (Arena.DebugChecks) stop a query whose
-    // arena was reset or restored after its first MoveNext.
-    ArenaList<T> _items; // the items taken, in order
+    // As OrderSource's: the items, read through Get, and their positions in
+    // order, a plain array of the first _end.
+    ArenaList<T> _items;
+    int* _order;
+    int _end;
     int _index;
     bool _sorted;
 
-    internal TopSource(TSource source, Arena arena, TLevels levels, int count)
+    // From an OrderSource: if it has sorted already, the items after its
+    // current one, count at most, as Take over it would give.
+    internal TopSource(TSource source, Arena arena, TLevels levels, int count, ArenaList<T> items, int* order, int index, bool sorted)
     {
         _source = source;
         _arena = arena;
         _levels = levels;
         _limit = count;
-        _items = default;
-        _index = -1;
-        _sorted = false;
+        _items = items;
+        _order = order;
+        _index = index;
+        _sorted = sorted;
+        int left = items.Count - (index + 1);
+        _end = !sorted ? 0 : count <= 0 ? index + 1 : count < left ? index + 1 + count : items.Count;
     }
 
     public bool MoveNext()
     {
-        // Take(0) runs nothing, as .NET's.
-        if (_limit <= 0)
-            return false;
         if (!_sorted)
+        {
+            // Take(0) runs nothing, as .NET's.
+            if (_limit <= 0)
+                return false;
             Sort();
-        return ++_index < _items.Count;
+        }
+        return ++_index < _end;
     }
 
-    public T Current => _items.Get(_index);
+    public T Current
+    {
+        get
+        {
+            unsafe { return _items.Get(_order[_index]); } // SAFETY: MoveNext kept _index below _end, _order's length
+        }
+    }
 
-    // As OrderSource's, but only the first _limit positions are kept in
-    // order, and a source with a span isn't copied: only the items taken are,
-    // so they are the ones there when the query first moved, as .NET's.
+    // As OrderSource's, but only the first _limit positions are kept, in
+    // order: a heap of them takes each later position that is smaller.
     void Sort()
     {
         _sorted = true;
-        ReadOnlySpan<T> all;
-        if (!_source.TryGetSpan(out all))
-        {
-            // Nothing to sort: no memory taken, as .NET's.
-            if (!_source.MoveNext())
-                return;
-            ArenaList<T> copied = _source.TryGetCount(out int left) && left > 0
-                ? ArenaList<T>.Create(_arena, left + 1)
-                : ArenaList<T>.Create(_arena);
-            if (!copied.IsCreated || !copied.Add(_source.Current))
-                OutOfMemory();
-            while (_source.MoveNext())
-            {
-                if (!copied.Add(_source.Current))
-                    OutOfMemory();
-            }
-            unsafe { all = copied.AsSpan(); } // SAFETY: the list isn't changed while the span is used
-        }
-        if (all.Length == 0)
+        // Copied first, as .NET's: a key selector that changes the source
+        // (or a list it grows) can't change the items or free them.
+        ArenaList<T> items = Ordering.Collect<T, TSource>(ref _source, _arena);
+        // Nothing to sort: no memory taken, as .NET's.
+        if (!items.IsCreated)
             return;
-        if (!_levels.Prepare(all, _arena))
-            OutOfMemory();
-        int take = Math.Min(_limit, all.Length);
-        // The positions are needed only here: a plain array, not a list.
-        int* kept = _arena.AllocArray<int>(take, Arena.DefaultAlign, zero: false);
-        ArenaList<T> items = ArenaList<T>.Create(_arena, take);
-        if (kept == null || !items.IsCreated)
-            OutOfMemory();
+        int count = items.Count;
+        ReadOnlySpan<T> span;
+        unsafe { span = items.AsSpan(); } // SAFETY: the list isn't changed while the span is used
+        if (!_levels.Prepare(span, _arena))
+            Ordering.OutOfMemory();
+        int take = Math.Min(_limit, count);
+        int* order = Ordering.Positions(_arena, take);
         Span<int> positions;
-        unsafe { positions = new Span<int>(kept, take); } // SAFETY: kept holds take ints
-        for (int i = 0; i < take; i++)
-            positions[i] = i;
-        Sorting.Smallest(positions, all.Length, new ByPosition<T, TLevels>(_levels));
-        for (int i = 0; i < take; i++)
-            items.Add(all[positions[i]]); // made big enough above
+        unsafe { positions = new Span<int>(order, take); } // SAFETY: Positions made take ints
+        Sorting.Smallest(positions, count, new ByPosition<T, TLevels>(_levels));
         _items = items;
+        _order = order;
+        _end = take;
     }
-
-    static void OutOfMemory() => throw new OutOfMemoryException();
 
     public bool TryGetSpan(out ReadOnlySpan<T> span)
     {
@@ -3305,7 +3287,7 @@ public ref struct TopSource<T, TSource, TLevels> : ISeqSource<T>
     {
         if (_sorted)
         {
-            count = Seq.Left(_items.Count, _index);
+            count = Seq.Left(_end, _index);
             return true;
         }
         if (!_source.TryGetCount(out count))
@@ -3317,14 +3299,57 @@ public ref struct TopSource<T, TSource, TLevels> : ISeqSource<T>
 
     public bool TrySkip(int count)
     {
-        if (_limit <= 0)
-            return true;
         if (!_sorted)
+        {
+            if (_limit <= 0)
+                return true;
             Sort();
-        int end = _items.Count;
-        _index = count >= end - _index ? end : _index + count;
+        }
+        _index = count >= _end - _index ? _end : _index + count;
         return true;
     }
+}
+
+// What OrderSource and TopSource share, so a program with both has it once.
+static class Ordering
+{
+    // The source's items, copied into the arena before any key is computed,
+    // as .NET buffers them; a list not created, and no memory taken, if
+    // there are none.
+    internal static ArenaList<T> Collect<T, TSource>(ref TSource source, Arena arena)
+        where T : unmanaged where TSource : ISeqSource<T>, allows ref struct
+    {
+        if (!source.MoveNext())
+            return default;
+        ArenaList<T> items = source.TryGetCount(out int left) && left > 0
+            ? ArenaList<T>.Create(arena, left + 1)
+            : ArenaList<T>.Create(arena);
+        if (!items.IsCreated || !items.Add(source.Current))
+            OutOfMemory();
+        while (source.MoveNext())
+        {
+            if (!items.Add(source.Current))
+                OutOfMemory();
+        }
+        return items;
+    }
+
+    // 0, 1, ... count - 1 in a plain arena array: the positions to sort.
+    internal static int* Positions(Arena arena, int count)
+    {
+        int* positions = arena.AllocArray<int>(count, Arena.DefaultAlign, zero: false);
+        if (positions == null)
+            OutOfMemory();
+        unsafe
+        {
+            // SAFETY: positions holds count ints.
+            for (int i = 0; i < count; i++)
+                positions[i] = i;
+        }
+        return positions;
+    }
+
+    internal static void OutOfMemory() => throw new OutOfMemoryException();
 }
 
 /// <summary>Join's source: each item with each inner item whose key is equal.</summary>

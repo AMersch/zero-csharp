@@ -140,6 +140,7 @@ public static class Program
     static readonly double[] s_signedZeros = { -0.0, -0.0, 0.0 };
     static readonly double[] s_negativeZeros = { -0.0, -0.0 };
     static readonly int[] s_repeats = { 5, 3, 8, 3, 9, 5, 7, 8 };
+    static readonly int[] s_changing = { 1, 2 };
     static readonly Order[] s_sales =
     {
         new Order { Id = 1, Customer = 7, Amount = 120 },
@@ -713,6 +714,14 @@ public static class Program
         s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Take(1).TryFirst(out Order firstByCustomer);
         Check("the top ones: keys once per item; Take(0) and Count run none", none && topCounted == 3 && noneCalls == 0
             && s_keyCalls == 6 && firstByCustomer.Id == 2);
+        // As .NET's, the items are copied before any key is computed, so a key
+        // selector that changes the source doesn't change what comes out.
+        s_changing[0] = 1;
+        s_changing[1] = 2;
+        Check("the top ones are the items before any key ran", Listed(s_changing.AsQuery().OrderBy(arena, static x => { s_changing[0] = 100; return x; }).Take(1), 1));
+        var started = Seq.Range(1, 3).Order(arena);
+        started.TryFirst(out _);
+        Check("Take on an ordered query that has started goes on from there", Listed(started.Take(1), 2));
 
         // docs:sort-in-loop
         Arena sorting = Arena.Create(1024);

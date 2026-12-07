@@ -1,5 +1,5 @@
-PASS Math (10 checks)
-PASS MathF (5 checks)
+PASS Math (11 checks)
+PASS MathF (6 checks)
 PASS float and double (8 checks)
 PASS Interlocked (9 checks)
 PASS Volatile (4 checks)

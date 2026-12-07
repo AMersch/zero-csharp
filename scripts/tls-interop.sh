@@ -22,7 +22,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; kill -CONT $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 cd "$work"
 
 # A root, and leaf certificates for "localhost" with each key type.
@@ -141,11 +141,13 @@ stalled() {
         sleep 0.1
     done
     if [ "$mode" = keyupdate ]; then
-        echo K >&3
+        (trap '' PIPE; echo K >&3) 2>/dev/null
         sleep 0.5
     fi
-    kill -STOP $server
-    echo >&4
+    kill -STOP $server 2>/dev/null
+    # A subshell, so a client that already exited fails this case instead of
+    # SIGPIPE ending the script.
+    (trap '' PIPE; echo >&4) 2>/dev/null
     wait $client
     local code=$?
     exec 3>&- 4>&-

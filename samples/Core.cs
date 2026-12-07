@@ -628,8 +628,11 @@ public static class Program
         Check("Abs", Math.Abs(Opaque(-3)) == 3 && Math.Abs(Opaque(-2.5)) == 2.5 && Math.Abs(-7L) == 7);
         Check("Min, Max", Math.Min(Opaque(3), 5) == 3 && Math.Max(Opaque(3), 5) == 5 && Math.Max(Opaque(-1.5), -2.5) == -1.5);
         double nan = Opaque(0.0) / Opaque(0.0);
-        Check("Min and Max of NaN are NaN", Math.Min(nan, 1) != Math.Min(nan, 1) && Math.Max(1, nan) != Math.Max(1, nan));
-        Check("Min, Max: -0 is less than 0, whichever comes first", double.IsNegative(Math.Min(Opaque(0.0), -0.0)) && !double.IsNegative(Math.Max(Opaque(-0.0), 0.0)));
+        Check("Min and Max of NaN are NaN", double.IsNaN(Math.Min(nan, 1)) && double.IsNaN(Math.Min(1, nan))
+            && double.IsNaN(Math.Max(nan, 1)) && double.IsNaN(Math.Max(1, nan)));
+        Check("Min, Max: -0 is less than 0, whichever comes first",
+            double.IsNegative(Math.Min(Opaque(0.0), Opaque(-0.0))) && double.IsNegative(Math.Min(Opaque(-0.0), Opaque(0.0)))
+            && !double.IsNegative(Math.Max(Opaque(0.0), Opaque(-0.0))) && !double.IsNegative(Math.Max(Opaque(-0.0), Opaque(0.0))));
         Check("Clamp", Math.Clamp(Opaque(15), 0, 10) == 10 && Math.Clamp(Opaque(-5), 0, 10) == 0 && Math.Clamp(Opaque(0.5), 0, 1) == 0.5);
         Check("Floor, Ceiling", Math.Floor(Opaque(-1.5)) == -2 && Math.Ceiling(Opaque(-1.5)) == -1 && Math.Floor(Opaque(2.9)) == 2);
         Check("Truncate", Math.Truncate(Opaque(-1.9)) == -1 && Math.Truncate(Opaque(1.9)) == 1);
@@ -640,8 +643,13 @@ public static class Program
 
         Check("Sqrt, Abs", MathF.Sqrt(Opaque(81f)) == 9 && MathF.Abs(Opaque(-1.5f)) == 1.5f);
         Check("Floor, Ceiling, Truncate, Round", MathF.Floor(Opaque(1.5f)) == 1 && MathF.Ceiling(Opaque(1.5f)) == 2 && MathF.Truncate(Opaque(-1.5f)) == -1 && MathF.Round(Opaque(2.5f)) == 2);
-        Check("Min, Max", MathF.Min(Opaque(1f), 2f) == 1 && MathF.Max(Opaque(1f), 2f) == 2);
-        Check("Min, Max: -0 is less than 0, whichever comes first", float.IsNegative(MathF.Min(Opaque(0f), -0f)) && !float.IsNegative(MathF.Max(Opaque(-0f), 0f)));
+        float nanF = Opaque(0f) / Opaque(0f);
+        Check("Min, Max", MathF.Min(Opaque(1f), 2f) == 1 && MathF.Max(Opaque(1f), 2f) == 2
+            && float.IsNaN(MathF.Min(nanF, 1f)) && float.IsNaN(MathF.Min(1f, nanF))
+            && float.IsNaN(MathF.Max(nanF, 1f)) && float.IsNaN(MathF.Max(1f, nanF)));
+        Check("Min, Max: -0 is less than 0, whichever comes first",
+            float.IsNegative(MathF.Min(Opaque(0f), Opaque(-0f))) && float.IsNegative(MathF.Min(Opaque(-0f), Opaque(0f)))
+            && !float.IsNegative(MathF.Max(Opaque(0f), Opaque(-0f))) && !float.IsNegative(MathF.Max(Opaque(-0f), Opaque(0f))));
         Check("Pow, Exp, Log", MathF.Pow(Opaque(3f), 2) == 9 && Near(MathF.Log(MathF.Exp(Opaque(2f))), 2));
         Check("Sin, Cos, Tanh", Near(MathF.Sin(Opaque(0f)), 0) && Near(MathF.Cos(Opaque(0f)), 1) && Near(MathF.Tanh(Opaque(0f)), 0));
         Section("MathF");

@@ -265,6 +265,24 @@ public static class Program
         Console.WriteLine();
         unsafe { scoped.Destroy(); } // SAFETY: nothing points into it.
 
+        // The first use of Unit's cache comes from inside an object scope.
+        // With DebugChecks on, Reset would stop the program if the cache
+        // were in the arena: Lasting() put it outside.
+        Arena.DebugChecks = true;
+        Arena units = Arena.Create(4096, "units");
+        Arena.DebugChecks = false;
+        string firstUnit;
+        Arena.ObjectScope unitScope;
+        // SAFETY: only Unit's cache outlives the scope, and it's made with Lasting().
+        unsafe { unitScope = units.AllocateObjectsHere(); }
+        using (unitScope)
+            firstUnit = Unit(1);
+        unsafe { units.Reset(); } // SAFETY: see above.
+        Console.Write("Cache made inside a scope outlives it: ");
+        Console.Write(firstUnit == "KB" && Unit(2) == "MB");
+        Console.WriteLine();
+        unsafe { units.Destroy(); } // SAFETY: nothing points into it.
+
         // docs:max-capacity
         // A budget: past 64 KB of blocks, allocations fail as if memory had
         // run out, even on systems where malloc never says no.
@@ -555,4 +573,19 @@ public static class Program
     // builds a new string at run time instead of joining two literals.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static string Echo(string text) => text;
+
+    // docs:lasting
+    // A cache a static fills the first time it's needed. That first time
+    // may be inside an object scope, whose arena frees what it made;
+    // Lasting() makes the cache with calloc instead, for the whole program.
+    static string[] s_units;
+
+    static string Unit(int power)
+    {
+        if (s_units == null)
+            using (System.Runtime.ObjectAllocator.Lasting())
+                s_units = new string[] { "B", "KB", "MB", "GB" };
+        return s_units[power];
+    }
+    // docs:end
 }

@@ -332,6 +332,35 @@ for _ in 1 .. 1000 do
 check "frames" (frameTotal = 20000 && scoped.Used = usedOutside)
 check "kept past every scope" (NativePtr.read longLived = 42)
 
+// docs:lasting
+// A cache a module fills the first time it's needed. That first time may
+// be inside an object scope, whose arena frees what it made; Lasting()
+// makes the cache with calloc instead, for the whole program.
+let mutable units: string[] = null
+
+let unitOf (power: int) =
+    if isNull units then
+        use _ = System.Runtime.ObjectAllocator.Lasting()
+        units <- [| "B"; "KB"; "MB"; "GB" |]
+    units[power]
+// docs:end
+
+// The first use comes from inside an object scope. With DebugChecks on,
+// Reset would stop the program if the cache were in the arena.
+Arena.DebugChecks <- true
+let unitsArena = Arena.Create(4096un, "units")
+Arena.DebugChecks <- false
+
+[<Safety "only unitOf's cache outlives the scope, and Lasting() made it">]
+let firstUnit () =
+    let unit =
+        use _ = unitsArena.AllocateObjectsHere()
+        unitOf 1
+    unitsArena.Reset()
+    unit
+
+check "cache made inside a scope outlives it" (firstUnit () = "KB" && unitOf 2 = "MB")
+
 // docs:max-capacity
 // A budget: past 64 KB of blocks, allocations fail as if memory had run
 // out, even on systems where malloc never says no.

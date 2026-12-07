@@ -42,6 +42,7 @@ public static class Program
             Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)");
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
+            Console.WriteLine("  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
             Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
@@ -66,6 +67,10 @@ public static class Program
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
+            Console.WriteLine("  distinct-full        a Distinct whose arena runs out of memory");
+            Console.WriteLine("  order-full           an OrderBy whose arena runs out of memory");
+            Console.WriteLine("  join-full            a Join whose arena runs out of memory for its lookup");
+            Console.WriteLine("  order-after-reset    an ordered query read after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
             Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
@@ -146,6 +151,7 @@ public static class Program
             case "buffer-full": BufferFull(); break;
             case "lambda-in-scope": LambdaInScope(); break;
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
+            case "cache-in-scope": CacheInScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
             case "copyout-after-close": CopyOutAfterClose(); break;
@@ -167,6 +173,13 @@ public static class Program
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
+            case "distinct-full": Seq.Range(0, Opaque(100_000)).Distinct(Arena.Create(256, maxCapacity: 256)).Count(); break;
+            // Sum reads the items, so the query sorts (a Count would take the range's count).
+            case "order-full": Seq.Range(0, Opaque(100_000)).OrderByDescending(Arena.Create(256, maxCapacity: 256), static x => x).Sum(); break;
+            case "order-after-reset": OrderAfterReset(); break;
+            // Sum reads the results, so the lookup is made.
+            case "join-full": Seq.Range(0, Opaque(10)).Join(Arena.Create(256, maxCapacity: 256), Seq.Range(0, Opaque(100_000)),
+                static x => x, static y => y, static (x, y) => x + y).Sum(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
             // A chunk per processor (at least 2048 items each), at most 4: the
@@ -300,6 +313,18 @@ public static class Program
             arena.Reset();
             arena.Restore(mark);
         }
+    }
+
+    // The query's sorted items are in the arena: read after a Reset, they
+    // are freed memory.
+    static void OrderAfterReset()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(1024);
+        var ordered = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x);
+        ordered.MoveNext();
+        unsafe { arena.Reset(); }
+        Console.WriteLine(ordered.Current);
     }
 
     static void ListAfterReset()
@@ -473,6 +498,24 @@ public static class Program
             twice(21);
         }
         // The check runs here, before the lambda's memory is freed.
+        unsafe { frame.Reset(); }
+    }
+
+    static string[] s_cache;
+
+    static void CacheInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+        {
+            // Filled on first use, inside the scope: the array is in the
+            // arena (ObjectAllocator.Lasting() would put it outside).
+            if (s_cache == null)
+                s_cache = new string[] { "B", "KB" };
+        }
         unsafe { frame.Reset(); }
     }
 

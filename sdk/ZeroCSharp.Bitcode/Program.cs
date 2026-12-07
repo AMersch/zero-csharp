@@ -207,6 +207,9 @@ static class Program
                 case "native-clang":
                     NativeObjects.CheckClang(args[1..]);
                     return 0;
+                case "native-check-map":
+                    NativeLinkCheck.CheckMap(args[1..]);
+                    return 0;
                 case "macho-platform":
                     MachO.Platform(args[1..]);
                     return 0;

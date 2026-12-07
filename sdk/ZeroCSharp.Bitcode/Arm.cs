@@ -54,6 +54,7 @@ static class ArmTarget
         string? armFolder = null;
         var positional = new List<string>();
         var mine = new List<string>();
+        var checks = new List<NativeLinkCheck.Source>();
         string? deps = null;
         var includes = new List<string>();
         var seen = new List<string>();
@@ -63,6 +64,11 @@ static class ArmTarget
                 armFolder = args[++i];
             else if (args[i] == "--source" && i + 1 < args.Length)
                 mine.Add(Path.GetFullPath(args[++i]));
+            else if (args[i] == "--check-source" && i + 3 < args.Length)
+            {
+                checks.Add(new NativeLinkCheck.Source(Path.GetFullPath(args[i + 1]), args[i + 2], args[i + 3]));
+                i += 3;
+            }
             else if (args[i] == "--include" && i + 1 < args.Length)
                 includes.Add(Path.GetFullPath(args[++i]));
             else if (args[i] == "--mount" && i + 1 < args.Length)
@@ -105,18 +111,19 @@ static class ArmTarget
 
         // Runs clang in `work`: here, or on a Mac in a Linux container with
         // every folder it uses mounted at the same path.
-        (int Code, string Log) Clang(IEnumerable<string> arguments)
+        (int Code, string Log) RunTool(string tool, IEnumerable<string> arguments)
         {
             if (!docker)
-                return CaptureIn(work, clang, arguments);
+                return CaptureIn(work, tool, arguments);
             var command = new List<string> { "run", "--rm", "-w", work };
             foreach (string folder in mounts)
                 command.AddRange(["-v", $"{folder}:{folder}"]);
             command.Add("ubuntu:24.04");
-            command.Add(clang);
+            command.Add(tool);
             command.AddRange(arguments);
             return C64.Capture("docker", command);
         }
+        (int Code, string Log) Clang(IEnumerable<string> arguments) => RunTool(clang, arguments);
 
         void Step(IEnumerable<string> arguments, string doing)
         {
@@ -209,8 +216,26 @@ static class ArmTarget
         {
             LinkProgram("for the board", "-lcrt0-hosted", [], Layout("rp2350.ld.in"),
                 [Path.Combine(runtime, "runtime.c"), Path.Combine(runtime, "rp2350.c"), Path.Combine(runtime, "rp2350.S")], [], boardElf);
-            Uf2.Run(boardElf, boardUf2!);
         }
+        if (checks.Count != 0)
+        {
+            try
+            {
+                string nm = Path.Combine(armFolder, "bin", OperatingSystem.IsWindows() ? "llvm-nm.exe" : "llvm-nm");
+                NativeLinkCheck.Check(nm, qemuElf, checks, i => Path.Combine(work, $"own-{i}.o"), RunTool);
+                if (boardElf != null)
+                    NativeLinkCheck.Check(nm, boardElf, checks, i => Path.Combine(work, $"own-{i}.o"), RunTool);
+            }
+            catch
+            {
+                File.Delete(qemuElf);
+                if (boardElf != null) File.Delete(boardElf);
+                if (boardUf2 != null) File.Delete(boardUf2);
+                throw;
+            }
+        }
+        if (boardElf != null)
+            Uf2.Run(boardElf, boardUf2!);
     }
 
     static (int Code, string Log) CaptureIn(string folder, string program, IEnumerable<string> arguments)

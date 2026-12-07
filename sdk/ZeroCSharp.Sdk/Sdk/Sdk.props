@@ -179,7 +179,9 @@
          folders follow (Homebrew's on macOS). -->
     <!-- ZeroNativeSource (item): the project's own C (.c) or assembly (.s,
          .S), compiled into the program for the targets in its ZeroTarget
-         metadata (separated by semicolons; none: every target). Feature: a
+         metadata (separated by semicolons; none: every target). Required=false
+         opts a source with optional global symbols out of the link check.
+         Feature: a
          feature switch ([FeatureSwitchDefinition]) that is true in those
          builds only; the C# that calls the code checks it, and the other
          targets run the C# beside the call. [DllImport("libc")] NAME calls

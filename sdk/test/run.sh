@@ -656,6 +656,13 @@ test_native_source() {
         echo "     (no clang: the host's C and assembly not built)"
     else
         if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
+        for config in Debug Release; do
+            for attempt in 1 2; do
+                if run_in "$dir" nativesource-mismatch-host build -c "$config" -p:EveryTarget=true -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the host $config build with a misspelled feature worked"; return; fi
+                if ! grep -q 'ZERO024:.*zn_answer.*answer.c.*Fixture.NativeAnser' "$LOG"; then fail "$name" "no missing-symbol diagnostic for the host $config build"; return; fi
+            done
+        done
+        if ! run_in "$dir" nativesource-every-recover build -p:EveryTarget=true; then fail "$name" "the host build did not recover"; return; fi
         # Only a header changes: the program is built again, with it.
         cp "$dir/include/answer.h" "$WORK/nativesource-answer.h"
         echo '#define OFFSET 12' > "$dir/include/answer.h"
@@ -665,7 +672,7 @@ test_native_source() {
         cp "$WORK/nativesource-answer.h" "$dir/include/answer.h"
         # An object gone (a partly restored obj/): compiled again.
         if ! run_in "$dir" nativesource-every-restored build -p:EveryTarget=true; then fail "$name" "the host build after restoring the header failed"; return; fi
-        object=$(find "$dir/obj" -path "*/native/own-0.o" | head -1)
+        object=$(find "$dir/obj/Debug" -path "*/native/own-0.o" | head -1)
         if [ -z "$object" ]; then fail "$name" "no obj/.../native/own-0.o after the host build with C"; return; fi
         rm "$object"
         if ! run_in "$dir" nativesource-every-object build -p:EveryTarget=true -v:n; then fail "$name" "the host build after deleting own-0.o failed"; return; fi
@@ -673,7 +680,7 @@ test_native_source() {
         if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer 90 after own-0.o was made again: $("$exe")"; return; fi
         # dotnet clean takes the objects, their list and the dependency list.
         if ! run_in "$dir" nativesource-every-clean clean -p:EveryTarget=true; then fail "$name" "dotnet clean failed"; return; fi
-        left=$(find "$dir/obj" \( -path "*/native/own-*" -o -path "*/native/objects" -o -name native.deps \) | head -3)
+        left=$(find "$dir/obj/Debug" \( -path "*/native/own-*" -o -path "*/native/objects" -o -name native.deps \) | head -3)
         if [ -n "$left" ]; then fail "$name" "dotnet clean left $left"; return; fi
         # Assembly: x64 or arm64, named as C names are on the host.
         if ! run_in "$dir" nativesource-asm build -p:HostAssembly=true; then fail "$name" "the host build with assembly failed"; return; fi
@@ -685,6 +692,8 @@ test_native_source() {
         for target in linux-x64 win-x64; do
             [ "$target" = "$HOST_RID" ] && continue
             if ! run_in "$dir" nativesource-asm-$target build -p:HostAssembly=true -p:ZeroTarget=$target; then fail "$name" "the $target build with assembly failed"; return; fi
+            if run_in "$dir" nativesource-c-mismatch-$target build -p:EveryTarget=true -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
+            if ! grep -q 'ZERO024:.*zn_answer.*answer.c.*Fixture.NativeAnser' "$LOG"; then fail "$name" "no missing-symbol diagnostic for $target"; return; fi
         done
     fi
     if run_in "$dir" nativesource-badtarget build -p:BadTarget=true; then fail "$name" "a source for target 'pico' built"; return; fi
@@ -706,6 +715,12 @@ test_native_source() {
             if ! run_in "$dir" nativesource-run-$target run -p:ZeroTarget=$target < /dev/null; then fail "$name" "dotnet run in QEMU ($target) failed"; return; fi
             if ! grep -q "answer: 90" "$LOG"; then fail "$name" "the $target program didn't answer from its C"; return; fi
         fi
+    done
+    for target in pico2 r4; do
+        for attempt in 1 2; do
+            if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
+            if ! grep -q 'ZERO024:.*zn_answer.*answer.c.*Fixture.NativeAnser' "$LOG"; then fail "$name" "no missing-symbol diagnostic for $target"; return; fi
+        done
     done
     # Only a header of the C changes: the r4 program is built again.
     echo '#define OFFSET 11' > "$dir/include/answer.h"
@@ -730,6 +745,11 @@ test_native_source() {
         if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
+        for attempt in 1 2; do
+            if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
+            if ! grep -q 'ZERO024:.*cs_zn_answer.*answer-6502.s.*Fixture.NativeAnser' "$LOG"; then fail "$name" "no missing-symbol diagnostic for $target"; return; fi
+        done
+        if ! run_in "$dir" nativesource-recover-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build did not recover"; return; fi
     done
     # Only the file the assembly .includes changes: the C64 program is built again.
     echo 'ANSWER = 91' > "$dir/answer.inc"

@@ -76,6 +76,52 @@ strings, which also call `calloc`.
 [Free memory yourself](../how-to/free-memory-yourself.html)). They suit code shared with .NET that already uses them;
 otherwise an arena is the better tool.
 
+## Find where scopes belong
+
+When porting a C# or F# program, start without scopes, then measure which
+call sites keep allocating. Opt in when building:
+
+```bash
+dotnet run -c Release -p:ZeroAllocationReport=true
+```
+
+For repository samples, use `ZERO_ALLOCATION_REPORT=1 ./build.sh <Sample>`,
+then `./run.sh <Sample>`. For bflat directly, pass
+`--feature Zero.Diagnostics.AllocationReport=true` and keep unwind tables.
+
+On normal return from `Main` or `Environment.Exit`, stderr reports the total
+and up to 20 sites, largest first:
+
+```text
+never freed: 64000 bytes in 1000 allocations
+  64000 bytes in 1000 allocations
+at +0x1234 +0x5678
+```
+
+The offsets are return addresses, innermost first, as in crash traces.
+`run.sh` names them using the build's link map; the SDK's `dotnet run`
+names saved traces after the program exits. Caller frames help distinguish
+one allocator used by several loops. Put a scope around a lifetime only
+after checking that no result needs to survive it; the report cannot prove
+where a scope is safe.
+
+Counts are outstanding managed heap allocations, not reachable objects:
+they include intentional long-lived objects and `ObjectAllocator.Lasting()`,
+but exclude arena allocations and collection arrays explicitly freed when
+replaced. Native allocations and objects precomputed by the compiler are
+not counted. Bytes are requested object sizes, without allocator or profiler
+overhead.
+
+The switch is off by default, leaving no profiling code or storage in the
+program. When enabled, each allocation captures a stack and adds a small
+native header; a bounded table groups the first eight in-image frames of
+up to 1,024 sites. Further sites share an `other sites` bucket, still included
+in the totals. Inlining and tail calls can hide frames. Names are supported
+on Linux, macOS, Windows, iOS simulator and Android; a missing unwinder
+produces an `unknown call site`. This diagnostic is disabled on the bitcode
+targets (WebAssembly, DOS, C64, X16 and microcontrollers), and does not run
+on .NET, abnormal termination, or native-library unload.
+
 ## Arenas free by lifetime
 
 An arena, `lib/Arena.cs`, hands out memory by moving a pointer forward, and frees everything it handed

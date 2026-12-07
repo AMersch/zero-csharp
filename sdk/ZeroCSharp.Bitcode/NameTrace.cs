@@ -1,4 +1,4 @@
-// The method names for the trace a failing program prints.
+// The method names for crash traces and allocation reports.
 //
 // Environment.FailFast ends its message with one line, "at +0x13cc +0x1445c
 // ...": the return addresses of the calls the program was in, innermost
@@ -17,7 +17,7 @@
 //
 // A trace line becomes one line per call, as .NET writes them ("   at Method
 // +0x12"); the frames at the top that are zerocore's own way to the failure
-// (FailFast, the throw helpers) are left out. ./run.sh uses the same filter.
+// or allocation are left out. ./run.sh uses the same filter.
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
@@ -36,6 +36,10 @@ static partial class NameTrace
     [GeneratedRegex(@"^(S_P_CoreLib_System_Environment__(FailFast|WriteTrace)" +
                     @"|S_P_CoreLib_Internal_Runtime_CompilerHelpers_ThrowHelpers__\w+" +
                     @"|S_P_CoreLib_System_Runtime_RuntimeExports__Rhp\w+" +
+                    @"|S_P_CoreLib_System_Runtime_AllocationReport__\w+" +
+                    @"|S_P_CoreLib_System_Runtime_RuntimeExports__Allocate\w*" +
+                    @"|S_P_CoreLib_System_Runtime_RuntimeExports__(NewArray|RhBox)" +
+                    @"|S_P_CoreLib_System_Runtime_ObjectAllocator__AllocateFromHeap" +
                     @"|S_P_CoreLib_System_Runtime_CatchFrames__Throw" +
                     @"|S_P_CoreLib_System_Runtime_Platform__\w+" +
                     @"|RhpThrowEx|RhpFallbackFailFast|ZeroBacktrace|backtrace)$")]
@@ -79,8 +83,10 @@ static partial class NameTrace
     }
 
     // ZERO_TRACE_FILE: where a program built with the trace writes its trace
-    // line as well (zerocore's Environment.FailFast). The program runs with
-    // the console as it is; only its trace is read afterwards.
+    // line as well (zerocore's Environment.FailFast or AllocationReport).
+    // The program runs with the console as it is; only its trace is read
+    // afterwards. Allocation-site names follow in the report's site order;
+    // name-trace on a saved report keeps each site's counts with its names.
     public static int RunNamed(string[] args)
     {
         if (args.Length < 3)

@@ -58,6 +58,8 @@ namespace System.Runtime
         public static void* AllocateFromHeap(nuint size)
         {
             System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
+            if (AllocationReport.Enabled)
+                return AllocationReport.Allocate(size);
             return Platform.calloc(1, size);
         }
 
@@ -66,8 +68,13 @@ namespace System.Runtime
         // they outgrow with it (System/Collections/Generic/CollectionMemory.cs).
         internal static void FreeFromHeap(object obj)
         {
-            if (obj != null)
-                Platform.free((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+            if (obj == null)
+                return;
+            void* memory = (void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj);
+            if (AllocationReport.Enabled)
+                AllocationReport.Free(memory);
+            else
+                Platform.free(memory);
         }
 
         private static void CreateKey()

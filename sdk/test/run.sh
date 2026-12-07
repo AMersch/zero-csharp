@@ -1199,6 +1199,91 @@ test_crash_trace() {
     pass "$name"
 }
 
+# Allocation-site traces use the same maps and streaming parser as crashes.
+# Only leading runtime helpers disappear: similarly named application methods
+# and any runtime frame below an application frame must remain.
+test_allocation_report_names() {
+    local name="allocation report names" dir=$WORK/allocation-report-names tool
+    tool=$ROOT/sdk/ZeroCSharp.Sdk/payload/tools/zero-bitcode/zero-bitcode.dll
+    mkdir -p "$dir"
+    cat > "$dir/sites.map" <<'EOF'
+             VMA              LMA     Size Align Out     In      Symbol
+          400100           400100      100     16 .text
+          400110           400110       10     1                 S_P_CoreLib_System_Runtime_AllocationReport__Allocate
+          400120           400120       10     1                 S_P_CoreLib_System_Runtime_ObjectAllocator__AllocateFromHeap
+          400130           400130       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__AllocateZeroed
+          400140           400140       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhpNewArray
+          400150           400150       10     1                 Example_Program__FirstSite
+          400160           400160       10     1                 Example_System_Runtime_RuntimeExports__Allocate
+          400170           400170       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__NewArray
+          400180           400180       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhBox
+EOF
+    printf 'never freed: 117 bytes in 1 allocations\n  117 bytes in 1 allocations\nat +0x111 +0x121 +0x131 +0x141 +0x171 +0x181 +0x151 +0x161 +0x111\n' > "$dir/input.txt"
+    LOG=$dir/named.log
+    if ! dotnet "$tool" name-trace "$dir/sites.map" "$dir/input.txt" > "$LOG" 2>&1; then fail "$name" "name-trace failed"; return; fi
+    cat > "$dir/expected.txt" <<'EOF'
+never freed: 117 bytes in 1 allocations
+  117 bytes in 1 allocations
+   at Example_Program__FirstSite +0x1
+   at Example_System_Runtime_RuntimeExports__Allocate +0x1
+   at S_P_CoreLib_System_Runtime_AllocationReport__Allocate +0x1
+EOF
+    if ! same_output "$LOG" "$dir/expected.txt" "$dir/diff.txt"; then fail "$name" "$(cat "$dir/diff.txt")"; return; fi
+    pass "$name"
+}
+
+# Reports run on normal return and Environment.Exit, independently of crash
+# traces. The baseline includes a list object, but not its freed backing arrays
+# or the arena's scoped array. Lasting() deliberately escapes that arena.
+test_allocation_report() {
+    local name="allocation report" dir exe map out base bytes count added mode status allocations frame
+    can_build "$name" || return
+    dir=$(fixture allocationreport)
+    exe=$(exe "$dir/bin/Release/$TFM/allocationreport")
+    map="$dir/bin/Release/$TFM/allocationreport.map"
+    if ! run_in "$dir" allocationreport-off build -c Release -v:n; then fail "$name" "default build failed"; return; fi
+    out=$("$exe" 1 2>&1)
+    if [[ "$out" == *"never freed:"* ]] || [ -e "$map" ]; then fail "$name" "Release enabled allocation diagnostics by default"; return; fi
+    if grep -q '<MethodCode Name="S_P_CoreLib_System_Runtime_AllocationReport__' "$dir/obj/Release/$TFM/zero-native.$HOST_RID.map.xml"; then
+        fail "$name" "default-off program retained allocation report methods"; return
+    fi
+    if ! run_in "$dir" allocationreport-on build -c Release -v:n -p:ZeroAllocationReport=true -p:StackTraceSupport=false -p:ZeroUnwindTables=false; then fail "$name" "opt-in build failed"; return; fi
+    if [ ! -s "$map" ]; then fail "$name" "Release opt-in wrote no map"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.AllocationReport=true' "$LOG" ||
+       ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG" ||
+       grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then
+        fail "$name" "opt-in didn't preserve unwind tables independently of crash tracing"; return
+    fi
+    base=$("$exe" 0 2>&1 | tr -d '\r')
+    bytes=$(sed -n 's/^never freed: \([0-9]*\) bytes in [0-9]* allocations$/\1/p' <<< "$base")
+    count=$(sed -n 's/^never freed: [0-9]* bytes in \([0-9]*\) allocations$/\1/p' <<< "$base")
+    if [ -z "$bytes" ] || [ -z "$count" ] || [ "$bytes" -ge 4096 ]; then fail "$name" "scoped or freed arrays were counted: '$base'"; return; fi
+    for mode in 1 2 3; do
+        "$exe" "$mode" > "$WORK/allocationreport-out.txt" 2> "$WORK/allocationreport-saved.txt"
+        status=$?
+        if { [ "$mode" != 2 ] && [ "$status" != 0 ]; } || { [ "$mode" = 2 ] && [ "$status" != 23 ]; }; then fail "$name" "mode $mode: exit $status"; return; fi
+        added=$(sed -n 's/^added bytes: \([0-9]*\)\r*$/\1/p' "$WORK/allocationreport-out.txt")
+        if [ -z "$added" ]; then fail "$name" "mode $mode: missing allocation size"; return; fi
+        allocations=5
+        [ "$mode" != 3 ] || allocations=261
+        out=$(tr -d '\r' < "$WORK/allocationreport-saved.txt")
+        if [ "$(grep -c '^never freed:' <<< "$out")" != 1 ] ||
+           ! grep -qx "never freed: $((bytes + added)) bytes in $((count + allocations)) allocations" <<< "$out"; then
+            fail "$name" "mode $mode: wrong never-freed totals: '$out'"; return
+        fi
+        if ! run_in "$dir" allocationreport-saved build -t:ZeroNameTrace -c Release -p:ZeroTrace="$WORK/allocationreport-saved.txt"; then fail "$name" "saved report naming failed"; return; fi
+        for frame in FirstSite SecondSite LastingSite; do
+            if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
+        done
+        if grep -q '^   at S_P_CoreLib_System_Runtime_\(AllocationReport__\|RuntimeExports__Allocate\|ObjectAllocator__AllocateFromHeap\)' "$LOG"; then
+            fail "$name" "named allocation sites start in runtime helpers"; return
+        fi
+    done
+    if ! run_in "$dir" allocationreport-run run -c Release --no-build -p:ZeroAllocationReport=true -- 1; then fail "$name" "dotnet run failed"; return; fi
+    if ! grep -q '_Program__FirstSite +0x' "$LOG"; then fail "$name" "Release dotnet run didn't name allocation sites"; return; fi
+    pass "$name"
+}
+
 # The names for that line: Debug builds write the linker's map beside the
 # program, and dotnet run names the trace from it (zero-bitcode run-named:
 # the program runs with the console as it is, and the methods follow its
@@ -3381,7 +3466,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
+    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder

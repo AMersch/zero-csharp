@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Attributes.fs" />
+    <Compile Include="../../fsharp/core/span.fs" />
     <Compile Include="../../fsharp/control/Control.fs" />
     <Compile Include="../../fsharp/control/Arena.fs" />
   </ItemGroup>

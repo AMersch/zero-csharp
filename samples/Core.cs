@@ -198,9 +198,65 @@ public static class Program
             nint task = Marshal.AllocCoTaskMem(4);
             Marshal.WriteInt16(task, 2, 'x');
             Check("WriteInt16 with a char", Marshal.ReadInt16(task, 2) == 'x');
+            task = Marshal.ReAllocCoTaskMem(task, 64);
+            Check("ReAllocCoTaskMem keeps data", Marshal.ReadInt16(task, 2) == 'x');
             Check("ReAllocCoTaskMem to 0 frees", Marshal.ReAllocCoTaskMem(task, 0) == 0);
+
+            if (OperatingSystem.IsWindows())
+                CheckWindowsMarshal();
         }
     }
+
+    static void CheckWindowsMarshal()
+    {
+        // SAFETY: each live block is passed to the matching allocator.
+        // Only the atom-aware methods get a value that isn't a pointer.
+        unsafe
+        {
+            nint block = Marshal.ReAllocHGlobal(0, 16);
+            if (LocalFree(block) != 0)
+                throw new InvalidOperationException("LocalFree rejected a Marshal block");
+
+            block = LocalAlloc(0, 16);
+            if (block == 0)
+                throw new InvalidOperationException("LocalAlloc failed");
+            Marshal.WriteByte(block, 15, 42);
+            block = Marshal.ReAllocHGlobal(block, 64);
+            if (Marshal.ReadByte(block, 15) != 42)
+                throw new InvalidOperationException("ReAllocHGlobal lost native data");
+            Marshal.FreeHGlobal(block);
+
+            CoTaskMemFree(Marshal.StringToCoTaskMemUTF8("héllo"));
+            CoTaskMemFree(Marshal.AllocCoTaskMem(16));
+            Guid id = Guid.Empty;
+            nint text;
+            if (StringFromCLSID(&id, &text) != 0 || text == 0)
+                throw new InvalidOperationException("StringFromCLSID failed");
+            Marshal.FreeCoTaskMem(text);
+
+            Marshal.FreeHGlobal(1);
+            Marshal.FreeCoTaskMem(1);
+            if (Marshal.PtrToStringUTF8(1) != null)
+                throw new InvalidOperationException("Marshal read a Win32 atom");
+        }
+    }
+
+#if ZERO_DOTNET
+    const string Kernel = "kernel32.dll";
+    const string Ole = "ole32.dll";
+#else
+    const string Kernel = "*";
+    const string Ole = "*";
+#endif
+
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalAlloc(uint flags, nuint size);
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe void CoTaskMemFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe int StringFromCLSID(Guid* id, nint* text);
 
     static void Section(string section)
     {

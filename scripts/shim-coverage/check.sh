@@ -70,7 +70,7 @@ for target in "${targets[@]}"; do
         win)
             if [ -z "$layout" ] || [ ! -d "$layout/lib/windows/x64" ]; then skip win "no bflat layout for Windows"; continue; fi
             libs=("$layout"/lib/windows/x64/api-ms-win-crt-*.lib)
-            for l in kernel32 ws2_32 advapi32 bcrypt crypt32 ncrypt mswsock iphlpapi shell32 user32 ntdll; do
+            for l in kernel32 ws2_32 advapi32 bcrypt crypt32 ncrypt mswsock iphlpapi shell32 user32 ntdll ole32; do
                 libs+=("$layout/lib/windows/x64/$l.lib")
             done
             check win 8 4 4 - bin/llp64/System.Private.CoreLib.dll --sources win/*.c zerocore/native/win-x64.S --libs "${libs[@]}" ;;

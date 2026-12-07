@@ -4,8 +4,10 @@
 # server that asks for a client certificate, and the cases that must fail
 # cleanly, with TryAuthenticateAsClient's reason and no exception
 # (TLS 1.2 only, a P-384 key share only, a wrong host name, an unknown root),
-# servers that hang up mid-handshake (scripts/tls-hangup.py), and a server
-# that wants P-256 and asks for it with a HelloRetryRequest.
+# servers that hang up mid-handshake (scripts/tls-hangup.py), a server
+# that wants P-256 and asks for it with a HelloRetryRequest, and a server that
+# stops reading, where a write cut off by WriteTimeout (a record, or the
+# answer to a KeyUpdate) must throw IOException.
 #
 # Usage:  scripts/tls-interop.sh [--mac | other ./run.sh target flags]
 #         scripts/tls-interop.sh --dotnet    the sample built for .NET, where the TLS is the
@@ -110,6 +112,57 @@ run_client() {
     fi
 }
 
+# Https in a write mode (samples/Https.cs) against s_server stopped (SIGSTOP)
+# after the handshake, so it reads nothing more: a record that WriteTimeout
+# cuts off must end in SslStream's IOException, not pass as sent. For
+# keyupdate, s_server first sends a KeyUpdate that asks for an answer.
+stalled() {
+    local name=$1 mode=$2
+    port=$((port + 1))
+    rm -f to-server to-client client.log
+    mkfifo to-server to-client
+    openssl s_server -accept "127.0.0.1:$port" -cert p256.pem -key p256.key <to-server >server.log 2>&1 &
+    local server=$!
+    exec 3>to-server
+    for _ in $(seq 50); do
+        (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break
+        sleep 0.1
+    done
+    if [ -n "$DOTNET" ]; then
+        (cd "$root" && timeout 60 dotnet dotnet/Faithful/bin/Https/Release/net11.0/Https.dll "localhost:$port" / "$mode") \
+            <to-client >client.log 2>&1 &
+    else
+        (cd "$root" && timeout 60 ./run.sh "${TARGET[@]}" Https "localhost:$port" / "$mode") <to-client >client.log 2>&1 &
+    fi
+    local client=$!
+    exec 4>to-client
+    for _ in $(seq 300); do
+        grep -q '^ready' client.log && break
+        sleep 0.1
+    done
+    if [ "$mode" = keyupdate ]; then
+        echo K >&3
+        sleep 0.5
+    fi
+    kill -STOP $server
+    echo >&4
+    wait $client
+    local code=$?
+    exec 3>&- 4>&-
+    kill -CONT $server 2>/dev/null
+    kill $server 2>/dev/null
+    wait $server 2>/dev/null
+    if [ $code -eq 1 ] && tail -1 client.log | grep -q "^SslStream: .*record\|^Unable to write data"; then
+        pass=$((pass + 1))
+        echo "ok   $name"
+        tail -1 client.log | sed 's/^/     -> /'
+    else
+        fail=$((fail + 1))
+        echo "FAIL $name (exit $code)"
+        tail -5 client.log | sed 's/^/     /'
+    fi
+}
+
 # What lib/'s client refuses and the platform's TLS (--dotnet) accepts.
 DOTNET=
 beyond=fail
@@ -136,5 +189,7 @@ hangup "hang-up: reset after ClientHello"       reset
 hangup "hang-up: half a record, then closed"    half
 hangup "hang-up: reset after ServerHello"       hello-reset
 hangup "hang-up: bad record, alert into a reset" bad-record
+stalled "write timeout: records to a stopped server" write
+stalled "write timeout: KeyUpdate answer to a stopped server" keyupdate
 echo "$pass passed, $fail failed"
 exit $fail

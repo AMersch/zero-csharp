@@ -235,7 +235,8 @@ internal sealed class TlsClientHandshake
             _clientHello = BuildClientHello(X25519Group, publicKey.Slice(0, 32), ReadOnlySpan<byte>.Empty);
         }
         _offeredExtensions = ExtensionTypes(_clientHello);
-        _records.Write(TlsRecordLayer.Handshake, _clientHello);
+        if (!_records.Write(TlsRecordLayer.Handshake, _clientHello))
+            return _records.WriteError;
         _records.Flush();
 
         // ServerHello, or a HelloRetryRequest
@@ -278,7 +279,8 @@ internal sealed class TlsClientHandshake
                 _clientHello = BuildClientHello(P256Group, publicKey, cookie);
             }
             _offeredExtensions = ExtensionTypes(_clientHello);
-            _records.Write(TlsRecordLayer.Handshake, _clientHello);
+            if (!_records.Write(TlsRecordLayer.Handshake, _clientHello))
+                return _records.WriteError;
             _records.Flush();
 
             serverHello = Next(out error);
@@ -430,7 +432,9 @@ internal sealed class TlsClientHandshake
         finished[2] = 0;
         finished[3] = (byte)h;
         TlsKeys.Finished(_suite, _clientSecret, hash, finished.Slice(4));
-        _records.Write(TlsRecordLayer.Handshake, finished);
+        // A record of this flight that couldn't be sent drops the ones after it.
+        if (!_records.Write(TlsRecordLayer.Handshake, finished))
+            return _records.WriteError;
         _records.Flush();
 
         _records.SetWriteKey(_suite, clientApplication);

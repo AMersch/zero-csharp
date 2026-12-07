@@ -816,6 +816,10 @@ public partial class NetworkStream : Stream
     // are dropped. .NET's Write throws IOException instead.
     internal SocketError WriteFailure;
 
+    // Why the last Write dropped some or all of its bytes (Success: it sent
+    // them all). SslStream checks it: a record that didn't go breaks TLS.
+    internal SocketError LastWriteError;
+
     // Whether a write may go ahead: Usable, and no write was cut off.
     internal bool Writable()
     {
@@ -931,8 +935,12 @@ public partial class NetworkStream : Stream
     {
         EnsureOpen();
         if (!Writable())
+        {
+            LastWriteError = Error;
             return;
+        }
         int sent = Socket.Send(buffer, SocketFlags.None, out SocketError error);
+        LastWriteError = error;
         if (error == SocketError.Success)
             return;
         Error = error;

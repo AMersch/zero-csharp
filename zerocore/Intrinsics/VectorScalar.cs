@@ -286,6 +286,8 @@ namespace System.Runtime.Intrinsics
             if (default(T) is ulong) { ulong a = From<ulong>(value); int n = shiftCount & 63; return To((ulong)(a << n)); }
             if (default(T) is nint) { nint a = From<nint>(value); int n = shiftCount & (Unsafe.SizeOf<nint>() * 8 - 1); return To((nint)(a << n)); }
             if (default(T) is nuint) { nuint a = From<nuint>(value); int n = shiftCount & (Unsafe.SizeOf<nint>() * 8 - 1); return To((nuint)(a << n)); }
+            if (default(T) is float) { int a = From<int>(value); int n = shiftCount & 31; return To((int)(a << n)); }
+            if (default(T) is double) { long a = From<long>(value); int n = shiftCount & 63; return To((long)(a << n)); }
             throw new NotSupportedException();
         }
 
@@ -301,6 +303,8 @@ namespace System.Runtime.Intrinsics
             if (default(T) is ulong) { ulong a = From<ulong>(value); int n = shiftCount & 63; return To((ulong)(a >> n)); }
             if (default(T) is nint) { nint a = From<nint>(value); int n = shiftCount & (Unsafe.SizeOf<nint>() * 8 - 1); return To((nint)(a >> n)); }
             if (default(T) is nuint) { nuint a = From<nuint>(value); int n = shiftCount & (Unsafe.SizeOf<nint>() * 8 - 1); return To((nuint)(a >> n)); }
+            if (default(T) is float) { int a = From<int>(value); int n = shiftCount & 31; return To((int)(a >> n)); }
+            if (default(T) is double) { long a = From<long>(value); int n = shiftCount & 63; return To((long)(a >> n)); }
             throw new NotSupportedException();
         }
 
@@ -316,6 +320,8 @@ namespace System.Runtime.Intrinsics
             if (default(T) is ulong) { ulong a = From<ulong>(value); int n = shiftCount & 63; return To((ulong)(a >> n)); }
             if (default(T) is nint) { nint a = From<nint>(value); int n = shiftCount & (Unsafe.SizeOf<nint>() * 8 - 1); return To((nint)((nuint)a >> n)); }
             if (default(T) is nuint) { nuint a = From<nuint>(value); int n = shiftCount & (Unsafe.SizeOf<nint>() * 8 - 1); return To((nuint)(a >> n)); }
+            if (default(T) is float) { int a = From<int>(value); int n = shiftCount & 31; return To((int)((uint)a >> n)); }
+            if (default(T) is double) { long a = From<long>(value); int n = shiftCount & 63; return To((long)((ulong)a >> n)); }
             throw new NotSupportedException();
         }
 
@@ -420,6 +426,16 @@ namespace System.Runtime.Intrinsics
             if (default(T) is double) return true;
             return false;
         }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ThrowIfUnsupported()
+        {
+            if (!(default(T) is byte || default(T) is sbyte || default(T) is short || default(T) is ushort || default(T) is int || default(T) is uint || default(T) is long || default(T) is ulong || default(T) is nint || default(T) is nuint || default(T) is float || default(T) is double))
+                ThrowUnsupported();
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowUnsupported() => throw new NotSupportedException("Specified type is not supported");
     }
 
     // Float to integer, as .NET 9 and later convert vector elements on every

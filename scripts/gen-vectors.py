@@ -132,11 +132,17 @@ def gen_scalar():
     out.append(scalar_method("bool ObjectEquals(T left, T right)", br))
 
     # Shifts: the count is masked to the element's width, as .NET does.
+    # Floating-point elements shift their bits, as .NET does (int for float,
+    # long for double).
     def shift(name, expr):
         br = []
         for t in INTEGERS:
             kw = t[0]
             br.append((kw, f"{{ {kw} a = From<{kw}>(value); int n = shiftCount & {mask(t)}; return To(({kw})({expr(t)})); }}"))
+        for t, bits in ((("int", "Int32", 4, True, False, "uint"), 31), (("long", "Int64", 8, True, False, "ulong"), 63)):
+            fkw = "float" if t[0] == "int" else "double"
+            kw = t[0]
+            br.append((fkw, f"{{ {kw} a = From<{kw}>(value); int n = shiftCount & {bits}; return To(({kw})({expr(t)})); }}"))
         out.append(scalar_method(f"T {name}(T value, int shiftCount)", br))
 
     shift("ShiftLeft", lambda t: "a << n")
@@ -177,6 +183,21 @@ def gen_scalar():
 
     br = [(t[0], "return true;") for t in TYPES]
     out.append(scalar_method("bool IsSupported()", br, "return false;"))
+
+    # The check before a vector reads or writes its elements: an element type
+    # .NET's vectors don't take (a 3-byte struct, a Guid) would give a wrong
+    # Count and read or write past the vector. One expression, so it folds to
+    # nothing for a supported T.
+    supported = " || ".join(f"default(T) is {t[0]}" for t in TYPES)
+    out.append(f"""        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ThrowIfUnsupported()
+        {{{{
+            if (!({supported}))
+                ThrowUnsupported();
+        }}}}
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void ThrowUnsupported() => throw new NotSupportedException("Specified type is not supported");""".replace("{{", "{").replace("}}", "}"))
 
     body = "\n\n".join(out)
     return HEADER + f"""
@@ -318,7 +339,11 @@ def gen_struct(v):
     o.append(f"""        public static int Count
         {{
             [Intrinsic]
-            get => {v.bytes} / Unsafe.SizeOf<T>();
+            get
+            {{
+                Scalar<T>.ThrowIfUnsupported();
+                return {v.bytes} / Unsafe.SizeOf<T>();
+            }}
         }}
 
         public static {g} Zero
@@ -463,19 +488,31 @@ def gen_struct(v):
     if not v.halves:
         o.append(f"""        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal T GetElementUnsafe(int index)
-            => Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index);
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            return Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index);
+        }}
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void SetElementUnsafe(int index, T value)
-            => Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index) = value;""")
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index) = value;
+        }}""")
     else:
         o.append(f"""        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal T GetElementUnsafe(int index)
-            => Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index);
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            return Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index);
+        }}
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void SetElementUnsafe(int index, T value)
-            => Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index) = value;
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            Unsafe.Add(ref Unsafe.As<{g}, T>(ref Unsafe.AsRef(in this)), index) = value;
+        }}
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void SetLowerUnsafe(Vector128<T> value) => Unsafe.AsRef(in _lower) = value;
@@ -572,7 +609,11 @@ def gen_static(v):
         public static {v.gt("TTo")} As<TFrom, TTo>(this {v.gt("TFrom")} vector)
             where TFrom : struct
             where TTo : struct
-            => Unsafe.As<{v.gt("TFrom")}, {v.gt("TTo")}>(ref vector);""")
+        {{
+            Scalar<TFrom>.ThrowIfUnsupported();
+            Scalar<TTo>.ThrowIfUnsupported();
+            return Unsafe.As<{v.gt("TFrom")}, {v.gt("TTo")}>(ref vector);
+        }}""")
     for t in TYPES:
         o.append(f"""{intr()}
         public static {v.gt(t[0])} As{t[1]}<T>(this {g} vector) {W} => vector.As<T, {t[0]}>();""")
@@ -875,6 +916,25 @@ def gen_static(v):
         public static uint ExtractMostSignificantBits<T>(this {g} vector) {W}
             => Vector128.ExtractMostSignificantBits(vector._lower)
                | (Vector128.ExtractMostSignificantBits(vector._upper) << Vector128<T>.Count);""")
+    elif v.half:
+        # As .NET: the sum of the two Vector64 sums (which is what x64's
+        # instruction gives, so float sums agree on every processor), and Dot
+        # as the Sum of the products.
+        o.append(f"""{intr()}
+        public static T Sum<T>({g} vector) {W}
+            => Scalar<T>.Add(Vector64.Sum(vector.GetLower()), Vector64.Sum(vector.GetUpper()));
+
+{intr()}
+        public static T Dot<T>({g} left, {g} right) {W} => Sum(left * right);
+
+{intr()}
+        public static uint ExtractMostSignificantBits<T>(this {g} vector) {W}
+        {{
+            uint bits = 0;
+            for (int i = 0; i < {g}.Count; i++)
+                bits |= Scalar<T>.ExtractMostSignificantBit(vector.GetElementUnsafe(i)) << i;
+            return bits;
+        }}""")
     else:
         o.append(f"""{intr()}
         public static T Sum<T>({g} vector) {W}
@@ -914,19 +974,31 @@ def gen_static(v):
 
 {intr()}
         public static {g} LoadUnsafe<T>(ref readonly T source) {W}
-            => Unsafe.ReadUnaligned<{g}>(in Unsafe.As<T, byte>(ref Unsafe.AsRef(in source)));
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            return Unsafe.ReadUnaligned<{g}>(in Unsafe.As<T, byte>(ref Unsafe.AsRef(in source)));
+        }}
 
 {intr()}
         public static {g} LoadUnsafe<T>(ref readonly T source, nuint elementOffset) {W}
-            => Unsafe.ReadUnaligned<{g}>(in Unsafe.As<T, byte>(ref Unsafe.Add(ref Unsafe.AsRef(in source), (nint)elementOffset)));
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            return Unsafe.ReadUnaligned<{g}>(in Unsafe.As<T, byte>(ref Unsafe.Add(ref Unsafe.AsRef(in source), (nint)elementOffset)));
+        }}
 
 {intr()}
         public static void StoreUnsafe<T>(this {g} source, ref T destination) {W}
-            => Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref destination), source);
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref destination), source);
+        }}
 
 {intr()}
         public static void StoreUnsafe<T>(this {g} source, ref T destination, nuint elementOffset) {W}
-            => Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref destination, (nint)elementOffset)), source);
+        {{
+            Scalar<T>.ThrowIfUnsupported();
+            Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref destination, (nint)elementOffset)), source);
+        }}
 
         public static void CopyTo<T>(this {g} vector, T[] destination) {W}
         {{

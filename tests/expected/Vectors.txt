@@ -1192,5 +1192,13 @@ Signed zeros and NaN
   Math.Min(-0.0, 0.0) -Infinity
   MathF.Max(0f, -0f) Infinity
   MathF.Min(0f, -0f) -Infinity
+  float << 1 <1.7014118E+38, -0, 4.2535296E+37, -Infinity>
+  float >> 1 <8.131516E-20, -3.689349E+19, 5.421011E-20, NaN>
+  float >>> 1 <8.131516E-20, 3.689349E+19, 5.421011E-20, NaN>
+  double << 1 <8.98846567431158E+307, 8.98846567431158E+307>
+  double >>> 63 <5E-324, 5E-324>
+  Sum(2^25 1 -2^25 1) 0
+  Dot(2^25 1 -2^25 1, 1) 0
+  Vector256 Sum 0
 ScaleAdd over 10 floats
   100 101 102 103 104 105 106 107 108 109

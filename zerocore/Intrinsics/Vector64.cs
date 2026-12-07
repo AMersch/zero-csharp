@@ -15,7 +15,11 @@ namespace System.Runtime.Intrinsics
         public static int Count
         {
             [Intrinsic]
-            get => 8 / Unsafe.SizeOf<T>();
+            get
+            {
+                Scalar<T>.ThrowIfUnsupported();
+                return 8 / Unsafe.SizeOf<T>();
+            }
         }
 
         public static Vector64<T> Zero
@@ -259,11 +263,17 @@ namespace System.Runtime.Intrinsics
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal T GetElementUnsafe(int index)
-            => Unsafe.Add(ref Unsafe.As<Vector64<T>, T>(ref Unsafe.AsRef(in this)), index);
+        {
+            Scalar<T>.ThrowIfUnsupported();
+            return Unsafe.Add(ref Unsafe.As<Vector64<T>, T>(ref Unsafe.AsRef(in this)), index);
+        }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void SetElementUnsafe(int index, T value)
-            => Unsafe.Add(ref Unsafe.As<Vector64<T>, T>(ref Unsafe.AsRef(in this)), index) = value;
+        {
+            Scalar<T>.ThrowIfUnsupported();
+            Unsafe.Add(ref Unsafe.As<Vector64<T>, T>(ref Unsafe.AsRef(in this)), index) = value;
+        }
     }
 
     public static class Vector64
@@ -278,7 +288,11 @@ namespace System.Runtime.Intrinsics
         public static Vector64<TTo> As<TFrom, TTo>(this Vector64<TFrom> vector)
             where TFrom : struct
             where TTo : struct
-            => Unsafe.As<Vector64<TFrom>, Vector64<TTo>>(ref vector);
+        {
+            Scalar<TFrom>.ThrowIfUnsupported();
+            Scalar<TTo>.ThrowIfUnsupported();
+            return Unsafe.As<Vector64<TFrom>, Vector64<TTo>>(ref vector);
+        }
 
         [Intrinsic]
         public static Vector64<byte> AsByte<T>(this Vector64<T> vector) where T : struct => vector.As<T, byte>();
@@ -1054,19 +1068,31 @@ namespace System.Runtime.Intrinsics
 
         [Intrinsic]
         public static Vector64<T> LoadUnsafe<T>(ref readonly T source) where T : struct
-            => Unsafe.ReadUnaligned<Vector64<T>>(in Unsafe.As<T, byte>(ref Unsafe.AsRef(in source)));
+        {
+            Scalar<T>.ThrowIfUnsupported();
+            return Unsafe.ReadUnaligned<Vector64<T>>(in Unsafe.As<T, byte>(ref Unsafe.AsRef(in source)));
+        }
 
         [Intrinsic]
         public static Vector64<T> LoadUnsafe<T>(ref readonly T source, nuint elementOffset) where T : struct
-            => Unsafe.ReadUnaligned<Vector64<T>>(in Unsafe.As<T, byte>(ref Unsafe.Add(ref Unsafe.AsRef(in source), (nint)elementOffset)));
+        {
+            Scalar<T>.ThrowIfUnsupported();
+            return Unsafe.ReadUnaligned<Vector64<T>>(in Unsafe.As<T, byte>(ref Unsafe.Add(ref Unsafe.AsRef(in source), (nint)elementOffset)));
+        }
 
         [Intrinsic]
         public static void StoreUnsafe<T>(this Vector64<T> source, ref T destination) where T : struct
-            => Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref destination), source);
+        {
+            Scalar<T>.ThrowIfUnsupported();
+            Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref destination), source);
+        }
 
         [Intrinsic]
         public static void StoreUnsafe<T>(this Vector64<T> source, ref T destination, nuint elementOffset) where T : struct
-            => Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref destination, (nint)elementOffset)), source);
+        {
+            Scalar<T>.ThrowIfUnsupported();
+            Unsafe.WriteUnaligned(ref Unsafe.As<T, byte>(ref Unsafe.Add(ref destination, (nint)elementOffset)), source);
+        }
 
         public static void CopyTo<T>(this Vector64<T> vector, T[] destination) where T : struct
         {

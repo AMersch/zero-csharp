@@ -436,5 +436,23 @@ public static class Program
         S("Math.Min(-0.0, 0.0)", (1 / Math.Min(-0.0, 0.0)).ToString());
         S("MathF.Max(0f, -0f)", (1 / MathF.Max(0f, -0f)).ToString());
         S("MathF.Min(0f, -0f)", (1 / MathF.Min(0f, -0f)).ToString());
+
+        // Float elements shift their bits, as .NET does.
+        var g = Vector128.Create(s_shifted);
+        P("float << 1", g << 1);
+        P("float >> 1", g >> 1);
+        P("float >>> 1", g >>> 1);
+        P("double << 1", Vector128.Create((double)s_shifted[0]) << 1);
+        P("double >>> 63", Vector128.Create((double)s_shifted[1]) >>> 63);
+
+        // Sum and Dot of a Vector128 add its halves' sums, as .NET does, so a
+        // float sum is the same on every processor: 2^25 + 1 rounds to 2^25.
+        var h = Vector128.Create(s_rounding);
+        S("Sum(2^25 1 -2^25 1)", Vector128.Sum(h).ToString());
+        S("Dot(2^25 1 -2^25 1, 1)", Vector128.Dot(h, Vector128<float>.One).ToString());
+        S("Vector256 Sum", Vector256.Sum(Vector256.Create(h, h)).ToString());
     }
+
+    static float[] s_shifted = { 1f, -2f, 0.5f, float.NaN };
+    static float[] s_rounding = { 33554432f, 1f, -33554432f, 1f };
 }

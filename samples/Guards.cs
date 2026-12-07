@@ -144,6 +144,7 @@ public static class Program
             case "array-index": ArrayIndex(Opaque(3)); break;
             case "span-index": SpanIndex(Opaque(3)); break;
             case "vector-element": VectorElement(Opaque(4)); break;
+            case "vector-type": VectorType(Opaque(1)); break;
             case "span-slice": SpanSlice(Opaque(2)); break;
             case "copy-too-short": CopyTooShort(Opaque(2)); break;
             case "out-of-memory": OutOfMemory(); break;
@@ -443,6 +444,13 @@ public static class Program
 
     static int VectorElement(int index)
         => System.Runtime.Intrinsics.Vector128.GetElement(System.Runtime.Intrinsics.Vector128.Create(1, 2, 3, 4), index);
+
+    // A vector of an element type .NET's vectors don't take: it would read
+    // and write past the vector, so it's NotSupportedException, as on .NET.
+    struct ThreeBytes { public byte A, B, C; }
+
+    static int VectorType(int value)
+        => System.Runtime.Intrinsics.Vector128.ToScalar(System.Runtime.Intrinsics.Vector128.CreateScalar(new ThreeBytes { A = (byte)value })).A;
 
     static int SpanSlice(int start) { Span<int> numbers = stackalloc int[3]; return numbers.Slice(start, 2).Length; }
 

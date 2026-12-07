@@ -327,6 +327,12 @@ for (int round = 0; round < 1000; round++)
 }
 ```
 
+When only the first few items in order are wanted, put `Take` straight after `OrderBy` (or after its
+`ThenBy`s). As on .NET, the query then keeps only that many in order instead of sorting them all, and
+from an array or a list it copies only the items it takes: `OrderByDescending(arena, ...).Take(3)` over
+500 items needs a key for each, three positions and three items, not a copy of all 500. A `Select` in
+between hides the `Take` from the sort, so select after taking.
+
 `GroupBy`, `CountBy`, `AggregateBy`, `ToLookup`, `ToHashSet` and `ToDictionary` (and `ToList`)
 end a query instead: they run it once, there and then, and return what they built, in the arena.
 Reading that result again doesn't build it again. If the arena runs out while they build it, they

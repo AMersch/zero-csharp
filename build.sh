@@ -89,6 +89,7 @@ SMALL_SAMPLES=(
     SmallNative
     SmallNativeSource
     SmallLists
+    SmallOrdering
     SmallDicts
     SmallStrDicts
     SmallText

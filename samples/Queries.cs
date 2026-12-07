@@ -699,6 +699,20 @@ public static class Program
         s_keyCalls = 0;
         int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
         Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+        // OrderBy(...).Take(n) puts only n in order (TopSource).
+        Check("the top ones", Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Amount).Take(3).Select(static o => o.Id), 3, 5, 1)
+            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).ThenByDescending(static o => o.Amount).Take(3).Select(static o => o.Id), 5, 2, 4)
+            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Take(5).Skip(3).Select(static o => o.Id), 1, 5));
+        Check("the top ones of a query with no span, with equal keys", Listed(s_sales.AsQuery().Where(static o => o.Id != 2).OrderBy(arena, static o => o.Amount).Take(2).Select(static o => o.Id), 4, 6)
+            && Listed(Seq.Range(0, 50).OrderBy(arena, static x => x % 3).Take(5), 0, 3, 6, 9, 12)
+            && Listed(Seq.Range(0, 50).OrderByDescending(arena, static x => x % 3).Take(4), 2, 5, 8, 11));
+        s_keyCalls = 0;
+        bool none = !s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Take(0).TryFirst(out _);
+        int topCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Take(3).Count();
+        int noneCalls = s_keyCalls;
+        s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Take(1).TryFirst(out Order firstByCustomer);
+        Check("the top ones: keys once per item; Take(0) and Count run none", none && topCounted == 3 && noneCalls == 0
+            && s_keyCalls == 6 && firstByCustomer.Id == 2);
 
         // docs:sort-in-loop
         Arena sorting = Arena.Create(1024);

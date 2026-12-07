@@ -30,7 +30,7 @@ static partial class NameTrace
     [GeneratedRegex(@"^at((?: \+0x[0-9a-f]+)+)\r?$")]
     private static partial Regex TraceLine();
 
-    // zerocore's own frames between the failure and the code that failed:
+    // zerocore's own frames before the failing or allocating application code:
     // exact names (Mach-O's leading underscore removed), left out only at
     // the top.
     [GeneratedRegex(@"^(S_P_CoreLib_System_Environment__(FailFast|WriteTrace)" +

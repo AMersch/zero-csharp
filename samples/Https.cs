@@ -124,15 +124,21 @@ public static class Program
         bool keyUpdate = s_stall == "keyupdate";
         Exception error = Catch.Run(() =>
         {
-            for (int i = 0; i < 4096; i++) // 64 MB, more than any socket buffers
+            if (!keyUpdate)
             {
-                if (!keyUpdate)
+                for (int i = 0; i < 4096; i++) // 64 MB, more than any socket buffers
                     tls.Write(buffer);
-                else if (tcp.Client.Send(buffer, SocketFlags.None, out _) == 0)
-                    break; // not even a byte more fits
             }
-            if (keyUpdate)
+            else
             {
+                // Fill the socket's buffer to the last byte: macOS still takes
+                // a small write after a 16 KB one times out.
+                int size = buffer.Length;
+                for (int i = 0; i < 1 << 16 && size > 0; i++)
+                {
+                    if (tcp.Client.Send(buffer.AsSpan(0, size), SocketFlags.None, out _) == 0)
+                        size /= 2;
+                }
                 s_step = "Read";
                 while (tls.Read(buffer, 0, buffer.Length) > 0) { }
                 s_step = "Write";

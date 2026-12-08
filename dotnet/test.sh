@@ -127,6 +127,7 @@ build_one() {
     local name=$1 extra=
     [ "$name" = TensorsAvx ] && extra="-p:SampleFile=Tensors"
     [ "$name" = QueriesAvx ] && extra="-p:SampleFile=Queries"
+    [ "$name" = ExceptionTraceOff ] && extra="-p:SampleFile=SmallExceptionTrace"
     dotnet build -v q -c Release "$PROJECT" -p:Sample="$name" $extra \
         -p:BuildProjectReferences=false > "$OUT/$name.build.txt" 2>&1 && echo ok > "$OUT/$name.built" || rm -f "$OUT/$name.built"
 }

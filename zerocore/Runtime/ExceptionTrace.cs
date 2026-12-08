@@ -21,8 +21,13 @@ namespace System.Runtime
         internal static nuint AllocationSize(MethodTable* type)
         {
             nuint size = type->BaseSize;
+            // Every `new` comes here with tracing on: an object smaller than
+            // an Exception can't be one, so most skip the walk.
+            MethodTable* exception = MethodTable.Of<Exception>();
+            if (size < exception->BaseSize)
+                return size;
             for (MethodTable* parent = type; parent != null; parent = parent->BaseType)
-                if (parent == MethodTable.Of<Exception>())
+                if (parent == exception)
                     return size + (nuint)((Max + 1) * sizeof(nuint));
             return size;
         }

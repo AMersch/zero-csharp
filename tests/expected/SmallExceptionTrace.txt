@@ -1,4 +1,5 @@
 PASS no trace before throwing
+PASS a trace buffer only with tracing on
 PASS capture does not allocate
 PASS the throw's trace and subclass fields
 PASS repeated reads keep the trace

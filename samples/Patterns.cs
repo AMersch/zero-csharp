@@ -33,9 +33,8 @@ public static class Program
     }
 
     static Arena s_arena;
-    // As deep as a fiber's smallest stack in bytes / 16 (1000 on a desktop, 64
-    // on a microcontroller): recursing a level per group needs more than that,
-    // and the pattern still fits a small machine's scratch memory.
+    // 1000 on 64-bit machines, 64 on 32-bit ones, so the pattern fits a small
+    // machine's scratch memory.
     static int s_depth;
     static int s_nesting;
 
@@ -296,21 +295,13 @@ public static class Program
         Check("split", SplitInto("(?<sep>[a-z])", "1a2", "[1|a|2]"));
         Section("named groups");
 
-        // Groups nested s_depth deep: the parser and the compiler keep the
-        // open groups in scratch memory, not on the stack, so this compiles
-        // and matches, as in .NET, even on a fiber's small stack (recursing
-        // a level per group overflowed it). WebAssembly has no fibers.
-        if (OperatingSystem.IsWasi())
-        {
-            s_depth = 1000;
-            s_nesting = Nest();
-        }
-        else
-        {
-            s_depth = Fiber.MinStackSize / 16;
-            Fiber.Spawn(0, static _ => s_nesting = Nest(), 4 * Fiber.MinStackSize);
-            Fiber.Run();
-        }
+        // Groups nested deep: the parser and the compiler keep the open
+        // groups in scratch memory, not on the stack, so this compiles and
+        // matches, as in .NET. Fibers checks the same on a fiber's small
+        // stack, where recursing a level per group overflowed it (WebAssembly,
+        // which builds this sample, has no fibers).
+        s_depth = sizeof(nint) == 8 ? 1000 : 64;
+        s_nesting = Nest();
         Check("deeply nested groups", (s_nesting & 1) != 0);
         Check("an unclosed one among them", (s_nesting & 2) != 0);
         Section("nesting");

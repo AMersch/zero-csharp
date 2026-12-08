@@ -156,6 +156,24 @@ public static class Program
         while (Clock.Monotonic < until) { }
     }
 
+    static int s_regexDepth;
+    static Arena s_regexArena;
+    static bool s_regexNested;
+
+    // (?:b|(?:b|...a...)): matches a and b, not c.
+    static bool NestedRegex() => Arena.Scratch(static (scoped ScratchScope scratch) =>
+    {
+        ScratchText pattern = scratch.Text();
+        for (int i = 0; i < s_regexDepth; i++)
+            pattern.Append("(?:b|");
+        pattern.Append('a');
+        for (int i = 0; i < s_regexDepth; i++)
+            pattern.Append(')');
+        return Regex.TryCreate(s_regexArena, pattern.AsSpan(), RegexOptions.None,
+                out Regex deep, out _, out _)
+            && deep.IsMatch("a") && deep.IsMatch("b") && !deep.IsMatch("c");
+    });
+
     public static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "overflow")
@@ -564,6 +582,18 @@ public static class Program
         Check("every yield switched", switches >= 2 * yields);
         Out.Line($"  {switches} switches in {nanos / 1_000_000} ms: {nanos / switches} ns each, there and back");
         Section("Speed");
+
+        // Regex keeps a pattern's open groups in scratch memory, not on the
+        // stack: groups nested a level per 16 bytes of a fiber's smallest
+        // stack compile and match on a fiber with 4 times that stack, where
+        // recursing a level per group overflowed it.
+        s_regexDepth = Fiber.MinStackSize / 16;
+        s_regexArena = Arena.Create(64 * 1024);
+        Fiber.Spawn(0, static _ => s_regexNested = NestedRegex(),
+            4 * Fiber.MinStackSize);
+        Fiber.Run();
+        Check("a deeply nested regex on a small stack", s_regexNested);
+        Section("Regex on a small stack");
 
         return s_failures;
     }

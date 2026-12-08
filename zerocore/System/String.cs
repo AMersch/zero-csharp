@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Internal.Runtime;
 using Internal.Runtime.CompilerHelpers;
 
@@ -72,6 +73,21 @@ namespace System
 
         public override bool Equals(object obj) => obj is string other && Equals(this, other);
 
+#if MOS6502
+        // FNV-1a over the characters. A 6502 machine has no entropy to key a
+        // hash with (c64/runtime.c's getentropy fails), and Marvin's 32-bit
+        // rotations cost 1.5 KB of its code: equal strings hash alike, as
+        // .NET promises, but the values are as predictable as Marvin's would
+        // be with its fallback key.
+        public override int GetHashCode()
+        {
+            uint hash = 2166136261;
+            ref char c = ref _firstChar;
+            for (int i = 0; i < _stringLength; i++)
+                hash = (hash ^ Unsafe.Add(ref c, i)) * 16777619;
+            return (int)hash;
+        }
+#else
         // Marvin over UTF-16 code units, with a key shared by the process.
         public override int GetHashCode()
         {
@@ -92,18 +108,50 @@ namespace System
 
         private static class OrdinalHash
         {
-            internal static readonly ulong Seed = MakeSeed();
+#if INTERRUPTS
+            // The microcontrollers have no entropy (arm/bare-metal.c's
+            // getentropy fails): key 0, so the values are predictable.
+            internal static ulong Seed => 0;
+#else
+            // Made on first use, not by a static constructor: that would link
+            // the code that runs static constructors into every program that
+            // hashes a string.
+            private static ulong s_seed;
+            private static int s_seedState; // 0 none, 1 being made, 2 made
+
+            internal static ulong Seed
+            {
+                get
+                {
+                    if (Volatile.Read(ref s_seedState) != 2)
+                        MakeSeed();
+                    return s_seed;
+                }
+            }
 
             [DllImport("libc")]
             private static extern int getentropy(ulong* buffer, nuint length);
 
-            private static ulong MakeSeed()
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static void MakeSeed()
             {
-                ulong seed = 0;
-                // Some bare-metal targets have no entropy source. Keep hashing
-                // available there, but do not promise collision resistance.
-                return getentropy(&seed, sizeof(ulong)) == 0 ? seed : 0;
+                if (Interlocked.CompareExchange(ref s_seedState, 1, 0) == 0)
+                {
+                    // Some targets have no entropy (DOS, UEFI without an
+                    // RNG): hashing works there with key 0, but its values
+                    // are predictable.
+                    ulong seed = 0;
+                    if (getentropy(&seed, sizeof(ulong)) != 0)
+                        seed = 0;
+                    s_seed = seed;
+                    Volatile.Write(ref s_seedState, 2);
+                }
+                while (Volatile.Read(ref s_seedState) != 2)
+                {
+                    // another thread is making it
+                }
             }
+#endif
 
             private static uint Rotate(uint value, int bits) => (value << bits) | (value >> (32 - bits));
 
@@ -116,6 +164,7 @@ namespace System
                 p1 = Rotate(p1, 19);
             }
         }
+#endif
 
         public override string ToString() => this;
 

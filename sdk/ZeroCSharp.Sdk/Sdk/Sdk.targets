@@ -386,7 +386,7 @@
   </Target>
 
   <!--
-    ZERO024: a source's Feature that no [FeatureSwitchDefinition] in the
+    ZERO025: a source's Feature that no [FeatureSwitchDefinition] in the
     program or its libraries names. The switch would turn nothing on: ILC
     leaves the call out, the linker the source's routines, and the program
     runs the C# beside the call without a word (a typo, a rename, a
@@ -400,7 +400,7 @@
     <ReadLinesFromFile File="$(_ZeroFeatureSwitchesFile)" Condition="'@(_ZeroNativeFeature)' != ''">
       <Output TaskParameter="Lines" PropertyName="_ZeroFeatureSwitchNames" />
     </ReadLinesFromFile>
-    <Error Code="ZERO024" Condition="'%(_ZeroNativeSourceHere.Feature)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeSourceHere.Feature);'))"
+    <Error Code="ZERO025" Condition="'%(_ZeroNativeSourceHere.Feature)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeSourceHere.Feature);'))"
            Text="'%(_ZeroNativeSourceHere.Feature)' (Feature of the ZeroNativeSource '%(_ZeroNativeSourceHere.Identity)') isn't the name of a [FeatureSwitchDefinition] in the program or its libraries: nothing would call the source, and the C# beside the call would run instead." />
   </Target>
 

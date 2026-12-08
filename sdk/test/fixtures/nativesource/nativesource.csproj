@@ -9,7 +9,7 @@
   <PropertyGroup>
     <ZeroNativeIncludePath>shared</ZeroNativeIncludePath>
     <!-- AnswerFeature: the sources' Feature; another name than the C#'s
-         [FeatureSwitchDefinition] stops the build (ZERO024). -->
+         [FeatureSwitchDefinition] stops the build (ZERO025). -->
     <AnswerFeature Condition="'$(AnswerFeature)' == ''">Fixture.NativeAnswer</AnswerFeature>
     <!-- NoCall=true: the program doesn't call the source at all, which
          is no error (the link leaves it out). -->

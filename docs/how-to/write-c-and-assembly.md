@@ -86,7 +86,7 @@ target stops the build (`ZERO021`). Without `ZeroTarget`, a file is for every ta
 Several files can turn on the same switch, one per processor.
 
 A `Feature` must be the name of a `[FeatureSwitchDefinition]` in the program or the libraries it uses,
-or the build stops (`ZERO024`). With a typo in either name, the switch would turn nothing on: the
+or the build stops (`ZERO025`). With a typo in either name, the switch would turn nothing on: the
 call and the routine would be left out, and the program would run the C# without a word. A routine
 the program never calls is no error: the link leaves it out, as it does any unused code.
 

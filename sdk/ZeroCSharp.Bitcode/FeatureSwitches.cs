@@ -1,6 +1,6 @@
 // zero-bitcode feature-switches OUT ASSEMBLY.dll...: the names of the
 // [FeatureSwitchDefinition] attributes in the assemblies, one per line, for
-// the SDK's check of ZeroNativeSource Feature names (ZERO024).
+// the SDK's check of ZeroNativeSource Feature names (ZERO025).
 //
 // A ZeroNativeSource's Feature turns its switch on; the C# that calls the
 // source checks a property marked [FeatureSwitchDefinition("Name")]. When the

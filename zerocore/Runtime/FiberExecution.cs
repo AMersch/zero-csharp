@@ -2,12 +2,39 @@ namespace System.Runtime
 {
     using System.Threading;
 
-    // lib/Fibers.cs installs these hooks. The address of a fiber's wait slot
-    // also identifies it, and stays valid until the fiber ends.
+    // lib/Fibers.cs installs these hooks when a program first spawns a
+    // fiber. The address of a fiber's wait slot also identifies it, and
+    // stays valid until the fiber ends.
+    //
+    // Virtual methods rather than function pointers, so that their code is
+    // only in a program that both has fibers (makes the object) and calls
+    // them (waits in a Lazy<T> or a static constructor): Fiber.Spawn alone
+    // links none of it, nor does a static constructor alone.
     internal static unsafe class FiberExecution
     {
-        internal static delegate*<nint*> s_current;
-        internal static delegate*<void> s_wait;
+        internal abstract class Hooks
+        {
+            // The running fiber's wait slot, or null outside the fibers.
+            internal abstract nint* Current();
+
+            // Lets the other fibers run, while this one waits.
+            internal abstract void Wait();
+
+#if WASM
+            // What Startup.cs's RunOrWait does instead of its own code once
+            // a program has fibers.
+            internal virtual void RunConstructor(System.Runtime.CompilerServices.StaticClassConstructionContext* context)
+                => System.Runtime.CompilerServices.ClassConstructorRunner.RunOrWaitWithFibers(context);
+#endif
+        }
+
+        internal static Hooks s_hooks;
+
+        // Called by every Fiber.Spawn.
+        internal static void Install(Hooks hooks) => s_hooks = hooks;
+
+        // Only called when Current gave a slot, so there are hooks.
+        internal static void Wait() => s_hooks.Wait();
 
         internal static bool InInterrupt()
         {
@@ -20,15 +47,15 @@ namespace System.Runtime
 
         internal static nint* Current(bool inInterrupt)
         {
-            var current = s_current;
-            if (current == null || inInterrupt)
+            Hooks hooks = s_hooks;
+            if (hooks == null || inInterrupt)
                 return null;
 #if WASM && INTERRUPTS
             // Core 1 on RP2350 doesn't run fibers and shares core 0's TLS.
             if (Platform.zero_core_number() != 0)
                 return null;
 #endif
-            return current();
+            return hooks.Current();
         }
 
 #if !WASM

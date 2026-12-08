@@ -303,6 +303,16 @@ public static partial class Fiber
         unsafe { LeaveDispatcher(t_scheduler->Current); }
         Yield();
     }
+
+    // For a Lazy<T> or a static constructor that another fiber is still
+    // making: what zerocore asks (see FiberExecution).
+    sealed class InitializationHooks : System.Runtime.FiberExecution.Hooks
+    {
+        internal static readonly InitializationHooks Instance = new InitializationHooks();
+
+        internal override unsafe nint* Current() => ConstructorWaitSlot();
+        internal override void Wait() => WaitForInitialization();
+    }
 #endif
 
     static void LeaveDispatcher(Record* current)
@@ -354,8 +364,7 @@ public static partial class Fiber
         {
             s_yield = &Yield;
 #if !ZERO_DOTNET
-            System.Runtime.FiberExecution.s_wait = &WaitForInitialization;
-            System.Runtime.FiberExecution.s_current = &ConstructorWaitSlot;
+            System.Runtime.FiberExecution.Install(InitializationHooks.Instance);
 #endif
             // SAFETY: the memory holds the record and the state at its top and
             // the stack below them; it's freed only once the fiber has ended

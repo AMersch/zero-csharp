@@ -114,7 +114,7 @@ namespace System
                 if ((fiber == null || creator == thread) && Volatile.Read(ref _creatorThread) == thread)
                     Environment.FailFast("Lazy<T>: the value factory is suspended on this thread's fiber scheduler.");
                 if (fiber != null)
-                    FiberExecution.s_wait();
+                    FiberExecution.Wait();
             }
         }
 

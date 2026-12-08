@@ -33,7 +33,31 @@ public static class Program
     }
 
     static Arena s_arena;
-    static int s_depth = 1000; // a static, so the pattern is built when the program runs
+    // As deep as a fiber's smallest stack in bytes / 16 (1000 on a desktop, 64
+    // on a microcontroller): recursing a level per group needs more than that,
+    // and the pattern still fits a small machine's scratch memory.
+    static int s_depth;
+    static int s_nesting;
+
+    // (?:b|(?:b|...a...)): 1 if it matches a and b but not c, + 2 if it is
+    // refused without its )'s, at the innermost (.
+    static int Nest() => Arena.Scratch(static (scoped ScratchScope scratch) =>
+    {
+        ScratchText pattern = scratch.Text();
+        for (int i = 0; i < s_depth; i++)
+            pattern.Append("(?:b|");
+        pattern.Append('a');
+        int unclosed = pattern.Length;
+        for (int i = 0; i < s_depth; i++)
+            pattern.Append(')');
+        bool ok = Regex.TryCreate(s_arena, pattern.AsSpan(), RegexOptions.None,
+            out Regex deep, out _, out _)
+            && deep.IsMatch("a") && deep.IsMatch("b") && !deep.IsMatch("c");
+        bool refused = !Regex.TryCreate(s_arena, pattern.AsSpan().Slice(0, unclosed),
+            RegexOptions.None, out _, out string error, out int at)
+            && error == "missing )" && at == 5 * (s_depth - 1);
+        return (ok ? 1 : 0) + (refused ? 2 : 0);
+    });
 
     static Regex R(string pattern, RegexOptions options = RegexOptions.None)
         => Regex.Create(s_arena, pattern, options);
@@ -274,26 +298,21 @@ public static class Program
 
         // Groups nested s_depth deep: the parser and the compiler keep the
         // open groups in scratch memory, not on the stack, so this compiles
-        // and matches, as in .NET, even on a fiber's small stack.
-        int nesting = Arena.Scratch(static (scoped ScratchScope scratch) =>
+        // and matches, as in .NET, even on a fiber's small stack (recursing
+        // a level per group overflowed it). WebAssembly has no fibers.
+        if (OperatingSystem.IsWasi())
         {
-            ScratchText pattern = scratch.Text();
-            for (int i = 0; i < s_depth; i++)
-                pattern.Append("(?:");
-            pattern.Append('a');
-            int unclosed = pattern.Length;
-            for (int i = 0; i < s_depth; i++)
-                pattern.Append(')');
-            bool ok = Regex.TryCreate(s_arena, pattern.AsSpan(), RegexOptions.None,
-                out Regex deep, out _, out _)
-                && deep.IsMatch("a") && !deep.IsMatch("b");
-            bool refused = !Regex.TryCreate(s_arena, pattern.AsSpan().Slice(0, unclosed), RegexOptions.None,
-                out _, out string error, out int at)
-                && error == "missing )" && at == 3 * (s_depth - 1);
-            return (ok ? 1 : 0) + (refused ? 2 : 0);
-        });
-        Check("deeply nested groups", (nesting & 1) != 0);
-        Check("an unclosed one among them", (nesting & 2) != 0);
+            s_depth = 1000;
+            s_nesting = Nest();
+        }
+        else
+        {
+            s_depth = Fiber.MinStackSize / 16;
+            Fiber.Spawn(0, static _ => s_nesting = Nest(), 4 * Fiber.MinStackSize);
+            Fiber.Run();
+        }
+        Check("deeply nested groups", (s_nesting & 1) != 0);
+        Check("an unclosed one among them", (s_nesting & 2) != 0);
         Section("nesting");
 
         Console.WriteLine();

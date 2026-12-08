@@ -274,7 +274,7 @@ static class Program
                 () => string.Join(",", Array.ConvertAll(net.GetAmbiguousTimeOffsets(s), Show)));
         }
 
-        if (net.Id == "Asia/Manila")
+        if (net.Id is "Asia/Manila" or "Pacific/Kiritimati")
         {
             long ticks = new S.DateTime(1800, 1, 1, 12, 0, 0).Ticks;
             var z = new Z.DateTimeOffset(ticks, Z.TimeSpan.Zero);

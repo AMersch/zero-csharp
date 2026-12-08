@@ -416,10 +416,14 @@ namespace System
             if (_kind == ZoneKind.Fixed)
                 return _baseOffset;
             long seconds = RawOffset(FloorDivide(utcTicks - DateTime.UnixEpochTicks, TicksPerSecond), out isDst, out _);
-            // .NET keeps whole minutes, truncating the difference from the
-            // standard offset.
+            // .NET keeps whole minutes of the difference from the standard
+            // offset: one with seconds becomes new TimeSpan(its Hours, its
+            // Minutes, 0), which also drops whole days (Kiritimati's -10:29:20
+            // before 1901 is 24:29:20 from its +14:00, so .NET says +13:31).
             long difference = seconds * TicksPerSecond - _baseOffset;
-            return LimitOffset(_baseOffset + difference / TicksPerMinute * TicksPerMinute);
+            if (difference % TicksPerMinute != 0)
+                difference = difference / TicksPerMinute * TicksPerMinute % TimeSpan.TicksPerDay;
+            return LimitOffset(_baseOffset + difference);
         }
 
         // Historical offsets can exceed what TimeZoneInfo and DateTimeOffset

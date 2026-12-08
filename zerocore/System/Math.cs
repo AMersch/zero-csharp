@@ -1,5 +1,6 @@
 using System.Runtime;
 using System.Runtime.CompilerServices;
+using Internal.Runtime.CompilerHelpers;
 
 // x != x is the test for NaN, the one value that isn't equal to itself.
 #pragma warning disable CS1718
@@ -74,11 +75,40 @@ namespace System
             return negative ? unchecked((long)(0 - product)) : (long)product;
         }
 
-        public static int Abs(int value) => value == int.MinValue ? throw AbsOverflow() : value < 0 ? -value : value;
-        public static long Abs(long value) => value == long.MinValue ? throw AbsOverflow() : value < 0 ? -value : value;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Abs(int value)
+        {
+            if (value < 0)
+            {
+                value = -value;
+                if (value < 0)
+                    ThrowAbsOverflow(); // only the minimum stays negative
+            }
+            return value;
+        }
 
-        private static OverflowException AbsOverflow() =>
-            new OverflowException("Negating the minimum value of a twos complement number is invalid.");
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static long Abs(long value)
+        {
+            if (value < 0)
+            {
+                value = -value;
+                if (value < 0)
+                    ThrowAbsOverflow(); // only the minimum stays negative
+            }
+            return value;
+        }
+
+        // Abs and Clamp throw as .NET's do (OverflowException for the
+        // minimum, ArgumentException when min > max) through ThrowHelpers,
+        // not `throw new`: the exception is made only in a program with a
+        // Catch.Run, so where nothing can catch, a check costs a compare and
+        // a call. The messages are short, not .NET's: Abs's is the one
+        // checked arithmetic already has.
+        private static void ThrowAbsOverflow() => ThrowHelpers.ThrowOverflowException();
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowMinMax() => ThrowHelpers.Fail(RuntimeFailure.Argument, "Math.Clamp: min > max");
 
         [Intrinsic]
         public static double Abs(double value) => Platform.fabs(value);
@@ -104,11 +134,12 @@ namespace System
         public static double Max(double a, double b)
             => a != b ? (double.IsNaN(a) ? a : b < a ? a : b) : double.IsNegative(b) ? a : b;
 
-        public static int Clamp(int value, int min, int max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
-        public static long Clamp(long value, long min, long max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
-        public static double Clamp(double value, double min, double max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
-
-        private static ArgumentException InvalidClampBounds() => new ArgumentException("Minimum cannot be greater than maximum.");
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Clamp(int value, int min, int max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static long Clamp(long value, long min, long max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static double Clamp(double value, double min, double max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
 
         [Intrinsic]
         public static double Sqrt(double value) => Platform.sqrt(value);
@@ -190,13 +221,18 @@ namespace System
         public const double Tau = 6.283185307179586476925;
 
         public static float Abs(float value) => MathF.Abs(value);
-        public static short Abs(short value) => value == short.MinValue ? throw AbsOverflow() : (short)(value < 0 ? -value : value);
-        public static sbyte Abs(sbyte value) => value == sbyte.MinValue ? throw AbsOverflow() : (sbyte)(value < 0 ? -value : value);
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static short Abs(short value) { if (value == short.MinValue) ThrowAbsOverflow(); return (short)(value < 0 ? -value : value); }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static sbyte Abs(sbyte value) { if (value == sbyte.MinValue) ThrowAbsOverflow(); return (sbyte)(value < 0 ? -value : value); }
         public static float Min(float a, float b) => MathF.Min(a, b);
         public static float Max(float a, float b) => MathF.Max(a, b);
-        public static float Clamp(float value, float min, float max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
-        public static uint Clamp(uint value, uint min, uint max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
-        public static ulong Clamp(ulong value, ulong min, ulong max) => min > max ? throw InvalidClampBounds() : value < min ? min : value > max ? max : value;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Clamp(float value, float min, float max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint Clamp(uint value, uint min, uint max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Clamp(ulong value, ulong min, ulong max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
 
         public static int Sign(int value) => (value >> 31) | (int)((uint)-value >> 31);
         public static int Sign(long value) => (int)(value >> 63) | (int)((ulong)-value >> 63);

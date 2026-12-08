@@ -66,8 +66,11 @@ namespace Internal.Runtime.CompilerHelpers
         {
             RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
             RuntimeFailure.ArgumentNull => new System.ArgumentNullException(null, line),
+            RuntimeFailure.Overflow => new System.OverflowException(line),
             _ => new System.ArgumentException(line),
         };
+
+        internal static void ThrowOverflowException() => Fail(RuntimeFailure.Overflow, "OverflowException");
     }
 }
 

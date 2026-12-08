@@ -163,7 +163,6 @@ static class C64
         // code for what the IL is too big or too slow for, compiled and
         // optimized with the rest.
         var sources = new List<string>();
-        var checks = new List<NativeLinkCheck.Source>();
         var searched = new List<string>();
         string? deps = null;
         // The memory a program keeps for its two stacks, when it says how
@@ -185,11 +184,6 @@ static class C64
                 sources.Add(source);
                 sizes.Add($"-I{Path.GetDirectoryName(source)}");
                 searched.Add(Path.GetDirectoryName(source)!);
-            }
-            else if (args[i] == "--check-source" && i + 3 < args.Length)
-            {
-                checks.Add(new NativeLinkCheck.Source(Path.GetFullPath(args[i + 1]), args[i + 2], args[i + 3]));
-                i += 3;
             }
             // A folder the sources' #include and .include look in.
             else if (args[i] == "--include" && i + 1 < args.Length)
@@ -296,27 +290,6 @@ static class C64
         if (deps != null)
             NativeSources.WriteDependencies(deps, sources, Environment.CurrentDirectory, searched, outDir,
                 (source, depFile) => Capture(clang, [.. mos, "-M", "-MT", "x", "-MF", depFile, source]));
-        for (int i = 0; i < checks.Count; i++)
-            if (!checks[i].Required.Equals("false", StringComparison.OrdinalIgnoreCase))
-                Tools.Run(clang, [.. mos, "-fno-lto", "-c", checks[i].Path, "-o", Path.Combine(outDir, $"check-{i}.o")],
-                    $"compiling {Path.GetFileName(checks[i].Path)} for the native link check");
-
-        void CheckNative()
-        {
-            if (checks.Count == 0)
-                return;
-            try
-            {
-                string nm = Path.Combine(llvmMos, "bin", OperatingSystem.IsWindows() ? "llvm-nm.exe" : "llvm-nm");
-                NativeLinkCheck.Check(nm, output + ".elf", checks, i => Path.Combine(outDir, $"check-{i}.o"), Capture);
-            }
-            catch
-            {
-                File.Delete(output);
-                File.Delete(output + ".elf");
-                throw;
-            }
-        }
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
@@ -348,14 +321,10 @@ static class C64
             {
                 if (target.Linked(link, options))
                     continue;
-                CheckNative();
                 return;
             }
             if (target.FallBack(link, log))
-            {
-                CheckNative();
                 return;
-            }
 
             Match registers = Regex.Match(log, @"ran out of registers during register allocation in function '(.*?)'");
             string? method = registers.Success ? registers.Groups[1].Value : null;
@@ -402,10 +371,7 @@ static class C64
                 if (overflow == Overflow.Retry)
                     continue;
                 if (overflow == Overflow.Done)
-                {
-                    CheckNative();
                     return;
-                }
                 string hints = string.Concat(target.Hints.Select(line => "\n  " + line));
                 throw Fail($"{name} doesn't fit in {target.Memory} memory:\n  too big by {tooBig.Groups[1].Value.Trim()}{hints}");
             }

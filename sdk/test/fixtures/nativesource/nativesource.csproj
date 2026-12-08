@@ -8,21 +8,22 @@
        (C64 in capitals: target names are compared in any case.) -->
   <PropertyGroup>
     <ZeroNativeIncludePath>shared</ZeroNativeIncludePath>
+    <!-- AnswerFeature: the sources' Feature; another name than the C#'s
+         [FeatureSwitchDefinition] stops the build (ZERO024). -->
+    <AnswerFeature Condition="'$(AnswerFeature)' == ''">Fixture.NativeAnswer</AnswerFeature>
+    <!-- NoCall=true: the program doesn't call the source at all, which
+         is no error (the link leaves it out). -->
+    <DefineConstants Condition="'$(NoCall)' == 'true'">$(DefineConstants);NO_CALL</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <ZeroNativeSource Include="answer-6502.s" ZeroTarget="C64;cx16" Feature="$(AnswerFeature)" />
     <ZeroNativeSource Include="native/answer.c" ZeroTarget="pico2; r4" Feature="$(AnswerFeature)" />
-    <ZeroNativeSource Include="native/unused.c" ZeroTarget="pico2; r4" Required="false" />
     <ZeroNativeSource Include="native/table.S" ZeroTarget="pico2;r4" />
   </ItemGroup>
-  <PropertyGroup>
-    <AnswerFeature Condition="'$(AnswerFeature)' == ''">Fixture.NativeAnswer</AnswerFeature>
-  </PropertyGroup>
   <!-- EveryTarget=true: the C for every target too: the host's program
        answers 90 from it, compiled by a clang found on the machine. -->
   <ItemGroup Condition="'$(EveryTarget)' == 'true'">
     <ZeroNativeSource Include="native/answer.c" Feature="$(AnswerFeature)" />
-    <ZeroNativeSource Include="native/unused.c" Required="false" />
   </ItemGroup>
   <!-- HostAssembly=true: x64 or arm64 assembly (93) for the host's target
        and the others bflat links. -->

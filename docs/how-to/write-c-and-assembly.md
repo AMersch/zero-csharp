@@ -85,17 +85,10 @@ The project names the files, the targets each one is for, and the switch they tu
 target stops the build (`ZERO021`). Without `ZeroTarget`, a file is for every target.
 Several files can turn on the same switch, one per processor.
 
-After linking, the SDK checks that each global symbol defined by a source is in
-the program. If one is missing, `ZERO024` names the symbol, source and feature:
-check that the `Feature` matches the C# `[FeatureSwitchDefinition]`. A source
-with deliberately optional routines can opt out with `Required="false"`; put
-required and optional routines in separate files to keep checking the former.
-The desktop targets need `llvm-nm` or `nm` to read the compiled objects.
-This checks what the linker discarded, not whether a retained routine is
-actually called; for example, Windows can retain an unreferenced assembly
-routine in a non-COMDAT section. Conversely, link-time optimization can inline
-a called C function and remove its symbol; keep that function out of line or
-opt its source out of the check.
+A `Feature` must be the name of a `[FeatureSwitchDefinition]` in the program or the libraries it uses,
+or the build stops (`ZERO024`). With a typo in either name, the switch would turn nothing on: the
+call and the routine would be left out, and the program would run the C# without a word. A routine
+the program never calls is no error: the link leaves it out, as it does any unused code.
 
 `#include` and `.include` find files next to the source, by relative paths anywhere in the project, and
 in the folders of `ZeroNativeIncludePath` (separated by semicolons). Every file a source included when

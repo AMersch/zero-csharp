@@ -18,6 +18,8 @@
 //   zero-bitcode cuda-kernels, cuda-clang       the same for NVIDIA GPUs (Cuda.cs)
 //   zero-bitcode native-objects, native-clang   a project's own C and assembly for
 //                                               the targets bflat links (Desktop.cs)
+//   zero-bitcode feature-switches OUT DLL...    the [FeatureSwitchDefinition] names in
+//                                               assemblies (FeatureSwitches.cs)
 //   zero-bitcode macho-platform OBJ PLATFORM MINOS  a macOS object marked as built
 //                                               for the iOS simulator (MachO.cs)
 //   zero-bitcode elf-trim PROGRAM               a Linux program cut after its last
@@ -180,6 +182,9 @@ static class Program
                 case "debug-statics":
                     DebugStatics.Run(args[1..]);
                     return 0;
+                case "feature-switches" when args.Length >= 2:
+                    FeatureSwitches.Run(args[1..]);
+                    return 0;
                 case "check-volatile" when args.Length >= 2:
                     VolatileFields.Check(args[1..]);
                     return 0;
@@ -206,9 +211,6 @@ static class Program
                     return 0;
                 case "native-clang":
                     NativeObjects.CheckClang(args[1..]);
-                    return 0;
-                case "native-check-map":
-                    NativeLinkCheck.CheckMap(args[1..]);
                     return 0;
                 case "macho-platform":
                     MachO.Platform(args[1..]);

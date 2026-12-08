@@ -802,6 +802,13 @@ int ZeroBacktrace(void **frames, int max)
 }
 
 void *ZeroImageStart(void) { return 0; }
+
+// For zerocore's Runtime/Faults.cs: no fault handlers here (and memory at
+// address 0 reads), so no code to watch either.
+void ZeroManagedCode(void **start, void **end) { *start = 0; *end = 0; }
+void *ZeroAddFaultFilter(void *filter) { (void)filter; return 0; }
+void ZeroRemoveFaultFilter(void *filter) { (void)filter; }
+int ZeroHasExceptionHandler(u64 pc) { (void)pc; return 0; }
 void *ZeroImageEnd(void) { return 0; }
 
 // For the ZERO_TRACE_FILE copy of a trace (Environment.WriteTrace), which

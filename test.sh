@@ -117,6 +117,7 @@ SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
     ScratchCatches
     Network
     NetworkRaces
@@ -193,10 +194,10 @@ SAMPLES=(
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Faults "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network NetworkRaces Processes "
+NOT_UEFI=" Directories Network NetworkRaces Processes Faults "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
 NOT_PAGE=" Files Streams Directories "
@@ -223,6 +224,7 @@ DOS_SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
     ScratchCatches
     Dice
     Pipe
@@ -691,6 +693,11 @@ run_all() {
             case "$target" in
                 wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
             esac
+        fi
+        # The fault- cases need a fault at address 0, or a check in the
+        # compiled code; UEFI has neither (memory there reads).
+        if [[ "$name" == fault-* ]] && [ "$target" = uefi ]; then
+            continue
         fi
         # The pages- cases need Arena.GuardPages, which is there only where
         # the system can protect pages (lib/ArenaGuard.cs); elsewhere the

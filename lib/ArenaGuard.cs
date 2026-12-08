@@ -177,6 +177,7 @@ public partial struct Arena
                 s_ranges = (FreedRange*)ranges;
                 s_rangeRoom = (int)(page / (nuint)sizeof(FreedRange));
                 s_previousActions = previous;
+                s_passedOn = system == SystemKind.Windows;
                 ReportFaults(system);
                 s_guardRetire = &Retire;
             }
@@ -319,6 +320,10 @@ public partial struct Arena
 
     static int s_busSignal;      // SIGBUS's number here
     static int s_addressOffset;  // where siginfo_t keeps the address
+    static int s_handlerOffset;  // where struct sigaction keeps the handler
+    static int s_flagsOffset;    // and its flags
+    static int s_infoFlag;       // SA_SIGINFO
+    static bool s_passedOn;      // Windows: win/runtime.c passes every fault on itself
 
     const int SegmentationFault = 11;
 
@@ -336,29 +341,41 @@ public partial struct Arena
             new Span<byte>(action, ActionRoom).Clear();
             if (system == SystemKind.MacOS)
             {
-                // { handler; uint mask; int flags; }, SA_SIGINFO = 0x40.
-                // macOS reports a page without access rights as a bus error.
+                // { handler; uint mask; int flags; }, SA_SIGINFO = 0x40,
+                // SA_ONSTACK = 1. macOS reports a page without access rights
+                // as a bus error.
                 *(void**)action = handler;
-                *(int*)(action + 12) = 0x40;
+                *(int*)(action + 12) = 0x40 | 1;
                 s_busSignal = 10;
                 s_addressOffset = 24;
+                s_handlerOffset = 0;
+                s_flagsOffset = 12;
+                s_infoFlag = 0x40;
             }
             else if (system == SystemKind.Android)
             {
                 // Bionic, 64-bit: { int flags; handler; ulong mask; restorer; }.
-                *(int*)action = 4;
+                *(int*)action = 4 | 0x08000000;
                 *(void**)(action + 8) = handler;
                 s_busSignal = 7;
                 s_addressOffset = 16;
+                s_handlerOffset = 8;
+                s_flagsOffset = 0;
+                s_infoFlag = 4;
             }
             else
             {
                 // glibc: { handler; mask (128 bytes); int flags; restorer; },
-                // SA_SIGINFO = 4.
+                // SA_SIGINFO = 4, SA_ONSTACK = 0x08000000 (on the thread's
+                // alternate stack if it has one, as a host that sets one up
+                // for its own stack overflows expects: they're passed on).
                 *(void**)action = handler;
-                *(int*)(action + 136) = 4;
+                *(int*)(action + 136) = 4 | 0x08000000;
                 s_busSignal = 7;
                 s_addressOffset = 16;
+                s_handlerOffset = 0;
+                s_flagsOffset = 136;
+                s_infoFlag = 4;
             }
             sigaction(SegmentationFault, action, s_previousActions);
             sigaction(s_busSignal, action, s_previousActions + ActionRoom);
@@ -366,8 +383,13 @@ public partial struct Arena
     }
 
     // The signal handler. Ends the program with a message if the address is
-    // in pages an arena freed; otherwise steps aside, and the access happens
-    // again with the handler that was there before.
+    // in pages an arena freed; otherwise passes the fault on to the handler
+    // that was there before. A Catch.Run's (zerocore/Runtime/Faults.cs) makes
+    // a null dereference a throw, and the program goes on, so this handler
+    // stays: it calls that one. Only the system's own (SIG_DFL), or none
+    // (SIG_IGN), is put back instead, and the access happens again with it.
+    // On Windows, win/runtime.c's sigaction hands the fault to the next
+    // handler in line when this one returns: nothing to do.
     [UnmanagedCallersOnly]
     static unsafe void OnFault(int signal, byte* information, void* context)
     {
@@ -383,7 +405,16 @@ public partial struct Arena
                 if (address >= ranges[i].From && address < ranges[i].To)
                     FreedMemoryUsed(ranges[i].Name, ranges[i].What);
             }
-            sigaction(signal, s_previousActions + (signal == SegmentationFault ? 0 : ActionRoom), null);
+            if (s_passedOn)
+                return;
+            byte* previous = s_previousActions + (signal == SegmentationFault ? 0 : ActionRoom);
+            void* before = *(void**)(previous + s_handlerOffset);
+            if ((nuint)before <= 1)
+                sigaction(signal, previous, null);
+            else if ((*(int*)(previous + s_flagsOffset) & s_infoFlag) != 0)
+                ((delegate* unmanaged<int, byte*, void*, void>)before)(signal, information, context);
+            else
+                ((delegate* unmanaged<int, void>)before)(signal);
         }
     }
 

@@ -3963,6 +3963,7 @@ FSHARP_DOC_SAMPLES=(
     Files
     Streams
     Catches
+    Faults
     Fibers
     SmallConsoleError
 )

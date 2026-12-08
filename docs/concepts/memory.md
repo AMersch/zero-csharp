@@ -1334,8 +1334,9 @@ class, whose constructor writes its own statics. A type's `static let` instead u
 in another type, which ILC cannot write: `[<Comptime>]` reports ZERO017 ("Store into other static").
 Other initialization in the same file can also prevent its module arrays from folding. ZERO024 warns
 about constant module arrays of 64 or more elements in a startup constructor that did not fold.
-For a read-only table independent of those initializers, put the finished data in a C# library as a
-`ReadOnlySpan` literal property. Wrapping an F# array in a span still allocates it.
+Moving the table to a file of its own, with only constant numeric arrays, makes it fold whatever the
+other files do. Or put the finished data in a C# library as a `ReadOnlySpan` literal property.
+Wrapping an F# array in a span still allocates it.
 
 </div>
 

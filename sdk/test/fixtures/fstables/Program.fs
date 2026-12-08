@@ -5,6 +5,9 @@ open System.Runtime.CompilerServices
 #if TABLE_SPAN
 [<MethodImpl(MethodImplOptions.NoInlining)>]
 let at i = Tables.Data.[i]
+#elif TABLE_FILE
+[<MethodImpl(MethodImplOptions.NoInlining)>]
+let at i = Data.table.[i]
 #else
 let table = [|
       0uy;   1uy;   2uy;   3uy;   4uy;   5uy;   6uy;   7uy;   8uy;   9uy;  10uy;  11uy;  12uy;  13uy;  14uy;  15uy;

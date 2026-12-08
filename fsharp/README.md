@@ -57,7 +57,13 @@ build's ZERO017 check, not on .NET or unoptimized native builds.
 It is checked again on incremental builds, without recompiling the program.
 The linked program's F# zero-library references are checked too.
 
-For a read-only numeric table, put the finished data in a C# zero library as
+The simplest fix is to move the table to a file of its own that holds only
+constant numeric arrays: that file's startup constructor then folds, whatever
+the other files do at startup (the module keeps a constructor that only sets
+the file's `init@` guard; the array is frozen data). `fstables` checks this
+too.
+
+Or, for a read-only numeric table, put the finished data in a C# zero library as
 a literal property, for example
 `static ReadOnlySpan<byte> Table => [1, 2, 3];`, and index `Tables.Table.[i]`
 from F#. That has no static constructor or array allocation. Merely wrapping
@@ -67,19 +73,19 @@ For strings, generate UTF-8 data and numeric offsets instead; a
 
 ### C64 comparison
 
-`sdk/test/fixtures/fstables/` contains the same 256-byte table in F# and as
-a C# span property. Both programs sum every element; the lookup is marked
-`NoInlining` so it remains in the native program. `TableEffect=true` adds
-the same startup write to both, preventing the F# array from folding.
+`sdk/test/fixtures/fstables/` contains the same 256-byte table in F#, in an
+F# file of its own (`TableFile=true`), and as a C# span property. Each
+version sums every element; the lookup is marked `NoInlining` so it remains
+in the native program. `TableEffect=true` adds the same startup write to
+each, which keeps the F# array in `Program.fs` from folding.
 
-Run `sdk/test/run.sh fsharp_tables_c64` to build both C64 versions. The test
-prints their `.prg` sizes before and after, requires the span version to be
-smaller, and checks both ELF symbol tables for the lookup. The warning
-itself changes no program size: the saving comes from moving the data.
-The initial Linux validation could not measure these sizes: downloading
-the pinned NativeAOT-LLVM package failed because its Azure blob hostname
-did not resolve. The comparison remains an executable SDK regression,
-rather than an estimated or invented size.
+Run `sdk/test/run.sh fsharp_tables_c64` to build the C64 versions. The test
+prints their `.prg` sizes, requires the other two to be smaller than the
+array that doesn't fold, and checks the ELF symbol tables for the lookup.
+Measured on 2026-12-08: the F# array that doesn't fold makes a 19,933-byte
+program, the C# span 13,473 bytes, and the F# array in a file of its own
+13,773 bytes. The warning itself changes no program size: the saving comes
+from moving the data.
 
 ## Why it's done this way
 

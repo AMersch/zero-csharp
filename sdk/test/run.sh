@@ -4056,7 +4056,7 @@ test_fsharp_tables() {
     if grep -q 'ZERO024' "$LOG"; then fail "$name" "a folded literal warned"; return; fi
     for config in Release; do
         if ! run_in "$dir" "fstables-$config" build -c "$config" -p:TableEffect=true; then fail "$name" "$config build failed"; return; fi
-        if ! grep -q 'Program.fs(9,.*warning ZERO024: Program.table.*256 elements.*C# ReadOnlySpan<T> literal property' "$LOG"; then
+        if ! grep -q 'Program.fs(12,.*warning ZERO024: Program.table.*256 elements.*file of its own.*C# ReadOnlySpan<T> literal property' "$LOG"; then
             fail "$name" "no named ZERO024 with source line and fix ($config)"; return
         fi
         if grep -q 'ZERO017' "$LOG"; then fail "$name" "ZERO017 without [Comptime]"; return; fi
@@ -4073,6 +4073,15 @@ test_fsharp_tables() {
     done
     if ! run_in "$dir" fstables-nowarn build -c Release -p:TableEffect=true -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
     if grep -q 'warning ZERO024' "$LOG"; then fail "$name" "NoWarn still warned"; return; fi
+    # The fix the warning gives first: the table alone in a file of its own
+    # folds, though Program.fs still writes at startup.
+    if ! run_in "$dir" fstables-file build -c Release -p:TableEffect=true -p:TableFile=true; then fail "$name" "own-file build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "a table in its own file warned"; return; fi
+    if grep -q 'StartupCode_fstables___Data___cctor' "$dir"/obj/Release/"$TFM"/zero-native.*.map.xml; then
+        fail "$name" "a table in its own file didn't fold"; return
+    fi
+    out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
+    if [ "$out" != "table: 32640" ]; then fail "$name" "own file printed: $out"; return; fi
     if ! run_in "$dir" fstables-span build -c Release -p:TableEffect=true -p:TableSpan=true; then fail "$name" "span build failed"; return; fi
     if grep -q 'ZERO024' "$LOG"; then fail "$name" "span property warned"; return; fi
     out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
@@ -4112,7 +4121,7 @@ test_fsharp_tables() {
 # A size comparison of the same F# program and table, not two languages'
 # different runtimes. NoInlining keeps the lookup in the linked program.
 test_fsharp_tables_c64() {
-    local name="F# constant module tables on the C64" dir program before after symbols
+    local name="F# constant module tables on the C64" dir program before after file symbols
     if ! c64_usable; then skip "$name" "this host doesn't build for the C64"; return; fi
     dir=$(fixture fstables fstables-c64)
     program=$dir/bin/Release/$TFM/c64/fstables.prg
@@ -4142,8 +4151,14 @@ test_fsharp_tables_c64() {
     after=$(wc -c < "$program" | tr -d ' ')
     "$symbols" "$program.elf" > "$WORK/fstables-c64-after.nm"
     if ! grep -q 'Program__at' "$WORK/fstables-c64-after.nm"; then fail "$name" "span lookup folded away"; return; fi
-    echo "     C64 fstables: F# array $before bytes; C# span $after bytes; saved $((before - after)) bytes"
+    if ! run_in "$dir" fstables-c64-file build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableFile=true; then
+        fail "$name" "own-file build failed"; return
+    fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "C64 table in its own file warned"; return; fi
+    file=$(wc -c < "$program" | tr -d ' ')
+    echo "     C64 fstables: F# array $before bytes; C# span $after bytes; F# array in its own file $file bytes"
     if [ "$after" -ge "$before" ]; then fail "$name" "span didn't reduce the C64 program"; return; fi
+    if [ "$file" -ge "$before" ]; then fail "$name" "own file didn't reduce the C64 program"; return; fi
     pass "$name"
 }
 

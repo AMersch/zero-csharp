@@ -119,9 +119,11 @@ public struct ArenaQueue<T> where T : unmanaged
         unsafe { return _header->Items.Get(_header->Head + index); } // SAFETY: callers checked index < Count.
     }
 
-    // For AsParallel (SeqParallel.cs): the items now, oldest first, in the
-    // list's buffer, which stays where it is until the arena is reset.
-    internal ReadOnlySpan<T> ItemsNow()
+    // For AsParallel (SeqParallel.cs) and Seq's TryGetSpan: the items now,
+    // oldest first, in the list's buffer, which stays where it is until the
+    // arena is reset. Unsafe as ArenaList.AsSpan: Enqueue and Dequeue leave
+    // the span stale, and resetting the arena leaves it dangling.
+    internal unsafe ReadOnlySpan<T> ItemsNow()
     {
         if (_header == null)
             return default;

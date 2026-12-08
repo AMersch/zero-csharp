@@ -101,7 +101,14 @@ public interface ISeqSource<T>
     /// the sources whose Sum .NET adds in vector lanes (see SeqSimd); false
     /// for any other, Skip and Take included, as on .NET.
     /// </summary>
-    bool TryGetSpan(out ReadOnlySpan<T> span);
+    /// <safety>
+    /// The span may be the source's own storage, as it is for a List, an
+    /// ArenaList or an ArenaQueue: adding to or removing from the collection,
+    /// or resetting its arena, leaves it stale or dangling. Read it before
+    /// running any code of the caller's (a lambda, a comparer, a key
+    /// selector), or copy it first.
+    /// </safety>
+    unsafe bool TryGetSpan(out ReadOnlySpan<T> span);
 }
 
 /// <summary>
@@ -212,7 +219,11 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     /// <summary>The number of items, if it's known without reading them or running a lambda: see <see cref="ISeqSource{T}.TryGetCount"/>.</summary>
     public bool TryGetCount(out int count) => _source.TryGetCount(out count);
 
-    internal bool TryGetSpan(out ReadOnlySpan<T> span) => _source.TryGetSpan(out span);
+    // As ISeqSource.TryGetSpan, whose safety rules it carries.
+    internal unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
+    {
+        unsafe { return _source.TryGetSpan(out span); } // SAFETY: the caller keeps the same rules.
+    }
 
     /// <summary>Whether there is at least one item.</summary>
     public bool Any() => _source.MoveNext();
@@ -1421,7 +1432,11 @@ public static partial class Seq
     public static int Sum<TSource>(this Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
     {
         // Straight over a span, in vector lanes as on .NET (SeqSimd).
-        if (query.TryGetSpan(out ReadOnlySpan<int> span))
+        ReadOnlySpan<int> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd.SumInts, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
             return SeqSimd.SumInts(span);
         int sum = 0;
         foreach (int item in query)
@@ -1438,7 +1453,11 @@ public static partial class Seq
     /// <summary>The sum of the items. Throws an OverflowException if it doesn't fit in a long, as .NET's Sum does.</summary>
     public static long Sum<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
     {
-        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+        ReadOnlySpan<long> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd.SumLongs, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
             return SeqSimd.SumLongs(span);
         long sum = 0;
         foreach (long item in query)
@@ -1473,7 +1492,11 @@ public static partial class Seq
     /// <summary>The smallest item. Throws an InvalidOperationException if there are none, as .NET's Min does.</summary>
     public static int Min<TSource>(this Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
     {
-        if (query.TryGetSpan(out ReadOnlySpan<int> span))
+        ReadOnlySpan<int> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd.MinInts, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
             return SeqSimd.MinInts(span);
         if (!query.MoveNext())
             ThrowNoElements();
@@ -1486,7 +1509,11 @@ public static partial class Seq
     /// <summary>The largest item. Throws an InvalidOperationException if there are none, as .NET's Max does.</summary>
     public static int Max<TSource>(this Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
     {
-        if (query.TryGetSpan(out ReadOnlySpan<int> span))
+        ReadOnlySpan<int> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd.MaxInts, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
             return SeqSimd.MaxInts(span);
         if (!query.MoveNext())
             ThrowNoElements();
@@ -1499,7 +1526,11 @@ public static partial class Seq
     /// <summary>The smallest item. Throws an InvalidOperationException if there are none, as .NET's Min does.</summary>
     public static long Min<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
     {
-        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+        ReadOnlySpan<long> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd.MinLongs, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
             return SeqSimd.MinLongs(span);
         if (!query.MoveNext())
             ThrowNoElements();
@@ -1512,7 +1543,11 @@ public static partial class Seq
     /// <summary>The largest item. Throws an InvalidOperationException if there are none, as .NET's Max does.</summary>
     public static long Max<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
     {
-        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+        ReadOnlySpan<long> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd.MaxLongs, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
             return SeqSimd.MaxLongs(span);
         if (!query.MoveNext())
             ThrowNoElements();
@@ -1930,7 +1965,11 @@ public static partial class Seq
     public static double Average<TSource>(this Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
     {
         // Straight over a span, .NET adds in vector lanes, as Sum does.
-        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+        ReadOnlySpan<long> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd.SumLongs, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
         {
             if (span.Length == 0)
                 ThrowNoElements();
@@ -1957,7 +1996,11 @@ public static partial class Seq
         // As .NET: over a span, the sum starts from 0; one item at a time, it
         // starts from the first item, so items that are all -0.0 average to
         // -0.0 there and to 0.0 over a span.
-        if (query.TryGetSpan(out ReadOnlySpan<double> span))
+        ReadOnlySpan<double> span;
+        bool spanned;
+        // SAFETY: read at once by the loop below, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
         {
             if (span.Length == 0)
                 ThrowNoElements();
@@ -2070,7 +2113,7 @@ public struct ArenaListSource<T> : ISeqSource<T> where T : unmanaged
         get => _list.Get(_index);
     }
 
-    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    public unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
         int left = Seq.Left(_list.Count, _index);
         // SAFETY: the span is read at once by the operator that asked for
@@ -2131,7 +2174,7 @@ public struct ListSource<T> : ISeqSource<T>
 
     // As .NET's Sum, Min and Max over a List: its array, not checked for
     // changes, since they run none of the caller's code while they read.
-    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    public unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
         ReadOnlySpan<T> all = CollectionsMarshal.AsSpan(_list);
         span = all.Slice(Math.Min(_read, all.Length));
@@ -2288,9 +2331,10 @@ public struct ArenaQueueSource<T> : ISeqSource<T> where T : unmanaged
         get => _queue.ItemAt(_index);
     }
 
-    public bool TryGetSpan(out ReadOnlySpan<T> span)
+    public unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
-        ReadOnlySpan<T> all = _queue.ItemsNow();
+        ReadOnlySpan<T> all;
+        unsafe { all = _queue.ItemsNow(); } // SAFETY: this member's callers keep ItemsNow's rules.
         span = all.Slice(Math.Min(_index + 1, all.Length));
         return true;
     }

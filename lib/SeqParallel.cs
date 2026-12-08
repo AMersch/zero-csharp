@@ -657,7 +657,11 @@ public readonly struct ArenaQueueItems<T> : IParallelItems<T> where T : unmanage
         where TStage : ISeqStage<T, TOut>, allows ref struct
         where TPartial : unmanaged
         where TTerminal : ISeqTerminal<TOut, TPartial>, allows ref struct
-        => SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_queue.ItemsNow(), stage, terminal);
+    {
+        // SAFETY: as ArenaListItems: an item a lambda adds meanwhile isn't
+        // read, and a grown queue keeps its old buffer until the arena is reset.
+        unsafe { return SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(_queue.ItemsNow(), stage, terminal); }
+    }
 }
 
 /// <summary>
@@ -1014,7 +1018,11 @@ public struct BestIntTerminal : ISeqTerminal<int, SeqBest<int>>
 
     public SeqBest<int> Run<TSource>(Query<int, TSource> query) where TSource : ISeqSource<int>, allows ref struct
     {
-        if (query.TryGetSpan(out ReadOnlySpan<int> span))
+        ReadOnlySpan<int> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
         {
             if (span.IsEmpty)
                 return default;
@@ -1046,7 +1054,11 @@ public struct BestLongTerminal : ISeqTerminal<long, SeqBest<long>>
 
     public SeqBest<long> Run<TSource>(Query<long, TSource> query) where TSource : ISeqSource<long>, allows ref struct
     {
-        if (query.TryGetSpan(out ReadOnlySpan<long> span))
+        ReadOnlySpan<long> span;
+        bool spanned;
+        // SAFETY: read at once by SeqSimd, which runs none of the caller's code.
+        unsafe { spanned = query.TryGetSpan(out span); }
+        if (spanned)
         {
             if (span.IsEmpty)
                 return default;
@@ -1486,7 +1498,10 @@ public static partial class Seq
     /// </summary>
     public static ParallelQuery<T, SpanItems<T>, T, StartStage<T>> AsParallel<T>(this Query<T, SpanSource<T>> query)
     {
-        query.TryGetSpan(out ReadOnlySpan<T> span);
+        ReadOnlySpan<T> span;
+        // SAFETY: a SpanSource's span is the caller's own, not storage a
+        // collection may move, so it stays valid while the lambdas run.
+        unsafe { query.TryGetSpan(out span); }
         return new(new SpanItems<T>(span), default);
     }
 

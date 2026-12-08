@@ -965,8 +965,11 @@ internal ref struct RegexCompiler
     readonly ReadOnlySpan<char> _pattern;
     int _pos;
     ScratchList<Node> _nodes;
-    ScratchList<Level> _levels;  // Parse's open groups, outermost first
-    ScratchList<Pending> _steps; // Compile's steps still to do, the next last
+    // Parse's open groups (5 ints each), then Compile's steps still to do
+    // (4 ints each): ints rather than lists of their own types, as a list of
+    // a new type adds its own copy of the list's code to every program.
+    ScratchList<int> _stack;
+    int _top; // how many of _stack's ints are in use
     public ScratchList<Regex.Inst> Program;
     public ScratchList<Regex.CharRange> Ranges;
     public int Groups;
@@ -988,8 +991,8 @@ internal ref struct RegexCompiler
         _pattern = pattern;
         _pos = 0;
         _nodes = scratch.List<Node>(64);
-        _levels = scratch.List<Level>(8);
-        _steps = scratch.List<Pending>(16);
+        _stack = scratch.List<int>(40);
+        _top = 0;
         Program = scratch.List<Regex.Inst>(64);
         Ranges = scratch.List<Regex.CharRange>(16);
         _names = scratch.List<int>(8);
@@ -1050,7 +1053,7 @@ internal ref struct RegexCompiler
     }
 
     // Alternatives of sequences of repeated atoms, a group starting a new
-    // level. The open groups are kept in _levels rather than by recursion, so
+    // level. The open groups are kept in _stack rather than by recursion, so
     // nesting groups deeply costs scratch memory, not stack, as in .NET.
     // Returns the root, or -1 after a Fail.
     int Parse()
@@ -1061,7 +1064,7 @@ internal ref struct RegexCompiler
             if (AtEnd || _pattern[_pos] == ')')
             {
                 int inner = level.Alternate >= 0 ? level.Alternate : level.Branch;
-                if (_levels.Count == 0)
+                if (_top == 0)
                     return inner;
                 if (AtEnd)
                 {
@@ -1079,8 +1082,11 @@ internal ref struct RegexCompiler
                     At(node).Child = inner;
                     At(node).Group = level.Group;
                 }
-                level = _levels[_levels.Count - 1];
-                _levels.RemoveAt(_levels.Count - 1);
+                level.Last = Pop();
+                level.Branch = Pop();
+                level.Alternate = Pop();
+                level.Group = Pop();
+                level.Open = Pop();
                 Append(ref level, ParseQuantifiers(node, open));
             }
             else if (_pattern[_pos] == '|')
@@ -1102,7 +1108,11 @@ internal ref struct RegexCompiler
                 int group = ParseGroupStart();
                 if (_error != null)
                     break;
-                _levels.Add(level); // scratch memory stops the program rather than fail
+                Push(level.Open);
+                Push(level.Group);
+                Push(level.Alternate);
+                Push(level.Branch);
+                Push(level.Last);
                 level = NewLevel(open, group);
             }
             else
@@ -1114,6 +1124,19 @@ internal ref struct RegexCompiler
         }
         return -1;
     }
+
+    // One call rather than an inlined Add per value keeps the program small.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    void Push(int value)
+    {
+        if (_top < _stack.Count)
+            _stack[_top] = value;
+        else
+            _stack.Add(value); // scratch memory stops the program rather than fail
+        _top++;
+    }
+
+    int Pop() => _stack[--_top];
 
     Level NewLevel(int open, int group)
         => new Level { Open = open, Group = group, Alternate = -1, Branch = NewNode(Kind.Concat), Last = -1 };
@@ -1560,55 +1583,54 @@ internal ref struct RegexCompiler
         LoopEnd,            // close the loop of Repeat Node; A: its split
     }
 
-    struct Pending
-    {
-        public Step Step;
-        public int Node, A, B;
-    }
-
+    // A step still to do, on _stack: Step, Node, A, B.
     void Push(Step step, int node, int a, int b)
-        => _steps.Add(new Pending { Step = step, Node = node, A = a, B = b }); // scratch memory stops the program rather than fail
+    {
+        Push((int)step);
+        Push(node);
+        Push(a);
+        Push(b);
+    }
 
     // The tree is walked with a stack of steps still to do rather than by
     // recursion, so deep nesting costs scratch memory, not stack.
     void Compile(int root)
     {
         Push(Step.Visit, root, 0, 0);
-        while (_steps.Count > 0 && _error == null)
+        while (_top > 0 && _error == null)
         {
-            Pending p = _steps[_steps.Count - 1];
-            _steps.RemoveAt(_steps.Count - 1);
-            switch (p.Step)
+            int b = Pop(), a = Pop(), node = Pop();
+            switch ((Step)Pop())
             {
                 case Step.Visit:
-                    Visit(p.Node);
+                    Visit(node);
                     break;
                 case Step.Concat:
-                    if (p.Node >= 0)
+                    if (node >= 0)
                     {
-                        Push(Step.Concat, At(p.Node).Next, 0, 0);
-                        Push(Step.Visit, p.Node, 0, 0);
+                        Push(Step.Concat, At(node).Next, 0, 0);
+                        Push(Step.Visit, node, 0, 0);
                     }
                     break;
                 case Step.Save:
-                    Emit(Regex.Op.Save, p.A, 0);
+                    Emit(Regex.Op.Save, a, 0);
                     break;
                 case Step.Alternative:
-                    CompileAlternative(p.Node, p.A);
+                    CompileAlternative(node, a);
                     break;
                 case Step.AfterAlternative:
                 {
-                    int jump = Emit(Regex.Op.Jump, p.A, 0);
-                    Inst(p.B).Y = Program.Count;
-                    CompileAlternative(p.Node, jump);
+                    int jump = Emit(Regex.Op.Jump, a, 0);
+                    Inst(b).Y = Program.Count;
+                    CompileAlternative(node, jump);
                     break;
                 }
                 case Step.Repeat:
-                    CompileRepeat(p.Node, p.A, p.B);
+                    CompileRepeat(node, a, b);
                     break;
                 case Step.LoopEnd:
-                    Emit(Regex.Op.Jump, p.A, 0);
-                    SetSplit(p.A, Program.Count, At(p.Node).Greedy);
+                    Emit(Regex.Op.Jump, a, 0);
+                    SetSplit(a, Program.Count, At(node).Greedy);
                     break;
             }
         }

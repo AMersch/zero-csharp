@@ -562,12 +562,12 @@ public static class Program
         unsafe { objects = frame.OpenObjectScope(); }
         using (objects)
         {
-            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("");
+            System.Globalization.CultureInfo.CurrentCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
             System.Globalization.CultureInfo.CurrentCulture = previous;
         }
         unsafe { objects = frame.AllocateObjectsHere(); }
         using (objects)
-            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("");
+            System.Globalization.CultureInfo.CurrentCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
         unsafe { frame.Reset(); }
     }
 
@@ -578,7 +578,7 @@ public static class Program
         Arena.ObjectScope objects;
         unsafe { objects = frame.OpenObjectScope(); }
         using (objects)
-            System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("");
+            System.Globalization.CultureInfo.CurrentUICulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
     }
 
     static void DestroyInScope()

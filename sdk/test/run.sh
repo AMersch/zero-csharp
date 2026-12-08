@@ -397,8 +397,24 @@ test_cross_targets() {
     local name="cross targets" dir other other_arch
     can_build "$name" || return
     dir=$(fixture native cross)
+    # Marshal takes Windows' allocators on Windows (LocalAlloc, CoTaskMemAlloc)
+    # and NativeMemory on UEFI, which shares the LLP64 zerocore: the SDK's
+    # Zero.Platform.Windows switch must drop the Windows calls there.
+    cat > "$dir/Program.cs" <<'EOF'
+public static class Program
+{
+    public static int Main()
+    {
+        System.Runtime.InteropServices.Marshal.FreeHGlobal(System.Runtime.InteropServices.Marshal.AllocHGlobal(16));
+        System.Runtime.InteropServices.Marshal.FreeCoTaskMem(System.Runtime.InteropServices.Marshal.AllocCoTaskMem(16));
+        Out.Line("hi");
+        return 0;
+    }
+}
+EOF
     if ! run_in "$dir" cross-win build -p:ZeroTarget=win-x64; then fail "$name" "win-x64 build failed"; return; fi
     if ! is_pe "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe isn't a Windows program"; return; fi
+    if ! LC_ALL=C grep -qai 'ole32\.dll' "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe doesn't import the COM allocator from ole32.dll"; return; fi
     if ! run_in "$dir" cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
     if ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native.exe" arm64; then fail "$name" "native.exe isn't a Windows arm64 program"; return; fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi

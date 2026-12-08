@@ -11,9 +11,6 @@
 
 #include "declarations.h"
 
-// Import library only: lld emits an ole32 import if a live function uses it.
-#pragma comment(lib, "ole32.lib")
-
 // ---- where the compiler's module list is ------------------------------------
 //
 // The compiler puts a pointer to each module's header in section

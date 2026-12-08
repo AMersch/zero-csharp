@@ -12,6 +12,8 @@ public static class Program
     static byte[] s_lasting;
     static byte[] s_first;
     static byte[] s_second;
+    static long s_threadStatics;
+    [ThreadStatic] static int t_calls;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static int Consume(byte[] bytes) => bytes.Length + bytes[0];
@@ -62,12 +64,19 @@ public static class Program
     [UnmanagedCallersOnly]
     static unsafe void* OnThread(void* unused)
     {
+        // The thread's statics: an object freed when the thread ends, so
+        // not in the report, but in GC.GetTotalAllocatedBytes.
+        long before = GC.GetTotalAllocatedBytes();
+        t_calls++;
+        Interlocked.Add(ref s_threadStatics,
+            GC.GetTotalAllocatedBytes() - before);
         for (int i = 0; i < 64 + s_never; i++)
         {
             FirstSite();
             SecondSite();
+            t_calls++;
         }
-        return null;
+        return t_calls == 65 ? null : (void*)1;
     }
 
     static bool Threads()
@@ -83,8 +92,11 @@ public static class Program
                 pthread_join(first, null);
                 return false;
             }
-            return pthread_join(first, null) == 0 &&
-                pthread_join(second, null) == 0;
+            void* firstResult, secondResult;
+            return pthread_join(first, &firstResult) == 0 &&
+                pthread_join(second, &secondResult) == 0 &&
+                firstResult == null && secondResult == null &&
+                s_threadStatics > 0;
         }
     }
 
@@ -118,7 +130,7 @@ public static class Program
             SecondSite();
             if (mode == '3' && !Threads())
                 return 1;
-            added += GC.GetTotalAllocatedBytes() - before;
+            added += GC.GetTotalAllocatedBytes() - before - s_threadStatics;
         }
         Out.Write("added bytes: ");
         Out.Write(added);

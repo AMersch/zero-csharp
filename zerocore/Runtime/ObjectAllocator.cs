@@ -68,9 +68,15 @@ namespace System.Runtime
         // they outgrow with it (System/Collections/Generic/CollectionMemory.cs).
         internal static void FreeFromHeap(object obj)
         {
-            if (obj == null)
-                return;
-            void* memory = (void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj);
+            if (obj != null)
+                FreeHeapMemory((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+        }
+
+        // Gives back memory from AllocateFromHeap or RuntimeExports'
+        // AllocateCalloc: with the allocation report on, it starts past the
+        // report's header, so it can't go to free as it is.
+        internal static void FreeHeapMemory(void* memory)
+        {
             if (AllocationReport.Enabled)
                 AllocationReport.Free(memory);
             else

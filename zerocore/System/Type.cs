@@ -41,11 +41,7 @@ namespace System
             {
                 // Nothing has the Type yet: freed before the throw, or each
                 // retry in a Catch.Run would leave one behind.
-                void* memory = (void*)System.Runtime.CompilerServices.Unsafe.As<Type, nint>(ref result);
-                if (AllocationReport.Enabled)
-                    AllocationReport.Free(memory);
-                else
-                    Platform.free(memory);
+                System.Runtime.ObjectAllocator.FreeHeapMemory((void*)System.Runtime.CompilerServices.Unsafe.As<Type, nint>(ref result));
                 RuntimeExports.OutOfMemory();
             }
             entry->Key = type;

@@ -154,7 +154,18 @@ stalled() {
     kill -CONT $server 2>/dev/null
     kill $server 2>/dev/null
     wait $server 2>/dev/null
-    if [ $code -eq 1 ] && tail -1 client.log | grep -q "^SslStream: .*record\|^Unable to write data"; then
+    # Only a send failure counts, and only after the handshake ("ready"). In
+    # zero mode the KeyUpdate's answer goes from Read, so Read must throw; .NET
+    # sends it with the next record, so there Write does.
+    local sent_error="^SslStream: a record couldn't be sent in time (WriteTimeout)"
+    sent_error="$sent_error\|^SslStream: the connection broke while a record was sent"
+    sent_error="$sent_error\|^Unable to write data to the transport connection"
+    local thrown_ok=1
+    if [ "$mode" = keyupdate ] && [ -z "$DOTNET" ] && ! grep -q '^thrown by Read' client.log; then
+        thrown_ok=0
+    fi
+    if [ $code -eq 1 ] && [ $thrown_ok = 1 ] && grep -q '^ready' client.log \
+        && tail -1 client.log | grep -q "$sent_error"; then
         pass=$((pass + 1))
         echo "ok   $name"
         tail -1 client.log | sed 's/^/     -> /'

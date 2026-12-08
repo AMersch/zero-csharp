@@ -23,6 +23,7 @@ namespace HttpsSample;
 public static class Program
 {
     static string s_stall;
+    static string s_step;
 
     public static int Main(string[] args)
     {
@@ -111,6 +112,7 @@ public static class Program
     // one can't go. keyupdate: the socket's buffer filled first, then the
     // server's KeyUpdate (sent before it stopped) wants an answer that can't
     // go: Read sends it here; .NET's (OpenSSL's) sends it with the next record.
+    // "thrown by" says which, for the test to tell them apart.
     static int Stall(TcpClient tcp, SslStream tls)
     {
         Console.WriteLine("ready");
@@ -131,7 +133,9 @@ public static class Program
             }
             if (keyUpdate)
             {
+                s_step = "Read";
                 while (tls.Read(buffer, 0, buffer.Length) > 0) { }
+                s_step = "Write";
                 tls.Write(buffer.AsSpan(0, 1));
             }
         });
@@ -140,6 +144,8 @@ public static class Program
             Console.WriteLine(keyUpdate ? "the KeyUpdate's answer passed as sent" : "every record passed as sent");
             return 2;
         }
+        if (s_step != null)
+            Console.WriteLine("thrown by " + s_step);
         Console.WriteLine(error.Message);
         return 1;
     }

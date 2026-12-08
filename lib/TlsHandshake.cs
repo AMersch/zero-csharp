@@ -434,7 +434,11 @@ internal sealed class TlsClientHandshake
         TlsKeys.Finished(_suite, _clientSecret, hash, finished.Slice(4));
         // A record of this flight that couldn't be sent drops the ones after it.
         if (!_records.Write(TlsRecordLayer.Handshake, finished))
+        {
+            CryptographicOperations.ZeroMemory(clientApplication);
+            CryptographicOperations.ZeroMemory(serverApplication);
             return _records.WriteError;
+        }
         _records.Flush();
 
         _records.SetWriteKey(_suite, clientApplication);

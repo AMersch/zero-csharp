@@ -15,8 +15,9 @@ What F# projects (`.fsproj` with `ZeroCSharp.Sdk`) compile against: a small FSha
 
 The span helpers are also available on .NET through the SDK's F# libraries:
 `Span.stackalloc<'T> count` allocates unmanaged elements on the caller's stack;
-initialize them before reading, keep allocations small, and never return or
-otherwise use the span after the allocating function returns. F# cannot check
+initialize them before reading, keep allocations small, don't call it in a
+loop (each call grows the frame until the function returns), and never return
+or otherwise use the span after the allocating function returns. F# cannot check
 this stack lifetime. `Span.asReadOnly span` keeps the same storage, and
 `Span.cast<'From, 'To> span` and `Span.castReadOnly<'From, 'To> span` use
 `MemoryMarshal.Cast`: they discard incomplete trailing elements and reject

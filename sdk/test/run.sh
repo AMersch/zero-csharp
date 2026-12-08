@@ -3244,14 +3244,14 @@ test_fsharp_span_helpers() {
     can_build "$name" || return
     dir=$(fixture fstoplevel fs-span-helpers)
     cp "$ROOT/samples/SpanHelpers.fs" "$dir/Program.fs"
-    if ! run_in "$dir" fs-span-zero build -p:OtherFlags=--warnaserror:9; then fail "$name" "zero build failed"; return; fi
+    if ! run_in "$dir" fs-span-zero build -p:WarningsAsErrors=FS0009; then fail "$name" "zero build failed"; return; fi
     if ! "$(exe "$dir/bin/Debug/$TFM/fstoplevel")" > "$WORK/fs-span.out" ||
        ! same_output "$WORK/fs-span.out" "$ROOT/tests/expected/SpanHelpers.fs.txt" "$WORK/fs-span.diff"; then
         fail "$name" "zero output differs"; return
     fi
     if dotnet_target_usable; then
         for mode in Zero Net; do
-            if ! run_in "$dir" "fs-span-dotnet-$mode" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes="$mode" -p:OtherFlags=--warnaserror:9; then
+            if ! run_in "$dir" "fs-span-dotnet-$mode" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes="$mode" -p:WarningsAsErrors=FS0009; then
                 fail "$name" ".NET $mode build failed"; return
             fi
             if ! dotnet "$dir/bin/Debug/net11.0/fstoplevel.dll" > "$WORK/fs-span.out" ||

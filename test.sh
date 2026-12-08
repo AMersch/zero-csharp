@@ -846,6 +846,29 @@ run_all() {
         fi
     fi
 
+    # Code outside the fibers reading a Lazy<T> or a type whose factory or
+    # static constructor a suspended fiber of its own scheduler is running
+    # could never go on: zerocore stops the program with a message instead
+    # of waiting forever.
+    if [[ " ${samples[*]} " == *" Fibers "* ]]; then
+        for fiber_case in "lazy-on-scheduler|Lazy<T>: the value factory is suspended" \
+                    "cctor-on-scheduler|Static constructor: the initializer is suspended"; do
+            argument=${fiber_case%%|*}
+            status=0
+            out=$("${run[@]}" Fibers "$argument" < /dev/null 2>&1) || status=$?
+            if [ "$status" = "$timeout_status" ]; then
+                echo "FAIL Fibers $argument: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+                failures=$((failures + 1))
+            elif [ "$status" = 0 ] || [[ "$out" != *"${fiber_case#*|}"* ]]; then
+                echo "FAIL Fibers $argument: not stopped with the message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Fibers $argument (stopped, as it must be)"
+            fi
+        done
+    fi
+
     # A fiber waiting for a lock its thread took outside the fibers can never
     # get it: lib/Monitor.cs stops the program with a message instead.
     if [[ " ${samples[*]} " == *" Fibers "* ]]; then

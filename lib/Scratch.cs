@@ -225,6 +225,7 @@ public ref struct ScratchList<T> where T : unmanaged
     /// The items, valid until the callback returns. After Add, RemoveAt or
     /// Clear it may show the items as they were, but its memory stays valid.
     /// </summary>
+    [StorageView]
     public Span<T> AsSpan()
     {
         // SAFETY: as in the indexer; the compiler keeps the span inside the

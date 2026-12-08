@@ -1,0 +1,85 @@
+// What scripts/exclusivity must report, and what it must let through:
+// `check.sh --self-test` checks this file's reports against expected.txt.
+// Each method is one case; the bad ones are bugs on purpose.
+
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public interface IKey
+{
+    int Key(int item);
+}
+
+public ref struct Holder
+{
+    public Span<int> Items;
+}
+
+public static class Cases
+{
+    // The bug of the first version of PR #436: the span of a List's array
+    // is read after a lambda that may have grown the list and freed it.
+    public static int ReadAfterLambda(List<int> list, Func<int, int> key)
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        int first = key(items[0]);
+        return first + items[1];
+    }
+
+    // The same through a key struct, as Seq's key selectors are.
+    public static int ReadAfterKey<TKey>(ArenaList<int> list, TKey key) where TKey : IKey
+    {
+        Span<int> items;
+        unsafe { items = list.AsSpan(); }
+        int k = key.Key(1);
+        return k + items[0];
+    }
+
+    // Caller code run by a method this one calls counts too.
+    public static int ReadAfterHelper(List<int> list, Func<int, int> key)
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        int k = RunsKey(key);
+        return k + items[0];
+    }
+
+    static int RunsKey(Func<int, int> key) => key(1);
+
+    // Handing the view to code that runs the caller's: it holds it across.
+    public static int PassedIntoLambda(List<int> list, Func<List<int>, int, int> sum)
+        => SumWith(CollectionsMarshal.AsSpan(list), sum, list);
+
+    static int SumWith(Span<int> items, Func<List<int>, int, int> sum, List<int> list)
+    {
+        int total = 0;
+        for (int i = 0; i < items.Length; i++)
+            total += sum(list, items[i]);
+        return total;
+    }
+
+    // Out of the check's sight: a field, and an unmarked member's result.
+    public static void KeptInField(List<int> list, ref Holder holder) => holder.Items = CollectionsMarshal.AsSpan(list);
+
+    public static ReadOnlySpan<int> ReturnedUnmarked(List<int> list) => CollectionsMarshal.AsSpan(list);
+
+    // Fine: everything read before the lambda runs; only the Length after.
+    public static int ReadBefore(List<int> list, Func<int, int> key)
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        int sum = 0;
+        foreach (int item in items)
+            sum += item;
+        sum += key(sum);
+        return sum + items.Length;
+    }
+
+    // Fine: a view taken again after the lambda is a new, fresh one.
+    public static int TakenAgain(List<int> list, Func<int, int> key)
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        int first = key(items[0]);
+        items = CollectionsMarshal.AsSpan(list);
+        return first + items[0];
+    }
+}

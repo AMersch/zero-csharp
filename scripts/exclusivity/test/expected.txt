@@ -1,0 +1,6 @@
+Cases::KeptInField: CollectionsMarshal::AsSpan kept in field Items
+Cases::PassedIntoLambda: CollectionsMarshal::AsSpan passed into Cases::SumWith, which may run caller code (Cases::SumWith)
+Cases::ReadAfterHelper: CollectionsMarshal::AsSpan read after Cases::RunsKey
+Cases::ReadAfterKey: ArenaList`1::AsSpan read after IKey::Key on a type parameter
+Cases::ReadAfterLambda: CollectionsMarshal::AsSpan read after Func`2::Invoke, a delegate
+Cases::ReturnedUnmarked: CollectionsMarshal::AsSpan returned by a member not marked [StorageView]

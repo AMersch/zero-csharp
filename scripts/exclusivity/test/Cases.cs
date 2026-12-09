@@ -82,4 +82,45 @@ public static class Cases
         items = CollectionsMarshal.AsSpan(list);
         return first + items[0];
     }
+
+    // A ref into the storage is a view too: writing through it after the
+    // lambda writes into an array the list may have freed.
+    public static void RefWrittenAfterLambda(List<int> list, Func<int, int> key)
+    {
+        ref int first = ref CollectionsMarshal.AsSpan(list)[0];
+        int k = key(first);
+        first = k;
+    }
+
+    // Fine: the ref is used up before the lambda.
+    public static int RefReadBefore(List<int> list, Func<int, int> key)
+    {
+        ref int first = ref CollectionsMarshal.AsSpan(list)[0];
+        first++;
+        return key(first);
+    }
+
+    // A function pointer the library fills only with its own methods (as
+    // Arena's guard hooks) runs those, not code of the caller's. A public
+    // one anybody can set might run anything.
+    static delegate*<int> s_quiet;
+    public static delegate*<int> s_anything;
+    static int Quiet() => 1;
+    public static void SetQuiet() => s_quiet = &Quiet;
+
+    public static int ReadAfterOwnHook(List<int> list)
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        int k;
+        unsafe { k = s_quiet(); } // SAFETY: a test case; never run.
+        return k + items[0];
+    }
+
+    public static int ReadAfterPublicHook(List<int> list)
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        int k;
+        unsafe { k = s_anything(); } // SAFETY: a test case; never run.
+        return k + items[0];
+    }
 }

@@ -232,31 +232,53 @@ sealed class Analysis
             case 0x2C or 0x2D or 0x39 or 0x3A or 0x45: Pop(s); return;                                 // brfalse, brtrue, switch
             case (>= 0x2E and <= 0x37) or (>= 0x3B and <= 0x44): Pop(s, 2); return;                   // compare and branch
             case 0x28 or 0x6F or 0x73: Call(n, s); return;                                             // call, callvirt, newobj
-            case 0x29: Calli(i, s); return;
+            case 0x29: Calli(n, s); return;
             case 0x71:                                                                                 // ldobj
             {
-                Value address = Pop(s);
+                Value address = Through(Pop(s), "read");
                 s.Stack.Add(address.Kind == Kind.LocalAddress ? Local(s, address.Local) : Value.Plain);
                 return;
             }
+            case >= 0x46 and <= 0x50:                                                                  // ldind
+                Through(Pop(s), "read");
+                s.Stack.Add(Value.Plain);
+                return;
             case 0x81:                                                                                 // stobj
             {
                 Value v = Pop(s);
-                Value address = Pop(s);
+                Value address = Through(Pop(s), "written");
+                StoreThrough(s, address, v);
+                return;
+            }
+            case (>= 0x51 and <= 0x57) or 0xDF:                                                        // stind
+            {
+                Value v = Pop(s);
+                Value address = Through(Pop(s), "written");
                 StoreThrough(s, address, v);
                 return;
             }
             case 0xFE15:                                                                               // initobj
             {
-                Value address = Pop(s);
+                Value address = Through(Pop(s), "written");
                 if (address.Kind == Kind.LocalAddress)
                     Store(s, address.Local, Value.Plain);
+                return;
+            }
+            case 0x7B:                                                                                 // ldfld
+                Through(Pop(s), "read");
+                s.Stack.Add(Value.Plain);
+                return;
+            case 0x7C:                                                                                 // ldflda
+            {
+                // A field of the item: the same view.
+                Value v = Seen(s, Pop(s));
+                s.Stack.Add(v.IsView ? v : Value.Plain);
                 return;
             }
             case 0x7D:                                                                                 // stfld
             {
                 Value v = Pop(s);
-                Pop(s);
+                Through(Pop(s), "written");
                 if (v.IsView)
                     Report($"{v.Origin} kept in field {FieldName(i.Token)}");
                 return;
@@ -274,6 +296,16 @@ sealed class Analysis
         Pop(s, pops);
         for (int p = 0; p < pushes; p++)
             s.Stack.Add(Value.Plain);
+    }
+
+    // An address read or written through: a ref into a collection's
+    // storage (a [StorageView] member's ref, or one into a view's span)
+    // that went stale is reported. Returns the address as it was.
+    Value Through(Value address, string how)
+    {
+        if (address.IsView && address.Stale)
+            Report($"{address.Origin} {how} through after {address.Sink}");
+        return address;
     }
 
     Value Local(State s, int local) => local < s.Locals.Length ? s.Locals[local] : Value.Plain;
@@ -368,28 +400,35 @@ sealed class Analysis
         if (newobj)
             s.Stack.Add(Value.Plain);
         else if (callee.ReturnsValue)
-            s.Stack.Add(source && callee.ReturnsSpan ? fresh
-                : callee.ReturnsSpan && derived.IsView ? derived
+            s.Stack.Add(source && (callee.ReturnsSpan || callee.ReturnsRef) ? fresh
+                // (One from a stale view was reported at this call already.)
+                : (callee.ReturnsSpan || callee.ReturnsRef) && derived.IsView && !derived.Stale ? derived
                 : Value.Plain);
     }
 
-    void Calli(Instruction i, State s)
+    void Calli(int n, State s)
     {
+        Instruction i = _il[n];
         EntityHandle handle = MetadataTokens.EntityHandle(i.Token);
         BlobReader sig = _module.Reader.GetBlobReader(_module.Reader.GetStandaloneSignature((StandaloneSignatureHandle)handle).Signature);
         SignatureHeader header = sig.ReadSignatureHeader();
         int count = sig.ReadCompressedInteger();
         bool returns = sig.ReadSignatureTypeCode() != SignatureTypeCode.Void;
         Pop(s); // the function pointer
+        // A hook of the library's own runs caller code only if what it
+        // points at does.
+        Callee hook = _module.HookCallee(_il, n);
+        string sink = hook is null ? "a function pointer" : _world.RunsCaller(hook, null);
         for (int a = 0; a < count + (header.IsInstance ? 1 : 0); a++)
         {
             Value v = Seen(s, Pop(s));
-            if (v.IsView)
-                Report(v.Stale ? $"{v.Origin} read after {v.Sink}" : $"{v.Origin} passed into a function pointer");
+            if (v.IsView && (v.Stale || sink is not null))
+                Report(v.Stale ? $"{v.Origin} read after {v.Sink}" : $"{v.Origin} passed into {sink}");
         }
-        for (int l = 0; l < s.Locals.Length; l++)
-            if (s.Locals[l].IsView && !s.Locals[l].Stale)
-                s.Locals[l] = s.Locals[l] with { Stale = true, Sink = "a function pointer" };
+        if (sink is not null)
+            for (int l = 0; l < s.Locals.Length; l++)
+                if (s.Locals[l].IsView && !s.Locals[l].Stale)
+                    s.Locals[l] = s.Locals[l] with { Stale = true, Sink = sink };
         if (returns)
             s.Stack.Add(Value.Plain);
     }

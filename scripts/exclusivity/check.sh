@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Reports code in zerocore and lib/ that keeps a view of a collection's
-# storage (a member marked [StorageView]: CollectionsMarshal.AsSpan,
-# ArenaList.AsSpan, ISeqSource.TryGetSpan) while it runs code of the
-# caller's, which may grow the collection and move or free that storage.
+# Reports code in zerocore, lib/, libs/ and the F# libraries that keeps a
+# view of a collection's storage (a member marked [StorageView]:
+# CollectionsMarshal.AsSpan, ArenaList.AsSpan, ISeqSource.TryGetSpan,
+# MemoryStream.AsSpan, ScratchList's ref indexer...) while it runs code of
+# the caller's, which may grow the collection and move or free that storage.
 # See Program.cs for the rules, allowed.txt for the exceptions and why each
 # is fine.
 #
@@ -51,5 +52,24 @@ if [ "${1:-}" = --self-test ]; then
     exit 1
 fi
 
+# The F# libraries (FSharp.Core, printf, async and Thoth.Json), built from
+# this zerocore and lib/: their code is checked too. Copies, so that
+# build-core.sh writes them here and not next to bin's lib.
+mkdir -p "$work/fsharp"
+cp "$bin/System.Private.CoreLib.dll" "$bin/BflatLib.dll" "$work/fsharp/"
+"$root/fsharp/build-core.sh" "$work/fsharp/System.Private.CoreLib.dll" "$work/fsharp/BflatLib.dll" "$work/fsharp" \
+    > "$work/fsharp.log" 2>&1 || { cat "$work/fsharp.log"; exit 2; }
+fsharp=()
+for name in System.Runtime.Extensions FSharp.Core FSharp.Printf FSharp.Control Thoth.Json; do
+    [ -f "$work/fsharp/$name.dll" ] || { echo "fsharp/build-core.sh made no $name.dll"; exit 2; }
+    fsharp+=("$work/fsharp/$name.dll")
+done
+
+# lib/ and zerocore, the libraries in libs/ (bin/libs, from ./build.sh),
+# and the F# ones.
+libs=()
+for dll in "$bin"/libs/*.dll; do
+    [ -f "$dll" ] && libs+=("$dll")
+done
 dotnet "$work/out/Exclusivity.dll" "$here/allowed.txt" \
-    "$bin/System.Private.CoreLib.dll" "$bin/BflatLib.dll"
+    "$bin/System.Private.CoreLib.dll" "$bin/BflatLib.dll" ${libs[@]+"${libs[@]}"} "${fsharp[@]}"

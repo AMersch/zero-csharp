@@ -66,6 +66,7 @@ public struct StrBuilder
     }
 
     /// <summary>The text so far. Valid until the next Append or until the arena is reset.</summary>
+    [StorageView]
     public ReadOnlySpan<char> AsSpan()
     {
         if (_header == null)

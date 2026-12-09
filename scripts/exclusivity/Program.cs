@@ -1,5 +1,5 @@
-// Finds code in zerocore and lib/ that keeps a view of a collection's
-// storage while it runs code of the caller's.
+// Finds code in zerocore, lib/, libs/ and the F# libraries that keeps a
+// view of a collection's storage while it runs code of the caller's.
 //
 // Why: a List, an ArenaList or an ArenaQueue hands out its own storage as a
 // span (CollectionsMarshal.AsSpan, ArenaList.AsSpan, ISeqSource.TryGetSpan).
@@ -8,17 +8,23 @@
 // frees the old one, so the span then reads memory that is stale or gone.
 // The first version of PR #436 did exactly that, and only review caught it.
 //
-// A member that hands out such a view is marked [StorageView]. The check
-// follows each view through the method's IL and reports it when it is:
+// A member that hands out such a view is marked [StorageView]: a span, or a
+// ref to one item (ScratchList's indexer), which goes stale the same way. A
+// ref taken from a view's span (span[i], a field of the item) is the same
+// view. The check follows each view through the method's IL and reports it
+// when it is:
 //
 //   read after a call that may run caller code     the #436 bug
+//   read or written through (a ref) after one
 //   passed into a call that may run caller code    the callee holds it across
 //   kept in a field, an object or a static         out of this check's sight
 //   returned (or set through out) by an unmarked   its callers wouldn't know
 //   member
 //
 // A call may run caller code if it invokes a delegate, calls through a
-// function pointer, calls a member of a generic type parameter (a key
+// function pointer (unless the pointer comes from a private or internal
+// static that the analyzed assemblies only ever set to their own methods, as
+// Arena's guard hooks: then it runs those), calls a member of a generic type parameter (a key
 // selector or comparer struct, an ISeqSource), calls an interface member or
 // an overridable virtual one, or calls a method that does any of those.
 // Reading a view's Length is always fine: it is a copy.
@@ -128,6 +134,7 @@ sealed class Callee
     public int ParameterCount;
     public bool ReturnsValue;
     public bool ReturnsSpan;
+    public bool ReturnsRef;
     public bool[] SpanByRef = Array.Empty<bool>(); // per parameter: a ref/out span
     public bool DeclaredOnSpan;                    // a member of Span<T> or ReadOnlySpan<T>
 }
@@ -147,6 +154,23 @@ sealed class World
             foreach (TypeDefinitionHandle h in m.Reader.TypeDefinitions)
                 _types.TryAdd(m.FullName(h), (m, h));
         }
+    }
+
+    Dictionary<string, List<MethodRef>> _hooks;
+
+    // Every static field any module stores to, by "Type::field", with the
+    // methods stored in it; null when anything but ldftn of a method (or a
+    // null pointer) is stored, its address is taken, or it is public or
+    // protected, so a program could set it.
+    public List<MethodRef> HookTargets(string field)
+    {
+        if (_hooks is null)
+        {
+            _hooks = new Dictionary<string, List<MethodRef>>(StringComparer.Ordinal);
+            foreach (Module m in Modules)
+                m.AddHookStores(_hooks);
+        }
+        return _hooks.TryGetValue(field, out var targets) ? targets : null;
     }
 
     public (Module Module, TypeDefinitionHandle Handle)? Type(string name)
@@ -351,7 +375,10 @@ sealed partial class Module
             Instruction i = il[n];
             if (i.Op == 0x29) // calli
             {
-                sites.Add((new Callee { Name = "a function pointer" }, "a function pointer"));
+                Callee hook = HookCallee(il, n);
+                sites.Add(hook is null
+                    ? (new Callee { Name = "a function pointer" }, "a function pointer")
+                    : (hook, null));
                 continue;
             }
             if (i.Op is not (0x28 or 0x6F or 0x73)) // call, callvirt, newobj
@@ -367,6 +394,136 @@ sealed partial class Module
         }
         return sites;
     }
+
+    // A calli whose pointer was just read from a static field of this
+    // module that it only ever fills with ldftn of its own methods (a hook
+    // such as Arena's s_guardMap, set when a feature is first used) calls
+    // one of those methods, not code of the caller's. Null otherwise.
+    public Callee HookCallee(Instruction[] il, int calli)
+    {
+        if (calli == 0)
+            return null;
+        Instruction load = il[calli - 1];
+        // C# reads the pointer before the arguments, into a temporary:
+        // ldsfld; stloc t; the arguments; ldloc t; calli.
+        // (Maybe through copies from local to local.)
+        int at = calli - 1;
+        for (int local = LocalLoaded(load); local >= 0; local = LocalLoaded(load))
+        {
+            int n = at - 1;
+            while (n > 0 && LocalStored(il[n]) != local)
+                n--;
+            if (n <= 0)
+                return null;
+            at = n - 1;
+            load = il[at];
+        }
+        if (load.Op != 0x7E) // ldsfld
+            return null;
+        string field = FieldName(load.Token);
+        List<MethodRef> targets = field is null ? null : World.HookTargets(field);
+        if (targets is null)
+            return null;
+        var callee = new Callee { Name = field[(field.IndexOf("::") + 2)..] + "'s function pointer" };
+        callee.Targets.AddRange(targets);
+        return callee;
+    }
+
+    // "Type::field" of a field token, or null.
+    string FieldName(int token)
+    {
+        EntityHandle fh = MetadataTokens.EntityHandle(token);
+        if (fh.Kind == HandleKind.FieldDefinition)
+        {
+            FieldDefinition f = Reader.GetFieldDefinition((FieldDefinitionHandle)fh);
+            return FullName(f.GetDeclaringType()) + "::" + Reader.GetString(f.Name);
+        }
+        if (fh.Kind == HandleKind.MemberReference)
+        {
+            MemberReference member = Reader.GetMemberReference((MemberReferenceHandle)fh);
+            return TypeName(member.Parent) + "::" + Reader.GetString(member.Name);
+        }
+        return null;
+    }
+
+    // This module's stores to static fields, into World.HookTargets' table.
+    public void AddHookStores(Dictionary<string, List<MethodRef>> hooks)
+    {
+        foreach (MethodDefinitionHandle h in Reader.MethodDefinitions)
+        {
+            Instruction[] il = Body(h);
+            if (il is null)
+                continue;
+            for (int n = 0; n < il.Length; n++)
+            {
+                if (il[n].Op is not (0x80 or 0x7F)) // stsfld, ldsflda
+                    continue;
+                string field = FieldName(il[n].Token);
+                if (field is null)
+                    continue;
+                if (!hooks.TryGetValue(field, out var targets))
+                    hooks[field] = targets = HiddenFromPrograms(il[n].Token) ? new List<MethodRef>() : null;
+                if (targets is null)
+                    continue;
+                EntityHandle stored = il[n].Op == 0x80 && n > 0 && il[n - 1].Op == 0xFE06 // ldftn
+                    ? MetadataTokens.EntityHandle(il[n - 1].Token) : default;
+                if (!stored.IsNil && stored.Kind == HandleKind.MethodDefinition)
+                    targets.Add(new MethodRef(this, (MethodDefinitionHandle)stored));
+                else if (!(il[n].Op == 0x80 && StoresNull(il, n)))
+                    hooks[field] = null;
+            }
+        }
+    }
+
+    // Whether a field is private or internal, so only the analyzed modules
+    // (and those InternalsVisibleTo names, which are analyzed too) can
+    // store to it.
+    bool HiddenFromPrograms(int token)
+    {
+        EntityHandle fh = MetadataTokens.EntityHandle(token);
+        Module owner = this;
+        FieldDefinition field;
+        if (fh.Kind == HandleKind.FieldDefinition)
+            field = Reader.GetFieldDefinition((FieldDefinitionHandle)fh);
+        else
+        {
+            MemberReference member = Reader.GetMemberReference((MemberReferenceHandle)fh);
+            var type = World.Type(TypeName(member.Parent));
+            if (type is null)
+                return false;
+            owner = type.Value.Module;
+            string name = Reader.GetString(member.Name);
+            FieldDefinitionHandle found = default;
+            foreach (FieldDefinitionHandle f in owner.Reader.GetTypeDefinition(type.Value.Handle).GetFields())
+                if (owner.Reader.GetString(owner.Reader.GetFieldDefinition(f).Name) == name)
+                    found = f;
+            if (found.IsNil)
+                return false;
+            field = owner.Reader.GetFieldDefinition(found);
+        }
+        return (field.Attributes & FieldAttributes.FieldAccessMask)
+            is FieldAttributes.Private or FieldAttributes.Assembly or FieldAttributes.FamANDAssem;
+    }
+
+    static int LocalLoaded(Instruction i) => i.Op switch
+    {
+        >= 0x06 and <= 0x09 => i.Op - 0x06, // ldloc.0-3
+        0x11 or 0xFE0C => i.Operand,         // ldloc.s, ldloc
+        _ => -1,
+    };
+
+    static int LocalStored(Instruction i) => i.Op switch
+    {
+        >= 0x0A and <= 0x0D => i.Op - 0x0A, // stloc.0-3
+        0x13 or 0xFE0E => i.Operand,         // stloc.s, stloc
+        _ => -1,
+    };
+
+    // Whether the value stored at n is null: ldnull, or ldc.i4.0 conv.u
+    // (a null function pointer).
+    static bool StoresNull(Instruction[] il, int n)
+        => n > 0 && il[n - 1].Op == 0x14
+        || n > 1 && il[n - 1].Op == 0xE0 && il[n - 2].Op == 0x16;
 
     // Why this call runs caller code by itself, or null.
     public string DirectReason(int op, Callee callee, int constrainedToken)
@@ -578,6 +735,7 @@ sealed partial class Module
         var ret = ReadType(m, ref blob);
         callee.ReturnsValue = !ret.Void;
         callee.ReturnsSpan = ret.Span && !ret.ByRef;
+        callee.ReturnsRef = ret.ByRef;
         callee.SpanByRef = new bool[count];
         for (int p = 0; p < count; p++)
         {

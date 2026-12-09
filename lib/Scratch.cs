@@ -192,6 +192,7 @@ public ref struct ScratchList<T> where T : unmanaged
     /// <summary>The item at <paramref name="index"/>; out of range stops the program.</summary>
     public ref T this[int index]
     {
+        [StorageView]
         get
         {
             // SAFETY: GetPtr checks the index. The items stay allocated until
@@ -560,6 +561,7 @@ public ref struct ScratchText
     public int Length => _builder.Length;
 
     /// <summary>The text so far, valid until the callback returns.</summary>
+    [StorageView]
     public ReadOnlySpan<char> AsSpan() => _builder.AsSpan();
 
     /// <summary>Appends <paramref name="text"/>.</summary>

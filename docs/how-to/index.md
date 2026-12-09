@@ -87,6 +87,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   [The iOS simulator](../get-started/install-with-dotnet.html#the-ios-simulator); from the
   repository, [Android](../concepts/targets.html#android) and
   [iOS simulator](../concepts/targets.html#ios-simulator) in Targets.
+- [Port a .NET program](port-a-dotnet-program.html): NativeAOT first, then one component at a time
+  into a library that builds for zero mode and .NET, each checked natively, the program running
+  throughout.
 - [Build for .NET](build-for-dotnet.html): the same project as an ordinary .NET program, for .NET's
   debugger and profilers, two modes for whose `Task` it gets, libraries any .NET project can use,
   and what differs.

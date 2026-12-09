@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="lib/BflatLib.csproj" />
+  <Project Path="samples/Libs.csproj" />
   <Project Path="samples/Samples.csproj" />
   <Project Path="zerocore/ZeroCore.csproj" />
 </Solution>

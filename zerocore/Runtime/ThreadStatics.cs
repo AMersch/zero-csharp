@@ -91,8 +91,9 @@ namespace Internal.Runtime
             nint* bases = (nint*)storage;
             for (int i = 0; i < s_count; i++)
             {
+                // Objects from AllocateCalloc; the array itself is calloc's.
                 if (bases[i] != 0)
-                    Platform.free((void*)bases[i]);
+                    ObjectAllocator.FreeHeapMemory((void*)bases[i]);
             }
             Platform.free(storage);
         }

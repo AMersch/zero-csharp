@@ -466,6 +466,10 @@ have it: those last have no stack walk to say where things were made. Set `ZeroL
 
 In the repository, `ZERO_LEAK_REPORT=1 ./build.sh` turns it on for every sample.
 
+Objects made with `new` outside an arena are a different question: they live until the program
+ends, so none of them is a leak, but a loop that keeps making them grows the heap. The allocation
+report ranks where those were made; see [Find where scopes belong](../concepts/memory.html#find-where-scopes-belong).
+
 ## Other checks
 
 Three more find mistakes that aren't about arena memory:

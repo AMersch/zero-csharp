@@ -909,12 +909,13 @@
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
       <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
-      <!-- The unwind tables go only without the crash trace (StackTraceSupport),
+      <!-- The unwind tables go only without either diagnostic trace
+           (StackTraceSupport or ZeroAllocationReport),
            and not when the program links a C library (ZeroLinkLibrary): lld
            discards .eh_frame from every input of the link, and a static C++
            library needs its own to throw. ZeroUnwindTables=true keeps them,
            false leaves them out even then. -->
-      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>
@@ -927,10 +928,10 @@
       <ZeroNativeOutput Condition="'$(_ZeroWindows)' == 'true'">$(ZeroNativeOutput).exe</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroNativeOutput).efi</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).prg</ZeroNativeOutput>
-      <!-- StackTraceSupport: the linker's map beside the program, where
+      <!-- StackTraceSupport or ZeroAllocationReport: the linker's map beside the program, where
            zero-bitcode name-trace (and dotnet run, through run-named) finds
            the methods for the offsets of a failing program's trace. -->
-      <ZeroTraceMap Condition="'$(StackTraceSupport)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroTraceTarget)' == 'true'">$(OutDir)$(ZeroTargetFolder)$(AssemblyName).map</ZeroTraceMap>
+      <ZeroTraceMap Condition="('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroTraceTarget)' == 'true'">$(OutDir)$(ZeroTargetFolder)$(AssemblyName).map</ZeroTraceMap>
       <_ZeroTraceMapPath Condition="'$(ZeroTraceMap)' != ''">$([System.String]::Copy('$([System.IO.Path]::GetFullPath('$(ZeroTraceMap)'))').Replace('\', '/'))</_ZeroTraceMapPath>
       <!-- bflat hands its - -ldflags to the linker unquoted, and its response
            file can't carry a quote, so a path with a space would split: the
@@ -1110,6 +1111,8 @@
       <!-- StackTraceSupport (Sdk.props: on in Debug only): anything but true
            leaves out the trace a failing program prints (Environment.FailFast). -->
       <_ZeroArg Include="--feature Zero.Diagnostics.CrashTrace=false" Condition="'$(StackTraceSupport)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <!-- Opt-in heap diagnostics; independent of the failing-program trace. -->
+      <_ZeroArg Include="--feature Zero.Diagnostics.AllocationReport=true" Condition="'$(ZeroAllocationReport)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--ldflags -Map=$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' != 'true' and '$(_ZeroApple)' != 'true'" />
       <_ZeroArg Include="--ldflags /map:$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' == 'true'" />
       <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
@@ -1246,10 +1249,10 @@
     <RunArguments>$(StartArguments)</RunArguments>
     <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
   </PropertyGroup>
-  <!-- With StackTraceSupport (Debug builds), through zero-bitcode run-named:
+  <!-- With StackTraceSupport (Debug builds) or ZeroAllocationReport, through zero-bitcode run-named:
        the program runs with the console as it is, and if it fails, the
        methods of its trace are printed under it, from the link map. -->
-  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and '$(StackTraceSupport)' == 'true' and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
+  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and ('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
     <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; run-named &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)$(ZeroTargetFolder)', '$(AssemblyName).map'))&quot; &quot;$(RunCommand)&quot; $(StartArguments)</RunArguments>
     <RunCommand>$(DOTNET_HOST_PATH)</RunCommand>
     <RunCommand Condition="'$(RunCommand)' == ''">dotnet</RunCommand>
@@ -1272,7 +1275,7 @@
     </PropertyGroup>
     <Error Code="ZERO022" Condition="'$(ZeroTrace)' == ''" Text="Say which file holds the trace: -p:ZeroTrace=crash.txt." />
     <Error Code="ZERO022" Condition="'$(ZeroTrace)' != '' and !Exists('$(ZeroTrace)')" Text="There is no file $(ZeroTrace)." />
-    <Error Code="ZERO022" Condition="!Exists('$(_ZeroNameTraceMap)')" Text="There is no link map at $(_ZeroNameTraceMap): build the program with StackTraceSupport=true (the default in Debug) for $(ZeroTarget) first." />
+    <Error Code="ZERO022" Condition="!Exists('$(_ZeroNameTraceMap)')" Text="There is no link map at $(_ZeroNameTraceMap): build the program with StackTraceSupport=true (the default in Debug) or ZeroAllocationReport=true for $(ZeroTarget) first." />
     <Exec Command="&quot;$(_ZeroNameTraceDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; name-trace &quot;$(_ZeroNameTraceMap)&quot; &quot;$([System.IO.Path]::GetFullPath('$(ZeroTrace)'))&quot;"
           StandardOutputImportance="high" EchoOff="true" />
   </Target>

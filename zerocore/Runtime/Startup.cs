@@ -36,6 +36,8 @@ namespace Internal.Runtime.CompilerHelpers
             delegate*<void> atMainReturn = Environment.s_atMainReturn;
             if (atMainReturn != null)
                 atMainReturn();
+            if (AllocationReport.Enabled)
+                AllocationReport.Write();
             return s_exitCode;
         }
 

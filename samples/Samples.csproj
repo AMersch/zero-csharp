@@ -10,10 +10,22 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="*.cs" />
+    <!-- libs/, which build.sh passes to every sample with -r (Shapes uses Geometry). -->
+    <ProjectReference Include="Libs.csproj" />
+    <!-- TensorTypes is top-level statements, which only an executable may have:
+         this project can't check it, ./build.sh TensorTypes does. -->
+    <Compile Remove="TensorTypes.cs" />
+    <!-- Llama's model, as build.sh generates it (scripts/llama-model-cs.sh bin/gen/Stories260K.cs). -->
+    <Compile Include="../bin/gen/Stories260K.cs" Condition="Exists('../bin/gen/Stories260K.cs')" />
+    <Compile Remove="Llama.cs" Condition="!Exists('../bin/gen/Stories260K.cs')" />
     <ProjectReference Include="../lib/BflatLib.csproj" />
     <ProjectReference Include="../zerocore/ZeroCore.csproj" />
     <!-- The [JsonSerializable] and XmlSerializer generators, as the SDK and build.sh run them. -->
     <ProjectReference Include="../sdk/ZeroCSharp.Json/ZeroCSharp.Json.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../sdk/ZeroCSharp.Xml/ZeroCSharp.Xml.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
+  <!-- Without the generated model, Llama isn't checked: say so. -->
+  <Target Name="WarnNoLlamaModel" BeforeTargets="CoreCompile" Condition="!Exists('../bin/gen/Stories260K.cs')">
+    <Warning Text="samples/Llama.cs isn't checked: run scripts/llama-model-cs.sh bin/gen/Stories260K.cs (or ./build.sh Llama) first." />
+  </Target>
 </Project>

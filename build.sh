@@ -65,7 +65,7 @@
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
-#         ZERO_GUARDS, ZERO_LEAK_REPORT (see bflat_flags),
+#         ZERO_GUARDS, ZERO_LEAK_REPORT, ZERO_ALLOCATION_REPORT (1: report never-freed heap allocations; see bflat_flags),
 #         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 #         ARM_DEBUG (1: --pico2, --r4 and --riscv programs carry C# lines for a debugger)
 set -euo pipefail
@@ -623,6 +623,7 @@ bflat_flags() {
     # once from the same place (zerocore's LeakReport), as in the SDK's
     # Debug builds. Leaks always has it.
     { [ -n "${ZERO_LEAK_REPORT:-}" ] || [ "$1" = Leaks ]; } && echo --feature Zero.LeakReport=true
+    [ "${ZERO_ALLOCATION_REPORT:-}" != 1 ] || echo --feature Zero.Diagnostics.AllocationReport=true
     case "$1" in
         # The smallest program: no trace when it fails (Environment.FailFast).
         Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
@@ -661,11 +662,12 @@ if [ -z "${KEEP_SYMBOLS:-}" ]; then
     LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all --ldflags "-z nosectionheader")
 fi
 
-# unwind_flags SAMPLE: a sample built without the crash trace leaves out the
+# unwind_flags SAMPLE: a sample built without either diagnostic trace leaves out the
 # unwind tables too, 15 to 20% of a program: nothing else reads them
 # (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why).
 unwind_flags() {
-    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ " $(bflat_flags "$1" | tr '\n' ' ') " == *" Zero.Diagnostics.CrashTrace=false "* ]]; then
+    local flags=" $(bflat_flags "$1" | tr '\n' ' ') "
+    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ "$flags" == *" Zero.Diagnostics.CrashTrace=false "* ]] && [[ "$flags" != *" Zero.Diagnostics.AllocationReport=true "* ]]; then
         echo --ldflags -T --ldflags sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld
     fi
 }
@@ -2296,7 +2298,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_LEAK_REPORT="${ZERO_LEAK_REPORT:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_LEAK_REPORT="${ZERO_LEAK_REPORT:-}" -e ZERO_ALLOCATION_REPORT="${ZERO_ALLOCATION_REPORT:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         -e PICO2_CLOCK="${PICO2_CLOCK:-}" -e ARM_DEBUG="${ARM_DEBUG:-}" \
         "$IMAGE" ./build.sh "$@"
 }

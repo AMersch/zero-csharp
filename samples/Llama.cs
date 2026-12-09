@@ -156,7 +156,10 @@ public static class Program
         for (int i = 0; i < bad.Length; i += 2)
             if (Create(model, bad[i], bad[i + 1], arena))
                 return false;
-        return true;
+        // Dim, heads and kv heads of 65536: Dim * KvHeads overflows an int.
+        Create(model, -1, 0, arena);
+        model[0] = model[3] = model[4] = 65536;
+        return !Llama.Create(Bytes(model), Stories260K.Tokenizer, arena).IsCreated;
     }
 
     static bool Create(Span<int> model, int field, int value, Arena arena)
@@ -165,14 +168,17 @@ public static class Program
             model[i] = i < 7 ? 1 : 0;
         if (field >= 0)
             model[field] = value;
+        return Llama.Create(Bytes(model), Stories260K.Tokenizer, arena).IsCreated;
+    }
+
+    static ReadOnlySpan<byte> Bytes(Span<int> model)
+    {
         unsafe
         {
-            // SAFETY: model lives on this frame until Create returns.
+            // SAFETY: model is the caller's stackalloc, which doesn't move and
+            // outlives the bytes (used only for the Create call there).
             fixed (int* m = model)
-            {
-                var bytes = new ReadOnlySpan<byte>(m, model.Length * sizeof(int));
-                return Llama.Create(bytes, Stories260K.Tokenizer, arena).IsCreated;
-            }
+                return new ReadOnlySpan<byte>(m, model.Length * sizeof(int));
         }
     }
 

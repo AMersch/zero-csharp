@@ -79,6 +79,10 @@ public struct Llama
                 l.Layers = header[2];
                 l.Heads = header[3];
                 l.KvHeads = header[4];
+                // The vocabulary's sign says whether the classifier is shared;
+                // MinValue has no size to go with it.
+                if (header[5] == int.MinValue)
+                    return default;
                 l.VocabSize = Math.Abs(header[5]);
                 l.SeqLen = header[6];
                 bool shared = header[5] > 0;
@@ -87,7 +91,7 @@ public struct Llama
                     || l.Dim % l.Heads != 0 || l.Heads % l.KvHeads != 0)
                     return default;
                 l._headSize = l.Dim / l.Heads;
-                l._kvDim = l.Dim * l.KvHeads / l.Heads;
+                l._kvDim = l._headSize * l.KvHeads; // at most Dim, so no overflow
                 l._kvMul = l.Heads / l.KvHeads;
 
                 // The weights, in the file's order. Each part is a product of
@@ -99,7 +103,7 @@ public struct Llama
                 float* p = (float*)(m + 28);
                 static float* Take(ref float* at, ref long left, ref bool fits, long a, long b, long c = 1)
                 {
-                    if (a > left / b / c)
+                    if (!fits || a > left / b / c)
                     {
                         fits = false;
                         return null;

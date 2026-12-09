@@ -166,6 +166,13 @@
          excepted; Release builds and the small machines (C64, X16,
          microcontrollers) have neither. Either can be set. The defaults are
          set in Sdk.targets, where the project's own ZeroTarget is known. -->
+    <!-- ZeroLeakReport: true lists on stderr, when Main returns, what the
+         program left behind more than once from the same place: arenas
+         never destroyed, object scopes never disposed, NativeMemory blocks
+         never freed, each with where it was made (docs: Find leaks). Only
+         a report: the exit code stays Main's. On in Debug builds of programs
+         for Linux, macOS, Windows, the iOS simulator and Android; set in
+         Sdk.targets. -->
     <!-- dotnet publish builds Release, as it does for .NET 8 and later (which
          decide by the target framework, and don't know this one). -->
     <PublishRelease Condition="'$(PublishRelease)' == ''">true</PublishRelease>

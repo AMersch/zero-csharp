@@ -947,9 +947,16 @@ build_wasm() {
         obj=bin/wasm/obj/$name
         compile_bitcode "$name" "$obj" "$WASM_CORE"
 
+        # A larger unroll budget than -O2's 150: the null check on every ref
+        # into an array (#407) makes a loop look bigger than it is, so a loop
+        # over an [InlineArray(5)] stayed a loop. Unrolled, n-body in wasmtime
+        # runs 1.91 s instead of 2.40 s (Rust: 1.75 s), and the samples grow
+        # 2% in all (2000: 1.86 s, 4.6%; -O3's 300 changes nothing). Only
+        # here: the other bitcode targets favor size.
         for bc in "$obj/$name".*.bc; do
             "$WASI_SDK/bin/clang" "$bc" -c -o "${bc%.bc}.o" -target wasm32-unknown-wasip2 -O2 \
-                -mllvm -combiner-global-alias-analysis=false -mllvm -disable-lsr
+                -mllvm -combiner-global-alias-analysis=false -mllvm -disable-lsr \
+                -mllvm -unroll-threshold=500
         done
         cp "$obj/$name.bc" "$obj/$name.data.o"
 

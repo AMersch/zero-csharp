@@ -156,6 +156,183 @@ namespace System.Threading
                 ? (nint)Exchange(ref Unsafe.As<nint, long>(ref location), value)
                 : Exchange(ref Unsafe.As<nint, int>(ref location), (int)value);
 
+        // The other types, as .NET has them: each through the operation of its
+        // size on the same bits. A reference is a pointer here (no garbage
+        // collector moves objects), and float and double compare bit for bit,
+        // as in .NET.
+        public static nuint CompareExchange(ref nuint location, nuint value, nuint comparand)
+            => (nuint)CompareExchange(ref Unsafe.As<nuint, nint>(ref location), (nint)value, (nint)comparand);
+        public static nuint Exchange(ref nuint location, nuint value)
+            => (nuint)Exchange(ref Unsafe.As<nuint, nint>(ref location), (nint)value);
+
+        public static uint CompareExchange(ref uint location, uint value, uint comparand)
+            => (uint)CompareExchange(ref Unsafe.As<uint, int>(ref location), (int)value, (int)comparand);
+        public static uint Exchange(ref uint location, uint value)
+            => (uint)Exchange(ref Unsafe.As<uint, int>(ref location), (int)value);
+
+        public static ulong CompareExchange(ref ulong location, ulong value, ulong comparand)
+            => (ulong)CompareExchange(ref Unsafe.As<ulong, long>(ref location), (long)value, (long)comparand);
+        public static ulong Exchange(ref ulong location, ulong value)
+            => (ulong)Exchange(ref Unsafe.As<ulong, long>(ref location), (long)value);
+
+        public static float CompareExchange(ref float location, float value, float comparand)
+        {
+            int old = CompareExchange(ref Unsafe.As<float, int>(ref location), Unsafe.As<float, int>(ref value), Unsafe.As<float, int>(ref comparand));
+            return Unsafe.As<int, float>(ref old);
+        }
+        public static float Exchange(ref float location, float value)
+        {
+            int old = Exchange(ref Unsafe.As<float, int>(ref location), Unsafe.As<float, int>(ref value));
+            return Unsafe.As<int, float>(ref old);
+        }
+
+        public static double CompareExchange(ref double location, double value, double comparand)
+        {
+            long old = CompareExchange(ref Unsafe.As<double, long>(ref location), Unsafe.As<double, long>(ref value), Unsafe.As<double, long>(ref comparand));
+            return Unsafe.As<long, double>(ref old);
+        }
+        public static double Exchange(ref double location, double value)
+        {
+            long old = Exchange(ref Unsafe.As<double, long>(ref location), Unsafe.As<double, long>(ref value));
+            return Unsafe.As<long, double>(ref old);
+        }
+
+        // 8- and 16-bit variables: a compare-exchange loop on the aligned
+        // 32-bit word that holds them (every target is little-endian), so
+        // the bytes next to the variable are written back as they were.
+        public static byte CompareExchange(ref byte location, byte value, byte comparand)
+            => (byte)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFu, value, comparand, exchange: false);
+        public static byte Exchange(ref byte location, byte value)
+            => (byte)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFu, value, 0, exchange: true);
+
+        public static sbyte CompareExchange(ref sbyte location, sbyte value, sbyte comparand)
+            => (sbyte)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFu, (byte)value, (byte)comparand, exchange: false);
+        public static sbyte Exchange(ref sbyte location, sbyte value)
+            => (sbyte)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFu, (byte)value, 0, exchange: true);
+
+        public static short CompareExchange(ref short location, short value, short comparand)
+            => (short)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFFFu, (ushort)value, (ushort)comparand, exchange: false);
+        public static short Exchange(ref short location, short value)
+            => (short)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFFFu, (ushort)value, 0, exchange: true);
+
+        public static ushort CompareExchange(ref ushort location, ushort value, ushort comparand)
+            => (ushort)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFFFu, value, comparand, exchange: false);
+        public static ushort Exchange(ref ushort location, ushort value)
+            => (ushort)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFFFu, value, 0, exchange: true);
+
+        // Returns what the variable held; stores value if it held comparand,
+        // or always for an exchange. A 16-bit variable is 2-aligned, so it
+        // never spans two words.
+        private static uint SmallCompareExchange(void* address, uint mask, uint value, uint comparand, bool exchange)
+        {
+            int shift = (int)((nuint)address & 3) * 8;
+            // SAFETY: the aligned word around a variable of 1 or 2 bytes is
+            // memory of the same object or stack frame; only the variable's
+            // bits change.
+            ref int word = ref *(int*)((nuint)address & ~(nuint)3);
+            while (true)
+            {
+                int old = Volatile.Read(ref word);
+                uint current = ((uint)old >> shift) & mask;
+                if (!exchange && current != comparand)
+                    return current;
+                int replaced = (int)(((uint)old & ~(mask << shift)) | ((value & mask) << shift));
+                if (CompareExchange(ref word, replaced, old) == old)
+                    return current;
+            }
+        }
+
+        public static object CompareExchange(ref object location, object value, object comparand)
+            => CompareExchange<object>(ref location, value, comparand);
+        public static object Exchange(ref object location, object value)
+            => Exchange<object>(ref location, value);
+
+        // bool, char, the number types and enums (whose kind is their
+        // underlying type's): .NET's EETypeElementType 2 (Boolean) to 15 (Double).
+        private static bool IsPrimitiveOrEnum<T>()
+        {
+            uint kind = Internal.Runtime.MethodTable.Of<T>()->ElementTypeKind;
+            return kind >= 2 && kind <= 15;
+        }
+
+        /// <summary>
+        /// For a reference type, a primitive type or an enum, as in .NET 9 and
+        /// later; another struct throws NotSupportedException.
+        /// </summary>
+        public static T CompareExchange<T>(ref T location, T value, T comparand)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                if (default(T) != null)
+                    throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
+                nint was = CompareExchange(ref Unsafe.As<T, nint>(ref location), Unsafe.As<T, nint>(ref value), Unsafe.As<T, nint>(ref comparand));
+                return Unsafe.As<nint, T>(ref was);
+            }
+            if (!IsPrimitiveOrEnum<T>())
+                throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
+            switch (sizeof(T))
+            {
+                case 1:
+                {
+                    byte was = CompareExchange(ref Unsafe.As<T, byte>(ref location), Unsafe.As<T, byte>(ref value), Unsafe.As<T, byte>(ref comparand));
+                    return Unsafe.As<byte, T>(ref was);
+                }
+                case 2:
+                {
+                    ushort was = CompareExchange(ref Unsafe.As<T, ushort>(ref location), Unsafe.As<T, ushort>(ref value), Unsafe.As<T, ushort>(ref comparand));
+                    return Unsafe.As<ushort, T>(ref was);
+                }
+                case 4:
+                {
+                    int was = CompareExchange(ref Unsafe.As<T, int>(ref location), Unsafe.As<T, int>(ref value), Unsafe.As<T, int>(ref comparand));
+                    return Unsafe.As<int, T>(ref was);
+                }
+                case 8:
+                {
+                    long was = CompareExchange(ref Unsafe.As<T, long>(ref location), Unsafe.As<T, long>(ref value), Unsafe.As<T, long>(ref comparand));
+                    return Unsafe.As<long, T>(ref was);
+                }
+            }
+            throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
+        }
+
+        public static T Exchange<T>(ref T location, T value)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                if (default(T) != null)
+                    throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
+                nint was = Exchange(ref Unsafe.As<T, nint>(ref location), Unsafe.As<T, nint>(ref value));
+                return Unsafe.As<nint, T>(ref was);
+            }
+            if (!IsPrimitiveOrEnum<T>())
+                throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
+            switch (sizeof(T))
+            {
+                case 1:
+                {
+                    byte was = Exchange(ref Unsafe.As<T, byte>(ref location), Unsafe.As<T, byte>(ref value));
+                    return Unsafe.As<byte, T>(ref was);
+                }
+                case 2:
+                {
+                    ushort was = Exchange(ref Unsafe.As<T, ushort>(ref location), Unsafe.As<T, ushort>(ref value));
+                    return Unsafe.As<ushort, T>(ref was);
+                }
+                case 4:
+                {
+                    int was = Exchange(ref Unsafe.As<T, int>(ref location), Unsafe.As<T, int>(ref value));
+                    return Unsafe.As<int, T>(ref was);
+                }
+                case 8:
+                {
+                    long was = Exchange(ref Unsafe.As<T, long>(ref location), Unsafe.As<T, long>(ref value));
+                    return Unsafe.As<long, T>(ref was);
+                }
+            }
+            throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
+        }
+
         /// <summary>
         /// A full barrier: no read or write moves across it, in the compiler
         /// or the processor. Also what a driver puts between filling a buffer

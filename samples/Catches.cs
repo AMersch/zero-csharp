@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -296,6 +297,12 @@ public static class Program
         Check(e is ArgumentOutOfRangeException, "new string with a negative count throws ArgumentOutOfRangeException");
         e = Catch.Run(static () => { Numbers[0] = new Index(Opaque(-1)).Value; });
         Check(e is ArgumentOutOfRangeException, "Index with a negative value throws ArgumentOutOfRangeException");
+        // Interlocked's generic methods take a reference type, a primitive type
+        // or an enum, as .NET 9 and later: another struct throws.
+        e = Catch.Run(static () => { Counter c = default; Interlocked.Exchange(ref c, new Counter { Calls = 1 }); });
+        Check(e is NotSupportedException, "Interlocked.Exchange of a plain struct throws NotSupportedException");
+        e = Catch.Run(static () => { (string, int) p = default; Interlocked.CompareExchange(ref p, ("a", 1), p); });
+        Check(e is NotSupportedException, "and so does CompareExchange of a struct holding a reference");
 
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });

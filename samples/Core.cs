@@ -759,6 +759,28 @@ public static class Program
         Check("64-bit Exchange and CompareExchange", Interlocked.Exchange(ref big, -1) == (1L << 41) + 1 && Interlocked.CompareExchange(ref big, 5, -1) == -1 && big == 5);
         nint pointer = 100;
         Check("pointer-sized", Interlocked.CompareExchange(ref pointer, 200, 100) == 100 && Interlocked.Exchange(ref pointer, 300) == 200 && pointer == 300);
+        string held = Opaque("a"), replacement = Opaque("b");
+        Check("a reference: CompareExchange<T>", Interlocked.CompareExchange(ref held, replacement, "x") == "a" && held == "a"
+            && (object)Interlocked.CompareExchange(ref held, replacement, held) == (object)"a" && (object)held == (object)replacement);
+        object boxed = null;
+        Check("object, Exchange<T>", Interlocked.CompareExchange(ref boxed, held, null) == null && (object)boxed == (object)replacement
+            && (object)Interlocked.Exchange(ref held, "c") == (object)replacement && held == "c");
+        uint unsigned = (uint)Opaque(3);
+        ulong wideUnsigned = ulong.MaxValue;
+        Check("uint and ulong", Interlocked.CompareExchange(ref unsigned, 4u, 3u) == 3u && unsigned == 4u
+            && Interlocked.Exchange(ref wideUnsigned, 1ul) == ulong.MaxValue && wideUnsigned == 1ul);
+        float single = Opaque(1.5f);
+        double precise = Opaque(-0.0);
+        Check("float and double compare bit for bit", Interlocked.CompareExchange(ref single, 2.5f, 1.5f) == 1.5f && single == 2.5f
+            && Interlocked.CompareExchange(ref precise, 1.0, 0.0) == 0.0 && double.IsNegative(precise)
+            && Interlocked.Exchange(ref precise, 3.0) == 0.0 && precise == 3.0);
+        Span<byte> bytes = stackalloc byte[] { 1, 2, 3, 4 };
+        Check("a byte leaves its neighbours", Interlocked.CompareExchange(ref bytes[2], 30, 3) == 3 && Interlocked.Exchange(ref bytes[1], 20) == 2
+            && Interlocked.CompareExchange(ref bytes[3], 9, 5) == 4 && bytes[0] == 1 && bytes[1] == 20 && bytes[2] == 30 && bytes[3] == 4);
+        Span<short> halves = stackalloc short[] { -1, 2 };
+        Check("a short", Interlocked.CompareExchange(ref halves[1], -2, 2) == 2 && Interlocked.Exchange(ref halves[0], 7) == -1 && halves[0] == 7 && halves[1] == -2);
+        DayOfWeek day = (DayOfWeek)Opaque((int)DayOfWeek.Monday);
+        Check("an enum", Interlocked.CompareExchange(ref day, DayOfWeek.Friday, DayOfWeek.Monday) == DayOfWeek.Monday && day == DayOfWeek.Friday);
         Interlocked.MemoryBarrier();
         Section("Interlocked");
 

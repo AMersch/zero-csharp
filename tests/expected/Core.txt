@@ -1,7 +1,7 @@
 PASS Math (11 checks)
 PASS MathF (6 checks)
 PASS float and double (8 checks)
-PASS Interlocked (9 checks)
+PASS Interlocked (16 checks)
 PASS Volatile (4 checks)
 PASS interface calls to many classes (4 checks)
 PASS extension members (5 checks)

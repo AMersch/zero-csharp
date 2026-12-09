@@ -25,6 +25,8 @@ ok   new string with a range on a null array throws ArgumentNullException
 ok   new string with an array range past the end throws ArgumentOutOfRangeException
 ok   new string with a negative count throws ArgumentOutOfRangeException
 ok   Index with a negative value throws ArgumentOutOfRangeException
+ok   Interlocked.Exchange of a plain struct throws NotSupportedException
+ok   and so does CompareExchange of a struct holding a reference
 ok   Convert.FromHexString(null) throws ArgumentNullException
 ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)

@@ -752,6 +752,12 @@ jobs:
             11.0.x
       - name: Build and run each harness
         run: scripts/check-harnesses.sh
+      # The editor projects, which CLAUDE.md names as the type-check without
+      # bflat: zerocore, lib/ and every sample compile as ordinary C#.
+      - name: Type-check the solution
+        run: |
+          scripts/llama-model-cs.sh bin/gen/Stories260K.cs
+          dotnet build BflatTest.slnx -v q
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.

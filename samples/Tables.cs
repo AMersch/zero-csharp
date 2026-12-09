@@ -2,6 +2,8 @@
 // and a table the compiler works out while compiling ([Comptime]).
 using System;
 
+namespace TablesSample;
+
 static class Program
 {
     static void Main()

@@ -45,22 +45,33 @@ static class Program
 
         // The program's own [ThreadStatic] fields: in zero mode the fibers of
         // a thread share them, and on .NET, where each fiber is a thread, they
-        // travel with the turn (Counters isn't partial, Boxes is).
+        // travel with the turn (Counters isn't partial, Boxes is; the rest
+        // are kinds of owner the generated code has to handle).
         var seen = new Channel<int>(1);
         Fiber.Spawn(seen, static ch =>
         {
             Counters.Shared = 41;
             Boxes.Set(7);
+            Counters.t_context = 2;
+            Marks.Set(3);
+            Local.t_x = 4;
+            Locked.Touch();
             Fiber.Yield();
             ch.Send(Counters.Shared * 100 + Boxes.Get());
+            ch.Send(Counters.t_context * 1000 + Marks.Get() * 100 + Local.t_x * 10 + Locked.Seen);
         });
         Fiber.Spawn(0, static _ =>
         {
             Counters.Shared++;
             Boxes.Add(1);
+            Counters.t_context++;
+            Marks.Set(Marks.Get() + 1);
+            Local.t_x++;
+            Locked.Look();
         });
         int shared = await seen.ReceiveAsync();
-        Console.WriteLine($"thread statics the fibers share: {shared}");
+        int more = await seen.ReceiveAsync();
+        Console.WriteLine($"thread statics the fibers share: {shared} {more}");
 
         await Task.Delay(20);
         File.WriteAllText("dotnettarget.tmp", "written by lib/'s File\n");
@@ -78,6 +89,35 @@ static class Program
 static class Counters
 {
     [ThreadStatic] public static int Shared;
+    // Named like one of dotnet/ZeroCompat's own, which each fiber keeps.
+    [ThreadStatic] public static int t_context;
+}
+
+// Modifiers that go before `partial` in the generated part.
+readonly ref partial struct Marks
+{
+    [ThreadStatic] static int t_mark;
+
+    public static void Set(int value) => t_mark = value;
+    public static int Get() => t_mark;
+}
+
+// Parts of a file-local type stay in its file: reached by [UnsafeAccessor].
+file partial class Local
+{
+    [ThreadStatic] public static int t_x;
+}
+
+// readonly: only its static constructor may assign it.
+partial class Locked
+{
+    [ThreadStatic] static readonly object t_lock;
+    [ThreadStatic] public static int Seen;
+
+    static Locked() => t_lock = new object();
+
+    public static void Touch() => Seen = 0;
+    public static void Look() => Seen = t_lock != null ? 1 : 0;
 }
 
 partial class Boxes

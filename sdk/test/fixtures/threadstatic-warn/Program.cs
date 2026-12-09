@@ -8,6 +8,7 @@ static class Program
     static int Main()
     {
         Hidden.Touch();
+        Cache<int>.Touch();
         Console.WriteLine(Carried.Count);
         return 0;
     }
@@ -35,4 +36,12 @@ struct Point { public int X; }
 static class Carried
 {
     [ThreadStatic] public static int Count;
+}
+
+// Generic: each instantiation has its own field, which no code can name.
+static class Cache<T>
+{
+    [ThreadStatic] static T[] t_items;
+
+    public static void Touch() => t_items = new T[1];
 }

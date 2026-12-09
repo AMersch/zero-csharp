@@ -1074,7 +1074,8 @@ test_dotnet_target_errors() {
         # warning for each, none for the one that is carried.
         dir=$(fixture threadstatic-warn)
         if ! run_in "$dir" threadstatic-warn build -p:ZeroTarget=dotnet; then fail "$name" "the [ThreadStatic] program didn't build"; return; fi
-        if ! grep -q "ZERO024.*Hidden.t_secret.*declare 'Hidden' partial" "$LOG" || ! grep -q "ZERO024.*Hidden.t_point" "$LOG"; then
+        if ! grep -q "ZERO024.*Hidden.t_secret.*declare 'Hidden' partial" "$LOG" || ! grep -q "ZERO024.*Hidden.t_point" "$LOG" \
+            || ! grep -q "ZERO024.*Cache.t_items.*generic" "$LOG"; then
             fail "$name" "no ZERO024 for each [ThreadStatic] field that isn't carried"; return
         fi
         if grep -q "ZERO024.*Carried" "$LOG"; then fail "$name" "ZERO024 for a [ThreadStatic] field that is carried"; return; fi

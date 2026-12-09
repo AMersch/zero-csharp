@@ -59,6 +59,9 @@ dotnet publish -c Release -p:ZeroTarget=dotnet -p:PublishAot=true
 bin/Release/net11.0/osx-arm64/publish/MyApp
 ```
 
+The folder is named after the machine's runtime identifier: `linux-x64`, `win-x64` and so on
+elsewhere.
+
 An ordinary .NET project with `PublishAot` can also use a zero library built for .NET
 ([Libraries](#libraries)).
 
@@ -149,8 +152,8 @@ every sample check that comes out differently, and why.
   types, the program's. It can't reach a field whose type is private to a class that isn't
   `partial`: that field stays each fiber's own, and the build warns with ZERO024. Declare the class
   `partial`, or give the field a public or internal type. A field whose type is a struct, other
-  than a number, a pointer or an enum, isn't carried either (ZERO024 names it too), nor a field of
-  a generic class.
+  than a number, a pointer or an enum, isn't carried either, nor a field of a
+  generic class; ZERO024 names those too.
 - **Cryptography and TLS are .NET's.** Hashes, ciphers, certificates and `SslStream` are the
   platform's own, not `lib/`'s. `SslStream` runs over `lib/`'s sockets.
 - **Cultures need opting in.** A program runs in .NET's invariant globalization mode, where strings

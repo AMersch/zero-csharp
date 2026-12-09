@@ -21,8 +21,9 @@
 // says so.
 //
 // What is carried, as the run-time version did: static [ThreadStatic] fields
-// of the types this compilation declares, not of generic types, and not the
-// fields in PerFiber, which each fiber has for itself in zero mode too.
+// of the types this compilation declares, but not the fields in PerFiber,
+// which each fiber has for itself in zero mode too. Fields of generic types
+// can't be named here: ZERO024 says so.
 // References go in an object[], numbers, pointers and enums in a long[].
 
 using System;
@@ -39,9 +40,14 @@ namespace ZeroCSharp.ThreadStatics
     public sealed class ThreadStaticsGenerator : IIncrementalGenerator
     {
         // Each fiber's own (dotnet/ZeroCompat's turn and wait state, and
-        // Catch.Run's marks): not carried.
+        // Catch.Run's marks): not carried. Named with their types, so a
+        // program's own field of the same name is still carried.
         static readonly string[] PerFiber =
-            { "t_turn", "t_waitingForTurn", "t_plainWait", "t_slice", "t_innermost", "t_allocate", "t_context" };
+        {
+            "Fiber.t_turn", "Fiber.t_waitingForTurn", "Fiber.t_plainWait", "Fiber.t_slice",
+            "System.Runtime.CatchFrames.t_innermost",
+            "System.Runtime.ObjectAllocator.t_allocate", "System.Runtime.ObjectAllocator.t_context",
+        };
 
         const string MethodName = "__ZeroCarryThreadStatics";
 
@@ -51,7 +57,9 @@ namespace ZeroCSharp.ThreadStatics
             "ZeroCSharp", DiagnosticSeverity.Warning, isEnabledByDefault: true);
 
         // One type around a field, outermost first.
-        sealed record Owner(string Namespace, string Keyword, string Name, bool IsStatic, string QualifiedName);
+        // Modifiers: what goes before `partial` (`readonly ref` for a struct).
+        sealed record Owner(string Namespace, string Modifiers, string Keyword, string Name, bool IsStatic,
+            string QualifiedName);
 
         // A field to carry, or (Problem != null) one that can't be.
         // Accessor: the owner's name as [UnsafeAccessorType] takes it, for a
@@ -97,24 +105,34 @@ namespace ZeroCSharp.ThreadStatics
 
         static Field? Describe(IFieldSymbol field, Location location)
         {
-            if (!field.IsStatic || Array.IndexOf(PerFiber, field.Name) >= 0)
+            if (!field.IsStatic
+                || Array.IndexOf(PerFiber, field.ContainingType.ToDisplayString() + "." + field.Name) >= 0)
                 return null;
             var owners = new List<INamedTypeSymbol>();
             for (INamedTypeSymbol? t = field.ContainingType; t != null; t = t.ContainingType)
                 owners.Insert(0, t);
-            // Generic types: each instantiation has its own fields, which the
-            // code here can't name. The run-time version left them out too.
-            if (owners.Any(t => t.IsGenericType))
-                return null;
             string? problem = null, accessor = null;
             ITypeSymbol type = field.Type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
-            INamedTypeSymbol? notPartial = owners.FirstOrDefault(t => !t.DeclaringSyntaxReferences.All(r =>
-                r.GetSyntax() is TypeDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)));
-            if (owners.Any(t => t.TypeKind == TypeKind.Interface))
+            // A part of the owner written here can assign the field, unless it
+            // is readonly (only a static constructor may), and can't be
+            // written at all for a file-local owner (its parts stay in one
+            // file). Those go through [UnsafeAccessor] instead.
+            INamedTypeSymbol? notPartial = owners.FirstOrDefault(t => t.IsFileLocal
+                || !t.DeclaringSyntaxReferences.All(r =>
+                    r.GetSyntax() is TypeDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)));
+            if (notPartial == null && field.IsReadOnly)
+                notPartial = field.ContainingType;
+            // Generic types: each instantiation has its own fields, which the
+            // code here can't name.
+            if (owners.Any(t => t.IsGenericType))
+                problem = "a field of a generic type isn't carried";
+            else if (owners.Any(t => t.TypeKind == TypeKind.Interface))
                 problem = "a field of an interface isn't carried";
             else if (notPartial != null && Nameable(type))
                 accessor = (field.ContainingNamespace.IsGlobalNamespace ? "" : field.ContainingNamespace.ToDisplayString() + ".")
                     + string.Join("+", owners.Select(t => t.MetadataName));
+            else if (notPartial != null && (notPartial.IsFileLocal || field.IsReadOnly))
+                problem = $"its type '{type.ToDisplayString()}' isn't public or internal";
             else if (notPartial != null)
                 problem = $"its type '{type.ToDisplayString()}' isn't public or internal; declare '{notPartial.ToDisplayString()}' partial, or give the field a public or internal type";
             Kind kind = Kind.Integer;
@@ -142,7 +160,7 @@ namespace ZeroCSharp.ThreadStatics
                 }
             var described = owners.Select(t => new Owner(
                 t.ContainingNamespace.IsGlobalNamespace ? "" : t.ContainingNamespace.ToDisplayString(),
-                Keyword(t), Escape(t.Name), t.IsStatic, t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))).ToArray();
+                Modifiers(t), Keyword(t), Escape(t.Name), t.IsStatic, t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))).ToArray();
             return new Field(new EquatableArray<Owner>(described), Escape(field.Name), field.Name,
                 type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), kind, accessor, problem, location);
         }
@@ -160,18 +178,21 @@ namespace ZeroCSharp.ThreadStatics
         static bool Visible(INamedTypeSymbol? t)
         {
             for (; t != null; t = t.ContainingType)
-                if (t.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal)
+                if (t.IsFileLocal
+                    || t.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal)
                     && t.SpecialType == SpecialType.None)
                     return false;
             return true;
         }
 
+        // A partial part repeats `readonly` and `ref`, which every part of a
+        // struct must have alike; C# wants them before `partial`.
+        static string Modifiers(INamedTypeSymbol t) => t.TypeKind != TypeKind.Struct ? ""
+            : (t.IsReadOnly ? "readonly " : "") + (t.IsRefLikeType ? "ref " : "");
+
         static string Keyword(INamedTypeSymbol t) => t.TypeKind switch
         {
-            // A partial part repeats `ref` and `readonly`, which every part of a
-        // struct must have alike.
-        TypeKind.Struct => (t.IsReadOnly ? "readonly " : "") + (t.IsRefLikeType ? "ref " : "")
-            + (t.IsRecord ? "record struct" : "struct"),
+            TypeKind.Struct => t.IsRecord ? "record struct" : "struct",
             _ => t.IsRecord ? "record" : "class",
         };
 
@@ -262,7 +283,7 @@ namespace ZeroCSharp.ThreadStatics
         static void WriteNode(StringBuilder text, Node node, string indent)
         {
             Owner owner = node.Owner;
-            text.Append($"{indent}{(owner.IsStatic ? "static " : "")}partial {owner.Keyword} {owner.Name}\n{indent}{{\n");
+            text.Append($"{indent}{(owner.IsStatic ? "static " : "")}{owner.Modifiers}partial {owner.Keyword} {owner.Name}\n{indent}{{\n");
             string i2 = indent + "    ", i3 = i2 + "    ", i4 = i3 + "    ";
             text.Append($"{i2}internal static void {MethodName}(bool save, object[] objects, long[] numbers)\n{i2}{{\n");
             // unsafe: a field may be declared `unsafe` (a pointer it promises

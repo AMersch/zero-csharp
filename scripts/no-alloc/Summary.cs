@@ -14,7 +14,8 @@
 // ("System.String"), type parameters as !0 and !!0, pointers, refs and
 // arrays as their element code in hex and the type, generic instances as
 // <type args>, anything else as its element code. flags: A allocates,
-// W may wait, U can't be seen through a callvirt, - none.
+// W may wait, U can't be seen through a callvirt, S a struct's member
+// (newobj of its constructor allocates nothing), - none.
 
 using System.Reflection;
 using System.Reflection.Metadata;
@@ -32,6 +33,8 @@ sealed partial class NoAlloc
                 if (!Visible(m.Reader, th))
                     continue;
                 string type = TypeKey(m.Reader, th);
+                TypeDefinition definition = m.Reader.GetTypeDefinition(th);
+                bool isStruct = !definition.BaseType.IsNil && m.TypeName(definition.BaseType) is "System.ValueType" or "System.Enum";
                 foreach (MethodDefinitionHandle mh in m.Reader.GetTypeDefinition(th).GetMethods())
                 {
                     MethodDefinition method = m.Reader.GetMethodDefinition(mh);
@@ -43,7 +46,7 @@ sealed partial class NoAlloc
                     var callee = new Callee { Name = m.MethodName(mh) };
                     callee.Targets.Add(at);
                     bool unseen = m.DirectReason(0x6F, callee, 0) is not null;
-                    string flags = (allocates ? "A" : "") + (waits ? "W" : "") + (unseen ? "U" : "");
+                    string flags = (allocates ? "A" : "") + (waits ? "W" : "") + (unseen ? "U" : "") + (isStruct ? "S" : "");
                     lines.Add(string.Join('\t',
                         type + "::" + m.Reader.GetString(method.Name) + Shape(m.Reader, method.Signature),
                         flags.Length == 0 ? "-" : flags,

@@ -39,8 +39,10 @@ dotnet build "$work" -c Release -o "$work/out" -v quiet -nologo > "$work/build.l
 # payload's zerocore (the microcontrollers'), lib/ and F# libraries.
 if [ "${1:-}" = --summary ]; then
     payload=${2:?--summary needs the payload directory}
+    # FSharp.Core as build.sh --sdk-payload builds it (ref/fsharp), and any
+    # other F# library the payload carries.
     fsharp=()
-    for dll in "$payload"/ref/FSharp.*.dll "$payload"/ref/Thoth.Json.dll; do
+    for dll in "$payload"/ref/fsharp/FSharp.Core.dll "$payload"/ref/FSharp.Printf.dll "$payload"/ref/FSharp.Control.dll "$payload"/ref/Thoth.Json.dll; do
         [ -f "$dll" ] && fsharp+=("$dll")
     done
     dotnet "$work/out/NoAlloc.dll" --summary "$payload/no-alloc-summary.txt" \

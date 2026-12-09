@@ -1,14 +1,25 @@
-// [NoAlloc] and [NoLock]: lib/'s copies of zerocore's (internal there), for
-// scripts/no-alloc, which matches them by name. A method marked must not
-// allocate (malloc, new, box) or wait for a lock, through anything it calls:
-// one an interrupt or a signal can run in the middle of malloc or of a
-// lock's holder. Interrupt handlers (Interrupts.Attach, Board.StartTicks)
-// are checked as if marked with both.
+// [NoAlloc] and [NoLock], for programs and for lib/ itself (zerocore has
+// internal copies of its own): scripts/no-alloc, which checks lib/, and the
+// SDK's warning ZERO026, which checks programs, match them by name.
 
 using System;
 
+/// <summary>
+/// The method must not allocate (new, a boxed value, an array, malloc), in
+/// its own code or anything it calls: an interrupt or a signal can run it in
+/// the middle of malloc, which the allocation would corrupt. Checked at
+/// build time (warning ZERO026). Interrupt handlers (Interrupts.Attach,
+/// Board.StartTicks, Pin.OnChange) are checked as if marked with this and
+/// [NoLock].
+/// </summary>
 [AttributeUsage(AttributeTargets.Method)]
-internal sealed class NoAllocAttribute : Attribute { }
+public sealed class NoAllocAttribute : Attribute { }
 
+/// <summary>
+/// The method must not wait for a lock (lock, Monitor, SemaphoreSlim, a
+/// spin lock, a sleep), in its own code or anything it calls: if the code
+/// an interrupt or a signal stopped holds that lock, it waits forever.
+/// Checked at build time (warning ZERO026).
+/// </summary>
 [AttributeUsage(AttributeTargets.Method)]
-internal sealed class NoLockAttribute : Attribute { }
+public sealed class NoLockAttribute : Attribute { }

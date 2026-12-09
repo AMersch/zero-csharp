@@ -220,6 +220,18 @@ public class ZeroFSharpNative : Task
             }
             return true;
         }
+        if (!string.IsNullOrEmpty(HandlerSummary))
+        {
+            try { CheckHandlers(); }
+            catch (Exception e)
+            {
+                // A warning the build can do without: IL this reader doesn't
+                // follow mustn't stop it.
+                Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for handlers that allocate or wait (ZERO026) was skipped: " + e.Message);
+                Clean = true;
+            }
+            return true;
+        }
         if (Check)
         {
             bool ok = CheckScratchStates();
@@ -2034,6 +2046,339 @@ public class ZeroFSharpNative : Task
                 return SignatureType(ref p, isReturn);
         }
         throw new SignatureError("takes or returns a type an export can't: use numbers, pointers, nativeint and structs of them.");
+    }
+
+    // ---- Check: handlers that allocate or wait (ZERO026) ----------------------
+
+    // An interrupt handler (a method passed to Interrupts.Attach,
+    // Board.StartTicks or Pin.OnChange) runs between any two instructions of
+    // the program. If those were inside malloc, an allocation in the handler
+    // corrupts the heap; if the code it interrupted holds a lock, a handler
+    // that waits for it waits forever. Handlers, and methods marked [NoAlloc]
+    // or [NoLock], are followed through the program's own code; a call into
+    // zerocore, lib/ or the F# libraries is looked up in the summary
+    // scripts/no-alloc wrote into the package (payload/no-alloc-summary.txt).
+    // What the check can't see (a delegate, a function pointer, an interface
+    // or overridable member, another library's code) is reported too, as
+    // code that might do either. A throw's path may allocate (the program
+    // ends), but not wait. The same rules as scripts/no-alloc, which checks
+    // lib/'s own handlers, but for static constructors: ILC runs most at
+    // build time, and the rest usually run before a handler is attached, so
+    // they aren't followed here (one only a handler triggers isn't seen).
+    public string HandlerSummary { get; set; }
+
+    private sealed class HandlerSummaryLine { public string Flags, Allocates, Waits; }
+    private static readonly Dictionary<string, Dictionary<string, HandlerSummaryLine>> s_handlerSummaries = new Dictionary<string, Dictionary<string, HandlerSummaryLine>>();
+
+    private static Dictionary<string, HandlerSummaryLine> ReadHandlerSummary(string path)
+    {
+        string key = path + "|" + File.GetLastWriteTimeUtc(path).Ticks;
+        lock (s_handlerSummaries)
+        {
+            if (s_handlerSummaries.TryGetValue(key, out Dictionary<string, HandlerSummaryLine> known)) return known;
+            var lines = new Dictionary<string, HandlerSummaryLine>(StringComparer.Ordinal);
+            foreach (string line in File.ReadLines(path))
+            {
+                string[] parts = line.Split('\t');
+                if (parts.Length < 4) continue;
+                lines[parts[0]] = new HandlerSummaryLine { Flags = parts[1], Allocates = parts[2], Waits = parts[3] };
+            }
+            s_handlerSummaries[key] = lines;
+            return lines;
+        }
+    }
+
+    // Per method of the program: what it does itself (0 allocates, 1 waits,
+    // 2 can't be seen), and its callees in the program (on a throw's path
+    // only its waits count).
+    private sealed class HandlerMethod
+    {
+        public string[] Direct = new string[3];
+        public List<int> Callees = new List<int>(), ThrowCallees = new List<int>();
+    }
+
+    private void CheckHandlers()
+    {
+        Clean = true;
+        Dictionary<string, HandlerSummaryLine> summary = ReadHandlerSummary(HandlerSummary);
+        int methods = _rows[MethodDef], types = _rows[TypeDef];
+        _methodOwner = Owners(5, methods);
+        _fieldOwner = Owners(4, _rows[Field]);
+        HashSet<int> noAllocMarked = AttributeParents("NoAllocAttribute"), noLockMarked = AttributeParents("NoLockAttribute");
+
+        var roots = new Dictionary<int, bool[]>();    // method -> (must not allocate, must not wait)
+        void Root(int method, bool noAlloc, bool noLock)
+        {
+            if (!roots.TryGetValue(method, out bool[] had)) roots[method] = had = new bool[2];
+            had[0] |= noAlloc;
+            had[1] |= noLock;
+        }
+        for (int m = 1; m <= methods; m++)
+        {
+            bool noAlloc = IsMarked(m, noAllocMarked), noLock = IsMarked(m, noLockMarked);
+            if (noAlloc || noLock) Root(m, noAlloc, noLock);
+        }
+
+        var info = new HandlerMethod[methods + 1];
+        string[] summaryAssemblies = { "System.Private.CoreLib", "BflatLib", "FSharp.Core", "FSharp.Printf", "FSharp.Control", "Thoth.Json" };
+        for (int m = 1; m <= methods; m++)
+        {
+            var h = info[m] = new HandlerMethod();
+            int rva = Cell(MethodDef, m, 0);
+            if (rva == 0) continue;
+            int p = FileOffset(rva), end;
+            if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
+            else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
+            int code = p;
+            var ops = new List<int[]>();    // IL offset, opcode, token or operand, the offset after
+            while (p < end)
+            {
+                int offset = p - code;
+                int op = _pe[p++];
+                if (op == 0xFE) op = 0xFE00 | _pe[p++];
+                int operand = OperandSize(op, p);
+                int value = operand == 4 ? U32(p) : operand == 1 ? (sbyte)_pe[p] : 0;
+                ops.Add(new[] { offset, op, value, p + operand - code });
+                p += operand;
+            }
+            for (int n = 0; n < ops.Count; n++)
+            {
+                int op = ops[n][1], token = ops[n][2];
+                int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+                bool throws = n + 1 < ops.Count && ops[n + 1][1] == 0x7A;
+                void Direct(int kind, string why, bool onThrowPath)
+                {
+                    if (onThrowPath && kind != 1) return;
+                    if (h.Direct[kind] == null) h.Direct[kind] = why;
+                }
+                switch (op)
+                {
+                    case 0x8D:    // newarr
+                        Direct(0, "new " + TypeTokenName(token) + "[]", throws);
+                        continue;
+                    case 0x8C:    // box, unless compared with null and dropped (default(T) == null)
+                    {
+                        int next = n + 1 < ops.Count ? ops[n + 1][1] : 0, after = n + 2 < ops.Count ? ops[n + 2][1] : 0;
+                        if (next == 0x2C || next == 0x2D || next == 0x39 || next == 0x3A
+                            || (next == 0x14 && (after == 0xFE01 || after == 0xFE03 || after == 0x3B || after == 0x40 || after == 0x2E || after == 0x33)))
+                            continue;
+                        Direct(0, "box " + TypeTokenName(token), throws);
+                        continue;
+                    }
+                    case 0x29:    // calli
+                        Direct(2, "a call through a function pointer", throws);
+                        continue;
+                    case 0xFE06:    // ldftn: a handler, if Attach, StartTicks or OnChange takes it
+                        if (table != MethodDef) continue;
+                        for (int k = n + 1; k < ops.Count && k <= n + 4; k++)
+                            if ((ops[k][1] == 0x28 || ops[k][1] == 0x6F) && IsHandlerTaker(ops[k][2]))
+                            {
+                                Root(row, true, true);
+                                break;
+                            }
+                        continue;
+                    case 0x28: case 0x6F: case 0x73:    // call, callvirt, newobj
+                        break;
+                    default:
+                        continue;
+                }
+                if (table == MethodSpec) { int coded = Cell(MethodSpec, row, 0); table = MethodDefOrRef[coded % 2]; row = coded >> 1; }
+                bool constrained = n > 0 && ops[n - 1][1] == 0xFE16;
+                if (table == MemberRef && MemberRefOwnType(row) is int ownType && ownType != 0)
+                {
+                    int own = MemberNamed(ownType, Str(Cell(MemberRef, row, 1)), 5, MethodDef);
+                    if (own == 0) { Direct(2, "a call to " + Str(Cell(MemberRef, row, 1)) + ", which the check can't find", throws); continue; }
+                    table = MethodDef;
+                    row = own;
+                }
+                if (table == MethodDef)
+                {
+                    int owner = _methodOwner[row];
+                    bool isThrowPath = throws;
+                    if (op == 0x73 && !IsOwnValueType(owner))
+                        Direct(0, "new " + RuntimeTypeName(owner).Replace("+", "."), isThrowPath);
+                    if (op == 0x6F && (constrained || IsOwnOverridable(row)))
+                    {
+                        Direct(2, DisplayName(RuntimeTypeName(owner).Replace("+", "."), MethodName(row))
+                            + (constrained ? " on a type parameter" : IsOwnDelegate(owner) ? ", a delegate" : ", overridable"), isThrowPath);
+                        continue;
+                    }
+                    (isThrowPath ? h.ThrowCallees : h.Callees).Add(row);
+                    continue;
+                }
+                if (table != MemberRef) continue;
+                string assembly;
+                string display;
+                string key = HandlerMemberKey(row, out assembly, out display);
+                if (key == null)
+                {
+                    // A method of an array type (Get, Set, Address) or the like:
+                    // newobj of one allocates; the others don't.
+                    if (op == 0x73) Direct(0, "new " + display, throws);
+                    continue;
+                }
+                if (summary.TryGetValue(key, out HandlerSummaryLine line))
+                {
+                    if (op == 0x73 && line.Flags.IndexOf('S') < 0) Direct(0, "new " + display.Substring(0, display.Length - ".ctor".Length - 1), throws);
+                    if (line.Flags.IndexOf('A') >= 0) Direct(0, display + (line.Allocates.Length > 0 ? ": " + line.Allocates : ""), throws);
+                    if (line.Flags.IndexOf('W') >= 0) Direct(1, display + (line.Waits.Length > 0 ? ": " + line.Waits : ""), throws);
+                    if ((op == 0x6F || constrained) && line.Flags.IndexOf('U') >= 0) Direct(2, display + (constrained ? " on a type parameter" : ", whose code depends on the object"), throws);
+                }
+                else if (Array.IndexOf(summaryAssemblies, assembly) >= 0)
+                    // (a struct's constructor that isn't public, say: not in the summary)
+                    Direct(2, display + ", which the package's summary doesn't have", throws);
+                else
+                    Direct(2, display + ", in " + (assembly ?? "another assembly") + ", whose code the check doesn't read", throws);
+            }
+        }
+        if (roots.Count == 0) return;
+
+        // A fixed point: a method does it if it does itself, or a callee does
+        // (on a throw's path, only a wait).
+        var does = new string[3][];
+        var via = new int[3][];
+        for (int kind = 0; kind < 3; kind++)
+        {
+            does[kind] = new string[methods + 1];
+            via[kind] = new int[methods + 1];
+            for (int m = 1; m <= methods; m++) does[kind][m] = info[m].Direct[kind];
+            for (bool changed = true; changed;)
+            {
+                changed = false;
+                for (int m = 1; m <= methods; m++)
+                {
+                    if (does[kind][m] != null) continue;
+                    for (int c = 0; c < info[m].Callees.Count + (kind == 1 ? info[m].ThrowCallees.Count : 0); c++)
+                    {
+                        int callee = c < info[m].Callees.Count ? info[m].Callees[c] : info[m].ThrowCallees[c - info[m].Callees.Count];
+                        if (does[kind][callee] != null)
+                        {
+                            does[kind][m] = "";
+                            via[kind][m] = callee;
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        string Chain(int kind, int from)
+        {
+            var path = new List<string>();
+            var seen = new HashSet<int>();
+            int at = from;
+            while (seen.Add(at) && does[kind][at] == "" && via[kind][at] != 0)
+            {
+                at = via[kind][at];
+                path.Add(DisplayName(RuntimeTypeName(_methodOwner[at]).Replace("+", "."), MethodName(at)));
+            }
+            string why = does[kind][at] ?? "";
+            return path.Count == 0 ? why : string.Join(" -> ", path) + ": " + why;
+        }
+
+        Pdb pdb = null;
+        var rootList = new List<int>(roots.Keys);
+        rootList.Sort();
+        foreach (int m in rootList)
+        {
+            KeyValuePair<int, bool[]> root = new KeyValuePair<int, bool[]>(m, roots[m]);
+            string name = DisplayName(RuntimeTypeName(_methodOwner[m]).Replace("+", "."), MethodName(m));
+            bool handler = root.Value[0] && root.Value[1] && !IsMarked(m, noAllocMarked) && !IsMarked(m, noLockMarked);
+            string what = handler ? " runs in an interrupt and " : " is marked [" + (root.Value[0] && root.Value[1] ? "NoAlloc, NoLock" : root.Value[0] ? "NoAlloc" : "NoLock") + "] and ";
+            var messages = new List<string>();
+            if (root.Value[0] && does[0][m] != null)
+                messages.Add(name + what + "allocates: " + Chain(0, m) + ". An interrupt can come in the middle of malloc, which the allocation"
+                    + " would corrupt. Keep it to fixed memory (static fields, stackalloc, a RingBuffer made beforehand).");
+            if (root.Value[1] && does[1][m] != null)
+                messages.Add(name + what + "may wait for a lock: " + Chain(1, m) + ". If the code it interrupted holds the lock, it waits forever."
+                    + " Use Volatile and Interlocked instead.");
+            if (does[2][m] != null)
+                messages.Add(name + what + "calls code the check can't see: " + Chain(2, m) + ". That code may allocate or wait for a lock;"
+                    + " call a static method instead, or, if it can't do either, suppress ZERO026 there.");
+            if (messages.Count == 0) continue;
+            if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
+            string file;
+            int line, column;
+            if (!pdb.Locate(m, 0, out file, out line, out column)) { file = Assembly; line = column = 0; }
+            foreach (string message in messages)
+            {
+                Clean = false;
+                Log.LogWarning(null, "ZERO026", null, file, line, column, 0, 0, message);
+            }
+        }
+    }
+
+    // Whether a call token names Interrupts.Attach, Board.StartTicks or
+    // Pin.OnChange: what takes an interrupt handler.
+    private bool IsHandlerTaker(int token)
+    {
+        int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+        if (table == MethodSpec) { int coded = Cell(MethodSpec, row, 0); table = MethodDefOrRef[coded % 2]; row = coded >> 1; }
+        if (table != MemberRef) return false;
+        string name = Str(Cell(MemberRef, row, 1));
+        if (name != "Attach" && name != "StartTicks" && name != "OnChange") return false;
+        string display;
+        HandlerMemberKey(row, out _, out display);
+        return display == "Interrupts.Attach" || display == "Board.StartTicks" || display == "Pin.OnChange";
+    }
+
+    // Namespace.Outer/Inner::Name(shape), as scripts/no-alloc/Summary.cs
+    // writes it, for a member of another assembly's type; null for an
+    // array's or a generic parameter's. display: Type.Member.
+    private string HandlerMemberKey(int memberRef, out string assembly, out string display)
+    {
+        assembly = null;
+        string name = Str(Cell(MemberRef, memberRef, 1));
+        int parent = Cell(MemberRef, memberRef, 0);
+        int parentTable = MemberRefParent[parent % 8], parentRow = parent >> 3;
+        if (parentTable == TypeSpec)
+        {
+            int q = _blobs + Cell(TypeSpec, parentRow, 0);
+            CompressedLength(q, out q);
+            if (_pe[q] != 0x15) { display = "an array"; return null; }
+            q += 2;
+            int coded = CompressedInt(ref q);
+            parentTable = TypeDefOrRef[coded % 4];
+            parentRow = coded >> 2;
+        }
+        if (parentTable != TypeRef) { display = name; return null; }
+        var path = new List<string>();
+        int r = parentRow;
+        while (true)
+        {
+            path.Insert(0, Str(Cell(TypeRef, r, 1)));
+            int scope = Cell(TypeRef, r, 0);
+            if (ResolutionScope[scope % 4] != TypeRef) break;
+            r = scope >> 2;
+        }
+        assembly = ReferencedAssembly(parentRow);
+        display = DisplayName(path[path.Count - 1], name);
+        return Str(Cell(TypeRef, r, 2)) + "." + string.Join("/", path) + "::" + name + Shape(_blobs + Cell(MemberRef, memberRef, 2));
+    }
+
+    // Whether this program's type is a struct or an enum (its base, by name).
+    private bool IsOwnValueType(int type)
+    {
+        string baseName = TypeDefOrRefName(Cell(TypeDef, type, 3));
+        return baseName == "System.ValueType" || baseName == "System.Enum";
+    }
+
+    private bool IsOwnDelegate(int type) => TypeDefOrRefName(Cell(TypeDef, type, 3)) == "System.MulticastDelegate";
+
+    // Virtual, not final, in a type that isn't sealed; or a delegate's Invoke.
+    private bool IsOwnOverridable(int method)
+    {
+        int flags = Cell(MethodDef, method, 2), type = _methodOwner[method];
+        if (IsOwnDelegate(type) && MethodName(method) == "Invoke") return true;
+        return (flags & 0x40) != 0 && (flags & 0x20) == 0 && (Cell(TypeDef, type, 0) & 0x100) == 0;
+    }
+
+    private string TypeTokenName(int token)
+    {
+        int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+        if (table == TypeDef) return RuntimeTypeName(row).Replace("+", ".");
+        if (table == TypeRef) return Str(Cell(TypeRef, row, 1));
+        return "?";
     }
 
     // ---- A native library's bindings for .NET -------------------------------

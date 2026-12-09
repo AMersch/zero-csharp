@@ -174,6 +174,24 @@ check "while MinValue + 1 gives MaxValue" (abs (minValue + 1) = Int32.MaxValue
                                            && abs (minValue16 + 1s) = Int16.MaxValue
                                            && abs (minValue8 + 1y) = SByte.MaxValue)
 
+// list.[i], with FSharp.Core's errors: a negative index on a non-empty list
+// is "must be non-negative", anything past the end (even negative, on an
+// empty list) is out of range; the parameter is "n" in both.
+let mutable items = [ 10; 20; 30 ]
+let mutable noItems: int list = []
+let indexError (l: int list) i =
+    match Catch.result (fun () -> l.[i] |> ignore) with
+    | Error (:? ArgumentException as e) when e.ParamName = "n" ->
+        if e.Message.StartsWith("The input must be non-negative.") then "negative"
+        elif e.Message.StartsWith("The index was outside the range") then "range"
+        else e.Message
+    | Error e -> e.Message
+    | Ok () -> "none"
+check "list.[i] reads the item" (items.[0] = 10 && items.[2] = 30)
+check "list.[-1] is negative" (indexError items -1 = "negative")
+check "list.[3] is out of range" (indexError items 3 = "range")
+check "[].[-1] is out of range" (indexError noItems -1 = "range")
+
 File.Delete("catches.log") |> ignore
 printfn "%s" (if failures = 0 then "All checks passed." else sprintf "%d checks FAILED." failures)
 exit failures

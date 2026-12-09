@@ -5,6 +5,11 @@
 // disposed, NativeMemory blocks never freed, each with where it was made.
 // What it kept once on purpose (an arena for the whole program, a buffer)
 // isn't listed.
+//
+// And while it runs, the growth watch: an arena that goes back, after each
+// pass of a loop, to a higher level than before (something allocated
+// outside the scope each time) gets a line on stderr with where it was
+// restored, after 1024 Restores and then each time the count doubles.
 // Build: ./build.sh Leaks
 
 using System;
@@ -108,6 +113,49 @@ public static class Program
         unsafe { arena.AllocateObjectsHere(); }
     }
 
+    // A loop whose scopes free what each pass made, but for 16 bytes
+    // allocated outside them each time: the arena's level after the scopes
+    // rises pass after pass. Nested scopes, so the level falls on every
+    // pass (back from the inner scope's level to the outer's) while it
+    // leaks: the watch compares the lowest level of each 64 Restores.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Grow(Arena frame, int passes)
+    {
+        for (int i = 0; i < passes; i++)
+        {
+            // SAFETY: nothing made inside a scope is used after it.
+            unsafe
+            {
+                using (frame.OpenScope())
+                {
+                    frame.Alloc(32);
+                    using (frame.OpenScope())
+                        frame.Alloc(32);
+                }
+            }
+            frame.Alloc(16); // outside the scopes: kept until Destroy
+        }
+    }
+
+    // The same loop without the 16 bytes: the level stays, no line.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Steady(Arena frame, int passes)
+    {
+        for (int i = 0; i < passes; i++)
+        {
+            // SAFETY: as above.
+            unsafe
+            {
+                using (frame.OpenScope())
+                {
+                    frame.Alloc(32);
+                    using (frame.OpenScope())
+                        frame.Alloc(32);
+                }
+            }
+        }
+    }
+
     public static int Main()
     {
         s_forever = Arena.Create(name: "forever");
@@ -126,6 +174,14 @@ public static class Program
         for (int i = 0; i < 2; i++)
             Interop();
         nint name = KeepName(), title = KeepTitle();
+
+        // 600 passes, 1200 Restores: one line from Grow (past 1024, not
+        // yet 2048), none from Steady. Both arenas destroyed after.
+        Arena frame = Arena.Create(name: "frame");
+        Grow(frame, 600);
+        Arena steady = Arena.Create(name: "steady");
+        Steady(steady, 600);
+        unsafe { frame.Destroy(); steady.Destroy(); } // SAFETY: nothing points into them
 
         // A scope disposed, then four left open: two from one place
         // (OpenAndForget), reported, and one each from OpenHere and

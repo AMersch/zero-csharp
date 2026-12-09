@@ -22,6 +22,20 @@ namespace System.Runtime
     // microcontrollers) don't have it. Bookkeeping comes from the C library,
     // not from arenas or objects, and never makes an allocation fail: if the
     // list can't grow, tracking stops and the report says so.
+    //
+    // The growth watch, for listed arenas while the program runs: an arena
+    // that keeps going back to a higher level after Restore (an object
+    // scope's end, OpenScope's) has something allocated outside the scope on
+    // each pass of a loop, which is a leak that never ends in a server or a
+    // game whose Main never returns. Restores are counted in rounds of
+    // Round; when the lowest level of each of Rising rounds in a row was
+    // higher than the round before's, a line on stderr says so, with where
+    // the Restore was called, then again each time the count of rounds
+    // doubles. The lowest level of a round, not each Restore's: with nested
+    // scopes in a loop, Restores go back to an inner level, then the outer
+    // one, so the level falls on every pass even when it leaks. Reset goes
+    // back to 0. An arena that is Reset, or goes back to the same level,
+    // never warns, however big it is.
     internal static unsafe class LeakReport
     {
 #if WASM
@@ -44,6 +58,11 @@ namespace System.Runtime
         // freed before Main returns (one made in a scope).
         private const int NameCapacity = 40;
 
+        // The growth watch: Restores per round, and the rounds in a row
+        // whose lowest level rose before the first warning (1024 Restores).
+        private const int Round = 64;
+        private const int Rising = 16;
+
         private struct Entry
         {
             public nint Key;      // 0: free
@@ -54,6 +73,16 @@ namespace System.Runtime
             public int FrameCount;
             public int KeyFrames; // the frames that say where it was made
             public fixed long Frames[Depth];
+            // The growth watch (arenas): this round's Restores and lowest
+            // level, the last round's lowest, the rounds in a row whose lowest
+            // rose and the level before the first of them, and the count of
+            // such rounds that warns next (0: Rising).
+            public int Restores;
+            public nuint Low;
+            public nuint LastLow;
+            public int RisingRounds;
+            public nuint RiseStart;
+            public int NextWarning;
         }
 
         private static Entry* s_entries;
@@ -119,6 +148,7 @@ namespace System.Runtime
             entry.Key = (nint)key;
             entry.Size = size;
             entry.NameLength = -1;
+            entry.LastLow = unchecked((nuint)(-1)); // the first round doesn't rise
             if (name != null)
             {
                 int length = name.Length < NameCapacity ? name.Length : NameCapacity;
@@ -164,6 +194,68 @@ namespace System.Runtime
                 Insert(&entry);
             }
             Leave();
+        }
+
+        // An arena went back to level (bytes in use) by Restore, or to 0 by
+        // Reset. Only listed arenas: Arena keeps the call out of the others'
+        // Restores. Out of line, for the frames of the warning's trace.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static void Restored(void* key, nuint level)
+        {
+#if !WASM
+            bool warn = false;
+            int rounds = 0;
+            nuint from = 0;
+            Entry copy = default;
+            Enter();
+            Entry* entry = Find((nint)key);
+            if (entry != null && entry->Kind == Arena)
+            {
+                if (entry->Restores == 0 || level < entry->Low)
+                    entry->Low = level;
+                if (++entry->Restores == Round)
+                {
+                    entry->Restores = 0;
+                    if (entry->Low > entry->LastLow)
+                    {
+                        if (entry->RisingRounds == 0)
+                            entry->RiseStart = entry->LastLow;
+                        if (entry->RisingRounds < int.MaxValue)
+                            entry->RisingRounds++;
+                    }
+                    else
+                        entry->RisingRounds = 0;
+                    entry->LastLow = entry->Low;
+                    if (entry->NextWarning == 0)
+                        entry->NextWarning = Rising;
+                    if (entry->RisingRounds >= entry->NextWarning)
+                    {
+                        warn = true;
+                        rounds = entry->RisingRounds;
+                        from = entry->RiseStart;
+                        copy = *entry;
+                        entry->NextWarning = entry->NextWarning > int.MaxValue / 2 ? int.MaxValue : entry->NextWarning * 2;
+                    }
+                }
+            }
+            Leave();
+            if (warn)
+                WriteGrowth(&copy, rounds, from, copy.Low);
+#endif
+        }
+
+        private static Entry* Find(nint key)
+        {
+            if (s_capacity == 0)
+                return null;
+            int i = Slot(key, s_capacity);
+            while (s_entries[i].Key != key)
+            {
+                if (s_entries[i].Key == 0)
+                    return null;
+                i = (i + 1) & (s_capacity - 1);
+            }
+            return s_entries + i;
         }
 
         private static void Insert(Entry* entry)
@@ -349,6 +441,31 @@ namespace System.Runtime
             for (int i = 0; i < entry->FrameCount; i++)
                 frames[i] = (void*)entry->Frames[i];
             Environment.WriteFrames(frames, entry->FrameCount, true);
+#endif
+        }
+
+        // growth: arena "frame" rose from 0 to 8192 bytes over 1024
+        // Restores, restored at: (bytes in use it went back to: first, now)
+        private static void WriteGrowth(Entry* entry, int rounds, nuint from, nuint level)
+        {
+#if !WASM
+            Text("growth: arena"u8);
+            if (entry->NameLength >= 0)
+            {
+                Text(" \""u8);
+                Platform.write(2, entry->Name, (nuint)entry->NameLength);
+                Text("\""u8);
+            }
+            Text(" rose from "u8);
+            Number(from);
+            Text(" to "u8);
+            Number(level);
+            Text(" bytes over "u8);
+            Number((ulong)rounds * Round);
+            Text(" Restores, restored at:\n"u8);
+            void** frames = stackalloc void*[Depth];
+            int count = Platform.ZeroFrameWalk(frames, Depth);
+            Environment.WriteFrames(frames, count < 0 ? 0 : count, true);
 #endif
         }
 

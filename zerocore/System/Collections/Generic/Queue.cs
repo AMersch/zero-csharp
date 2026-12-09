@@ -14,11 +14,13 @@
 namespace System.Collections.Generic
 {
     /// <summary>A first-in, first-out queue, in a circular array that grows as needed.</summary>
-    public class Queue<T> : IEnumerable<T>, IReadOnlyCollection<T>
+    public class Queue<T> : IEnumerable<T>, IReadOnlyCollection<T>, IHasCollectionHome
     {
         private const int MaxLength = 0x7FFFFFC7;
 
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _array; // null until the first item, or capacity 0
         private int _head;  // the first item
         private int _tail;  // where the next item goes
@@ -314,12 +316,14 @@ namespace System.Collections.Generic
     }
 
     /// <summary>A last-in, first-out stack, in an array that grows as needed.</summary>
-    public class Stack<T> : IEnumerable<T>, IReadOnlyCollection<T>
+    public class Stack<T> : IEnumerable<T>, IReadOnlyCollection<T>, IHasCollectionHome
     {
         private const int DefaultCapacity = 4;
         private const int MaxLength = 0x7FFFFFC7;
 
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _array; // null until the first item, or capacity 0
         private int _size;
         private int _version;

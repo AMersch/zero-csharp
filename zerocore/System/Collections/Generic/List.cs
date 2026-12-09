@@ -23,13 +23,15 @@
 namespace System.Collections.Generic
 {
     /// <summary>A list of items of any type, in one array that grows as needed.</summary>
-    public unsafe class List<T> : IList<T>, IReadOnlyList<T>, ICallUnderMark
+    public unsafe class List<T> : IList<T>, IReadOnlyList<T>, ICallUnderMark, IHasCollectionHome
     {
         private const int DefaultCapacity = 4;
         private const int MaxLength = 0x7FFFFFC7;
 
         internal T[] _items;     // null until the first item, or capacity 0
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _reading;    // the array a Sort or a parallel query reads, kept until it ends
         internal int _size;
         internal int _version;

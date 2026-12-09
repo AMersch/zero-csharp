@@ -20,7 +20,7 @@
 namespace System.Collections.Generic
 {
     /// <summary>A map from keys to values, by hash.</summary>
-    public class Dictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>
+    public class Dictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, IHasCollectionHome
     {
         private const int StartOfFreeList = -3;
 
@@ -36,7 +36,9 @@ namespace System.Collections.Generic
 
         private int[] _buckets;       // 1-based index into _entries; 0 for none
         private Entry[] _entries;
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
         private int _count;
         private int _freeList;
         private int _freeCount;

@@ -41,6 +41,11 @@ namespace System.Collections.Generic
 
         internal bool IsHeap => _allocate == null;
 
+        // For Arena.CopyOut (lib/ArenaCopy.cs), which copies a collection out
+        // of an arena: if that arena (its state's address) was the home, the
+        // copy's home is where objects go now, where the copy was made.
+        internal CollectionHome MovedFrom(nint arena) => (nint)_context == arena ? Here() : this;
+
         // Until Dispose, this thread's objects come from here.
         internal Scope Enter()
         {
@@ -71,6 +76,15 @@ namespace System.Collections.Generic
                     System.Runtime.ObjectAllocator.Set(_allocate, _context);
             }
         }
+    }
+
+    // A collection with a home. Arena.CopyOut moves a copy's home out of the
+    // arena it copies from, so the copy grows where it lives now and not in
+    // an arena that is about to be emptied. A home is two pointers that
+    // aren't object references, so the copy can't find it on its own.
+    internal interface IHasCollectionHome
+    {
+        void MoveHomeFrom(nint arena);
     }
 
     // For CollectionMemory.CallUnderMark: a call it can make, whatever the

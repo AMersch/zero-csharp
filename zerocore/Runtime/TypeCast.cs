@@ -203,9 +203,7 @@ namespace System.Runtime
             return false;
         }
 
-        // .NET's EETypeElementType: Boolean (2) up to Nullable (18) are structs.
-        private static bool IsValueType(MethodTable* type)
-            => !type->IsParameterized && type->ElementTypeKind >= 2 && type->ElementTypeKind <= 18;
+        private static bool IsValueType(MethodTable* type) => type->IsValueType;
 
         // A type's interface map lists everything it implements, including what
         // its base types and its interfaces bring in, so one pass is enough.

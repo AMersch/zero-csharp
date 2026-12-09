@@ -69,6 +69,48 @@ namespace Internal.Runtime
 
         internal bool HasGenericVariance => (_flags & GenericVarianceFlag) != 0;
 
+        // ---- where an object's references are (lib/ArenaCopy.cs) ----
+        //
+        // For a type whose objects hold references, the compiler writes their
+        // places just before the method table, in the form CoreCLR's collector
+        // reads (gcdesc.h), even though zero mode has no collector:
+        //
+        //   [series k-1] ... [series 0] [count] [this struct]
+        //
+        // count > 0: each series is (size, offset), a run of references from
+        // offset (counted from the object's start, where the method table
+        // pointer is) whose length in bytes is size + the object's size.
+        // count < 0: an array of structs holding references. One series:
+        // offset, the first element's place, and -count (pointer count, skip
+        // bytes) pairs, half a pointer each, that repeat to the end.
+        private const uint HasPointersFlag = 0x01000000;
+        private const uint RequiresAlign8Flag = 0x00001000; // low bits, types without a component size
+
+        internal bool HasPointers => (_flags & HasPointersFlag) != 0;
+
+        // On 32-bit targets: a field needs 8-byte alignment (a long or a
+        // double). A boxed struct with one is allocated misaligned by 4
+        // (RuntimeExports.RhpNewFastMisalign), so its value is aligned.
+        internal bool RequiresAlign8 => (_flags & (HasComponentSizeFlag | RequiresAlign8Flag)) == RequiresAlign8Flag;
+
+        // .NET's EETypeElementType: Boolean (2) up to Nullable (18) are structs.
+        internal bool IsValueType => !IsParameterized && ElementTypeKind >= 2 && ElementTypeKind <= 18;
+
+        // Only for HasPointers types: there is nothing before the others.
+        internal nint GCSeriesCount => ((nint*)Start)[-1];
+
+        internal nint GCSeriesSize(int series) => ((nint*)Start)[-3 - 2 * series];
+
+        internal nint GCSeriesOffset(int series) => ((nint*)Start)[-2 - 2 * series];
+
+        // count < 0: pair i (0, 1, ...) of the repeating pattern, which goes
+        // down from where series 0's size would be.
+        internal nuint GCPatternPointers(int pair) => sizeof(nint) == 8
+            ? ((uint*)Start)[-6 - 2 * pair] : ((ushort*)Start)[-6 - 2 * pair];
+
+        internal nuint GCPatternSkip(int pair) => sizeof(nint) == 8
+            ? ((uint*)Start)[-5 - 2 * pair] : ((ushort*)Start)[-5 - 2 * pair];
+
         internal MethodTable* BaseType => IsParameterized ? null : _relatedType;
 
         internal MethodTable* ElementType => _relatedType;

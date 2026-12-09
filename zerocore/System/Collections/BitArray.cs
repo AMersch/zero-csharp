@@ -8,11 +8,13 @@ using System.Runtime.CompilerServices;
 // it was made, as a List's (Generic/CollectionMemory.cs).
 namespace System.Collections
 {
-    public sealed class BitArray : IEnumerable
+    public sealed class BitArray : IEnumerable, System.Collections.Generic.IHasCollectionHome
     {
         private int[] m_array;
         private int m_length;
-        private readonly System.Collections.Generic.CollectionHome _home = System.Collections.Generic.CollectionHome.Here();
+        private System.Collections.Generic.CollectionHome _home = System.Collections.Generic.CollectionHome.Here();
+
+        void System.Collections.Generic.IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
 
         public BitArray(int length) : this(length, false) { }
 

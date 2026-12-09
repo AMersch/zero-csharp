@@ -152,8 +152,9 @@
     <!-- ZeroLeakReport (Sdk.props): on in Debug builds of programs for
          arm64 Linux, macOS, the iOS simulator and Android, where the stack
          walk it takes per arena, scope and block follows frame records
-         (3 to 20 ns). Opt-in on x64 Linux and on Windows: their walk reads
-         unwind tables, about 2 µs each time. Not for native libraries (no
+         (3 to 20 ns). Opt-in on x64 Linux and Windows, whose walk reads
+         unwind tables, about 2 µs each time, and on Windows arm64, whose
+         walk follows frame records too but hasn't been timed. Not for native libraries (no
          Main to return), not on .NET (lib's arenas there aren't listed
          yet), not for UEFI or the small machines (no stack walk). -->
     <ZeroLeakReport Condition="'$(ZeroLeakReport)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroDotnet)' != 'true' and ('$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64')">true</ZeroLeakReport>

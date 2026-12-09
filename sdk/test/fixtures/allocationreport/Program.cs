@@ -13,6 +13,9 @@ public static class Program
     static byte[] s_first;
     static byte[] s_second;
     static long s_threadStatics;
+    static string s_part = "ab";
+    static string s_firstText;
+    static string s_secondText;
     [ThreadStatic] static int t_calls;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -35,6 +38,14 @@ public static class Program
         bytes[0] = 2;
         Interlocked.Add(ref s_checksum, bytes.Length + bytes[0]);
     }
+
+    // Two sites that both reach the heap through String.Concat: zerocore's
+    // frames on the way are the same, the callers differ.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void ConcatFirst() => s_firstText = s_part + s_part;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void ConcatSecond() => s_secondText = s_part + s_part;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void LastingSite()
@@ -66,10 +77,7 @@ public static class Program
     {
         // The thread's statics: an object freed when the thread ends, so
         // not in the report, but in GC.GetTotalAllocatedBytes.
-        long before = GC.GetTotalAllocatedBytes();
         t_calls++;
-        Interlocked.Add(ref s_threadStatics,
-            GC.GetTotalAllocatedBytes() - before);
         for (int i = 0; i < 64 + s_never; i++)
         {
             FirstSite();
@@ -82,6 +90,12 @@ public static class Program
     static bool Threads()
     {
         // SAFETY: both callbacks finish before this method returns.
+        // The size of a thread's statics, measured on this thread before
+        // the others start (GC.GetTotalAllocatedBytes counts every
+        // thread's). This thread's own stay to the end, in the report.
+        long before = GC.GetTotalAllocatedBytes();
+        t_calls++;
+        s_threadStatics = GC.GetTotalAllocatedBytes() - before;
         unsafe
         {
             nint first, second;
@@ -128,14 +142,18 @@ public static class Program
             for (int i = 0; i < 3 + s_never; i++)
                 FirstSite();
             SecondSite();
+            ConcatFirst();
+            ConcatSecond();
             if (mode == '3' && !Threads())
                 return 1;
-            added += GC.GetTotalAllocatedBytes() - before - s_threadStatics;
+            // The two other threads' statics were freed when they ended.
+            added += GC.GetTotalAllocatedBytes() - before - 2 * s_threadStatics;
         }
         Out.Write("added bytes: ");
         Out.Write(added);
         Out.Line();
-        if (mode != '0' && (s_first[0] != 1 || s_second[0] != 2))
+        if (mode != '0' && (s_first[0] != 1 || s_second[0] != 2 ||
+            s_firstText != "abab" || s_secondText != "abab"))
             return 1;
         if (mode == '2')
             Environment.Exit(23);

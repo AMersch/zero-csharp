@@ -1264,17 +1264,26 @@ test_allocation_report() {
         if { [ "$mode" != 2 ] && [ "$status" != 0 ]; } || { [ "$mode" = 2 ] && [ "$status" != 23 ]; }; then fail "$name" "mode $mode: exit $status"; return; fi
         added=$(sed -n 's/^added bytes: \([0-9]*\)\r*$/\1/p' "$WORK/allocationreport-out.txt")
         if [ -z "$added" ]; then fail "$name" "mode $mode: missing allocation size"; return; fi
-        allocations=5
-        [ "$mode" != 3 ] || allocations=261
+        # Three FirstSite, SecondSite, LastingSite and two strings; mode 3
+        # adds 64 of each site per thread and this thread's statics.
+        allocations=7
+        [ "$mode" != 3 ] || allocations=264
         out=$(tr -d '\r' < "$WORK/allocationreport-saved.txt")
         if [ "$(grep -c '^never freed:' <<< "$out")" != 1 ] ||
            ! grep -qx "never freed: $((bytes + added)) bytes in $((count + allocations)) allocations" <<< "$out"; then
             fail "$name" "mode $mode: wrong never-freed totals: '$out'"; return
         fi
         if ! run_in "$dir" allocationreport-saved build -t:ZeroNameTrace -c Release -p:ZeroTrace="$WORK/allocationreport-saved.txt"; then fail "$name" "saved report naming failed"; return; fi
-        for frame in FirstSite SecondSite LastingSite; do
+        for frame in FirstSite SecondSite LastingSite ConcatFirst ConcatSecond; do
             if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
         done
+        # Both reach the heap through String.Concat: still two sites.
+        if ! awk '/^  [0-9]+ bytes in/ { if (a && b) both = 1; a = b = 0 }
+                  /_Program__ConcatFirst \+0x/ { a = 1 }
+                  /_Program__ConcatSecond \+0x/ { b = 1 }
+                  END { if (a && b) both = 1; exit both }' "$LOG"; then
+            fail "$name" "mode $mode: the two concatenations are one site"; return
+        fi
         if grep -q '^   at S_P_CoreLib_System_Runtime_\(AllocationReport__\|RuntimeExports__Allocate\|ObjectAllocator__AllocateFromHeap\)' "$LOG"; then
             fail "$name" "named allocation sites start in runtime helpers"; return
         fi

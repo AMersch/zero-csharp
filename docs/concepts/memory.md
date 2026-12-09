@@ -113,9 +113,11 @@ not counted. Bytes are requested object sizes, without allocator or profiler
 overhead.
 
 The switch is off by default, leaving no profiling code or storage in the
-program. When enabled, each allocation captures a stack and adds a small
-native header; a bounded table groups the first eight in-image frames of
-up to 1,024 sites. Further sites share an `other sites` bucket, still included
+program. When enabled, each allocation walks the stack, which slows the
+program down, and adds a small native header. A site is the first 16
+frames in the program, zerocore's own way to the memory (`String.Concat`,
+a list growing) included, so two loops that concatenate strings stay two
+sites; a bounded table holds up to 1,024 sites. Further sites share an `other sites` bucket, still included
 in the totals. Inlining and tail calls can hide frames. Names are supported
 on Linux, macOS, Windows, iOS simulator and Android; a missing unwinder
 produces an `unknown call site`. This diagnostic is disabled on the bitcode

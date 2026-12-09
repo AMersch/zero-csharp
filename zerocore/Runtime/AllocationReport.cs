@@ -16,7 +16,14 @@ namespace System.Runtime
 #endif
 
         private const int Capacity = 1024;
-        private const int Depth = 8;
+        // A site is the first Depth frames in the program, of Walk asked
+        // for. The first several are zerocore's own way to the memory (this
+        // class, RuntimeExports, RhpNewArray, String.FastAllocateString,
+        // String.Concat, a collection's growth), the same for every caller:
+        // with too few frames, two loops that concatenate strings would be
+        // one site. Their names are left out when the report is named.
+        private const int Depth = 16;
+        private const int Walk = 32;
         private const int Top = 20;
 
         private struct Site
@@ -61,8 +68,8 @@ namespace System.Runtime
             for (int i = 0; i < Depth; i++)
                 offsets[i] = 0;
 #if !WASM
-            void** frames = stackalloc void*[16];
-            int count = Platform.ZeroBacktrace(frames, 16);
+            void** frames = stackalloc void*[Walk];
+            int count = Platform.ZeroBacktrace(frames, Walk);
             byte* start = Platform.ZeroImageStart();
             byte* end = Platform.ZeroImageEnd();
             int kept = 0;
@@ -148,10 +155,13 @@ namespace System.Runtime
             }
             s_reported = true;
             ulong bytes = s_unattributedBytes, count = s_unattributedCount;
+            int sites = 0;
             for (int i = 0; s_sites != null && i <= Capacity; i++)
             {
                 bytes += s_sites[i].Bytes;
                 count += s_sites[i].Count;
+                if (i < Capacity && s_sites[i].Count != 0)
+                    sites++;
             }
             Text("never freed: "u8);
             Totals(bytes, count);
@@ -226,7 +236,7 @@ namespace System.Runtime
                 Totals(s_unattributedBytes, s_unattributedCount);
                 Text(" (site table unavailable)\n"u8);
             }
-            if (shown == Top)
+            if (sites > shown)
                 Text("  (top 20 sites; totals include all sites)\n"u8);
             Leave();
         }

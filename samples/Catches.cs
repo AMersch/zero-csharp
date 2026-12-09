@@ -1076,6 +1076,12 @@ public static class Program
         Check(new ArgumentException("m").ParamName == null && new ArgumentException("m", "p").ParamName == "p"
             && new ArgumentOutOfRangeException("p").ActualValue == null,
             "ArgumentException without a parameter has no ParamName");
+        e = Catch.Run(() => abc.IndexOf('a', Opaque(5), StringComparison.OrdinalIgnoreCase));
+        Check(e is ArgumentOutOfRangeException { ParamName: "startIndex", ActualValue: int and 5 },
+            "string.IndexOf ignoring case keeps an int ActualValue, as .NET does");
+        e = Catch.Run(() => Convert.FromHexString(NoText()));
+        Check(e is ArgumentNullException { ParamName: "s" } && e.Message == "Value cannot be null. (Parameter 's')",
+            "Convert.FromHexString(null) names s, as .NET does");
 
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;

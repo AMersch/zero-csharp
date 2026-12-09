@@ -278,7 +278,6 @@ namespace System.Runtime
             throw exception;
         }
 
-
         // The innermost mark on this thread or fiber, or null.
         internal static CatchFrame* Innermost => t_innermost;
 

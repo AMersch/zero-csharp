@@ -144,7 +144,9 @@ namespace System
         public virtual string ParamName => (object)_paramName == (object)InMessage ? NameInMessage(Message) : _paramName;
 
         // The x of the " (Parameter 'x')" .NET's messages end their first
-        // line with; null without one.
+        // line with; null without one. Made where nothing frees it (the
+        // exception can outlive the scope ParamName is read in), each read
+        // a few bytes more.
         private static string NameInMessage(string message)
         {
             const string Mark = " (Parameter '";
@@ -153,7 +155,10 @@ namespace System
                 return null;
             start += Mark.Length;
             int end = message.IndexOf("')", start, StringComparison.Ordinal);
-            return end < 0 ? null : message.Substring(start, end - start);
+            if (end < 0)
+                return null;
+            using (System.Runtime.ObjectAllocator.Lasting())
+                return message.Substring(start, end - start);
         }
 
         public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
@@ -207,7 +212,10 @@ namespace System
             if (catching)
             {
                 string message = paramName + " ('" + value.ToString() + rule + (other == null ? "" : other + "'.");
-                throw new ArgumentOutOfRangeException(paramName, value, message);
+                // Boxed as .NET's int arguments are; a negative int
+                // compared as uint (ToCharArray) is a uint there.
+                object actual = value is >= int.MinValue and <= int.MaxValue ? (int)value : (uint)value;
+                throw new ArgumentOutOfRangeException(paramName, actual, message);
             }
             Environment.FailFast("Specified argument was out of the range of valid values.");
         }

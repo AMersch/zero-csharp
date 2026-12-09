@@ -156,4 +156,6 @@ ok   ArgumentNullException.ParamName is the argument's expression
 ok   ArgumentOutOfRangeException keeps ParamName and ActualValue
 ok   string.IndexOf names startIndex in ParamName
 ok   ArgumentException without a parameter has no ParamName
+ok   string.IndexOf ignoring case keeps an int ActualValue, as .NET does
+ok   Convert.FromHexString(null) names s, as .NET does
 All checks passed.

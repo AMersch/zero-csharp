@@ -59,6 +59,8 @@ namespace System.Runtime
         public static void* AllocateFromHeap(nuint size)
         {
             System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
+            if (AllocationReport.Enabled)
+                return AllocationReport.Allocate(size);
             return Platform.calloc(1, size);
         }
 
@@ -68,7 +70,18 @@ namespace System.Runtime
         internal static void FreeFromHeap(object obj)
         {
             if (obj != null)
-                Platform.free((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+                FreeHeapMemory((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+        }
+
+        // Gives back memory from AllocateFromHeap or RuntimeExports'
+        // AllocateCalloc: with the allocation report on, it starts past the
+        // report's header, so it can't go to free as it is.
+        internal static void FreeHeapMemory(void* memory)
+        {
+            if (AllocationReport.Enabled)
+                AllocationReport.Free(memory);
+            else
+                Platform.free(memory);
         }
 
         private static void CreateKey()

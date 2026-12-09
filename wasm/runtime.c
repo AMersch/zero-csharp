@@ -175,6 +175,20 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+int raise(int signal)
+{
+    (void)signal;
+    return -1;
+}
+
 // ZeroRootCertificate, for lib/CryptoX509Chain.cs: the system's trusted root
 // certificates one at a time. Only Windows keeps them where this can ask
 // (win/runtime.c); elsewhere there are none here, and X509Chain reads a PEM

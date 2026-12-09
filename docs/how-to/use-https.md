@@ -65,6 +65,10 @@ That holds whatever the server sends, and also when it hangs up halfway, because
 `NetworkStream` doesn't throw either: a broken connection reads as 0 and drops what is written. Over
 a stream of your own that throws, the throw still ends the program.
 
+After the handshake, a record the connection couldn't send (its `WriteTimeout` ran out, or it broke)
+makes `Write` throw an `IOException`, as in .NET, and the stream can't be used after it: the server
+can't read any record that comes after a missing one.
+
 ## Choosing what to trust
 
 The roots come from the system, as `X509Chain` reads them: Windows' ROOT certificate store, and the

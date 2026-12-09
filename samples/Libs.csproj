@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Editor support only (see Directory.Build.props): libs/, the samples' own
+    libraries. build.sh builds each libs/<name>/ folder into bin/libs/<name>.dll
+    and passes them all to every sample with -r; here they are one library, so
+    a new folder needs nothing. It lives here, not in libs/, because build.sh
+    takes every folder in libs/ (obj/ too) for a library.
+  -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../libs/*/*.cs" />
+    <ProjectReference Include="../lib/BflatLib.csproj" />
+    <ProjectReference Include="../zerocore/ZeroCore.csproj" />
+  </ItemGroup>
+</Project>

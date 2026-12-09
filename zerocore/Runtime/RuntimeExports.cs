@@ -216,7 +216,9 @@ namespace System.Runtime
         internal static object AllocateCalloc(MethodTable* type)
         {
             System.Threading.Interlocked.Add(ref s_allocatedBytes, (long)type->BaseSize);
-            nint memory = (nint)Platform.calloc(1, type->BaseSize);
+            nint memory = (nint)(AllocationReport.Enabled
+                ? AllocationReport.Allocate(type->BaseSize)
+                : Platform.calloc(1, type->BaseSize));
             if (memory == 0)
                 OutOfMemory();
             *(MethodTable**)memory = type;
@@ -271,7 +273,9 @@ namespace System.Runtime
             else
             {
                 System.Threading.Interlocked.Add(ref s_allocatedBytes, (long)size);
-                memory = (nint)Platform.calloc(1, size);
+                memory = (nint)(AllocationReport.Enabled
+                    ? AllocationReport.Allocate(size)
+                    : Platform.calloc(1, size));
             }
             if (memory == 0)
                 OutOfMemory();

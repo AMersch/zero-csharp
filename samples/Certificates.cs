@@ -116,13 +116,101 @@ public static class Program
             if (i == 0)
                 firstPeak = connections.PeakUsed;
         }
-        Arena.DebugChecks = false;
         Check("every check trusted", allTrusted);
         Check("everything freed each time", allFreed);
         // Each round needs the same memory again: nothing piles up.
         Check("no growth", connections.PeakUsed == firstPeak && firstPeak > 0 && firstPeak < 256 * 1024);
         if (Environment.GetEnvironmentVariable("CERTIFICATES_MEMORY") != null)
             Out.Line($"  one chain check: {(long)firstPeak} bytes");
+
+        // A root made outside every scope, as the system's roots are, has its
+        // key and names made when a chain first uses it, inside a scope: they
+        // must last as long as the root, not end with that scope.
+        X509Certificate2 root = X509Certificate2.CreateFromPem(IsrgRootX1Pem);
+        const string rootName = "CN=ISRG Root X1, O=Internet Security Research Group, C=US";
+        bool rootKept = true;
+        for (int i = 0; i < 2; i++)
+        {
+            Arena.ObjectScope objects;
+            unsafe { objects = connections.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+            using (objects)
+            {
+                X509Certificate2Collection sent = new X509Certificate2Collection();
+                sent.ImportFromPem(LetsEncryptChainPem);
+                using X509Chain chain = NewChain(root, Day(2026, 11, 28));
+                for (int c = 1; c < sent.Count; c++)
+                    chain.ChainPolicy.ExtraStore.Add(sent[c]);
+                rootKept &= chain.Build(sent[0]);
+                X509ChainElementCollection elements = chain.ChainElements;
+                rootKept &= elements[elements.Count - 1].Certificate.Subject == rootName
+                            && root.Issuer == rootName;
+            }
+            rootKept &= connections.Used == 0;
+        }
+        rootKept &= root.Subject == rootName && root.Issuer == rootName;
+        bool nestedKept = true;
+        Arena.ObjectScope outer;
+        unsafe { outer = connections.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (outer)
+        {
+            X509Certificate2 rsaRoot = X509Certificate2.CreateFromPem(RootPem);
+            X509Certificate2 ecRoot = X509Certificate2.CreateFromPem(RootEPem);
+            Arena.ObjectScope inner;
+            unsafe { inner = connections.OpenObjectScope(); } // SAFETY: no inner objects are kept
+            using (inner)
+            {
+                nestedKept &= rsaRoot.Subject == "CN=Zero Test Root R1, O=Zero Test, C=US";
+                nestedKept &= rsaRoot.Issuer == rsaRoot.Subject;
+                nestedKept &= rsaRoot.GetRSAPublicKey().KeySize == 2048;
+                nestedKept &= ecRoot.Subject.Length > 0 && ecRoot.Issuer == ecRoot.Subject;
+                nestedKept &= ecRoot.GetECDsaPublicKey().KeySize == 256;
+            }
+            nestedKept &= rsaRoot.Subject == "CN=Zero Test Root R1, O=Zero Test, C=US";
+            nestedKept &= rsaRoot.Issuer == rsaRoot.Subject;
+            RSAParameters rsa = rsaRoot.GetRSAPublicKey().ExportParameters(false);
+            nestedKept &= rsa.Modulus.Length == 256 && rsa.Exponent.Length == 3;
+            nestedKept &= ecRoot.Subject.Length > 0 && ecRoot.Issuer == ecRoot.Subject;
+            ECParameters ec = ecRoot.GetECDsaPublicKey().ExportParameters(false);
+            nestedKept &= ec.Q.X.Length == 32 && ec.Q.Y.Length == 32;
+        }
+        nestedKept &= connections.Used == 0;
+
+        // Certificates kept in an arena of their own (loaded once), checked
+        // per connection in scopes on another: what each check makes goes in
+        // the connection's scope, and the certificates' arena doesn't grow.
+        Arena trust = Arena.Create(16 * 1024, "trust");
+        bool trustSame = true;
+        Arena.ObjectScope trusted;
+        unsafe { trusted = trust.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (trusted)
+        {
+            X509Certificate2 trustRoot = X509Certificate2.CreateFromPem(IsrgRootX1Pem);
+            X509Certificate2Collection sent = new X509Certificate2Collection();
+            sent.ImportFromPem(LetsEncryptChainPem);
+            nuint loaded = trust.Used;
+            for (int i = 0; i < 3; i++)
+            {
+                Arena.ObjectScope objects;
+                unsafe { objects = connections.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+                using (objects)
+                {
+                    using X509Chain chain = NewChain(trustRoot, Day(2026, 11, 28));
+                    for (int c = 1; c < sent.Count; c++)
+                        chain.ChainPolicy.ExtraStore.Add(sent[c]);
+                    trustSame &= chain.Build(sent[0]);
+                    trustSame &= trustRoot.Subject == rootName && sent[0].Issuer.Length > 0;
+                    trustSame &= sent[0].GetECDsaPublicKey() != null || sent[0].GetRSAPublicKey() != null;
+                }
+                trustSame &= trust.Used == loaded && connections.Used == 0;
+            }
+        }
+        trustSame &= trust.Used == 0;
+        unsafe { trust.Destroy(); } // SAFETY: nothing from it is kept
+
+        Arena.DebugChecks = false;
+        Check("a lasting root's key and names last", rootKept);
+        Check("outer certificate after a nested scope", nestedKept);
+        Check("certificates' own arena doesn't grow", trustSame);
         unsafe { connections.Destroy(); } // SAFETY: nothing from it is kept
         Section("Memory");
     }
@@ -364,11 +452,13 @@ public static class Program
         Section("Host names");
     }
 
-    static X509Chain NewChain(string rootPem, DateTime at)
+    static X509Chain NewChain(string rootPem, DateTime at) => NewChain(X509Certificate2.CreateFromPem(rootPem), at);
+
+    static X509Chain NewChain(X509Certificate2 root, DateTime at)
     {
         X509Chain chain = new X509Chain();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-        chain.ChainPolicy.CustomTrustStore.Add(X509Certificate2.CreateFromPem(rootPem));
+        chain.ChainPolicy.CustomTrustStore.Add(root);
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
         chain.ChainPolicy.VerificationTime = at;
         return chain;

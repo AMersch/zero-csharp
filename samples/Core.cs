@@ -198,9 +198,76 @@ public static class Program
             nint task = Marshal.AllocCoTaskMem(4);
             Marshal.WriteInt16(task, 2, 'x');
             Check("WriteInt16 with a char", Marshal.ReadInt16(task, 2) == 'x');
+            task = Marshal.ReAllocCoTaskMem(task, 64);
+            Check("ReAllocCoTaskMem keeps data", Marshal.ReadInt16(task, 2) == 'x');
             Check("ReAllocCoTaskMem to 0 frees", Marshal.ReAllocCoTaskMem(task, 0) == 0);
+
+            if (OperatingSystem.IsWindows())
+                CheckWindowsMarshal();
         }
     }
+
+    static void CheckWindowsMarshal()
+    {
+        // SAFETY: each live block is passed to the matching allocator.
+        // Only the atom-aware methods get a value that isn't a pointer.
+        unsafe
+        {
+            nint block = Marshal.ReAllocHGlobal(0, 16);
+            WindowsCheck("LocalFree takes a ReAllocHGlobal block", LocalFree(block) == 0);
+
+            block = LocalAlloc(0, 16);
+            WindowsCheck("LocalAlloc", block != 0);
+            if (block != 0)
+            {
+                Marshal.WriteByte(block, 15, 42);
+                block = Marshal.ReAllocHGlobal(block, 64);
+                WindowsCheck("ReAllocHGlobal keeps a LocalAlloc block's data", Marshal.ReadByte(block, 15) == 42);
+                Marshal.FreeHGlobal(block);
+            }
+
+            CoTaskMemFree(Marshal.StringToCoTaskMemUTF8("héllo"));
+            CoTaskMemFree(Marshal.AllocCoTaskMem(16));
+            Guid id = Guid.Empty;
+            nint text;
+            bool made = StringFromCLSID(&id, &text) == 0 && text != 0;
+            WindowsCheck("StringFromCLSID", made);
+            if (made)
+                Marshal.FreeCoTaskMem(text);
+
+            Marshal.FreeHGlobal(1);
+            Marshal.FreeCoTaskMem(1);
+            WindowsCheck("PtrToStringUTF8 of a Win32 atom", Marshal.PtrToStringUTF8(1) == null);
+        }
+    }
+
+    // A check only Windows runs: a failure is a FAIL line, but it isn't
+    // counted, so every target prints the same section totals.
+    static void WindowsCheck(string name, bool ok)
+    {
+        if (ok)
+            return;
+        s_failures++;
+        s_sectionFailures++;
+        Console.WriteLine($"  FAIL (Windows): {name}");
+    }
+
+#if ZERO_DOTNET
+    const string Kernel = "kernel32.dll";
+    const string Ole = "ole32.dll";
+#else
+    const string Kernel = "*";
+    const string Ole = "*";
+#endif
+
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalAlloc(uint flags, nuint size);
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe void CoTaskMemFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe int StringFromCLSID(Guid* id, nint* text);
 
     static void Section(string section)
     {
@@ -628,8 +695,19 @@ public static class Program
         Check("Abs", Math.Abs(Opaque(-3)) == 3 && Math.Abs(Opaque(-2.5)) == 2.5 && Math.Abs(-7L) == 7);
         Check("Min, Max", Math.Min(Opaque(3), 5) == 3 && Math.Max(Opaque(3), 5) == 5 && Math.Max(Opaque(-1.5), -2.5) == -1.5);
         double nan = Opaque(0.0) / Opaque(0.0);
-        Check("Min and Max of NaN are NaN", Math.Min(nan, 1) != Math.Min(nan, 1) && Math.Max(1, nan) != Math.Max(1, nan));
-        Check("Min, Max: -0 is less than 0, whichever comes first", double.IsNegative(Math.Min(Opaque(0.0), -0.0)) && !double.IsNegative(Math.Max(Opaque(-0.0), 0.0)));
+        Check("Min and Max of NaN are NaN", double.IsNaN(Math.Min(nan, 1)) && double.IsNaN(Math.Min(1, nan))
+            && double.IsNaN(Math.Max(nan, 1)) && double.IsNaN(Math.Max(1, nan)));
+        Check("Min, Max: -0 is less than 0, whichever comes first",
+            double.IsNegative(Math.Min(Opaque(0.0), Opaque(-0.0))) && double.IsNegative(Math.Min(Opaque(-0.0), Opaque(0.0)))
+            && !double.IsNegative(Math.Max(Opaque(0.0), Opaque(-0.0))) && !double.IsNegative(Math.Max(Opaque(-0.0), Opaque(0.0)))
+            // A constant -0 too: RyuJIT on x64 got Min(+0, -0.0) wrong when Min was [Intrinsic].
+            && double.IsNegative(Math.Min(Opaque(0.0), -0.0)) && double.IsNegative(Math.Min(-0.0, Opaque(0.0)))
+            && !double.IsNegative(Math.Max(Opaque(-0.0), 0.0)) && !double.IsNegative(Math.Max(0.0, Opaque(-0.0)))
+            && !double.IsNegative(Math.Max(Opaque(0.0), -0.0)) && !double.IsNegative(Math.Max(-0.0, Opaque(0.0)))
+            // Math's float overloads, which forward to MathF.
+            && float.IsNegative(Math.Min(Opaque(0f), -0f)) && float.IsNegative(Math.Min(-0f, Opaque(0f)))
+            && !float.IsNegative(Math.Max(Opaque(0f), -0f)) && !float.IsNegative(Math.Max(-0f, Opaque(0f)))
+            && float.IsNaN(Math.Min(Opaque(0f) / Opaque(0f), 1f)) && float.IsNaN(Math.Max(1f, Opaque(0f) / Opaque(0f))));
         Check("Clamp", Math.Clamp(Opaque(15), 0, 10) == 10 && Math.Clamp(Opaque(-5), 0, 10) == 0 && Math.Clamp(Opaque(0.5), 0, 1) == 0.5);
         Check("Floor, Ceiling", Math.Floor(Opaque(-1.5)) == -2 && Math.Ceiling(Opaque(-1.5)) == -1 && Math.Floor(Opaque(2.9)) == 2);
         Check("Truncate", Math.Truncate(Opaque(-1.9)) == -1 && Math.Truncate(Opaque(1.9)) == 1);
@@ -640,8 +718,16 @@ public static class Program
 
         Check("Sqrt, Abs", MathF.Sqrt(Opaque(81f)) == 9 && MathF.Abs(Opaque(-1.5f)) == 1.5f);
         Check("Floor, Ceiling, Truncate, Round", MathF.Floor(Opaque(1.5f)) == 1 && MathF.Ceiling(Opaque(1.5f)) == 2 && MathF.Truncate(Opaque(-1.5f)) == -1 && MathF.Round(Opaque(2.5f)) == 2);
-        Check("Min, Max", MathF.Min(Opaque(1f), 2f) == 1 && MathF.Max(Opaque(1f), 2f) == 2);
-        Check("Min, Max: -0 is less than 0, whichever comes first", float.IsNegative(MathF.Min(Opaque(0f), -0f)) && !float.IsNegative(MathF.Max(Opaque(-0f), 0f)));
+        float nanF = Opaque(0f) / Opaque(0f);
+        Check("Min, Max", MathF.Min(Opaque(1f), 2f) == 1 && MathF.Max(Opaque(1f), 2f) == 2
+            && float.IsNaN(MathF.Min(nanF, 1f)) && float.IsNaN(MathF.Min(1f, nanF))
+            && float.IsNaN(MathF.Max(nanF, 1f)) && float.IsNaN(MathF.Max(1f, nanF)));
+        Check("Min, Max: -0 is less than 0, whichever comes first",
+            float.IsNegative(MathF.Min(Opaque(0f), Opaque(-0f))) && float.IsNegative(MathF.Min(Opaque(-0f), Opaque(0f)))
+            && !float.IsNegative(MathF.Max(Opaque(0f), Opaque(-0f))) && !float.IsNegative(MathF.Max(Opaque(-0f), Opaque(0f)))
+            && float.IsNegative(MathF.Min(Opaque(0f), -0f)) && float.IsNegative(MathF.Min(-0f, Opaque(0f)))
+            && !float.IsNegative(MathF.Max(Opaque(-0f), 0f)) && !float.IsNegative(MathF.Max(0f, Opaque(-0f)))
+            && !float.IsNegative(MathF.Max(Opaque(0f), -0f)) && !float.IsNegative(MathF.Max(-0f, Opaque(0f))));
         Check("Pow, Exp, Log", MathF.Pow(Opaque(3f), 2) == 9 && Near(MathF.Log(MathF.Exp(Opaque(2f))), 2));
         Check("Sin, Cos, Tanh", Near(MathF.Sin(Opaque(0f)), 0) && Near(MathF.Cos(Opaque(0f)), 1) && Near(MathF.Tanh(Opaque(0f)), 0));
         Section("MathF");

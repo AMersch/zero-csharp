@@ -27,9 +27,10 @@
 //   0 and drops writes, and its Error says why), so over a TcpClient it never
 //   throws (scripts/tls-interop.sh checks hang-ups). A stream of your own that
 //   throws still ends the program. After the handshake, Read and Write throw
-//   IOException for a record that fails its check or an alert, as .NET's do;
-//   a fatal error leaves the stream unusable. A connection that just ends
-//   reads as 0.
+//   IOException for a record that fails its check or an alert, as .NET's do,
+//   and for a record the NetworkStream couldn't send (a WriteTimeout ran out,
+//   or the connection broke), where .NET's NetworkStream throws; a fatal
+//   error leaves the stream unusable. A connection that just ends reads as 0.
 // - ApplicationProtocols is an array, not a List.
 // - Dispose doesn't send close_notify, as in .NET; ShutdownAsync does.
 // - EnabledSslProtocols may only be None (the default) or include Tls13.
@@ -482,7 +483,8 @@ namespace System.Net.Security
                         update[2] = 0;
                         update[3] = 1;
                         update[4] = 0; // update_not_requested
-                        _records.Write(TlsRecordLayer.Handshake, update);
+                        if (!_records.Write(TlsRecordLayer.Handshake, update))
+                            WriteFailed();
                         NextSecret(_writeSecret);
                         _records.SetWriteKey(_suite, _writeSecret);
                     }
@@ -515,14 +517,26 @@ namespace System.Net.Security
             throw new IOException(string.Concat("SslStream: ", message));
         }
 
-        /// <summary>Encrypts data and sends it, in records of up to 16 KB.</summary>
+        // A record couldn't be sent: the server can't read anything after it.
+        void WriteFailed()
+        {
+            _failure = _records.WriteError;
+            _failureAlert = 0;
+            throw new IOException(FailureMessage());
+        }
+
+        /// <summary>
+        /// Encrypts data and sends it, in records of up to 16 KB. A record the
+        /// connection couldn't take (WriteTimeout, a broken connection) throws
+        /// IOException and leaves the stream unusable, as in .NET.
+        /// </summary>
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             CheckAuthenticated();
             if (_sentClose)
                 throw new IOException("SslStream: written after closing.");
-            if (!buffer.IsEmpty)
-                _records.Write(TlsRecordLayer.ApplicationData, buffer);
+            if (!buffer.IsEmpty && !_records.Write(TlsRecordLayer.ApplicationData, buffer))
+                WriteFailed();
         }
 
         /// <summary>Sends close_notify: the server's reads end, and writing after it throws.</summary>
@@ -532,7 +546,8 @@ namespace System.Net.Security
             if (!_sentClose)
             {
                 _sentClose = true;
-                _records.SendAlert(TlsAlert.CloseNotify);
+                if (!_records.SendAlert(TlsAlert.CloseNotify))
+                    WriteFailed();
             }
             return Task.CompletedTask;
         }

@@ -75,38 +75,17 @@ namespace System
             return negative ? unchecked((long)(0 - product)) : (long)product;
         }
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static int Abs(int value)
-        {
-            if (value < 0)
-            {
-                value = -value;
-                if (value < 0)
-                    ThrowAbsOverflow(); // only the minimum stays negative
-            }
-            return value;
-        }
+        // MinValue has no positive twin in its type: .NET throws
+        // OverflowException for it. `checked` reuses the runtime's overflow
+        // failure (8 bytes on the C64) where a throw with .NET's own message
+        // costs 1.7 KB.
+        public static int Abs(int value) => value < 0 ? checked(-value) : value;
+        public static long Abs(long value) => value < 0 ? checked(-value) : value;
 
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static long Abs(long value)
-        {
-            if (value < 0)
-            {
-                value = -value;
-                if (value < 0)
-                    ThrowAbsOverflow(); // only the minimum stays negative
-            }
-            return value;
-        }
-
-        // Abs and Clamp throw as .NET's do (OverflowException for the
-        // minimum, ArgumentException when min > max) through ThrowHelpers,
-        // not `throw new`: the exception is made only in a program with a
-        // Catch.Run, so where nothing can catch, a check costs a compare and
-        // a call. The messages are short, not .NET's: Abs's is the one
-        // checked arithmetic already has.
-        private static void ThrowAbsOverflow() => ThrowHelpers.ThrowOverflowException();
-
+        // Clamp throws as .NET's does (ArgumentException when min > max)
+        // through ThrowHelpers, not `throw new`: the exception is made only in
+        // a program with a Catch.Run, so where nothing can catch, a check costs
+        // a compare and a call. The message is short, not .NET's.
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void ThrowMinMax() => ThrowHelpers.Fail(RuntimeFailure.Argument, "Math.Clamp: min > max");
 
@@ -129,8 +108,19 @@ namespace System
         // As in .NET, the result is NaN if either argument is, and -0 is less
         // than +0. Written as .NET does: few comparisons, which are library
         // calls on the C64; the sign decides only between equal numbers.
+        // Inlined on native targets, where RyuJIT would otherwise call them.
+        // Not [Intrinsic] as in .NET: the bflat fork's RyuJIT (10.0.0) gets
+        // Min(x, -0.0) wrong on x64 when -0.0 is a constant, giving +0 for
+        // x = +0 (fine on arm64, and in .NET 10's and 11's own JIT). The
+        // bitcode targets (WASM) keep their size-first inlining.
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static double Min(double a, double b)
             => a != b ? (double.IsNaN(a) ? a : a < b ? a : b) : double.IsNegative(a) ? a : b;
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static double Max(double a, double b)
             => a != b ? (double.IsNaN(a) ? a : b < a ? a : b) : double.IsNegative(b) ? a : b;
 
@@ -221,11 +211,15 @@ namespace System
         public const double Tau = 6.283185307179586476925;
 
         public static float Abs(float value) => MathF.Abs(value);
+        public static short Abs(short value) => value < 0 ? checked((short)-value) : value;
+        public static sbyte Abs(sbyte value) => value < 0 ? checked((sbyte)-value) : value;
+#if !WASM
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static short Abs(short value) { if (value == short.MinValue) ThrowAbsOverflow(); return (short)(value < 0 ? -value : value); }
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static sbyte Abs(sbyte value) { if (value == sbyte.MinValue) ThrowAbsOverflow(); return (sbyte)(value < 0 ? -value : value); }
+#endif
         public static float Min(float a, float b) => MathF.Min(a, b);
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static float Max(float a, float b) => MathF.Max(a, b);
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float Clamp(float value, float min, float max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
@@ -458,8 +452,14 @@ namespace System
         public static float Abs(float value) => Platform.fabsf(value);
 
         // As Math.Min and Math.Max: NaN wins, and -0 is less than +0.
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static float Min(float a, float b)
             => a != b ? (float.IsNaN(a) ? a : a < b ? a : b) : float.IsNegative(a) ? a : b;
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static float Max(float a, float b)
             => a != b ? (float.IsNaN(a) ? a : b < a ? a : b) : float.IsNegative(b) ? a : b;
 

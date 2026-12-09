@@ -70,6 +70,9 @@ ok   a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException
 ok   an Exception[] isn't an IComparable<string>[]
 ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
+ok   and so does Math.Abs of int.MinValue, as on .NET
+ok   and of long, short and sbyte MinValue
+ok   while MinValue + 1 gives MaxValue
 ok   a cast to the wrong type throws InvalidCastException
 ok   unboxing uint as int throws InvalidCastException
 ok   unboxing long as an int enum throws InvalidCastException

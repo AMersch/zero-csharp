@@ -127,6 +127,149 @@
     </ProjectReference>
   </ItemGroup>
 
+  <!--
+    Source generators for F#. The F# compiler runs no generators, so an F#
+    project's generators run in a C# zero library the SDK writes for it, in
+    obj/zero-generators/. Generators are what C# would load: ProjectReference
+    or PackageReference with OutputItemType="Analyzer" (for a package, the
+    mark says that it holds a generator; F# can't tell), and Analyzer items.
+    The library has them, the project's AdditionalFiles and RootNamespace,
+    and no code of its own but InternalsVisibleTo for the project. The F#
+    project references it like any C# library, so the generated types are
+    there when fsc compiles, and in every target's program; a project using
+    the F# library gets it too, as it gets the library's own references.
+    The library builds before the F# code, so its generators see only their
+    input files, never the F# types: generators that start from C# code (the
+    JSON and XML serializers') have nothing to work on.
+  -->
+  <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp'">
+    <_ZeroFSharpGeneratorsDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'zero-generators'))</_ZeroFSharpGeneratorsDir>
+    <ZeroFSharpGeneratorsProject>$(_ZeroFSharpGeneratorsDir)$(MSBuildProjectName).Generated.csproj</ZeroFSharpGeneratorsProject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp'">
+    <_ZeroFSharpGenerator Include="@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer'))" />
+    <_ZeroFSharpGeneratorPackage Include="@(PackageReference->WithMetadataValue('OutputItemType', 'Analyzer'))" />
+    <_ZeroFSharpGeneratorDll Include="@(Analyzer)" />
+    <ProjectReference Remove="@(_ZeroFSharpGenerator)" />
+    <PackageReference Remove="@(_ZeroFSharpGeneratorPackage)" />
+    <Analyzer Remove="@(_ZeroFSharpGeneratorDll)" />
+    <!-- dotnet pack (_IsPacking) leaves it out of the package's
+         dependencies: ZeroPackFSharpGenerators packs its dll instead. -->
+    <ProjectReference Include="$(ZeroFSharpGeneratorsProject)" Condition="'@(_ZeroFSharpGenerator)@(_ZeroFSharpGeneratorPackage)@(_ZeroFSharpGeneratorDll)' != ''">
+      <PrivateAssets Condition="'$(_IsPacking)' == 'true'">all</PrivateAssets>
+    </ProjectReference>
+  </ItemGroup>
+  <!-- Before restore walks the references, so the library is restored with
+       the project, and before a build resolves them. (A restore that runs no
+       targets, static graph restore or an editor's, finds no library before
+       the first build has written it.) -->
+  <Target Name="ZeroFSharpGeneratorsProject" BeforeTargets="_GenerateRestoreProjectPathWalk;ResolveProjectReferences;ZeroCheckProjectReferences"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '@(_ZeroFSharpGenerator)@(_ZeroFSharpGeneratorPackage)@(_ZeroFSharpGeneratorDll)' != ''">
+    <PropertyGroup>
+      <!-- The project's frameworks: .NET's too when it builds for .NET as
+           well, through ZeroTargets or its own TargetFrameworks. -->
+      <_ZeroFSharpGeneratorsTfms>$(_ZeroProjectFrameworks)</_ZeroFSharpGeneratorsTfms>
+      <_ZeroFSharpGeneratorsTfms Condition="'$(_ZeroTargetsDotnet)' == 'true'">$(ZeroFramework);$(ZeroDotnetFramework)</_ZeroFSharpGeneratorsTfms>
+      <_ZeroFSharpGeneratorsTfms Condition="'$(_ZeroFSharpGeneratorsTfms)' == '$(ZeroFramework);'">$(ZeroFramework);net11.0</_ZeroFSharpGeneratorsTfms>
+    </PropertyGroup>
+    <!-- What goes into the file: as XML, and escaped so that the library's
+         MSBuild reads the text that is here (WriteLinesToFile unescapes once,
+         so an escape here is doubled). -->
+    <ItemGroup>
+      <_ZeroFSharpGeneratorValue Include="Sdk" Kind="Sdk" Value="$(MSBuildThisFileDirectory)" />
+      <_ZeroFSharpGeneratorValue Include="AssemblyName;RootNamespace;ZeroDotnetTypes;ZeroDotnetFramework" Kind="Property" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'AssemblyName'" Value="$(AssemblyName)" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'RootNamespace'" Value="$(RootNamespace)" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'ZeroDotnetTypes'" Value="$(ZeroDotnetTypes)" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'ZeroDotnetFramework'" Value="$(ZeroDotnetFramework)" />
+      <_ZeroFSharpGeneratorValue Remove="@(_ZeroFSharpGeneratorValue)" Condition="'%(Kind)' == 'Property' and '%(Value)' == ''" />
+      <_ZeroFSharpGeneratorValue Include="@(_ZeroFSharpGenerator->'%(FullPath)')" Kind="ProjectReference" />
+      <_ZeroFSharpGeneratorValue Include="@(_ZeroFSharpGeneratorDll->'%(FullPath)')" Kind="Analyzer" />
+      <_ZeroFSharpGeneratorValue Include="@(AdditionalFiles->'%(FullPath)')" Kind="AdditionalFiles" />
+      <_ZeroFSharpGeneratorValue Include="@(_ZeroFSharpGeneratorPackage)" Kind="PackageReference" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Kind)' != 'Sdk' and '%(Kind)' != 'Property'" Value="%(Identity)" />
+      <_ZeroFSharpGeneratorValue>
+        <Xml>$([System.String]::Copy('%(_ZeroFSharpGeneratorValue.Value)').Replace('%25', '%2525').Replace('%3B', '%253B').Replace('%24', '%2524').Replace('%40', '%2540').Replace('%2A', '%252A').Replace('%3F', '%253F').Replace('&amp;', '&amp;amp;').Replace('&lt;', '&amp;lt;').Replace('&gt;', '&amp;gt;').Replace('&quot;', '&amp;quot;'))</Xml>
+        <XmlVersion>$([System.String]::Copy('%(_ZeroFSharpGeneratorValue.Version)').Replace('&amp;', '&amp;amp;').Replace('&lt;', '&amp;lt;').Replace('&quot;', '&amp;quot;'))</XmlVersion>
+        <XmlPrivateAssets>$([System.String]::Copy('%(_ZeroFSharpGeneratorValue.PrivateAssets)').Replace('&amp;', '&amp;amp;').Replace('&lt;', '&amp;lt;').Replace('&quot;', '&amp;quot;'))</XmlPrivateAssets>
+      </_ZeroFSharpGeneratorValue>
+    </ItemGroup>
+    <PropertyGroup>
+      <_ZeroFSharpGeneratorsSdk>@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'Sdk')->'%(Xml)')</_ZeroFSharpGeneratorsSdk>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroFSharpGeneratorLine Include="&lt;!-- Written by ZeroCSharp.Sdk: the source generators of the F# project two folders up, which the F# compiler can't run. Each build writes it again. --&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Project&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Import Project=&quot;$(_ZeroFSharpGeneratorsSdk)Sdk.props&quot; /&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;PropertyGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;OutputType&gt;Library&lt;/OutputType&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;EnableDefaultItems&gt;false&lt;/EnableDefaultItems&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;IsPackable&gt;false&lt;/IsPackable&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;ZeroFSharpGenerators&gt;true&lt;/ZeroFSharpGenerators&gt;" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'Property')->'&lt;%(Identity)&gt;%(Xml)&lt;/%(Identity)&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="&lt;AssemblyName&gt;%24(AssemblyName).Generated&lt;/AssemblyName&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;TargetFrameworks&gt;$([MSBuild]::Escape('$(_ZeroFSharpGeneratorsTfms)'))&lt;/TargetFrameworks&gt;" Condition="'$(_ZeroFSharpGeneratorsTfms)' != ''" />
+      <_ZeroFSharpGeneratorLine Include="&lt;/PropertyGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;ItemGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'ProjectReference')->'&lt;ProjectReference Include=&quot;%(Xml)&quot; OutputItemType=&quot;Analyzer&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'PackageReference')->'&lt;PackageReference Include=&quot;%(Xml)&quot; Version=&quot;%(XmlVersion)&quot; PrivateAssets=&quot;%(XmlPrivateAssets)&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'Analyzer')->'&lt;Analyzer Include=&quot;%(Xml)&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'AdditionalFiles')->'&lt;AdditionalFiles Include=&quot;%(Xml)&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Compile Include=&quot;InternalsVisibleTo.cs&quot; /&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;/ItemGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Import Project=&quot;$(_ZeroFSharpGeneratorsSdk)Sdk.targets&quot; /&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;/Project&gt;" />
+    </ItemGroup>
+    <!-- Generated classes are mostly internal: the F# project may use them. -->
+    <WriteLinesToFile File="$(_ZeroFSharpGeneratorsDir)InternalsVisibleTo.cs" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(&quot;$(AssemblyName)&quot;)]" />
+    <WriteLinesToFile File="$(ZeroFSharpGeneratorsProject)" Lines="@(_ZeroFSharpGeneratorLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <!-- ZERO026: a package of the project's own with C# analyzers or source
+       generators (analyzers/dotnet/cs/, the restore's assets file says),
+       which in an F# project would do nothing without the mark. -->
+  <Target Name="ZeroFSharpUnmarkedGenerators" AfterTargets="ResolvePackageAssets"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '@(PackageReference)' != '' and Exists('$(ProjectAssetsFile)')">
+    <PropertyGroup>
+      <_ZeroAssetsText>$([System.IO.File]::ReadAllText('$(ProjectAssetsFile)'))</_ZeroAssetsText>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroUnmarkedGenerator Include="@(PackageReference)" Condition="'%(PackageReference.IsImplicitlyDefined)' != 'true' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_ZeroAssetsText)', '(?i)&quot;$([System.Text.RegularExpressions.Regex]::Escape(%(PackageReference.Identity)))/[^&quot;]+&quot;:\s*\{[^{}]*&quot;files&quot;:\s*\[[^\]]*&quot;analyzers/dotnet/(roslyn[^/&quot;]*/)?cs/'))" />
+    </ItemGroup>
+    <Warning Code="ZERO026" Condition="'@(_ZeroUnmarkedGenerator)' != ''"
+             Text="The package %(_ZeroUnmarkedGenerator.Identity) has C# analyzers or source generators, which the F# compiler doesn't run. If it has a generator this project needs, add OutputItemType=&quot;Analyzer&quot; to its PackageReference: the SDK then runs it in a C# library for the project." />
+    <PropertyGroup>
+      <_ZeroAssetsText />
+    </PropertyGroup>
+  </Target>
+  <!-- dotnet pack of an F# library: the generated library's dll goes in
+       lib/<framework>/ beside the library's, which references it. -->
+  <Target Name="ZeroPackFSharpGenerators" BeforeTargets="_GetPackageFiles"
+          DependsOnTargets="ZeroFSharpGeneratorsProject;_ZeroFSharpGeneratorsTfmItems;_ZeroPackFSharpGeneratorsDll"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' == 'Library' and '@(_ZeroFSharpGenerator)@(_ZeroFSharpGeneratorPackage)@(_ZeroFSharpGeneratorDll)' != ''" />
+  <Target Name="_ZeroFSharpGeneratorsTfmItems">
+    <ItemGroup>
+      <_ZeroFSharpGeneratorsTfm Include="$(_ZeroFSharpGeneratorsTfms)" />
+      <_ZeroFSharpGeneratorsTfm Include="$(ZeroFramework)" Condition="'$(_ZeroFSharpGeneratorsTfms)' == ''" />
+    </ItemGroup>
+  </Target>
+  <!-- Once per framework, so each dll goes under its framework's name,
+       wherever the library's output folder is. With one framework, the
+       library is asked as the build made it, with no TargetFramework. -->
+  <Target Name="_ZeroPackFSharpGeneratorsDll" Outputs="%(_ZeroFSharpGeneratorsTfm.Identity)">
+    <PropertyGroup>
+      <_ZeroFSharpGeneratorsTfmNow>%(_ZeroFSharpGeneratorsTfm.Identity)</_ZeroFSharpGeneratorsTfmNow>
+      <_ZeroFSharpGeneratorsTfmProperty Condition="'$(_ZeroFSharpGeneratorsTfms)' != ''">TargetFramework=$(_ZeroFSharpGeneratorsTfmNow)</_ZeroFSharpGeneratorsTfmProperty>
+    </PropertyGroup>
+    <MSBuild Projects="$(ZeroFSharpGeneratorsProject)" Targets="GetTargetPath" Properties="$(_ZeroFSharpGeneratorsTfmProperty)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ZeroFSharpGeneratorsDllNow" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_ZeroFSharpGeneratorsDllNow)" Pack="true" PackagePath="lib/$(_ZeroFSharpGeneratorsTfmNow)/" />
+      <_ZeroFSharpGeneratorsDllNow Remove="@(_ZeroFSharpGeneratorsDllNow)" />
+    </ItemGroup>
+  </Target>
+
   <!-- Like dotnet build -r <rid>: a chosen target's program goes in a folder
        named after it, so programs for several targets sit side by side; the
        default build's goes in the output folder itself. Here, after the project
@@ -184,7 +327,7 @@
        FileWrites: dotnet clean then removes the native program too. -->
   <Target Name="ZeroNativeBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeSources;ZeroNativeObjects;ZeroNativeCommand;ZeroFSharpEntry;ZeroGpuKernels"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeSources;ZeroNativeObjects;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroGpuKernels"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);@(ZeroResolvedLinkLibrary);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroLinkArgsInput);$(ZeroGpuObjects);@(ZeroNativeOwnObject)"
           Outputs="$(ZeroNativeOutput);$(ZeroDebugObject);$(ZeroTraceMap)">
     <!-- NuGet doesn't keep the executable bit; a packages folder that's
@@ -386,6 +529,50 @@
   </Target>
 
   <!--
+    ZERO025: a source's Feature that no [FeatureSwitchDefinition] in the
+    program, its libraries or the SDK's names. The switch would turn nothing on: ILC
+    leaves the call out, the linker the source's routines, and the program
+    runs the C# beside the call without a word (a typo, a rename, a
+    package's targets file out of step with its dll). Only the attribute
+    counts (a switch named in ILLink.Substitutions.xml alone doesn't); the
+    SDK's own assemblies are read too (Zero.DebugChecks). What the link kept
+    isn't checked: a routine the program doesn't call, a library's say, is
+    left out as any unused code is. The names are read again only when an
+    assembly changes (zero-bitcode feature-switches, FeatureSwitches.cs).
+  -->
+  <Target Name="ZeroNativeFeatureCheck" Condition="'$(ZeroBuildsNative)' == 'true'"
+          DependsOnTargets="ZeroNativeSources;ZeroNativeCommand;_ZeroNativeFeatureSwitches">
+    <ReadLinesFromFile File="$(_ZeroFeatureSwitchesFile)" Condition="'@(_ZeroNativeFeature)' != ''">
+      <Output TaskParameter="Lines" PropertyName="_ZeroFeatureSwitchNames" />
+    </ReadLinesFromFile>
+    <!-- Each name of each source's Feature, split and trimmed as for ILC
+         (_ZeroNativeFeature). -->
+    <ItemGroup>
+      <_ZeroNativeFeatureUse Remove="@(_ZeroNativeFeatureUse)" />
+      <_ZeroNativeFeatureUse Include="%(_ZeroNativeSourceHere.Feature)" Source="%(_ZeroNativeSourceHere.Identity)" Condition="'%(_ZeroNativeSourceHere.Feature)' != ''" />
+    </ItemGroup>
+    <Error Code="ZERO025" Condition="'@(_ZeroNativeFeatureUse)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
+           Text="'%(_ZeroNativeFeatureUse.Identity)' (Feature of the ZeroNativeSource '%(_ZeroNativeFeatureUse.Source)') isn't the name of a [FeatureSwitchDefinition] in the program, its libraries or the SDK's: nothing would call the source, and the C# beside the call would run instead." />
+  </Target>
+
+  <Target Name="_ZeroNativeFeatureSwitches" Condition="'$(ZeroBuildsNative)' == 'true' and '@(_ZeroNativeFeature)' != ''"
+          DependsOnTargets="ZeroNativeSources;ZeroNativeCommand;_ZeroNativeFeatureSwitchesFile"
+          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);@(_ZeroFrameworkPath)" Outputs="$(_ZeroFeatureSwitchesFile)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_ZeroFeatureSwitchesFile)'))" />
+    <Exec StandardErrorImportance="high"
+          Command="$(_ZeroBitcode) feature-switches &quot;$(_ZeroFeatureSwitchesFile)&quot; @(IntermediateAssembly->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') @(_ZeroFrameworkPath->'&quot;%(Identity)&quot;', ' ')" />
+  </Target>
+
+  <Target Name="_ZeroNativeFeatureSwitchesFile">
+    <PropertyGroup>
+      <_ZeroFeatureSwitchesFile>$(IntermediateOutputPath)$(ZeroTarget)/feature-switches</_ZeroFeatureSwitchesFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <FileWrites Include="$(_ZeroFeatureSwitchesFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
     The other targets (those bflat links): each source compiled to an object
     by a clang found on this machine, or ZeroClang (zero-bitcode
     native-objects, Desktop.cs), for the link. Again only when a source, a
@@ -481,7 +668,7 @@
 
   <Target Name="ZeroC64Build" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
     <!-- zero-bitcode says why it failed ("doesn't fit in a C64's memory: too
@@ -540,7 +727,7 @@
   -->
   <Target Name="ZeroArmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4')"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput);$(ZeroArmQemuOutput)">
     <PropertyGroup>
@@ -582,6 +769,34 @@
     <Error Condition="'$(_ZeroComptimeOk)' == 'false'" Text="Types marked [Comptime] still have static constructors (ZERO017 above)." />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroArmQemuOutput) (for QEMU: dotnet run)" Condition="'$(ZeroTarget)' == 'pico2'" />
+  </Target>
+
+  <!-- ZERO024 runs even when native compilation was skipped: changing
+       NoWarn or WarningsAsErrors must take effect without recompiling.
+       AfterTargets also runs after a target skipped by its condition, so
+       select the matching build before running the shared check. -->
+  <Target Name="_ZeroFSharpTableCheckNative" AfterTargets="ZeroNativeBuild"
+          Condition="'$(_ZeroBitcodeTarget)' != 'true'" DependsOnTargets="ZeroFSharpTableCheck" />
+  <Target Name="_ZeroFSharpTableCheckC64" AfterTargets="ZeroC64Build"
+          Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'" DependsOnTargets="ZeroFSharpTableCheck" />
+  <Target Name="_ZeroFSharpTableCheckArm" AfterTargets="ZeroArmBuild"
+          Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'" DependsOnTargets="ZeroFSharpTableCheck" />
+  <Target Name="ZeroFSharpTableCheck"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroBuildsNative)' == 'true' and ('$(ZeroOptimizeFor)' != 'None' or '$(_ZeroBitcodeTarget)' == 'true')">
+    <PropertyGroup>
+      <_ZeroTableElf Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).elf</_ZeroTableElf>
+      <_ZeroTableElf Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroArmQemuOutput)</_ZeroTableElf>
+      <_ZeroTableLog Condition="'$(_ZeroBitcodeTarget)' == 'true'">$(ZeroBitcodeDir)bitcode/ilc.log</_ZeroTableLog>
+    </PropertyGroup>
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" ModuleTablesOnly="true"
+                      ComptimeMap="$(ZeroComptimeMap)" ComptimeElf="$(_ZeroTableElf)"
+                      ComptimeAssemblyName="$(_ZeroComptimeAssemblyName)" ComptimeLogFile="$(_ZeroTableLog)" />
+    <ItemGroup>
+      <_ZeroTableReference Include="@(ZeroLibraryReference)" />
+    </ItemGroup>
+    <ZeroFSharpNative Assembly="%(_ZeroTableReference.Identity)" ModuleTablesOnly="true"
+                      ComptimeMap="$(ZeroComptimeMap)" ComptimeElf="$(_ZeroTableElf)" ComptimeLogFile="$(_ZeroTableLog)"
+                      Condition="'@(_ZeroTableReference)' != ''" />
   </Target>
 
   <!-- The framework is the SDK's: a TargetFramework set in the project would
@@ -858,12 +1073,13 @@
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
       <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
-      <!-- The unwind tables go only without the crash trace (StackTraceSupport),
+      <!-- The unwind tables go only without either diagnostic trace
+           (StackTraceSupport or ZeroAllocationReport),
            and not when the program links a C library (ZeroLinkLibrary): lld
            discards .eh_frame from every input of the link, and a static C++
            library needs its own to throw. ZeroUnwindTables=true keeps them,
            false leaves them out even then. -->
-      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>
@@ -876,10 +1092,10 @@
       <ZeroNativeOutput Condition="'$(_ZeroWindows)' == 'true'">$(ZeroNativeOutput).exe</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroNativeOutput).efi</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).prg</ZeroNativeOutput>
-      <!-- StackTraceSupport: the linker's map beside the program, where
+      <!-- StackTraceSupport or ZeroAllocationReport: the linker's map beside the program, where
            zero-bitcode name-trace (and dotnet run, through run-named) finds
            the methods for the offsets of a failing program's trace. -->
-      <ZeroTraceMap Condition="'$(StackTraceSupport)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroTraceTarget)' == 'true'">$(OutDir)$(ZeroTargetFolder)$(AssemblyName).map</ZeroTraceMap>
+      <ZeroTraceMap Condition="('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroTraceTarget)' == 'true'">$(OutDir)$(ZeroTargetFolder)$(AssemblyName).map</ZeroTraceMap>
       <_ZeroTraceMapPath Condition="'$(ZeroTraceMap)' != ''">$([System.String]::Copy('$([System.IO.Path]::GetFullPath('$(ZeroTraceMap)'))').Replace('\', '/'))</_ZeroTraceMapPath>
       <!-- bflat hands its - -ldflags to the linker unquoted, and its response
            file can't carry a quote, so a path with a space would split: the
@@ -1000,6 +1216,8 @@
            host builds Linux programs too. -->
       <_ZeroArg Include="--os linux" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64'" />
       <_ZeroArg Include="--os macos -c" Condition="'$(_ZeroApple)' == 'true'" />
+      <_ZeroArg Include="--feature Zero.Platform.Windows=true" Condition="'$(_ZeroWindows)' == 'true'" />
+      <_ZeroArg Include="--feature Zero.Platform.Windows=false" Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'" />
       <_ZeroArg Include="--target Shared" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroNativeLibrary)' == 'true'" />
       <_ZeroArg Include="--arch x64" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'win-x64'" />
       <_ZeroArg Include="--arch arm64" Condition="'$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-arm64' or '$(_ZeroApple)' == 'true'" />
@@ -1057,6 +1275,8 @@
       <!-- StackTraceSupport (Sdk.props: on in Debug only): anything but true
            leaves out the trace a failing program prints (Environment.FailFast). -->
       <_ZeroArg Include="--feature Zero.Diagnostics.CrashTrace=false" Condition="'$(StackTraceSupport)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <!-- Opt-in heap diagnostics; independent of the failing-program trace. -->
+      <_ZeroArg Include="--feature Zero.Diagnostics.AllocationReport=true" Condition="'$(ZeroAllocationReport)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--ldflags -Map=$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' != 'true' and '$(_ZeroApple)' != 'true'" />
       <_ZeroArg Include="--ldflags /map:$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' == 'true'" />
       <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
@@ -1192,10 +1412,10 @@
     <RunArguments>$(StartArguments)</RunArguments>
     <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
   </PropertyGroup>
-  <!-- With StackTraceSupport (Debug builds), through zero-bitcode run-named:
+  <!-- With StackTraceSupport (Debug builds) or ZeroAllocationReport, through zero-bitcode run-named:
        the program runs with the console as it is, and if it fails, the
        methods of its trace are printed under it, from the link map. -->
-  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and '$(StackTraceSupport)' == 'true' and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
+  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and ('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
     <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; run-named &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)$(ZeroTargetFolder)', '$(AssemblyName).map'))&quot; &quot;$(RunCommand)&quot; $(StartArguments)</RunArguments>
     <RunCommand>$(DOTNET_HOST_PATH)</RunCommand>
     <RunCommand Condition="'$(RunCommand)' == ''">dotnet</RunCommand>
@@ -1218,7 +1438,7 @@
     </PropertyGroup>
     <Error Code="ZERO022" Condition="'$(ZeroTrace)' == ''" Text="Say which file holds the trace: -p:ZeroTrace=crash.txt." />
     <Error Code="ZERO022" Condition="'$(ZeroTrace)' != '' and !Exists('$(ZeroTrace)')" Text="There is no file $(ZeroTrace)." />
-    <Error Code="ZERO022" Condition="!Exists('$(_ZeroNameTraceMap)')" Text="There is no link map at $(_ZeroNameTraceMap): build the program with StackTraceSupport=true (the default in Debug) for $(ZeroTarget) first." />
+    <Error Code="ZERO022" Condition="!Exists('$(_ZeroNameTraceMap)')" Text="There is no link map at $(_ZeroNameTraceMap): build the program with StackTraceSupport=true (the default in Debug) or ZeroAllocationReport=true for $(ZeroTarget) first." />
     <Exec Command="&quot;$(_ZeroNameTraceDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; name-trace &quot;$(_ZeroNameTraceMap)&quot; &quot;$([System.IO.Path]::GetFullPath('$(ZeroTrace)'))&quot;"
           StandardOutputImportance="high" EchoOff="true" />
   </Target>

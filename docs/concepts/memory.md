@@ -76,6 +76,54 @@ strings, which also call `calloc`.
 [Free memory yourself](../how-to/free-memory-yourself.html)). They suit code shared with .NET that already uses them;
 otherwise an arena is the better tool.
 
+## Find where scopes belong
+
+When porting a C# or F# program, start without scopes, then measure which
+call sites keep allocating. Opt in when building:
+
+```bash
+dotnet run -c Release -p:ZeroAllocationReport=true
+```
+
+For repository samples, use `ZERO_ALLOCATION_REPORT=1 ./build.sh <Sample>`,
+then `./run.sh <Sample>`. For bflat directly, pass
+`--feature Zero.Diagnostics.AllocationReport=true` and keep unwind tables.
+
+On normal return from `Main` or `Environment.Exit`, stderr reports the total
+and up to 20 sites, largest first:
+
+```text
+never freed: 64000 bytes in 1000 allocations
+  64000 bytes in 1000 allocations
+at +0x1234 +0x5678
+```
+
+The offsets are return addresses, innermost first, as in crash traces.
+`run.sh` names them using the build's link map; the SDK's `dotnet run`
+names saved traces after the program exits. Caller frames help distinguish
+one allocator used by several loops. Put a scope around a lifetime only
+after checking that no result needs to survive it; the report cannot prove
+where a scope is safe.
+
+Counts are outstanding managed heap allocations, not reachable objects:
+they include intentional long-lived objects and `ObjectAllocator.Lasting()`,
+but exclude arena allocations and collection arrays explicitly freed when
+replaced. Native allocations and objects precomputed by the compiler are
+not counted. Bytes are requested object sizes, without allocator or profiler
+overhead.
+
+The switch is off by default, leaving no profiling code or storage in the
+program. When enabled, each allocation walks the stack, which slows the
+program down, and adds a small native header. A site is the first 16
+frames in the program, zerocore's own way to the memory (`String.Concat`,
+a list growing) included, so two loops that concatenate strings stay two
+sites; a bounded table holds up to 1,024 sites. Further sites share an `other sites` bucket, still included
+in the totals. Inlining and tail calls can hide frames. Names are supported
+on Linux, macOS, Windows, iOS simulator and Android; a missing unwinder
+produces an `unknown call site`. This diagnostic is disabled on the bitcode
+targets (WebAssembly, DOS, C64, X16 and microcontrollers), and does not run
+on .NET, abnormal termination, or native-library unload.
+
 ## Arenas free by lifetime
 
 An arena, `lib/Arena.cs`, hands out memory by moving a pointer forward, and frees everything it handed
@@ -1329,12 +1377,14 @@ program's symbols, and takes the reason from NativeAOT-LLVM's output.
 
 <div class="lang-text" data-lang="fsharp">
 
-F# static values are never worked out while compiling. fsc sets a file's top-level values and its
-types' `static let` values from one startup class for the whole file, and the native compiler won't run
-code that stores into another type's statics. Even `let table = [| 1; 2; 3 |]` is built when the program
-starts. So `[<Comptime>]` on an F# type with static values always fails the build (ZERO017 says "Store
-into other static"). For an F# lookup table that costs nothing at startup, put it in a C# library, as a
-`ReadOnlySpan` property or a `[Comptime]` class.
+Plain F# module array literals can fold in optimized builds: their fields are in the file's startup
+class, whose constructor writes its own statics. A type's `static let` instead uses an `init@` guard
+in another type, which ILC cannot write: `[<Comptime>]` reports ZERO017 ("Store into other static").
+Other initialization in the same file can also prevent its module arrays from folding. ZERO024 warns
+about constant module arrays of 64 or more elements in a startup constructor that did not fold.
+Moving the table to a file of its own, with only constant numeric arrays, makes it fold whatever the
+other files do. Or put the finished data in a C# library as a `ReadOnlySpan` literal property.
+Wrapping an F# array in a span still allocates it.
 
 </div>
 

@@ -26,5 +26,8 @@
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     <!-- Projects list their files explicitly, matching what build.sh compiles. -->
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- dotnet build -p:ZeroTestHooks=true checks the code under ZERO_TEST_HOOKS
+         (lib/'s test hooks and samples/NetworkRaces.cs), as ZERO_TEST_HOOKS=1 ./build.sh builds it. -->
+    <DefineConstants Condition="'$(ZeroTestHooks)' == 'true'">$(DefineConstants);ZERO_TEST_HOOKS</DefineConstants>
   </PropertyGroup>
 </Project>

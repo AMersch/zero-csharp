@@ -541,6 +541,20 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+int raise(int signal)
+{
+    (void)signal;
+    return -1;
+}
+
 // Weak: a board with a timer to wake it does better (arm/rp2350.c sleeps on
 // TIMER0's alarm).
 __attribute__((weak)) int usleep(useconds_t microseconds)

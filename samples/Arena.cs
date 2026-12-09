@@ -399,6 +399,21 @@ public static class Program
                 withinBudget &= budget.AllocArray<byte>(20_000) != null;
         }
 
+        // A loop that keeps a little outside its scope on every pass: the
+        // arena holds 16 bytes more a pass, and its blocks must not grow
+        // faster than that (Save ends a block: the next isn't a size up).
+        Arena kept = Arena.Create(4096, "kept");
+        bool keptSmall = true;
+        for (int round = 0; round < 200; round++)
+        {
+            Arena.Scope temp;
+            unsafe { temp = kept.OpenScope(); } // SAFETY: nothing from inside is used after it.
+            using (temp)
+                kept.AllocArray<byte>(64);
+            keptSmall &= kept.AllocArray<byte>(16) != null;
+        }
+        keptSmall &= kept.Capacity < 64 * 1024 * 1024;
+
         // Arena.Scratch, nested.
         int scratchSum = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
@@ -413,11 +428,11 @@ public static class Program
             return a[99] + inner;
         });
 
-        unsafe { guarded.Destroy(); budget.Destroy(); } // SAFETY: nothing of theirs is used again.
+        unsafe { guarded.Destroy(); budget.Destroy(); kept.Destroy(); } // SAFETY: nothing of theirs is used again.
         Arena.GuardPages = false;
 
         Console.WriteLine();
-        Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, scratch {scratchSum}");
+        Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, loop kept small: {keptSmall}, scratch {scratchSum}");
     }
 
     static int[] s_kept;

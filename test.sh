@@ -92,6 +92,7 @@ SMALL_SAMPLES=(
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallExceptionTrace
     SmallOutOfMemory
     SmallScratchBuffer
     SmallFormatScope
@@ -169,6 +170,7 @@ SAMPLES=(
     Locales
     Sorting
     SortingRoot
+    ExceptionTraceOff
     Keys
     Tensors
     TensorsAvx
@@ -195,7 +197,7 @@ SAMPLES=(
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Faults "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Faults "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Faults "
@@ -791,6 +793,26 @@ run_all() {
             fi
             ;;
     esac
+
+    # A caught exception's StackTrace is the same kind of line: with its
+    # "trace" argument SmallExceptionTrace prints the first one, and the
+    # throw's method must be in it (not only the runtime's throw helpers).
+    if [[ " ${samples[*]} " == *" SmallExceptionTrace "* ]] && [ -n "$symbols" ]; then
+        symbols=${symbols/Guards/SmallExceptionTrace}
+        [[ "$why" != "no "*.map ]] || why=
+        [ -n "$why" ] || [ -e "$symbols" ] || why="no $symbols"
+        status=0
+        if [ -n "$why" ]; then
+            echo "skip SmallExceptionTrace trace names ThrowDeep ($why)"
+        elif out=$("${run[@]}" SmallExceptionTrace trace < /dev/null 2>&1) || status=$?; \
+            [ "$status" = 0 ] && [[ "$out" == *"_Program__ThrowDeep +0x"* ]]; then
+            echo "ok   SmallExceptionTrace trace names ThrowDeep"
+        else
+            echo "FAIL SmallExceptionTrace trace: no line naming ThrowDeep (exit code $status)"
+            echo "$out" | tail -5 | sed 's/^/       /'
+            failures=$((failures + 1))
+        fi
+    fi
 
     # Console.Error writes to standard error, not standard output: with it
     # thrown away, only SmallConsoleError's "out" lines are left. (Where the

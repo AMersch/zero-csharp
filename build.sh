@@ -110,6 +110,7 @@ SMALL_SAMPLES=(
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallExceptionTrace
     SmallOutOfMemory
     SmallScratchBuffer
     SmallFormatScope
@@ -188,6 +189,7 @@ ALL_SAMPLES=(
     Locales
     Sorting
     SortingRoot
+    ExceptionTraceOff
     Keys
     Tensors
     TensorsAvx
@@ -214,7 +216,7 @@ ALL_SAMPLES=(
 # program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Faults "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Faults "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -624,6 +626,8 @@ bflat_flags() {
     case "$1" in
         # The smallest program: no trace when it fails (Environment.FailFast).
         Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
+        # SmallExceptionTrace with tracing off: no buffer, StackTrace null.
+        ExceptionTraceOff) echo --feature Zero.Diagnostics.CrashTrace=false ;;
         # Sorting without the ideograph orders (zerocore's Switches).
         SortingRoot) echo --feature Zero.Globalization.IdeographOrders=false ;;
         # Zero mode has no runtime CPU detection, so SIMD extensions must be part of
@@ -709,8 +713,9 @@ link_map() {
 }
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
-# TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
-# again, built with other flags.
+# TensorsAvx, QueriesAvx and ExceptionTraceOff are samples/Tensors.cs,
+# samples/Queries.cs and samples/SmallExceptionTrace.cs again, built with
+# other flags.
 # Llama compiles its model and tokenizer in as byte literals, generated from
 # models/ into bin/gen/Stories260K.cs (scripts/llama-model-cs.sh).
 sample_sources() {
@@ -720,6 +725,10 @@ sample_sources() {
     fi
     if [ "$1" = QueriesAvx ]; then
         echo samples/Queries.cs
+        return
+    fi
+    if [ "$1" = ExceptionTraceOff ]; then
+        echo samples/SmallExceptionTrace.cs
         return
     fi
     echo "samples/$1.cs"

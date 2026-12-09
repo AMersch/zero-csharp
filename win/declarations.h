@@ -22,6 +22,7 @@ IMPORT Handle GetStdHandle(u32 which);
 IMPORT int WriteFile(Handle file, const void *buffer, u32 count, u32 *written, void *overlapped);
 IMPORT int ReadFile(Handle file, void *buffer, u32 count, u32 *read, void *overlapped);
 IMPORT u32 GetLastError(void);
+IMPORT void SetLastError(u32 error);
 IMPORT int GetConsoleMode(Handle console, u32 *mode);
 IMPORT u32 GetFileType(Handle file);
 IMPORT int ReadConsoleW(Handle console, wchar *buffer, u32 count, u32 *read, void *control);

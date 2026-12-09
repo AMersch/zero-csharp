@@ -3133,7 +3133,7 @@ public ref struct OrderSource<T, TSource, TLevels> : ISeqSource<T>
     {
         get
         {
-            unsafe { return _items.Get(_order[_index]); } // SAFETY: MoveNext kept _index below _items.Count, _order's length
+            return Ordering.At(_items, _order, _index, _items.Count);
         }
     }
 
@@ -3247,7 +3247,7 @@ public ref struct TopSource<T, TSource, TLevels> : ISeqSource<T>
     {
         get
         {
-            unsafe { return _items.Get(_order[_index]); } // SAFETY: MoveNext kept _index below _end, _order's length
+            return Ordering.At(_items, _order, _index, _end);
         }
     }
 
@@ -3350,6 +3350,20 @@ static class Ordering
     }
 
     internal static void OutOfMemory() => throw new OutOfMemoryException();
+
+    // Current: the item at the index-th of the end positions in order, with
+    // the checks ArenaList.Get makes: the list first (Arena.DebugChecks: its
+    // arena not reset or restored since), then the index, so that order is
+    // read only where it holds positions (Current before MoveNext, or after
+    // it returned false, stops the program).
+    internal static T At<T>(ArenaList<T> items, int* order, int index, int end) where T : unmanaged
+    {
+        ReadOnlySpan<T> span;
+        unsafe { span = items.AsSpan(); } // SAFETY: only read here, while the list isn't changed
+        if ((uint)index >= (uint)end)
+            Environment.FailFast("ArenaList: index out of range");
+        unsafe { return span[order[index]]; } // SAFETY: order holds end positions (none when end is 0), each below items.Count
+    }
 }
 
 /// <summary>Join's source: each item with each inner item whose key is equal.</summary>

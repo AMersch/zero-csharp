@@ -6,8 +6,10 @@
 # because fallbacks live under #if WASM, LLP64 and the rest. The host build
 # is proved with 32- and 64-bit native ints, the others with their own.
 #
+# The F# specs (specs-fs/) are built once, against .NET, as "fsharp".
+#
 # Usage:  scripts/prove/check.sh [spec]   (one spec by name, or all)
-# Env:    PROVE_VARIANTS  only these zerocore builds ("host c64"; default all)
+# Env:    PROVE_VARIANTS  only these builds ("host c64 fsharp"; default all)
 #         PROVE_TIMEOUT   seconds Z3 gets per question (default 300; out of
 #                        time counts as a failure)
 # Needs:  the .NET 10 SDK (or newer) and z3 on PATH, or in $Z3
@@ -42,7 +44,7 @@ while read -r variant defines widths; do
     [ "$defines" = - ] && defines=
     out=$work/$variant
     dotnet build "$here/specs/Specs.csproj" -o "$out" -v quiet -nologo \
-        "-p:DefineConstants=DEBUG%3BTRACE${defines:+%3B$defines}" > "$work/specs.log" 2>&1 \
+        "-p:DefineConstants=DEBUG%3BTRACE%3BCONTRACTS_FULL${defines:+%3B$defines}" > "$work/specs.log" 2>&1 \
         || { cat "$work/specs.log"; exit 2; }
     echo "== zerocore for $variant${defines:+ ($defines)}"
     ran=$((ran + 1))
@@ -57,6 +59,17 @@ c64 WASM%3BC64%3BMOS6502 32
 arm WASM%3BINTERRUPTS%3BNO_MODULE_INITIALIZERS 32
 cx16 WASM%3BMOS6502%3BNO_MODULE_INITIALIZERS 32
 VARIANTS
+# The F# specs, against .NET (no zerocore inside): once, as "fsharp".
+if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "${1:-}" ] || grep -qw -- "$1" "$here"/specs-fs/*.fs; }; then
+    mkdir "$work/fs"
+    cp "$here"/specs-fs/*.fs "$here"/specs-fs/*.fsproj "$work/fs/"
+    dotnet build "$work/fs/Specs.fsproj" -c Release -o "$work/fs/out" -v quiet -nologo > "$work/fs.log" 2>&1 \
+        || { cat "$work/fs.log"; exit 2; }
+    echo "== F#"
+    ran=$((ran + 1))
+    PROVE_ONLY=${1:-} PROVE_WIDTHS=64 dotnet "$work/out/Prove.dll" "$z3" \
+        "$work/fs/out/Helpers.dll" "$work/fs/out/Specs.dll" || status=1
+fi
 # Leave zerocore's editor build as it was.
 dotnet build "$here/specs/Specs.csproj" -v quiet -nologo > /dev/null 2>&1 || true
 # A misspelled PROVE_VARIANTS must not pass by checking nothing.

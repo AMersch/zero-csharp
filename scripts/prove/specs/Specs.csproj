@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Specs.cs" />
+    <Compile Include="Contracts.cs" />
     <ProjectReference Include="../../../zerocore/ZeroCore.csproj" />
   </ItemGroup>
 </Project>

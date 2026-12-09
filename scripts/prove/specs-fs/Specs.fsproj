@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- F# specs. check.sh builds this outside the repository, against .NET:
+       the prover reads its IL, and .NET's Contract is the same API. -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <DefineConstants>$(DefineConstants);CONTRACTS_FULL</DefineConstants>
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Contracts.fs" />
+    <ProjectReference Include="Helpers.fsproj" />
+  </ItemGroup>
+</Project>

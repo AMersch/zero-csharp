@@ -656,6 +656,20 @@ test_native_source() {
         echo "     (no clang: the host's C and assembly not built)"
     else
         if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
+        # A Feature no [FeatureSwitchDefinition] names (ZERO025), twice: a
+        # failed build is no up-to-date one.
+        for attempt in 1 2; do
+            if run_in "$dir" nativesource-mismatch-host build -p:EveryTarget=true -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the host build with a misspelled feature worked"; return; fi
+            if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO025 for the host build"; return; fi
+        done
+        # A program that doesn't call the source: no error, the link leaves it out.
+        if ! run_in "$dir" nativesource-nocall build -p:EveryTarget=true -p:NoCall=true; then fail "$name" "the host build that doesn't call the source failed"; return; fi
+        if [ "$("$exe")" != "answer: none" ]; then fail "$name" "the host program that doesn't call the source printed: $("$exe")"; return; fi
+        if ! run_in "$dir" nativesource-every-recover build -p:EveryTarget=true; then fail "$name" "the host build after the misspelled feature failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C again: $("$exe")"; return; fi
+        # Two names, one with a space after it, one the SDK's: as ILC gets them.
+        if ! run_in "$dir" nativesource-two-features build -p:EveryTarget=true -p:TwoFeatures=true; then fail "$name" "the host build with two feature names failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program with two feature names didn't answer from its C: $("$exe")"; return; fi
         # Only a header changes: the program is built again, with it.
         cp "$dir/include/answer.h" "$WORK/nativesource-answer.h"
         echo '#define OFFSET 12' > "$dir/include/answer.h"
@@ -721,6 +735,10 @@ test_native_source() {
     else
         echo "     (no qemu-system-arm: the microcontroller programs built, not run)"
     fi
+    # After the header and .incbin checks, which a build here would weaken.
+    if run_in "$dir" nativesource-mismatch-r4 build -p:ZeroTarget=r4 -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the r4 build with a misspelled feature worked"; return; fi
+    if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO025 for r4"; return; fi
+    if ! run_in "$dir" nativesource-nocall-r4 build -p:ZeroTarget=r4 -p:NoCall=true; then fail "$name" "the r4 build that doesn't call the source failed"; return; fi
     if ! c64_usable; then
         echo "     (this host doesn't build for the C64 and the X16)"
         pass "$name"
@@ -730,6 +748,8 @@ test_native_source() {
         if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
+        if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
+        if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO025 for $target"; return; fi
     done
     # Only the file the assembly .includes changes: the C64 program is built again.
     echo 'ANSWER = 91' > "$dir/answer.inc"

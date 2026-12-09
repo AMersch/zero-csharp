@@ -174,9 +174,43 @@ public static class Program
             nestedKept &= ec.Q.X.Length == 32 && ec.Q.Y.Length == 32;
         }
         nestedKept &= connections.Used == 0;
+
+        // Certificates kept in an arena of their own (loaded once), checked
+        // per connection in scopes on another: what each check makes goes in
+        // the connection's scope, and the certificates' arena doesn't grow.
+        Arena trust = Arena.Create(16 * 1024, "trust");
+        bool trustSame = true;
+        Arena.ObjectScope trusted;
+        unsafe { trusted = trust.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+        using (trusted)
+        {
+            X509Certificate2 trustRoot = X509Certificate2.CreateFromPem(IsrgRootX1Pem);
+            X509Certificate2Collection sent = new X509Certificate2Collection();
+            sent.ImportFromPem(LetsEncryptChainPem);
+            nuint loaded = trust.Used;
+            for (int i = 0; i < 3; i++)
+            {
+                Arena.ObjectScope objects;
+                unsafe { objects = connections.OpenObjectScope(); } // SAFETY: nothing made inside is kept
+                using (objects)
+                {
+                    using X509Chain chain = NewChain(trustRoot, Day(2026, 11, 28));
+                    for (int c = 1; c < sent.Count; c++)
+                        chain.ChainPolicy.ExtraStore.Add(sent[c]);
+                    trustSame &= chain.Build(sent[0]);
+                    trustSame &= trustRoot.Subject == rootName && sent[0].Issuer.Length > 0;
+                    trustSame &= sent[0].GetECDsaPublicKey() != null || sent[0].GetRSAPublicKey() != null;
+                }
+                trustSame &= trust.Used == loaded && connections.Used == 0;
+            }
+        }
+        trustSame &= trust.Used == 0;
+        unsafe { trust.Destroy(); } // SAFETY: nothing from it is kept
+
         Arena.DebugChecks = false;
         Check("a lasting root's key and names last", rootKept);
         Check("outer certificate after a nested scope", nestedKept);
+        Check("certificates' own arena doesn't grow", trustSame);
         unsafe { connections.Destroy(); } // SAFETY: nothing from it is kept
         Section("Memory");
     }

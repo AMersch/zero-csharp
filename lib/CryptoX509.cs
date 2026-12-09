@@ -84,9 +84,12 @@ public sealed class X509Certificate2 : X509Certificate
     internal bool HasUnsupportedCriticalExtension;
     internal bool HasNameConstraints, NameConstraintsReadable;
 
-    // Only heap certificates cache these: an arena's allocator does not
-    // distinguish nested marks, so a scoped certificate cannot safely cache
-    // an object made on first use inside a nested scope on the same arena.
+    // Made on first use. A certificate on the heap (made outside every object
+    // scope, as the system roots are) keeps them, made on the heap too. One in
+    // an arena makes them again on each use, in the caller's scope: kept, they
+    // could land above a nested scope's mark on that arena and be freed with
+    // it; made in the certificate's arena from another, they would pile up
+    // there (or be made by another thread in this one's arena).
     RSA _rsa;
     ECDsa _ecdsa;
     bool _keyLoaded;
@@ -464,8 +467,7 @@ public sealed class X509Certificate2 : X509Certificate
         get
         {
             if (!_home.IsHeap)
-                using (_home.Enter())
-                    return DistinguishedName.Format(SubjectEncoded);
+                return DistinguishedName.Format(SubjectEncoded);
             if (_subject == null)
                 using (_home.Enter())
                     _subject = DistinguishedName.Format(SubjectEncoded);
@@ -479,8 +481,7 @@ public sealed class X509Certificate2 : X509Certificate
         get
         {
             if (!_home.IsHeap)
-                using (_home.Enter())
-                    return DistinguishedName.Format(IssuerEncoded);
+                return DistinguishedName.Format(IssuerEncoded);
             if (_issuer == null)
                 using (_home.Enter())
                     _issuer = DistinguishedName.Format(IssuerEncoded);
@@ -556,26 +557,39 @@ public sealed class X509Certificate2 : X509Certificate
             ecdsa = _ecdsa;
             return;
         }
+        if (!_home.IsHeap)
+        {
+            MakeKey(out rsa, out ecdsa);
+            return;
+        }
         using (_home.Enter())
         {
-            rsa = RSA.Create();
-            ecdsa = null;
-            if (rsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
-            {
-                if (_home.IsHeap)
-                    _rsa = rsa;
-            }
-            else
-            {
-                rsa = null;
-                ecdsa = ECDsa.Create();
-                if (!ecdsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
-                    ecdsa = null;
-                if (_home.IsHeap)
-                    _ecdsa = ecdsa;
-            }
-            if (_home.IsHeap)
-                System.Threading.Volatile.Write(ref _keyLoaded, true);
+            MakeKey(out rsa, out ecdsa);
+            _rsa = rsa;
+            _ecdsa = ecdsa;
+        }
+        System.Threading.Volatile.Write(ref _keyLoaded, true);
+    }
+
+    // The key, RSA or ECDSA as the SubjectPublicKeyInfo's algorithm says; null
+    // for one this can't read.
+    void MakeKey(out RSA rsa, out ECDsa ecdsa)
+    {
+        rsa = null;
+        ecdsa = null;
+        DerReader spki = new DerReader(SubjectPublicKeyInfo).ReadSequence();
+        ReadOnlySpan<byte> algorithm = spki.ReadSequence().ReadOid();
+        if (DerReader.Same(algorithm, Oids.RsaEncryption))
+        {
+            RSA key = RSA.Create();
+            if (key.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+                rsa = key;
+        }
+        else if (DerReader.Same(algorithm, Oids.EcPublicKey))
+        {
+            ECDsa key = ECDsa.Create();
+            if (key.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+                ecdsa = key;
         }
     }
 

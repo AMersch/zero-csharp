@@ -5,6 +5,8 @@
 # allowed.txt for the exceptions and why each is fine.
 #
 # Usage:  scripts/no-alloc/check.sh [bin]   (default: bin, after ./build.sh)
+#         scripts/no-alloc/check.sh --summary <payload>
+#                 writes <payload>/no-alloc-summary.txt for the SDK's ZERO026
 #         scripts/no-alloc/check.sh --self-test
 #                 builds test/Cases.cs and checks that exactly the reports in
 #                 test/expected.txt come out
@@ -13,7 +15,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 bin=${1:-$root/bin}
-[ "$bin" = --self-test ] && bin=
+case "$bin" in --self-test|--summary) bin= ;; esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -32,6 +34,19 @@ cat > "$work/NoAlloc.csproj" <<'PROJ'
 </Project>
 PROJ
 dotnet build "$work" -c Release -o "$work/out" -v quiet -nologo > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 2; }
+
+# The SDK's summary (Summary.cs): what a program's handler calls in the
+# payload's zerocore (the microcontrollers'), lib/ and F# libraries.
+if [ "${1:-}" = --summary ]; then
+    payload=${2:?--summary needs the payload directory}
+    fsharp=()
+    for dll in "$payload"/ref/FSharp.*.dll "$payload"/ref/Thoth.Json.dll; do
+        [ -f "$dll" ] && fsharp+=("$dll")
+    done
+    dotnet "$work/out/NoAlloc.dll" --summary "$payload/no-alloc-summary.txt" \
+        "$payload/native/arm/System.Private.CoreLib.dll" "$payload/ref/BflatLib.dll" ${fsharp[@]+"${fsharp[@]}"}
+    exit $?
+fi
 
 if [ "${1:-}" = --self-test ]; then
     dotnet build "$here/test/Cases.csproj" -v quiet -nologo > "$work/cases.log" 2>&1 || { cat "$work/cases.log"; exit 2; }

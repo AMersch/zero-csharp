@@ -38,6 +38,7 @@
 // that interrupted a malloc would hang instead of ending the program.
 //
 // Usage: dotnet run -- <allowed.txt> <assembly.dll> ...
+//        dotnet run -- --summary <out.txt> <assembly.dll> ...   (Summary.cs)
 // Exit code 1 if something is reported or allowed.txt has a line that no
 // longer matches. Lines: `report # why`; a report ending in "..." matches
 // every report that starts with the rest.
@@ -49,7 +50,17 @@ using System.Reflection.Metadata.Ecma335;
 if (args.Length < 2)
 {
     Console.Error.WriteLine("usage: <allowed.txt> <assembly.dll> ...");
+    Console.Error.WriteLine("       --summary <out.txt> <assembly.dll> ...   (the SDK's, see Summary.cs)");
     return 2;
+}
+if (args[0] == "--summary")
+{
+    var summaryWorld = new World(args.Skip(2).Select(path => new Module(path)).ToList());
+    summaryWorld.ComputeSummaries();
+    List<string> lines = new NoAlloc(summaryWorld, strictThrows: false).Summary();
+    File.WriteAllLines(args[1], lines);
+    Console.WriteLine($"{lines.Count} methods, {lines.Count(l => l.Split('\t')[1] != "-")} that allocate, wait or can't be seen: {args[1]}");
+    return 0;
 }
 var allowed = ReadAllowed(args[0]);
 if (allowed is null)
@@ -107,7 +118,7 @@ static Dictionary<string, string> ReadAllowed(string path)
 }
 
 // What a method does that it must not, directly or through a callee.
-sealed class NoAlloc
+sealed partial class NoAlloc
 {
     readonly World _world;
     // Per method: the first direct reason of each kind, and its callees.
@@ -145,15 +156,30 @@ sealed class NoAlloc
         "ZeroFiberSwitch",
     };
 
-    public NoAlloc(World world) => _world = world;
+    // Whether a throw's path counts what it allocates, or code it can't
+    // see, as a wait. The check does; the SDK's summary (ZERO026) doesn't
+    // yet: every bounds check's failure makes its exception (issue #450),
+    // which would make nearly every method of lib/ "may wait".
+    readonly bool _strictThrows;
 
-    public SortedSet<string> Run()
+    public NoAlloc(World world, bool strictThrows = true)
+    {
+        _world = world;
+        _strictThrows = strictThrows;
+    }
+
+    void Analyze()
     {
         foreach (Module m in _world.Modules)
             foreach (MethodDefinitionHandle h in m.Reader.MethodDefinitions)
                 _direct[new MethodRef(m, h)] = Scan(m, h);
         Close(_allocates, d => d.Alloc ?? d.Unseen, throws: false);
-        Close(_waits, d => d.Wait ?? d.Unseen ?? d.ThrowUnseen ?? d.ThrowAlloc, throws: true);
+        Close(_waits, d => d.Wait ?? d.Unseen ?? (_strictThrows ? d.ThrowUnseen ?? d.ThrowAlloc : null), throws: true);
+    }
+
+    public SortedSet<string> Run()
+    {
+        Analyze();
 
         var found = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var (root, (noAlloc, noLock)) in Roots())
@@ -181,7 +207,7 @@ sealed class NoAlloc
                 if (does.ContainsKey(m))
                     continue;
                 foreach (MethodRef callee in throws ? d.Callees.Concat(d.ThrowCallees) : d.Callees)
-                    if (does.ContainsKey(callee) || (throws && d.ThrowCallees.Contains(callee) && _allocates.ContainsKey(callee)))
+                    if (does.ContainsKey(callee) || (throws && _strictThrows && d.ThrowCallees.Contains(callee) && _allocates.ContainsKey(callee)))
                     {
                         does[m] = (null, callee);
                         changed = true;
@@ -279,6 +305,11 @@ sealed class NoAlloc
                         d.Alloc ??= $"new {m.TypeName(MetadataTokens.EntityHandle(i.Token))}[]";
                     continue;
                 case 0x8C: // box
+                    // Compared with null and dropped (`default(T) == null`):
+                    // the compilers never make that box.
+                    if (n + 1 < il.Length && (il[n + 1].Op is 0x2C or 0x2D or 0x39 or 0x3A
+                        || il[n + 1].Op == 0x14 && n + 2 < il.Length && il[n + 2].Op is 0xFE01 or 0xFE03 or 0x3B or 0x40 or 0x2E or 0x33))
+                        continue;
                     if (throws)
                         d.ThrowAlloc ??= $"box {m.TypeName(MetadataTokens.EntityHandle(i.Token))} on a throw's path (malloc may wait for a lock)";
                     else

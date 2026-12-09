@@ -1,7 +1,8 @@
 // Test: Seq's OrderBy, OrderByDescending and OrderBy(...).Take(n),
 // sized for a small machine. Queries.cs checks more and doesn't fit in a
 // Commodore 64 (./build.sh --c64). The answers are .NET 11's.
-// It runs on every target. Exit code = number of failed checks.
+// It runs on every target but the Commander X16, where it hasn't been
+// tried yet (it isn't in CX16_SAMPLES). Exit code = number of failed checks.
 // Build: ./build.sh SmallOrdering
 
 using System;

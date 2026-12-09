@@ -322,7 +322,7 @@ for (int round = 0; round < 1000; round++)
     // Each run copies the items into the arena: reset it after.
     top += s_sales.AsQuery()
         .OrderByDescending(sorting, static o => o.Amount)
-        .Select(static o => o.Amount).Take(1).Sum();
+        .Take(1).Select(static o => o.Amount).Sum();
     unsafe { sorting.Reset(); } // SAFETY: nothing from it is kept
 }
 ```

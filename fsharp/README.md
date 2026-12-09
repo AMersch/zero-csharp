@@ -49,6 +49,8 @@ the generated startup class, not the public module.
 **ZERO024** warns about constant module array literals of **64 elements or
 more** when compiler output or the linked program shows their startup
 constructor could not fold. It names the binding and its source location.
+A constant array in a class's `static let` gets its own message: it can't
+fold in any file, so the fix is a module-level `let` or a C# span.
 Folded tables, smaller arrays, function-local arrays, and computed arrays
 are not reported. The check recognizes RVA literals and direct constant
 element stores, not arbitrary initializer code. It runs with the native

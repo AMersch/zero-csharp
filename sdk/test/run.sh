@@ -4049,7 +4049,7 @@ EOF
 # F# literal tables warn without [Comptime] if their startup doesn't fold.
 # The same data in a C# span property needs no startup allocation.
 test_fsharp_tables() {
-    local name="F# constant module tables" dir config out i binding
+    local name="F# constant module tables" dir config out i binding map
     can_build "$name" || return
     dir=$(fixture fstables)
     if ! run_in "$dir" fstables-folded build -c Release; then fail "$name" "plain literal build failed"; return; fi
@@ -4077,7 +4077,11 @@ test_fsharp_tables() {
     # folds, though Program.fs still writes at startup.
     if ! run_in "$dir" fstables-file build -c Release -p:TableEffect=true -p:TableFile=true; then fail "$name" "own-file build failed"; return; fi
     if grep -q 'ZERO024' "$LOG"; then fail "$name" "a table in its own file warned"; return; fi
-    if grep -q 'StartupCode_fstables___Data___cctor' "$dir"/obj/Release/"$TFM"/zero-native.*.map.xml; then
+    map=$(ls "$dir"/obj/Release/"$TFM"/zero-native.*.map.xml 2> /dev/null | head -1)
+    if [ -z "$map" ] || ! grep -q 'StartupCode_fstables___Program___cctor' "$map"; then
+        fail "$name" "no map of the own-file program to check"; return
+    fi
+    if grep -q 'StartupCode_fstables___Data___cctor' "$map"; then
         fail "$name" "a table in its own file didn't fold"; return
     fi
     out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
@@ -4100,7 +4104,9 @@ test_fsharp_tables() {
         for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
         printf '|]\nlet computed = Array.init 64 id\nlet dynamic = [|'
         for ((i = 0; i < 64; i++)); do printf 'local().Length; '; done
-        printf '|]\n'
+        printf '|]\ntype Holder() =\n    static let held = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\n    static member Held = held\n'
     } > "$dir/Cases.fs"
     for config in Release; do
         if ! run_in "$dir" "fstables-cases-$config" build -c "$config" -p:TableSpan=true -p:TableCases=true; then
@@ -4111,6 +4117,10 @@ test_fsharp_tables() {
                 fail "$name" "no warning for $binding ($config)"; return
             fi
         done
+        # A class's static let can't fold in any file: its own message.
+        if ! grep -q 'warning ZERO024: Cases.Holder.*64 elements in a type.s static let' "$LOG"; then
+            fail "$name" "no static let warning ($config)"; return
+        fi
         if grep -q 'ZERO024: Cases\.\(small\|local\|computed\|dynamic\)' "$LOG"; then
             fail "$name" "warned about a small, local, or computed array ($config)"; return
         fi

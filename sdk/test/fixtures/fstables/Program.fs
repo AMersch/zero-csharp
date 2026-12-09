@@ -41,7 +41,7 @@ let main _ =
 #if TABLE_CASES
     if Cases.small.Length <> 63 || Cases.cutoff.[63] <> 63 ||
        Cases.strings.[63] <> "63" || Cases.computed.[63] <> 63 ||
-       Cases.dynamic.[63] <> 64 then
+       Cases.dynamic.[63] <> 64 || Cases.Holder.Held.[63] <> 63 then
         failwith "table cases"
 #endif
     let mutable sum = 0

@@ -631,15 +631,13 @@ public class ZeroFSharpNative : Task
     {
         HashSet<int> marked = AttributeParents("ComptimeAttribute");
         if (marked.Count == 0 && !ModuleTablesOnly) return;
-        // ZERO024 looks only at F#'s startup classes: a C# library has none,
-        // and then the program's map isn't read for it.
-        if (ModuleTablesOnly)
-        {
-            bool startup = false;
-            for (int type = 1; type <= _rows[TypeDef] && !startup; type++)
-                startup = Str(Cell(TypeDef, type, 2)).StartsWith("<StartupCode$");
-            if (!startup) return;
-        }
+        // F#'s startup classes: the only types ZERO024 looks at (a C# library
+        // has none, and then the program's map isn't read for it), and what
+        // tells ZERO017's hint an F# assembly from a C# one.
+        var startup = new HashSet<int>();
+        for (int type = 1; type <= _rows[TypeDef]; type++)
+            if (IsStartupClass(type)) startup.Add(type);
+        if (ModuleTablesOnly && startup.Count == 0) return;
         var compiled = new HashSet<string>();
         IEnumerable<string> names;
         if (!string.IsNullOrEmpty(ComptimeElf))
@@ -648,7 +646,9 @@ public class ZeroFSharpNative : Task
             // A program without a symbol table (stripped, or not an ELF file)
             // can't show which static constructors are left: say so, and
             // still report the types ILC's output gives a reason for.
-            if (symbols.Count == 0)
+            // ZERO024 alone (no [Comptime] type) says nothing here: a program
+            // that never asked for the check needn't hear it was partial.
+            if (symbols.Count == 0 && !ModuleTablesOnly)
                 Log.LogWarning(null, "ZERO023", null, ComptimeElf, 0, 0, 0, 0,
                     "[Comptime] was only partly checked: " + Path.GetFileName(ComptimeElf) + " has no symbol table to read,"
                     + " so only the types the native compiler's output names are reported.");
@@ -701,18 +701,20 @@ public class ZeroFSharpNative : Task
         var runtimeInitializers = new Dictionary<int, string>();
         for (int type = 1; type <= _rows[TypeDef]; type++)
         {
+            // Only the types asked about: this runs on every optimized build.
+            if (ModuleTablesOnly ? !startup.Contains(type) : !marked.Contains(type << 5 | 3)) continue;
             string runtimeName = RuntimeTypeName(type).Replace("\\", "");
             string key = "[" + logAssembly + "]" + runtimeName;
             string reason = null;
             foreach (KeyValuePair<string, string> entry in reasons)
-                if (entry.Key == key || entry.Key.StartsWith(key + "<")) { reason = entry.Value; break; }
+                if (entry.Key == key || entry.Key.StartsWith(key + "<", StringComparison.Ordinal)) { reason = entry.Value; break; }
             string prefix = Mangle(logAssembly) + "_" + Mangle(runtimeName);
             bool kept = compiled.Contains(prefix);
             foreach (string name in compiled)
-                if (!kept && name.StartsWith(prefix + "<") && name.EndsWith(">")) kept = true;
+                if (!kept && name.StartsWith(prefix + "<", StringComparison.Ordinal) && name.EndsWith(">", StringComparison.Ordinal)) kept = true;
             if (reason == null && !kept) continue;
             runtimeInitializers[type] = reason;
-            if (ModuleTablesOnly || !marked.Contains(type << 5 | 3)) continue;
+            if (ModuleTablesOnly) continue;
             // Where: the static constructor's first line, or (F#, whose
             // static constructors have none) the type's first method that has one.
             string file = Assembly;
@@ -724,7 +726,7 @@ public class ZeroFSharpNative : Task
                     if (_methodOwner[m] != type || (MethodName(m) == ".cctor") != (pass == 0)) continue;
                     if (pdb == null || !pdb.Locate(m, 0, out file, out line, out column)) { file = Assembly; line = 0; column = 0; }
                 }
-            string hint = reason != null ? ComptimeHint(reason, string.IsNullOrEmpty(ComptimeLogFile)
+            string hint = reason != null ? ComptimeHint(reason, startup.Count > 0, string.IsNullOrEmpty(ComptimeLogFile)
                 ? "bflat's verbose output" : "NativeAOT-LLVM's output (" + ComptimeLogFile + ")") : null;
             Log.LogError(null, "ZERO017", null, file, line, column, 0, 0,
                 runtimeName.Replace("+", ".") + " is marked [Comptime], but the native compiler couldn't work out its statics"
@@ -783,7 +785,7 @@ public class ZeroFSharpNative : Task
     // What ILC's reason means and what to do, for the ones that come up, or
     // null. ILC's own words are kept after it in the message. output: where
     // ILC's reasons are to be read, for the nested-type hint.
-    private static string ComptimeHint(string reason, string output)
+    private static string ComptimeHint(string reason, bool fsharp, string output)
     {
         foreach (string op in new[] { "'xor'", "'shr'", "'shr_un'", "'not'" })
             if (reason.Contains("opcode " + op))
@@ -795,6 +797,9 @@ public class ZeroFSharpNative : Task
         if (reason.Contains("Extern method"))
             return "It called a native function, which it can't (Math's functions are native calls). Work the values"
                 + " out beforehand and write them out, or generate them as a ReadOnlySpan<T> literal.";
+        if (reason.Contains("Store into other static") && !fsharp)
+            return "Its static constructor stores into another type's statics, which ILC doesn't do while compiling:"
+                + " set each type's statics in its own initializers.";
         if (reason.Contains("Store into other static"))
             return "F# sets type statics through its file's startup class; writing that other type's init@ guard"
                 + " stops ILC. Plain module array literals can fold, but guarded type statics can't:"
@@ -867,7 +872,7 @@ public class ZeroFSharpNative : Task
         var bindings = new Dictionary<int, string>();
         for (int m = 1; m <= _rows[MethodDef]; m++)
         {
-            if (!MethodName(m).StartsWith("get_")) continue;
+            if (!MethodName(m).StartsWith("get_", StringComparison.Ordinal)) continue;
             int p, end;
             if (!MethodCode(m, out p, out end)) continue;
             while (p < end)
@@ -890,7 +895,7 @@ public class ZeroFSharpNative : Task
         {
             string reason;
             if (!runtimeInitializers.TryGetValue(_methodOwner[m], out reason)) continue;
-            if (!Str(Cell(TypeDef, _methodOwner[m], 2)).StartsWith("<StartupCode$")) continue;
+            if (!IsStartupClass(_methodOwner[m])) continue;
             int p, end;
             if (!MethodCode(m, out p, out end)) continue;
             int code = p;
@@ -911,17 +916,28 @@ public class ZeroFSharpNative : Task
                             string file = Assembly;
                             int line = 0, column = 0;
                             if (pdb == null || !pdb.Locate(m, start - code, out file, out line, out column)) file = Assembly;
-                            Log.LogWarning(null, "ZERO024", null, file, line, column, 0, 0,
-                                name + " is a module-level constant array of " + count + " elements. F# initializes it at startup,"
-                                + " because the native compiler couldn't fold its file's startup constructor"
-                                + (reason != null ? " (ILC stopped at: " + reason + ")" : "")
-                                + "; the array allocation and copying code remain in the program."
-                                + " Every top-level value of a file shares that constructor: move the table to a file of its own"
-                                + " that holds only constant numeric arrays, and it folds."
-                                + " Or, for a read-only table, generate a C# ReadOnlySpan<T> literal property"
-                                + " (static ReadOnlySpan<byte> Table => [1, 2, 3];), and read it from F#."
-                                + " For strings, generate UTF-8 data and offsets instead."
-                                + " Wrapping an F# array in ReadOnlySpan<T> still allocates.");
+                            // A class's static let: its field is the class's,
+                            // stored from the startup class, which never folds.
+                            if (!IsStartupClass(_fieldOwner[field]))
+                                Log.LogWarning(null, "ZERO024", null, file, line, column, 0, 0,
+                                    name + " is a constant array of " + count + " elements in a type's static let. F# sets it"
+                                    + " from its file's startup class, and the native compiler doesn't store into another type's"
+                                    + " statics while compiling, so the array is built at startup whatever else the file holds."
+                                    + " Make it a module-level let in a file of its own that holds only constant numeric arrays,"
+                                    + " which folds, or generate a C# ReadOnlySpan<T> literal property"
+                                    + " (static ReadOnlySpan<byte> Table => [1, 2, 3];), and read it from F#.");
+                            else
+                                Log.LogWarning(null, "ZERO024", null, file, line, column, 0, 0,
+                                    name + " is a module-level constant array of " + count + " elements. F# initializes it at startup,"
+                                    + " because the native compiler couldn't fold its file's startup constructor"
+                                    + (reason != null ? " (ILC stopped at: " + reason + ")" : "")
+                                    + "; the array allocation and copying code remain in the program."
+                                    + " Every top-level value of a file shares that constructor: move the table to a file of its own"
+                                    + " that holds only constant numeric arrays, and it folds."
+                                    + " Or, for a read-only table, generate a C# ReadOnlySpan<T> literal property"
+                                    + " (static ReadOnlySpan<byte> Table => [1, 2, 3];), and read it from F#."
+                                    + " For strings, generate UTF-8 data and offsets instead."
+                                    + " Wrapping an F# array in ReadOnlySpan<T> still allocates.");
                         }
                     }
                 }
@@ -932,6 +948,8 @@ public class ZeroFSharpNative : Task
             }
         }
     }
+
+    private bool IsStartupClass(int type) => Str(Cell(TypeDef, type, 2)).StartsWith("<StartupCode$", StringComparison.Ordinal);
 
     private bool MethodCode(int method, out int p, out int end)
     {

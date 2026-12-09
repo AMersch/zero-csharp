@@ -269,15 +269,20 @@ namespace System.Net.Security
         }
 
         public override void Write(byte[] buffer, int offset, int count)
-        {
-            try { inner.Write(buffer, offset, count); }
-            catch (IOException e) { throw new BclIOException(e.Message); }
-        }
+            => Write(new ReadOnlySpan<byte>(buffer, offset, count));
 
+        // lib/'s NetworkStream doesn't throw when a send fails or times out;
+        // .NET's does, and .NET's SslStream counts on that: a record that
+        // didn't go mustn't pass as sent.
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             try { inner.Write(buffer); }
             catch (IOException e) { throw new BclIOException(e.Message); }
+            if (inner is System.Net.Sockets.NetworkStream network
+                && network.LastWriteError != System.Net.Sockets.SocketError.Success)
+                throw new BclIOException(network.LastWriteError == System.Net.Sockets.SocketError.TimedOut
+                    ? "Unable to write data to the transport connection: Connection timed out."
+                    : "Unable to write data to the transport connection: the connection broke.");
         }
 
         // .NET's SslStream writes its last record (ShutdownAsync) through

@@ -24,6 +24,9 @@ destroy-in-scope|Arena "frame":|Arena.Destroy: the arena is in use by an object 
 copyout-after-close|Arena.ObjectScope.CopyOut: the scope is closed
 throw|Unhandled exception: the queue is empty
 throw-null|Unhandled exception: NullReferenceException
+fault-null|Unhandled exception: NullReferenceException
+fault-divide|Unhandled exception: DivideByZeroException
+signal-sent|Sending SIGSEGV
 throw-in-static-constructor|Unhandled exception: the settings are missing
 throw-in-parallel-for|Unhandled exception: thrown in a Parallel.For
 threads-list|Arena "shared":|Arena.DebugChecks: an ArenaList was used by two threads at once
@@ -47,6 +50,8 @@ distinct-full|Unhandled exception: Insufficient memory to continue the execution
 order-full|Unhandled exception: Insufficient memory to continue the execution of the program.
 join-full|Unhandled exception: Insufficient memory to continue the execution of the program.
 order-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
+top-after-end|ArenaList: index out of range
+top-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
 list-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-grew-in-predicate|IndexOutOfRangeException

@@ -717,7 +717,7 @@ void *mmap(void *address, u64 length, int protection, int flags, int file, i64 o
 // A null handler (SIG_DFL) stops the calls.
 typedef void (*FaultHandler)(int signal, void *information, void *context);
 static FaultHandler fault_handler;
-static int fault_filter_added;
+static void *fault_filter_added;
 
 typedef struct ExceptionRecord {
     u32 code, flags;
@@ -728,12 +728,14 @@ typedef struct ExceptionRecord {
 } ExceptionRecord; // EXCEPTION_RECORD
 typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 
-// The thread ZeroBacktrace is walking, or 0. The system's unwinder can read
-// a bad address on a frame it misreads and catch that fault itself;
-// fault_filter runs first, so it leaves that thread's faults alone.
-// Otherwise each such fault would be a FailFast that prints a trace, walks
-// the stack again, faults again, and never ends.
-static volatile u32 backtrace_thread;
+// The threads ZeroBacktrace is walking, 0 in a free slot. The system's
+// unwinder can read a bad address on a frame it misreads and catch that
+// fault itself; fault_filter runs first, so it leaves those threads' faults
+// alone. Otherwise each such fault would be a FailFast that prints a trace,
+// walks the stack again, faults again, and never ends. One slot per walking
+// thread: the allocation report walks on every allocation, on any thread.
+#define BACKTRACE_SLOTS 64
+static volatile u32 backtrace_threads[BACKTRACE_SLOTS];
 IMPORT u32 GetCurrentThreadId(void);
 IMPORT u32 GetCurrentProcessId(void);
 
@@ -741,8 +743,10 @@ static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
-    if (backtrace_thread && backtrace_thread == GetCurrentThreadId())
-        return 0; // EXCEPTION_CONTINUE_SEARCH
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < BACKTRACE_SLOTS; i++)
+        if (backtrace_threads[i] == thread)
+            return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
@@ -760,11 +764,91 @@ int sigaction(int signal, const void *action, void *previous)
         return 0;
     fault_handler = action ? *(FaultHandler *)action : 0;
     if (fault_handler && !fault_filter_added)
-    {
-        fault_filter_added = 1;
-        AddVectoredExceptionHandler(1, fault_filter);
+        fault_filter_added = AddVectoredExceptionHandler(1, fault_filter);
+    return 0;
+}
+
+// zerocore/Runtime/SignalChain.cs, which lib/ArenaGuard.cs doesn't call
+// here (fault_filter passes each fault on by itself). raise is the UCRT's.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+// When a DLL unloads (win/library.c): the filter above, if it was added,
+// would otherwise stay in the process's list, and the next access violation
+// anywhere in the process would call into the freed DLL.
+void zero_remove_fault_filters(void)
+{
+    void *filter = fault_filter_added;
+    fault_filter_added = 0;
+    fault_handler = 0;
+    if (filter)
+        RemoveVectoredExceptionHandler(filter);
+}
+
+// For zerocore's Runtime/Faults.cs, which makes a fault in compiled C# code
+// (a null dereference, an integer division by zero) a throw: the bounds of
+// that code, and a vectored exception handler, first in line, with its
+// removal. The compiler puts the code in ".managedcode$I", the linker sorts
+// sections by the part after "$", and bflat merges .managedcode into .text,
+// so these two functions land just before and just after it. Their bodies
+// differ, so /opt:icf doesn't fold them into one.
+__attribute__((section(".managedcode$A"), used)) static int managed_code_first(void) { return 1; }
+__attribute__((section(".managedcode$Z"), used)) static int managed_code_last(void) { return 2; }
+
+void ZeroManagedCode(void **start, void **end)
+{
+    *start = (void *)managed_code_first;
+    *end = (void *)managed_code_last;
+}
+
+void *ZeroAddFaultFilter(int (*filter)(void *pointers))
+{
+    return AddVectoredExceptionHandler(1, filter);
+}
+
+void ZeroRemoveFaultFilter(void *filter)
+{
+    RemoveVectoredExceptionHandler(filter);
+}
+
+// Whether the function at pc has an exception handler of its own
+// (__try/__except, a C++ catch): Faults.cs's handler runs before any, and
+// leaves a fault in such a function to it. From the function's unwind data:
+// none at all means a leaf function, which has no handler. On x64,
+// UNWIND_INFO's first byte holds the flags above its 3-bit version
+// (UNW_FLAG_EHANDLER 1, UNW_FLAG_UHANDLER 2), and UNW_FLAG_CHAININFO (4)
+// means the function's primary entry follows the unwind codes. On arm64 an
+// entry's low 2 bits are 0 when it points to .xdata, whose header has the X
+// bit (20) when exception data follows; packed unwind data has none.
+IMPORT void *RtlLookupFunctionEntry(u64 pc, u64 *image_base, void *history);
+
+int ZeroHasExceptionHandler(u64 pc)
+{
+    u64 image_base;
+    u32 *entry = RtlLookupFunctionEntry(pc, &image_base, 0);
+    if (!entry)
+        return 0;
+#if defined(__x86_64__)
+    for (int chained = 0; chained < 8; chained++) {
+        unsigned char *info = (unsigned char *)(image_base + entry[2]);
+        unsigned flags = info[0] >> 3u;
+        if (flags & 3)
+            return 1;
+        if (!(flags & 4))
+            return 0;
+        // The chained RUNTIME_FUNCTION, after an even number of 2-byte codes.
+        entry = (u32 *)(info + 4 + ((info[2] + 1) & ~1) * 2);
     }
     return 0;
+#else
+    u32 data = entry[1];
+    if (data & 3)
+        return 0;
+    return (*(u32 *)(image_base + data) >> 20) & 1;
+#endif
 }
 
 int usleep(u32 microseconds)
@@ -1942,9 +2026,16 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
 
 int ZeroBacktrace(void **frames, int max)
 {
-    backtrace_thread = GetCurrentThreadId();
+    // A slot of its own; with every slot taken (64 threads walking at
+    // once) the walk goes on unmarked, as one thread's did before.
+    u32 thread = GetCurrentThreadId();
+    int slot = -1;
+    for (int i = 0; i < BACKTRACE_SLOTS && slot < 0; i++)
+        if (__sync_bool_compare_and_swap(&backtrace_threads[i], 0, thread))
+            slot = i;
     int count = walk_stack(frames, max);
-    backtrace_thread = 0;
+    if (slot >= 0)
+        __atomic_store_n(&backtrace_threads[slot], 0, __ATOMIC_RELEASE);
     return count;
 }
 

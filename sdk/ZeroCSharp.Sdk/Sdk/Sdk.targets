@@ -184,7 +184,7 @@
        FileWrites: dotnet clean then removes the native program too. -->
   <Target Name="ZeroNativeBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeSources;ZeroNativeObjects;ZeroNativeCommand;ZeroFSharpEntry;ZeroGpuKernels"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeSources;ZeroNativeObjects;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroGpuKernels"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);@(ZeroResolvedLinkLibrary);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);$(ZeroLinkArgsInput);$(ZeroGpuObjects);@(ZeroNativeOwnObject)"
           Outputs="$(ZeroNativeOutput);$(ZeroDebugObject);$(ZeroTraceMap)">
     <!-- NuGet doesn't keep the executable bit; a packages folder that's
@@ -386,6 +386,50 @@
   </Target>
 
   <!--
+    ZERO025: a source's Feature that no [FeatureSwitchDefinition] in the
+    program, its libraries or the SDK's names. The switch would turn nothing on: ILC
+    leaves the call out, the linker the source's routines, and the program
+    runs the C# beside the call without a word (a typo, a rename, a
+    package's targets file out of step with its dll). Only the attribute
+    counts (a switch named in ILLink.Substitutions.xml alone doesn't); the
+    SDK's own assemblies are read too (Zero.DebugChecks). What the link kept
+    isn't checked: a routine the program doesn't call, a library's say, is
+    left out as any unused code is. The names are read again only when an
+    assembly changes (zero-bitcode feature-switches, FeatureSwitches.cs).
+  -->
+  <Target Name="ZeroNativeFeatureCheck" Condition="'$(ZeroBuildsNative)' == 'true'"
+          DependsOnTargets="ZeroNativeSources;ZeroNativeCommand;_ZeroNativeFeatureSwitches">
+    <ReadLinesFromFile File="$(_ZeroFeatureSwitchesFile)" Condition="'@(_ZeroNativeFeature)' != ''">
+      <Output TaskParameter="Lines" PropertyName="_ZeroFeatureSwitchNames" />
+    </ReadLinesFromFile>
+    <!-- Each name of each source's Feature, split and trimmed as for ILC
+         (_ZeroNativeFeature). -->
+    <ItemGroup>
+      <_ZeroNativeFeatureUse Remove="@(_ZeroNativeFeatureUse)" />
+      <_ZeroNativeFeatureUse Include="%(_ZeroNativeSourceHere.Feature)" Source="%(_ZeroNativeSourceHere.Identity)" Condition="'%(_ZeroNativeSourceHere.Feature)' != ''" />
+    </ItemGroup>
+    <Error Code="ZERO025" Condition="'@(_ZeroNativeFeatureUse)' != '' and !$([System.String]::Copy(';$(_ZeroFeatureSwitchNames);').Contains(';%(_ZeroNativeFeatureUse.Identity);'))"
+           Text="'%(_ZeroNativeFeatureUse.Identity)' (Feature of the ZeroNativeSource '%(_ZeroNativeFeatureUse.Source)') isn't the name of a [FeatureSwitchDefinition] in the program, its libraries or the SDK's: nothing would call the source, and the C# beside the call would run instead." />
+  </Target>
+
+  <Target Name="_ZeroNativeFeatureSwitches" Condition="'$(ZeroBuildsNative)' == 'true' and '@(_ZeroNativeFeature)' != ''"
+          DependsOnTargets="ZeroNativeSources;ZeroNativeCommand;_ZeroNativeFeatureSwitchesFile"
+          Inputs="@(IntermediateAssembly);@(ZeroLibraryReference);@(_ZeroFrameworkPath)" Outputs="$(_ZeroFeatureSwitchesFile)">
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_ZeroFeatureSwitchesFile)'))" />
+    <Exec StandardErrorImportance="high"
+          Command="$(_ZeroBitcode) feature-switches &quot;$(_ZeroFeatureSwitchesFile)&quot; @(IntermediateAssembly->'&quot;%(FullPath)&quot;', ' ') @(ZeroLibraryReference->'&quot;%(FullPath)&quot;', ' ') @(_ZeroFrameworkPath->'&quot;%(Identity)&quot;', ' ')" />
+  </Target>
+
+  <Target Name="_ZeroNativeFeatureSwitchesFile">
+    <PropertyGroup>
+      <_ZeroFeatureSwitchesFile>$(IntermediateOutputPath)$(ZeroTarget)/feature-switches</_ZeroFeatureSwitchesFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <FileWrites Include="$(_ZeroFeatureSwitchesFile)" />
+    </ItemGroup>
+  </Target>
+
+  <!--
     The other targets (those bflat links): each source compiled to an object
     by a clang found on this machine, or ZeroClang (zero-bitcode
     native-objects, Desktop.cs), for the link. Again only when a source, a
@@ -481,7 +525,7 @@
 
   <Target Name="ZeroC64Build" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16')"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput)">
     <!-- zero-bitcode says why it failed ("doesn't fit in a C64's memory: too
@@ -540,7 +584,7 @@
   -->
   <Target Name="ZeroArmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and ('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4')"
-          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroFSharpEntry;ZeroBitcodeOptions"
+          DependsOnTargets="ZeroCheckNativeLib;ZeroCheckNativeHost;ZeroNativeCommand;ZeroNativeFeatureCheck;ZeroFSharpEntry;ZeroBitcodeOptions"
           Inputs="@(Compile);@(ZeroLibraryReference);@(ZeroNativeInput);$(ZeroNativeArgsFile);@(ZeroFSharpNativeInput);@(ZeroNativeSource);@(ZeroNativeDependency);$(ZeroBitcodeOptionsFile)"
           Outputs="$(ZeroNativeOutput);$(ZeroArmQemuOutput)">
     <PropertyGroup>
@@ -858,12 +902,13 @@
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
       <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
-      <!-- The unwind tables go only without the crash trace (StackTraceSupport),
+      <!-- The unwind tables go only without either diagnostic trace
+           (StackTraceSupport or ZeroAllocationReport),
            and not when the program links a C library (ZeroLinkLibrary): lld
            discards .eh_frame from every input of the link, and a static C++
            library needs its own to throw. ZeroUnwindTables=true keeps them,
            false leaves them out even then. -->
-      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>
@@ -876,10 +921,10 @@
       <ZeroNativeOutput Condition="'$(_ZeroWindows)' == 'true'">$(ZeroNativeOutput).exe</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroNativeOutput).efi</ZeroNativeOutput>
       <ZeroNativeOutput Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroNativeOutput).prg</ZeroNativeOutput>
-      <!-- StackTraceSupport: the linker's map beside the program, where
+      <!-- StackTraceSupport or ZeroAllocationReport: the linker's map beside the program, where
            zero-bitcode name-trace (and dotnet run, through run-named) finds
            the methods for the offsets of a failing program's trace. -->
-      <ZeroTraceMap Condition="'$(StackTraceSupport)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroTraceTarget)' == 'true'">$(OutDir)$(ZeroTargetFolder)$(AssemblyName).map</ZeroTraceMap>
+      <ZeroTraceMap Condition="('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroTraceTarget)' == 'true'">$(OutDir)$(ZeroTargetFolder)$(AssemblyName).map</ZeroTraceMap>
       <_ZeroTraceMapPath Condition="'$(ZeroTraceMap)' != ''">$([System.String]::Copy('$([System.IO.Path]::GetFullPath('$(ZeroTraceMap)'))').Replace('\', '/'))</_ZeroTraceMapPath>
       <!-- bflat hands its - -ldflags to the linker unquoted, and its response
            file can't carry a quote, so a path with a space would split: the
@@ -1000,6 +1045,8 @@
            host builds Linux programs too. -->
       <_ZeroArg Include="--os linux" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64'" />
       <_ZeroArg Include="--os macos -c" Condition="'$(_ZeroApple)' == 'true'" />
+      <_ZeroArg Include="--feature Zero.Platform.Windows=true" Condition="'$(_ZeroWindows)' == 'true'" />
+      <_ZeroArg Include="--feature Zero.Platform.Windows=false" Condition="'$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'" />
       <_ZeroArg Include="--target Shared" Condition="'$(ZeroTarget)' == 'osx-arm64' and '$(ZeroNativeLibrary)' == 'true'" />
       <_ZeroArg Include="--arch x64" Condition="'$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'win-x64'" />
       <_ZeroArg Include="--arch arm64" Condition="'$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-arm64' or '$(_ZeroApple)' == 'true'" />
@@ -1057,6 +1104,8 @@
       <!-- StackTraceSupport (Sdk.props: on in Debug only): anything but true
            leaves out the trace a failing program prints (Environment.FailFast). -->
       <_ZeroArg Include="--feature Zero.Diagnostics.CrashTrace=false" Condition="'$(StackTraceSupport)' != 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <!-- Opt-in heap diagnostics; independent of the failing-program trace. -->
+      <_ZeroArg Include="--feature Zero.Diagnostics.AllocationReport=true" Condition="'$(ZeroAllocationReport)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--ldflags -Map=$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' != 'true' and '$(_ZeroApple)' != 'true'" />
       <_ZeroArg Include="--ldflags /map:$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' == 'true'" />
       <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
@@ -1192,10 +1241,10 @@
     <RunArguments>$(StartArguments)</RunArguments>
     <RunWorkingDirectory>$(MSBuildProjectDirectory)</RunWorkingDirectory>
   </PropertyGroup>
-  <!-- With StackTraceSupport (Debug builds), through zero-bitcode run-named:
+  <!-- With StackTraceSupport (Debug builds) or ZeroAllocationReport, through zero-bitcode run-named:
        the program runs with the console as it is, and if it fails, the
        methods of its trace are printed under it, from the link map. -->
-  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and '$(StackTraceSupport)' == 'true' and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
+  <PropertyGroup Condition="'$(OutputType)' != 'Library' and '$(ZeroTarget)' == '$(ZeroHostRid)' and '$(ZeroHostRid)' != '' and ('$(StackTraceSupport)' == 'true' or '$(ZeroAllocationReport)' == 'true') and '$(_ZeroTraceTarget)' == 'true' and '$(ZeroTraceNames)' != 'false'">
     <RunArguments>&quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; run-named &quot;$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(OutDir)$(ZeroTargetFolder)', '$(AssemblyName).map'))&quot; &quot;$(RunCommand)&quot; $(StartArguments)</RunArguments>
     <RunCommand>$(DOTNET_HOST_PATH)</RunCommand>
     <RunCommand Condition="'$(RunCommand)' == ''">dotnet</RunCommand>
@@ -1218,7 +1267,7 @@
     </PropertyGroup>
     <Error Code="ZERO022" Condition="'$(ZeroTrace)' == ''" Text="Say which file holds the trace: -p:ZeroTrace=crash.txt." />
     <Error Code="ZERO022" Condition="'$(ZeroTrace)' != '' and !Exists('$(ZeroTrace)')" Text="There is no file $(ZeroTrace)." />
-    <Error Code="ZERO022" Condition="!Exists('$(_ZeroNameTraceMap)')" Text="There is no link map at $(_ZeroNameTraceMap): build the program with StackTraceSupport=true (the default in Debug) for $(ZeroTarget) first." />
+    <Error Code="ZERO022" Condition="!Exists('$(_ZeroNameTraceMap)')" Text="There is no link map at $(_ZeroNameTraceMap): build the program with StackTraceSupport=true (the default in Debug) or ZeroAllocationReport=true for $(ZeroTarget) first." />
     <Exec Command="&quot;$(_ZeroNameTraceDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; name-trace &quot;$(_ZeroNameTraceMap)&quot; &quot;$([System.IO.Path]::GetFullPath('$(ZeroTrace)'))&quot;"
           StandardOutputImportance="high" EchoOff="true" />
   </Target>

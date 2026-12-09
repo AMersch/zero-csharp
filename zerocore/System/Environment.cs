@@ -96,6 +96,8 @@ namespace System
             delegate*<void> atExit = s_atExit;
             if (atExit != null)
                 atExit();
+            if (AllocationReport.Enabled)
+                AllocationReport.Write();
             Platform.exit(exitCode);
             while (true) { }
         }
@@ -299,6 +301,12 @@ namespace System
             if (found == 0)
                 return;
             Platform.write(2, line, (nuint)length);
+            CopyTrace(line, length, afterLine);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyTrace(byte* line, int length, bool afterLine = true)
+        {
             // ZERO_TRACE_FILE: the SDK's dotnet run (zero-bitcode run-named)
             // runs the program with its console untouched and names the
             // trace from this copy after it ends. Appended: each failing

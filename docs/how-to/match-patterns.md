@@ -121,7 +121,11 @@ where .NET gives its number as text.
   These are ASCII: `\d` is `[0-9]`, `\w` is `[A-Za-z0-9_]`.
 - Anchors: `^`, `$` (also before a final `\n`), `\A`, `\z`, `\Z`, `\b`, `\B`.
 - Groups: `(...)` captures, up to 15 of them; `(?:...)` doesn't. `(?<name>...)` and `(?'name'...)`
-  capture with a name (ASCII letters, digits and `_`). `|` between alternatives.
+  capture with a name (ASCII letters, digits and `_`). `|` between alternatives. The compiler keeps
+  open groups in scratch memory, not on the stack, so deep nesting doesn't overflow even a fiber's
+  small stack, as in .NET. Nesting is limited by scratch memory instead (about 56 bytes per three
+  levels of `(?:`): a pattern too big for it still ends the program, as running out of scratch
+  memory does anywhere.
 - Quantifiers: `*`, `+`, `?`, `{n}`, `{n,}`, `{n,m}`, each lazy with a `?` after it. A `{` that
   doesn't start a count is a literal `{`, as in .NET.
 

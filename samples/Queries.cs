@@ -140,6 +140,7 @@ public static class Program
     static readonly double[] s_signedZeros = { -0.0, -0.0, 0.0 };
     static readonly double[] s_negativeZeros = { -0.0, -0.0 };
     static readonly int[] s_repeats = { 5, 3, 8, 3, 9, 5, 7, 8 };
+    static readonly int[] s_changing = { 1, 2 };
     static readonly Order[] s_sales =
     {
         new Order { Id = 1, Customer = 7, Amount = 120 },
@@ -699,6 +700,28 @@ public static class Program
         s_keyCalls = 0;
         int ordersCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Count();
         Check("each key selector runs once per item; Count runs none", sortCalls == 66 && ordersCounted == 6 && s_keyCalls == 0);
+        // OrderBy(...).Take(n) puts only n in order (TopSource).
+        Check("the top ones", Listed(s_sales.AsQuery().OrderByDescending(arena, static o => o.Amount).Take(3).Select(static o => o.Id), 3, 5, 1)
+            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Customer).ThenByDescending(static o => o.Amount).Take(3).Select(static o => o.Id), 5, 2, 4)
+            && Listed(s_sales.AsQuery().OrderBy(arena, static o => o.Amount).Take(5).Skip(3).Select(static o => o.Id), 1, 5));
+        Check("the top ones of a query with no span, with equal keys", Listed(s_sales.AsQuery().Where(static o => o.Id != 2).OrderBy(arena, static o => o.Amount).Take(2).Select(static o => o.Id), 4, 6)
+            && Listed(Seq.Range(0, 50).OrderBy(arena, static x => x % 3).Take(5), 0, 3, 6, 9, 12)
+            && Listed(Seq.Range(0, 50).OrderByDescending(arena, static x => x % 3).Take(4), 2, 5, 8, 11));
+        s_keyCalls = 0;
+        bool none = !s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Take(0).TryFirst(out _);
+        int topCounted = s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Take(3).Count();
+        int noneCalls = s_keyCalls;
+        s_sales.AsQuery().OrderBy(arena, static o => { s_keyCalls++; return o.Customer; }).Take(1).TryFirst(out Order firstByCustomer);
+        Check("the top ones: keys once per item; Take(0) and Count run none", none && topCounted == 3 && noneCalls == 0
+            && s_keyCalls == 6 && firstByCustomer.Id == 2);
+        // As .NET's, the items are copied before any key is computed, so a key
+        // selector that changes the source doesn't change what comes out.
+        s_changing[0] = 1;
+        s_changing[1] = 2;
+        Check("the top ones are the items before any key ran", Listed(s_changing.AsQuery().OrderBy(arena, static x => { s_changing[0] = 100; return x; }).Take(1), 1));
+        var started = Seq.Range(1, 3).Order(arena);
+        started.TryFirst(out _);
+        Check("Take on an ordered query that has started goes on from there", Listed(started.Take(1), 2));
 
         // docs:sort-in-loop
         Arena sorting = Arena.Create(1024);
@@ -708,7 +731,7 @@ public static class Program
             // Each run copies the items into the arena: reset it after.
             top += s_sales.AsQuery()
                 .OrderByDescending(sorting, static o => o.Amount)
-                .Select(static o => o.Amount).Take(1).Sum();
+                .Take(1).Select(static o => o.Amount).Sum();
             unsafe { sorting.Reset(); } // SAFETY: nothing from it is kept
         }
         // docs:end

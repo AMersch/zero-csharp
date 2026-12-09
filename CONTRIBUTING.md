@@ -157,6 +157,13 @@ symbols in the linker's map on Linux, Android, Windows, macOS and iOS
 `zero-bitcode name-trace`. `test.sh` checks that `Guards throw` names `Throw` and `Main`.
 Building the naming tool needs the .NET SDK; without it, these builds still work but show offsets.
 
+`ZERO_ALLOCATION_REPORT=1 ./build.sh <Sample>` enables the opt-in never-freed
+allocation report (`Zero.Diagnostics.AllocationReport`). Run with `./run.sh`
+to name its call sites from the same link map. It reports outstanding managed
+heap bytes and counts at normal exit, not arena or native allocations; see
+[`docs/concepts/memory.md`](docs/concepts/memory.md#find-where-scopes-belong).
+SDK projects use `-p:ZeroAllocationReport=true`, including Release builds.
+
 On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.
 `ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`, `--pico2`, `--r4`) builds the runtimes to fill the
 stacks with a pattern before `Main` and stops a program that left less than an eighth of one at exit

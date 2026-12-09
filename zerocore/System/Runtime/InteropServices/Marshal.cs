@@ -5,32 +5,75 @@ namespace System.Runtime.InteropServices
     // UTF-8 strings. No marshalling of structs or delegates (that needs
     // reflection), and no Ansi strings (a code page on Windows).
     //
-    // Every block comes from the C library's heap (malloc, realloc, free), as
-    // .NET's do on Unix. On Windows .NET uses LocalAlloc and CoTaskMemAlloc
-    // instead, so there a block a Windows API returned must not be freed
-    // here, nor one from here passed to CoTaskMemFree.
+    // As in .NET, Windows HGlobal blocks use the Local* APIs and CoTaskMem
+    // blocks use the COM allocator, so native code can allocate or free them.
+    // Other targets use NativeMemory for both.
     public static unsafe class Marshal
     {
-        // Running out is as for NativeMemory.Alloc. A negative int is a large
-        // size, as in .NET, which zero-extends it.
+        // Running out is as for NativeMemory.Alloc.
         public static nint AllocHGlobal(int cb) => AllocHGlobal((nint)cb);
 
-        public static nint AllocHGlobal(nint cb) => (nint)NativeMemory.Alloc((nuint)cb);
+        public static nint AllocHGlobal(nint cb)
+        {
+#if LLP64
+            if (OperatingSystem.IsWindows())
+                return CheckAllocation(WindowsNative.LocalAlloc(0, (nuint)cb)); // LMEM_FIXED
+#endif
+            return (nint)NativeMemory.Alloc((nuint)cb);
+        }
 
         public static void FreeHGlobal(nint hglobal)
         {
-            if (!IsNullOrWin32Atom(hglobal))
-                NativeMemory.Free((void*)hglobal);
+            if (IsNullOrWin32Atom(hglobal))
+                return;
+#if LLP64
+            if (OperatingSystem.IsWindows())
+            {
+                // .NET throws the error LocalFree gave; a block it refuses
+                // didn't come from LocalAlloc, a mistake that stops the program.
+                if (WindowsNative.LocalFree(hglobal) != 0)
+                    Environment.FailFast("Marshal.FreeHGlobal: LocalFree refused the block (not from AllocHGlobal?)");
+                return;
+            }
+#endif
+            NativeMemory.Free((void*)hglobal);
         }
 
-        public static nint ReAllocHGlobal(nint pv, nint cb) => (nint)NativeMemory.Realloc((void*)pv, (nuint)cb);
+        public static nint ReAllocHGlobal(nint pv, nint cb)
+        {
+#if LLP64
+            if (OperatingSystem.IsWindows())
+            {
+                const uint LMEM_MOVEABLE = 2; // Allow a fixed block to move.
+                return pv == 0 ? AllocHGlobal(cb) :
+                    CheckAllocation(WindowsNative.LocalReAlloc(pv, (nuint)cb, LMEM_MOVEABLE));
+            }
+#endif
+            return (nint)NativeMemory.Realloc((void*)pv, (nuint)cb);
+        }
 
-        public static nint AllocCoTaskMem(int cb) => (nint)NativeMemory.Alloc((nuint)(uint)cb);
+        // As in .NET, zero-extend the 32-bit size.
+        public static nint AllocCoTaskMem(int cb)
+        {
+#if LLP64
+            if (OperatingSystem.IsWindows())
+                return CheckAllocation(WindowsNative.CoTaskMemAlloc((nuint)(uint)cb));
+#endif
+            return (nint)NativeMemory.Alloc((nuint)(uint)cb);
+        }
 
         public static void FreeCoTaskMem(nint ptr)
         {
-            if (!IsNullOrWin32Atom(ptr))
-                NativeMemory.Free((void*)ptr);
+            if (IsNullOrWin32Atom(ptr))
+                return;
+#if LLP64
+            if (OperatingSystem.IsWindows())
+            {
+                WindowsNative.CoTaskMemFree(ptr);
+                return;
+            }
+#endif
+            NativeMemory.Free((void*)ptr);
         }
 
         // As in .NET: on Windows a value below 64 KB is an atom, not an
@@ -39,9 +82,16 @@ namespace System.Runtime.InteropServices
         static bool IsNullOrWin32Atom(nint ptr) =>
             ptr == 0 || (OperatingSystem.IsWindows() && (nuint)ptr < 0x10000);
 
-        // A size of 0 frees the block and returns 0, as CoTaskMemRealloc does.
         public static nint ReAllocCoTaskMem(nint pv, int cb)
         {
+#if LLP64
+            if (OperatingSystem.IsWindows())
+            {
+                nint result = WindowsNative.CoTaskMemRealloc(pv, (nuint)(uint)cb);
+                return cb == 0 ? result : CheckAllocation(result);
+            }
+#endif
+            // Match CoTaskMemRealloc's free when shrinking an existing block to 0.
             if (cb == 0)
             {
                 NativeMemory.Free((void*)pv);
@@ -49,6 +99,34 @@ namespace System.Runtime.InteropServices
             }
             return (nint)NativeMemory.Realloc((void*)pv, (nuint)(uint)cb);
         }
+
+#if LLP64
+        private static nint CheckAllocation(nint block)
+        {
+            if (block == 0)
+            {
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
+                Environment.FailFast("Marshal: out of memory");
+            }
+            return block;
+        }
+
+        private static class WindowsNative
+        {
+            [DllImport("*"), SuppressGCTransition]
+            internal static extern nint LocalAlloc(uint flags, nuint size);
+            [DllImport("*"), SuppressGCTransition]
+            internal static extern nint LocalReAlloc(nint block, nuint size, uint flags);
+            [DllImport("*"), SuppressGCTransition]
+            internal static extern nint LocalFree(nint block);
+            [DllImport("*"), SuppressGCTransition]
+            internal static extern nint CoTaskMemAlloc(nuint size);
+            [DllImport("*"), SuppressGCTransition]
+            internal static extern nint CoTaskMemRealloc(nint block, nuint size);
+            [DllImport("*"), SuppressGCTransition]
+            internal static extern void CoTaskMemFree(nint block);
+        }
+#endif
 
         public static void Copy(byte[] source, int startIndex, nint destination, int length) => CopyIn(source, startIndex, destination, length);
         public static void Copy(char[] source, int startIndex, nint destination, int length) => CopyIn(source, startIndex, destination, length);

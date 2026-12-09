@@ -3288,6 +3288,20 @@ i32 cs_sigaction(i32 signal, const void *action, void *previous)
     return -1;
 }
 
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+i32 cs_pthread_sigmask(i32 how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+i32 cs_raise(i32 signal)
+{
+    (void)signal;
+    return -1;
+}
+
 // Waits on the clock above, so with keep_time on it returns with
 // interrupts off too.
 i32 cs_usleep(u32 microseconds)

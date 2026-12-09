@@ -7,6 +7,8 @@
 //   ./run.sh Https github.com /          another host and path
 //   ./run.sh Https localhost:4433        another port (scripts/tls-interop.sh)
 //   SSL_CERT_FILE=roots.pem ./run.sh Https example.com
+//   ./run.sh Https localhost:4433 / write       writes to a server that stopped
+//   ./run.sh Https localhost:4433 / keyupdate   reading (scripts/tls-interop.sh)
 //
 // Exit code: 0 if the page came, 1 if the connection or handshake failed.
 // Build: ./build.sh Https
@@ -20,10 +22,14 @@ namespace HttpsSample;
 
 public static class Program
 {
+    static string s_stall;
+    static string s_step;
+
     public static int Main(string[] args)
     {
         string host = args.Length > 0 ? args[0] : "example.com";
         string path = args.Length > 1 ? args[1] : "/";
+        s_stall = args.Length > 2 ? args[2] : null;
         int port = 443;
         int colon = host.LastIndexOf(':');
         if (colon > 0)
@@ -76,6 +82,8 @@ public static class Program
         Console.WriteLine($"TLS 1.3, {suite}, ALPN '{tls.NegotiatedApplicationProtocol.ToString()}'");
         Console.WriteLine($"certificate: {tls.RemoteCertificate.Subject}");
         Console.WriteLine($"issued by:   {tls.RemoteCertificate.Issuer}");
+        if (s_stall != null)
+            return Stall(tcp, tls);
 
         tls.Write(System.Text.Encoding.ASCII.GetBytes(
             $"GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: zero-csharp\r\nConnection: close\r\n\r\n"));
@@ -96,5 +104,55 @@ public static class Program
         }
         Console.WriteLine($"{firstLine}: {total} bytes");
         return 0;
+    }
+
+    // Once the server stops reading (the test stops it after "ready", then
+    // sends a line), a record that WriteTimeout cuts off must fail the stream
+    // with an IOException, as in .NET, not pass as sent. write: records until
+    // one can't go. keyupdate: the socket's buffer filled first, then the
+    // server's KeyUpdate (sent before it stopped) wants an answer that can't
+    // go: Read sends it here; .NET's (OpenSSL's) sends it with the next record.
+    // "thrown by" says which, for the test to tell them apart.
+    static int Stall(TcpClient tcp, SslStream tls)
+    {
+        Console.WriteLine("ready");
+        Console.ReadLine();
+        NetworkStream network = tcp.GetStream();
+        network.WriteTimeout = 200;
+        network.ReadTimeout = 2000;
+        byte[] buffer = new byte[16384];
+        bool keyUpdate = s_stall == "keyupdate";
+        Exception error = Catch.Run(() =>
+        {
+            if (!keyUpdate)
+            {
+                for (int i = 0; i < 4096; i++) // 64 MB, more than any socket buffers
+                    tls.Write(buffer);
+            }
+            else
+            {
+                // Fill the socket's buffer to the last byte: macOS still takes
+                // a small write after a 16 KB one times out.
+                int size = buffer.Length;
+                for (int i = 0; i < 1 << 16 && size > 0; i++)
+                {
+                    if (tcp.Client.Send(buffer.AsSpan(0, size), SocketFlags.None, out _) == 0)
+                        size /= 2;
+                }
+                s_step = "Read";
+                while (tls.Read(buffer, 0, buffer.Length) > 0) { }
+                s_step = "Write";
+                tls.Write(buffer.AsSpan(0, 1));
+            }
+        });
+        if (error == null)
+        {
+            Console.WriteLine(keyUpdate ? "the KeyUpdate's answer passed as sent" : "every record passed as sent");
+            return 2;
+        }
+        if (s_step != null)
+            Console.WriteLine("thrown by " + s_step);
+        Console.WriteLine(error.Message);
+        return 1;
     }
 }

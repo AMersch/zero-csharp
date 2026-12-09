@@ -64,6 +64,12 @@
 // calls write none. Contract.Assert is checked, Assume assumed; Invariant,
 // ForAll and the rest are skipped.
 //
+// So a contract replaces a method's body for everything that calls it:
+// adding one to a zerocore method that proofs already call (through
+// BinaryPrimitives, Base64) leaves them only its promises. Give it the
+// Ensures its callers need (often the exact result: Result == ...), and run
+// check.sh again.
+//
 // Arrays of numbers are kept as spans are: a region of their own and a
 // length, an argument any length; ldelem and stelem are checked against it,
 // new T[n] against a negative n.

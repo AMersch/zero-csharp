@@ -505,7 +505,7 @@ sealed record HeldV(bool IsArg, int Index);
 
 // Memory: a region's bytes are a function from a 64-bit offset to a byte,
 // one function per version (Smt.MemFn); Size is how many bytes it holds.
-sealed record Region(string Name, Val Size);
+sealed record Region(string Name, Val Size, bool IsObject = false);
 
 sealed record Cond(string Smt, bool? K)
 {
@@ -826,7 +826,7 @@ sealed class Proof(World world, int nativeWidth)
                 // An object: any fields, in memory of its own; null too, but
                 // `this` and F# code's own types.
                 Layout l = LayoutOf(slot.Type);
-                _regions.Add(new(name, Smt.Const((ulong)l.Size, 64)));
+                _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 _objectInputs.Add((name, l));
                 bool mayBeNull = !(instance && i == 0) && (!m.IsFSharp || AllowsNull(slot.Type));
@@ -1726,9 +1726,15 @@ sealed class Proof(World world, int nativeWidth)
                 // one is `!=`.)
                 int empty = EmptyRegion();
                 Cond na = a.Ref.Mem == empty ? Cond.True : Smt.NullOf(a), nb = b.Ref.Mem == empty ? Cond.True : Smt.NullOf(b);
+                // Into different memory: two objects are different addresses,
+                // but other refs can be the same one (a span's end and the
+                // next one's start).
+                bool Object(RefV r) => r.Mem == empty || _regions[r.Mem].IsObject && r.Offset.K == 0;
+                if (a.Ref.Mem != b.Ref.Mem && !(Object(a.Ref) && Object(b.Ref)))
+                    throw new Unsupported("comparing refs into different memory (they can be the same address)");
                 if (na.K == false && nb.K == false)
                     return a.Ref.Mem == b.Ref.Mem ? _s.Compare(op, a.Ref.Offset, b.Ref.Offset)
-                        : op == "=" ? Cond.False : throw new Unsupported("comparing refs into different memory");
+                        : op == "=" ? Cond.False : throw new Unsupported("comparing references by " + op);
                 Cond same = a.Ref.Mem == b.Ref.Mem ? _s.Compare("=", a.Ref.Offset, b.Ref.Offset) : Cond.False;
                 Cond equal = _s.Or(_s.And(na, nb), _s.And(_s.And(_s.Not(na), _s.Not(nb)), same));
                 return op switch
@@ -2155,7 +2161,7 @@ sealed class Proof(World world, int nativeWidth)
                 string type = key[..key.IndexOf("::", StringComparison.Ordinal)];
                 Layout l = LayoutOf(type);
                 var cargs = PopArgs(callee, [], 1);
-                _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64)));
+                _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64), IsObject: !l.IsValueType));
                 int region = _regions.Count - 1;
                 st.Mem = st.Mem.SetItem(region, ZeroMem());
                 cargs[0] = new("object", 0, null, Ref: new(region, Smt.Const(0, 64)));
@@ -2378,7 +2384,7 @@ sealed class Proof(World world, int nativeWidth)
             span = args.Length == 1 ? args[0].Span : null;
         if (span is null)
             throw new Unsupported($"Span member {name} on something not a span");
-        Val ElemOffset(Val index) => _s.Binary("bvadd", span.Start, _s.Binary("bvmul", _s.Resize(index, 64, false), Smt.Const((ulong)elem, 64)));
+        Val ElemOffset(Val index) => Wrap(_s.Binary("bvadd", span.Start, _s.Binary("bvmul", _s.Resize(index, 64, false), Smt.Const((ulong)elem, 64))));
         switch (name)
         {
             case "get_Length":
@@ -2463,7 +2469,9 @@ sealed class Proof(World world, int nativeWidth)
             case "AreSame":
             {
                 RefV b = RefOf(Pop()), a = RefOf(Pop());
-                stack.Add(_s.FromCond(a.Mem == b.Mem ? _s.Compare("=", a.Offset, b.Offset) : Cond.False));
+                if (a.Mem != b.Mem)
+                    throw new Unsupported("Unsafe.AreSame on refs into different memory (they can be the same address)");
+                stack.Add(_s.FromCond(_s.Compare("=", a.Offset, b.Offset)));
                 return true;
             }
             case "ByteOffset":

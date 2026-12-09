@@ -198,9 +198,76 @@ public static class Program
             nint task = Marshal.AllocCoTaskMem(4);
             Marshal.WriteInt16(task, 2, 'x');
             Check("WriteInt16 with a char", Marshal.ReadInt16(task, 2) == 'x');
+            task = Marshal.ReAllocCoTaskMem(task, 64);
+            Check("ReAllocCoTaskMem keeps data", Marshal.ReadInt16(task, 2) == 'x');
             Check("ReAllocCoTaskMem to 0 frees", Marshal.ReAllocCoTaskMem(task, 0) == 0);
+
+            if (OperatingSystem.IsWindows())
+                CheckWindowsMarshal();
         }
     }
+
+    static void CheckWindowsMarshal()
+    {
+        // SAFETY: each live block is passed to the matching allocator.
+        // Only the atom-aware methods get a value that isn't a pointer.
+        unsafe
+        {
+            nint block = Marshal.ReAllocHGlobal(0, 16);
+            WindowsCheck("LocalFree takes a ReAllocHGlobal block", LocalFree(block) == 0);
+
+            block = LocalAlloc(0, 16);
+            WindowsCheck("LocalAlloc", block != 0);
+            if (block != 0)
+            {
+                Marshal.WriteByte(block, 15, 42);
+                block = Marshal.ReAllocHGlobal(block, 64);
+                WindowsCheck("ReAllocHGlobal keeps a LocalAlloc block's data", Marshal.ReadByte(block, 15) == 42);
+                Marshal.FreeHGlobal(block);
+            }
+
+            CoTaskMemFree(Marshal.StringToCoTaskMemUTF8("héllo"));
+            CoTaskMemFree(Marshal.AllocCoTaskMem(16));
+            Guid id = Guid.Empty;
+            nint text;
+            bool made = StringFromCLSID(&id, &text) == 0 && text != 0;
+            WindowsCheck("StringFromCLSID", made);
+            if (made)
+                Marshal.FreeCoTaskMem(text);
+
+            Marshal.FreeHGlobal(1);
+            Marshal.FreeCoTaskMem(1);
+            WindowsCheck("PtrToStringUTF8 of a Win32 atom", Marshal.PtrToStringUTF8(1) == null);
+        }
+    }
+
+    // A check only Windows runs: a failure is a FAIL line, but it isn't
+    // counted, so every target prints the same section totals.
+    static void WindowsCheck(string name, bool ok)
+    {
+        if (ok)
+            return;
+        s_failures++;
+        s_sectionFailures++;
+        Console.WriteLine($"  FAIL (Windows): {name}");
+    }
+
+#if ZERO_DOTNET
+    const string Kernel = "kernel32.dll";
+    const string Ole = "ole32.dll";
+#else
+    const string Kernel = "*";
+    const string Ole = "*";
+#endif
+
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalAlloc(uint flags, nuint size);
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe void CoTaskMemFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe int StringFromCLSID(Guid* id, nint* text);
 
     static void Section(string section)
     {

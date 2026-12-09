@@ -9,8 +9,9 @@ namespace System
     // What a build of zerocore can't be answers false at build time, so the
     // branch for another system folds away (and its C functions needn't link):
     // in the -d WASM build (WebAssembly, DOS, the microcontrollers, the C64,
-    // the X16) only IsWasi asks, and in the -d LLP64 one (Windows, UEFI) only
-    // IsWindows; the C64's build answers everything at build time.
+    // the X16) only IsWasi asks, and the C64's build answers everything at
+    // build time. Windows and UEFI set IsWindows at native build time with
+    // a feature switch on the shared -d LLP64 assembly.
     //
     // UEFI, DOS, the microcontrollers, the C64 and the Commander X16 are none
     // of .NET's systems, so every Is* method is false there. The iOS simulator
@@ -92,7 +93,11 @@ namespace System
         public static bool IsWatchOS() => false;
 
 #if LLP64
-        public static bool IsWindows() => Runtime.Platform.ZeroSystem() == Windows;
+        public static bool IsWindows() => IsWindowsTarget;
+
+        // Windows and UEFI share this IL, but only Windows can link Win32 calls.
+        [Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.Platform.Windows")]
+        private static bool IsWindowsTarget => Runtime.Platform.ZeroSystem() == Windows;
 #else
         public static bool IsWindows() => false;
 #endif

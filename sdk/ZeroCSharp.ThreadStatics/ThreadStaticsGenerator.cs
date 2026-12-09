@@ -77,7 +77,7 @@ namespace ZeroCSharp.ThreadStatics
             IncrementalValuesProvider<Field?> fields = context.SyntaxProvider.ForAttributeWithMetadataName(
                 "System.ThreadStaticAttribute",
                 static (node, _) => node is VariableDeclaratorSyntax,
-                static (ctx, _) => Describe((IFieldSymbol)ctx.TargetSymbol, ctx.TargetNode.GetLocation()));
+                static (ctx, _) => ctx.TargetSymbol is IFieldSymbol field ? Describe(field, ctx.TargetNode.GetLocation()) : null);
             // [field: ThreadStatic] on an auto-property: the attribute is the
             // backing field's, which ForAttributeWithMetadataName doesn't see.
             IncrementalValuesProvider<Field?> backing = context.SyntaxProvider.CreateSyntaxProvider(
@@ -145,13 +145,15 @@ namespace ZeroCSharp.ThreadStatics
                 problem = "a field of a generic type isn't carried";
             else if (owners.Any(t => t.TypeKind == TypeKind.Interface))
                 problem = "a field of an interface isn't carried";
+            // .NET's [UnsafeAccessorType] takes no struct as the owner (it
+            // throws NotSupportedException when called).
+            else if (notPartial != null && field.ContainingType.TypeKind == TypeKind.Struct)
+                problem = $"a field of a struct is copied only in a part of it; {Remedy(field, backing)}";
             else if (notPartial != null && Nameable(type))
                 accessor = (field.ContainingNamespace.IsGlobalNamespace ? "" : field.ContainingNamespace.ToDisplayString() + ".")
                     + string.Join("+", owners.Select(t => t.MetadataName));
-            else if (notPartial != null && (notPartial.IsFileLocal || field.IsReadOnly || backing))
-                problem = $"its type '{type.ToDisplayString()}' isn't public or internal";
             else if (notPartial != null)
-                problem = $"its type '{type.ToDisplayString()}' isn't public or internal; declare '{notPartial.ToDisplayString()}' partial, or give the field a public or internal type";
+                problem = $"its type '{type.ToDisplayString()}' isn't public or internal; {Remedy(field, backing)}, or give the field a public or internal type";
             Kind kind = Kind.Integer;
             if (type is IPointerTypeSymbol || type is IFunctionPointerTypeSymbol)
                 kind = Kind.Pointer;
@@ -183,12 +185,32 @@ namespace ZeroCSharp.ThreadStatics
                 backing ? field.AssociatedSymbol!.Name : field.Name);
         }
 
+        // What lets the field be copied in a part of its owner.
+        static string Remedy(IFieldSymbol field, bool backing)
+        {
+            var steps = new List<string>();
+            for (INamedTypeSymbol? t = field.ContainingType; t != null; t = t.ContainingType)
+            {
+                if (t.IsFileLocal)
+                    steps.Add($"make '{t.Name}' not file-local");
+                else if (!t.DeclaringSyntaxReferences.All(r =>
+                    r.GetSyntax() is TypeDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)))
+                    steps.Add($"declare '{t.ToDisplayString()}' partial");
+            }
+            if (field.IsReadOnly && !backing)
+                steps.Add("drop 'readonly'");
+            if (backing)
+                steps.Add("declare a field instead of the auto-property");
+            return string.Join(", ", steps);
+        }
+
         // Whether code outside the field's owner can name its type.
         static bool Nameable(ITypeSymbol type) => type switch
         {
             IPointerTypeSymbol p => Nameable(p.PointedAtType),
             IArrayTypeSymbol a => Nameable(a.ElementType),
             IFunctionPointerTypeSymbol f => Nameable(f.Signature.ReturnType) && f.Signature.Parameters.All(p => Nameable(p.Type)),
+            IDynamicTypeSymbol => true,
             INamedTypeSymbol n => Visible(n) && n.TypeArguments.All(Nameable),
             _ => false,
         };

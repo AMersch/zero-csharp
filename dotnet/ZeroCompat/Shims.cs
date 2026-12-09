@@ -379,19 +379,31 @@ public static class NativeResolver
     public static void Register(System.Reflection.Assembly assembly)
     {
         // Once for an assembly: a program that has all of this in its own
-        // assembly (the SDK's) asks twice, and .NET refuses the second
-        // resolver, which is the check. Nothing of lib/ may run before the
-        // resolver is in place (a lock here was lib/'s Monitor in such a
-        // program): a libc import called first binds "libc" to the system's
-        // library, and NativeAOT keeps that for every libc import after.
-        try
+        // assembly (the SDK's) asks twice. A resolver someone else set first
+        // still makes .NET throw, as it should. Nothing of lib/ may run
+        // before the resolver is in place, so no lock (lib/'s Monitor in such
+        // a program) and no lib/ collection: a libc import called first binds
+        // "libc" to the system's library, and NativeAOT keeps that for every
+        // libc import after. A list pushed with Interlocked instead.
+        while (true)
         {
-            SetResolver(assembly);
+            Registered head = System.Threading.Volatile.Read(ref s_registered);
+            for (Registered r = head; r != null; r = r.Next)
+                if (r.Assembly == assembly)
+                    return;
+            if (System.Threading.Interlocked.CompareExchange(ref s_registered, new Registered(assembly, head), head) == head)
+                break;
         }
-        catch (InvalidOperationException)
-        {
-        }
+        SetResolver(assembly);
     }
+
+    sealed class Registered(System.Reflection.Assembly assembly, Registered next)
+    {
+        public readonly System.Reflection.Assembly Assembly = assembly;
+        public readonly Registered Next = next;
+    }
+
+    static Registered s_registered;
 
     static void SetResolver(System.Reflection.Assembly assembly)
     {

@@ -149,11 +149,13 @@ every sample check that comes out differently, and why.
 - **`[ThreadStatic]` fields travel with the turn.** In zero mode the fibers of a thread share its
   `[ThreadStatic]` fields, being that thread. On .NET, code written when compiling copies them from
   the thread giving up the turn to the one taking it, for `lib/`'s fields and, with `lib/`'s own
-  types, the program's. It can't reach a field whose type is private to a class that isn't
-  `partial`: that field stays each fiber's own, and the build warns with ZERO024. Declare the class
-  `partial`, or give the field a public or internal type. A field whose type is a struct, other
-  than a number, a pointer or an enum, isn't carried either, nor a field of a
-  generic class; ZERO024 names those too.
+  types, the program's. A field is copied either in a `partial` part of its type, or through
+  `[UnsafeAccessor]` when its type isn't `partial` (or the field is `readonly`, an auto-property's,
+  or in a `file` class). The build warns with ZERO024, and the field stays each fiber's own, when
+  neither works: `[UnsafeAccessor]` can't reach a field whose type is private to its class, nor a
+  field of a struct, and a field whose type is a struct, other than a number, a pointer or an enum,
+  isn't carried, nor a field of a generic class. The warning says what to change (usually: declare
+  the type `partial`).
 - **Cryptography and TLS are .NET's.** Hashes, ciphers, certificates and `SslStream` are the
   platform's own, not `lib/`'s. `SslStream` runs over `lib/`'s sockets.
 - **Cultures need opting in.** A program runs in .NET's invariant globalization mode, where strings

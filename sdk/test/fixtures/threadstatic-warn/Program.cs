@@ -9,6 +9,8 @@ static class Program
     {
         Hidden.Touch();
         Cache<int>.Touch();
+        Plain.t_x = 1;
+        Guarded.Touch();
         Console.WriteLine(Carried.Count);
         return 0;
     }
@@ -36,6 +38,25 @@ struct Point { public int X; }
 static class Carried
 {
     [ThreadStatic] public static int Count;
+    [ThreadStatic] public static dynamic t_any;
+}
+
+// A struct's field is copied only in a part of the struct: .NET's
+// [UnsafeAccessorType] takes no struct.
+struct Plain
+{
+    [ThreadStatic] public static int t_x;
+}
+
+// Partial, but readonly: only a static constructor may assign it, so it is
+// reached through [UnsafeAccessor], which can't name the private type.
+partial class Guarded
+{
+    sealed class Secret { }
+
+    [ThreadStatic] static readonly Secret t_guarded;
+
+    public static void Touch() => System.GC.KeepAlive(t_guarded);
 }
 
 // Generic: each instantiation has its own field, which no code can name.

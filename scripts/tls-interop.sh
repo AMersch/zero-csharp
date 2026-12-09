@@ -4,8 +4,10 @@
 # server that asks for a client certificate, and the cases that must fail
 # cleanly, with TryAuthenticateAsClient's reason and no exception
 # (TLS 1.2 only, a P-384 key share only, a wrong host name, an unknown root),
-# servers that hang up mid-handshake (scripts/tls-hangup.py), and a server
-# that wants P-256 and asks for it with a HelloRetryRequest.
+# servers that hang up mid-handshake (scripts/tls-hangup.py), a server
+# that wants P-256 and asks for it with a HelloRetryRequest, and a server that
+# stops reading, where a write cut off by WriteTimeout (a record, or the
+# answer to a KeyUpdate) must throw IOException.
 #
 # Usage:  scripts/tls-interop.sh [--mac | other ./run.sh target flags]
 #         scripts/tls-interop.sh --dotnet    the sample built for .NET, where the TLS is the
@@ -20,7 +22,7 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
-trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; kill -CONT $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 cd "$work"
 
 # A root, and leaf certificates for "localhost" with each key type.
@@ -110,6 +112,70 @@ run_client() {
     fi
 }
 
+# Https in a write mode (samples/Https.cs) against s_server stopped (SIGSTOP)
+# after the handshake, so it reads nothing more: a record that WriteTimeout
+# cuts off must end in SslStream's IOException, not pass as sent. For
+# keyupdate, s_server first sends a KeyUpdate that asks for an answer.
+stalled() {
+    local name=$1 mode=$2
+    port=$((port + 1))
+    rm -f to-server to-client client.log
+    mkfifo to-server to-client
+    openssl s_server -accept "127.0.0.1:$port" -cert p256.pem -key p256.key <to-server >server.log 2>&1 &
+    local server=$!
+    exec 3>to-server
+    for _ in $(seq 50); do
+        (echo > /dev/tcp/127.0.0.1/$port) 2>/dev/null && break
+        sleep 0.1
+    done
+    if [ -n "$DOTNET" ]; then
+        (cd "$root" && timeout 60 dotnet dotnet/Faithful/bin/Https/Release/net11.0/Https.dll "localhost:$port" / "$mode") \
+            <to-client >client.log 2>&1 &
+    else
+        (cd "$root" && timeout 60 ./run.sh "${TARGET[@]}" Https "localhost:$port" / "$mode") <to-client >client.log 2>&1 &
+    fi
+    local client=$!
+    exec 4>to-client
+    for _ in $(seq 300); do
+        grep -q '^ready' client.log && break
+        sleep 0.1
+    done
+    if [ "$mode" = keyupdate ]; then
+        (trap '' PIPE; echo K >&3) 2>/dev/null
+        sleep 0.5
+    fi
+    kill -STOP $server 2>/dev/null
+    # A subshell, so a client that already exited fails this case instead of
+    # SIGPIPE ending the script.
+    (trap '' PIPE; echo >&4) 2>/dev/null
+    wait $client
+    local code=$?
+    exec 3>&- 4>&-
+    kill -CONT $server 2>/dev/null
+    kill $server 2>/dev/null
+    wait $server 2>/dev/null
+    # Only a send failure counts, and only after the handshake ("ready"). In
+    # zero mode the KeyUpdate's answer goes from Read, so Read must throw; .NET
+    # sends it with the next record, so there Write does.
+    local sent_error="^SslStream: a record couldn't be sent in time (WriteTimeout)"
+    sent_error="$sent_error\|^SslStream: the connection broke while a record was sent"
+    sent_error="$sent_error\|^Unable to write data to the transport connection"
+    local thrown_ok=1
+    if [ "$mode" = keyupdate ] && [ -z "$DOTNET" ] && ! grep -q '^thrown by Read' client.log; then
+        thrown_ok=0
+    fi
+    if [ $code -eq 1 ] && [ $thrown_ok = 1 ] && grep -q '^ready' client.log \
+        && tail -1 client.log | grep -q "$sent_error"; then
+        pass=$((pass + 1))
+        echo "ok   $name"
+        tail -1 client.log | sed 's/^/     -> /'
+    else
+        fail=$((fail + 1))
+        echo "FAIL $name (exit $code)"
+        tail -5 client.log | sed 's/^/     /'
+    fi
+}
+
 # What lib/'s client refuses and the platform's TLS (--dotnet) accepts.
 DOTNET=
 beyond=fail
@@ -136,5 +202,7 @@ hangup "hang-up: reset after ClientHello"       reset
 hangup "hang-up: half a record, then closed"    half
 hangup "hang-up: reset after ServerHello"       hello-reset
 hangup "hang-up: bad record, alert into a reset" bad-record
+stalled "write timeout: records to a stopped server" write
+stalled "write timeout: KeyUpdate answer to a stopped server" keyupdate
 echo "$pass passed, $fail failed"
 exit $fail

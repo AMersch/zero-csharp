@@ -2,7 +2,10 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Runtime;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Threading;
 using Internal.Runtime;
+using Internal.Runtime.CompilerHelpers;
 
 namespace System
 {
@@ -28,7 +31,7 @@ namespace System
             get
             {
                 if ((uint)index >= (uint)_stringLength)
-                    Environment.FailFast("String: index out of range");
+                    ThrowHelpers.Fail(RuntimeFailure.IndexOutOfRange, "String: index out of range");
                 return Unsafe.Add(ref _firstChar, index);
             }
         }
@@ -70,7 +73,12 @@ namespace System
 
         public override bool Equals(object obj) => obj is string other && Equals(this, other);
 
-        // FNV-1a over the characters: equal strings hash alike.
+#if MOS6502
+        // FNV-1a over the characters. A 6502 machine has no entropy to key a
+        // hash with (c64/runtime.c's getentropy fails), and Marvin's 32-bit
+        // rotations cost 1.5 KB of its code: equal strings hash alike, as
+        // .NET promises, but the values are as predictable as Marvin's would
+        // be with its fallback key.
         public override int GetHashCode()
         {
             uint hash = 2166136261;
@@ -79,6 +87,84 @@ namespace System
                 hash = (hash ^ Unsafe.Add(ref c, i)) * 16777619;
             return (int)hash;
         }
+#else
+        // Marvin over UTF-16 code units, with a key shared by the process.
+        public override int GetHashCode()
+        {
+            ulong seed = OrdinalHash.Seed;
+            uint p0 = (uint)seed, p1 = (uint)(seed >> 32);
+            int i = 0;
+            for (; i < _stringLength - 1; i += 2)
+            {
+                p0 += (uint)Unsafe.Add(ref _firstChar, i) | ((uint)Unsafe.Add(ref _firstChar, i + 1) << 16);
+                OrdinalHash.Block(ref p0, ref p1);
+            }
+            // Append the padding byte after the last code unit, if any.
+            p0 += i < _stringLength ? 0x800000u | Unsafe.Add(ref _firstChar, i) : 0x80u;
+            OrdinalHash.Block(ref p0, ref p1);
+            OrdinalHash.Block(ref p0, ref p1);
+            return (int)(p0 ^ p1);
+        }
+
+        private static class OrdinalHash
+        {
+#if INTERRUPTS
+            // The microcontrollers have no entropy (arm/bare-metal.c's
+            // getentropy fails): key 0, so the values are predictable.
+            internal static ulong Seed => 0;
+#else
+            // Made on first use, not by a static constructor: that would link
+            // the code that runs static constructors into every program that
+            // hashes a string.
+            private static ulong s_seed;
+            private static int s_seedState; // 0 none, 1 being made, 2 made
+
+            internal static ulong Seed
+            {
+                get
+                {
+                    if (Volatile.Read(ref s_seedState) != 2)
+                        MakeSeed();
+                    return s_seed;
+                }
+            }
+
+            [DllImport("libc")]
+            private static extern int getentropy(ulong* buffer, nuint length);
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static void MakeSeed()
+            {
+                if (Interlocked.CompareExchange(ref s_seedState, 1, 0) == 0)
+                {
+                    // Some targets have no entropy (DOS, UEFI without an
+                    // RNG): hashing works there with key 0, but its values
+                    // are predictable.
+                    ulong seed = 0;
+                    if (getentropy(&seed, sizeof(ulong)) != 0)
+                        seed = 0;
+                    s_seed = seed;
+                    Volatile.Write(ref s_seedState, 2);
+                }
+                while (Volatile.Read(ref s_seedState) != 2)
+                {
+                    // another thread is making it
+                }
+            }
+#endif
+
+            private static uint Rotate(uint value, int bits) => (value << bits) | (value >> (32 - bits));
+
+            internal static void Block(ref uint p0, ref uint p1)
+            {
+                p1 ^= p0;
+                p0 = Rotate(p0, 20) + p1;
+                p1 = Rotate(p1, 9) ^ p0;
+                p0 = Rotate(p0, 27) + p1;
+                p1 = Rotate(p1, 19);
+            }
+        }
+#endif
 
         public override string ToString() => this;
 
@@ -113,7 +199,7 @@ namespace System
         public string Substring(int startIndex, int length)
         {
             if ((uint)startIndex > (uint)_stringLength || (uint)length > (uint)(_stringLength - startIndex))
-                Environment.FailFast("string.Substring: out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "string.Substring: out of range");
             if (length == _stringLength)
                 return this;
             if (length == 0)
@@ -235,15 +321,17 @@ namespace System
 
         private static string Ctor(char[] value, int startIndex, int length)
         {
-            if (value == null || (uint)startIndex > (uint)value.Length || (uint)length > (uint)(value.Length - startIndex))
-                Environment.FailFast("new string: range out of bounds");
+            if (value == null)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "new string: value is null");
+            if ((uint)startIndex > (uint)value.Length || (uint)length > (uint)(value.Length - startIndex))
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "new string: range out of bounds");
             return FromChars(new ReadOnlySpan<char>(value, startIndex, length));
         }
 
         private static string Ctor(char c, int count)
         {
             if (count < 0)
-                Environment.FailFast("new string: count is negative");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "new string: count is negative");
             string result = Allocate(count);
             for (int i = 0; i < count; i++)
                 Unsafe.Add(ref result._firstChar, i) = c;

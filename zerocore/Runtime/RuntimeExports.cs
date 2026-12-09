@@ -146,8 +146,18 @@ namespace System.Runtime
 
         internal static void RhUnboxTypeTest(MethodTable* type, MethodTable* boxType)
         {
-            if (type != boxType)
-                TypeCast.ThrowInvalidCast();
+            if (type == boxType)
+                return;
+
+            // As NativeAOT: an enum and its underlying integer (or two enums
+            // with the same one) match, by element kind, SByte through
+            // UIntPtr; sizes alone don't (int and uint differ).
+            uint kind = type->ElementTypeKind;
+            if (kind >= 4 && kind <= 13 && kind == boxType->ElementTypeKind
+                && !type->IsParameterized && !boxType->IsParameterized)
+                return;
+
+            TypeCast.ThrowInvalidCast();
         }
 
         internal static void RhUnboxNullable(ref byte data, MethodTable* type, object obj)

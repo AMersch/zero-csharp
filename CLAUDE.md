@@ -96,6 +96,11 @@ Report test results as they were: what ran, on which targets, what failed, what 
   (`CollectionHome`) or `Lasting()`; each allowed line says why, or names the pending fix.
 - **Catch blocks** (`scripts/dead-catches/check.sh`, `allowed.txt`, CI): a `catch` in zerocore (any target's build),
   `lib/` or `libs/` never runs in zero mode; test before failing instead, or use `#if ZERO_DOTNET`.
+- **Views of collection storage** (`scripts/exclusivity/check.sh`, `allowed.txt`, CI): a span or
+  ref from a `[StorageView]` member (`CollectionsMarshal.AsSpan`, `ArenaList.AsSpan`, `TryGetSpan`,
+  `ScratchList[i]`) must not be read or written after, or handed to, code that may run the caller's
+  (a lambda, a comparer, a type parameter's member). Covers zerocore, `lib/`, `libs/` and the F#
+  libraries. Mark a new member that hands out storage; `--self-test` checks the check.
 - **GC stress on .NET** (`dotnet/test.sh --gc-stress`) finds `lib/` code that keeps an object's
   address; a flaky failure there is still a real bug.
 - **`dotnet/known-differences*.txt`.** Only where .NET is the one that differs or can't do it,

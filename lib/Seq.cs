@@ -109,6 +109,7 @@ public interface ISeqSource<T>
     /// running any code of the caller's (a lambda, a comparer, a key
     /// selector), or copy it first.
     /// </safety>
+    [StorageView]
     unsafe bool TryGetSpan(out ReadOnlySpan<T> span);
 }
 
@@ -217,6 +218,7 @@ public ref struct Query<T, TSource> where TSource : ISeqSource<T>, allows ref st
     public bool TryGetCount(out int count) => _source.TryGetCount(out count);
 
     // As ISeqSource.TryGetSpan, whose safety rules it carries.
+    [StorageView]
     internal unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
         unsafe { return _source.TryGetSpan(out span); } // SAFETY: the caller keeps the same rules.
@@ -2129,6 +2131,7 @@ public struct ArenaListSource<T> : ISeqSource<T> where T : unmanaged
         get => _list.Get(_index);
     }
 
+    [StorageView]
     public unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
         int left = Seq.Left(_list.Count, _index);
@@ -2191,6 +2194,7 @@ public struct ListSource<T> : ISeqSource<T>
 
     // As .NET's Sum, Min and Max over a List: its array, not checked for
     // changes, since they run none of the caller's code while they read.
+    [StorageView]
     public unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
         ReadOnlySpan<T> all = CollectionsMarshal.AsSpan(_list);
@@ -2348,6 +2352,7 @@ public struct ArenaQueueSource<T> : ISeqSource<T> where T : unmanaged
         get => _queue.ItemAt(_index);
     }
 
+    [StorageView]
     public unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
         ReadOnlySpan<T> all;

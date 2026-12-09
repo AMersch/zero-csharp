@@ -3556,7 +3556,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode failure_keeps_output
+    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
@@ -4208,6 +4208,132 @@ EOF
     printf 'printfn "%%d" Shapes.Squares.Table.[63]\n' > "$dir/Program.fs"
     if run_in "$dir" fscomptime build -c Release; then fail "$name" "the F# build with a static let passed"; return; fi
     if ! grep -q "Shapes.fs([0-9]*,[0-9]*): error ZERO017: Shapes.Squares is marked \[Comptime\].*F# sets.*Store into other static" "$LOG"; then fail "$name" "no ZERO017 for F#'s static let"; return; fi
+    pass "$name"
+}
+
+# F# literal tables warn without [Comptime] if their startup doesn't fold.
+# The same data in a C# span property needs no startup allocation.
+test_fsharp_tables() {
+    local name="F# constant module tables" dir config out i binding map
+    can_build "$name" || return
+    dir=$(fixture fstables)
+    if ! run_in "$dir" fstables-folded build -c Release; then fail "$name" "plain literal build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "a folded literal warned"; return; fi
+    for config in Release; do
+        if ! run_in "$dir" "fstables-$config" build -c "$config" -p:TableEffect=true; then fail "$name" "$config build failed"; return; fi
+        if ! grep -q 'Program.fs(13,.*warning ZERO024: Program.table.*256 elements.*file of its own.*C# ReadOnlySpan<T> literal property' "$LOG"; then
+            fail "$name" "no named ZERO024 with source line and fix ($config)"; return
+        fi
+        if grep -q 'ZERO017' "$LOG"; then fail "$name" "ZERO017 without [Comptime]"; return; fi
+        out=$("$(exe "$dir/bin/$config/$TFM/fstables")" | tr -d '\r\n')
+        if [ "$out" != "table: 32640" ]; then fail "$name" "printed: $out"; return; fi
+    done
+    if ! run_in "$dir" fstables-again build -c Release -p:TableEffect=true; then fail "$name" "incremental build failed"; return; fi
+    if ! grep -q 'warning ZERO024' "$LOG"; then fail "$name" "no incremental warning"; return; fi
+    for config in first second; do
+        if run_in "$dir" "fstables-error-$config" build -c Release -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
+            fail "$name" "WarningsAsErrors passed ($config)"; return
+        fi
+        if ! grep -q 'error ZERO024' "$LOG"; then fail "$name" "no ZERO024 error ($config)"; return; fi
+    done
+    if ! run_in "$dir" fstables-nowarn build -c Release -p:TableEffect=true -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
+    if grep -q 'warning ZERO024' "$LOG"; then fail "$name" "NoWarn still warned"; return; fi
+    # The fix the warning gives first: the table alone in a file of its own
+    # folds, though Program.fs still writes at startup.
+    if ! run_in "$dir" fstables-file build -c Release -p:TableEffect=true -p:TableFile=true; then fail "$name" "own-file build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "a table in its own file warned"; return; fi
+    map=$(ls "$dir"/obj/Release/"$TFM"/zero-native.*.map.xml 2> /dev/null | head -1)
+    if [ -z "$map" ] || ! grep -q 'StartupCode_fstables___Program___cctor' "$map"; then
+        fail "$name" "no map of the own-file program to check"; return
+    fi
+    if grep -q 'StartupCode_fstables___Data___cctor' "$map"; then
+        fail "$name" "a table in its own file didn't fold"; return
+    fi
+    out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
+    if [ "$out" != "table: 32640" ]; then fail "$name" "own file printed: $out"; return; fi
+    if ! run_in "$dir" fstables-span build -c Release -p:TableEffect=true -p:TableSpan=true; then fail "$name" "span build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "span property warned"; return; fi
+    out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
+    if [ "$out" != "table: 32640" ]; then fail "$name" "span printed: $out"; return; fi
+    # RVA literals and per-element stores, both sides of the cutoff, and
+    # arrays which aren't constant module tables.
+    {
+        echo 'module Cases'
+        printf 'let small = [|'
+        for ((i = 0; i < 63; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet cutoff = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet strings = [|'
+        for ((i = 0; i < 64; i++)); do printf '"%d"; ' "$i"; done
+        printf '|]\nlet local () = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet computed = Array.init 64 id\nlet dynamic = [|'
+        for ((i = 0; i < 64; i++)); do printf 'local().Length; '; done
+        printf '|]\ntype Holder() =\n    static let held = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\n    static member Held = held\n'
+    } > "$dir/Cases.fs"
+    for config in Release; do
+        if ! run_in "$dir" "fstables-cases-$config" build -c "$config" -p:TableSpan=true -p:TableCases=true; then
+            fail "$name" "cases build failed ($config)"; return
+        fi
+        for binding in cutoff strings; do
+            if ! grep -q "warning ZERO024: Cases.$binding.*64 elements" "$LOG"; then
+                fail "$name" "no warning for $binding ($config)"; return
+            fi
+        done
+        # A class's static let can't fold in any file: its own message.
+        if ! grep -q 'warning ZERO024: Cases.Holder.*64 elements in a type.s static let' "$LOG"; then
+            fail "$name" "no static let warning ($config)"; return
+        fi
+        if grep -q 'ZERO024: Cases\.\(small\|local\|computed\|dynamic\)' "$LOG"; then
+            fail "$name" "warned about a small, local, or computed array ($config)"; return
+        fi
+    done
+    pass "$name"
+}
+
+# A size comparison of the same F# program and table, not two languages'
+# different runtimes. NoInlining keeps the lookup in the linked program.
+test_fsharp_tables_c64() {
+    local name="F# constant module tables on the C64" dir program before after file symbols
+    if ! c64_usable; then skip "$name" "this host doesn't build for the C64"; return; fi
+    dir=$(fixture fstables fstables-c64)
+    program=$dir/bin/Release/$TFM/c64/fstables.prg
+    if ! run_in "$dir" fstables-c64-before build -c Release -p:ZeroTarget=c64 -p:TableEffect=true; then
+        fail "$name" "array build failed"; return
+    fi
+    if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "C64 symbol table not read"; return; fi
+    before=$(wc -c < "$program" | tr -d ' ')
+    symbols=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION/payload/tools/zero-bitcode/zero-bitcode.dll" tools llvm-mos)/bin/llvm-nm
+    symbols=$(exe "$symbols")
+    "$symbols" "$program.elf" > "$WORK/fstables-c64-before.nm"
+    if ! grep -q 'Program__at' "$WORK/fstables-c64-before.nm"; then fail "$name" "array lookup folded away"; return; fi
+    if ! run_in "$dir" fstables-c64-again build -c Release -p:ZeroTarget=c64 -p:TableEffect=true; then
+        fail "$name" "incremental build failed"; return
+    fi
+    if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no incremental C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "incremental C64 symbol table not read"; return; fi
+    if run_in "$dir" fstables-c64-error build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
+        fail "$name" "C64 WarningsAsErrors passed"; return
+    fi
+    if ! grep -q 'error ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 ZERO024 error"; return; fi
+    if ! run_in "$dir" fstables-c64-after build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableSpan=true; then
+        fail "$name" "span build failed"; return
+    fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "C64 span warned"; return; fi
+    after=$(wc -c < "$program" | tr -d ' ')
+    "$symbols" "$program.elf" > "$WORK/fstables-c64-after.nm"
+    if ! grep -q 'Program__at' "$WORK/fstables-c64-after.nm"; then fail "$name" "span lookup folded away"; return; fi
+    if ! run_in "$dir" fstables-c64-file build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableFile=true; then
+        fail "$name" "own-file build failed"; return
+    fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "C64 table in its own file warned"; return; fi
+    file=$(wc -c < "$program" | tr -d ' ')
+    echo "     C64 fstables: F# array $before bytes; C# span $after bytes; F# array in its own file $file bytes"
+    if [ "$after" -ge "$before" ]; then fail "$name" "span didn't reduce the C64 program"; return; fi
+    if [ "$file" -ge "$before" ]; then fail "$name" "own file didn't reduce the C64 program"; return; fi
     pass "$name"
 }
 

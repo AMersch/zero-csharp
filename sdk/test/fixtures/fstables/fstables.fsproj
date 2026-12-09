@@ -1,0 +1,15 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <DefineConstants Condition="'$(TableSpan)' == 'true'">$(DefineConstants);TABLE_SPAN</DefineConstants>
+    <DefineConstants Condition="'$(TableEffect)' == 'true'">$(DefineConstants);TABLE_EFFECT</DefineConstants>
+    <DefineConstants Condition="'$(TableFile)' == 'true'">$(DefineConstants);TABLE_FILE</DefineConstants>
+    <DefineConstants Condition="'$(TableCases)' == 'true'">$(DefineConstants);TABLE_CASES</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Data.fs" Condition="'$(TableFile)' == 'true'" />
+    <Compile Include="Program.fs" />
+    <ProjectReference Include="Tables/Tables.csproj" />
+    <ProjectReference Include="Cases/Cases.fsproj" Condition="'$(TableCases)' == 'true'" />
+  </ItemGroup>
+</Project>

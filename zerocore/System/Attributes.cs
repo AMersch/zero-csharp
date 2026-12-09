@@ -284,6 +284,13 @@ namespace System.Runtime.CompilerServices
     public class CallConvStdcall { }
 
     public class CallConvSuppressGCTransition { }
+
+    // Marks a member that hands out a collection's own storage, which the
+    // collection moves (and may free) when it grows: scripts/exclusivity
+    // reports code that keeps such a view while running code of the caller's.
+    // Matched by name, as lib/ has its own for the .NET target.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class StorageViewAttribute : Attribute { }
 }
 
 namespace System.Runtime.InteropServices

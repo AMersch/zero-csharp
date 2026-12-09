@@ -266,6 +266,17 @@ namespace System
             const int Max = 32;
             void** frames = stackalloc void*[Max];
             int count = Platform.ZeroBacktrace(frames, Max);
+            WriteFrames(frames, count, afterLine);
+        }
+
+        // The trace line for these return addresses (those in the program;
+        // none, no line), on stderr and in ZERO_TRACE_FILE: WriteTrace's,
+        // and LeakReport's for where leaked memory was made. At most 32.
+        internal static void WriteFrames(void** frames, int count, bool afterLine)
+        {
+            const int Max = 32;
+            if (count > Max)
+                count = Max;
             byte* start = Platform.ZeroImageStart();
             byte* end = Platform.ZeroImageEnd();
             byte* line = stackalloc byte[5 + Max * 20];

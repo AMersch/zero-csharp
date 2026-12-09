@@ -3,18 +3,40 @@ namespace System.Runtime.InteropServices
     // Where .NET throws, this aborts with a message.
     public static unsafe class NativeMemory
     {
-        public static void* Alloc(nuint byteCount) => Allocate(byteCount);
+        public static void* Alloc(nuint byteCount) => Tracked(Allocate(byteCount), byteCount, 1);
 
-        public static void* Alloc(nuint elementCount, nuint elementSize) => Allocate(Size(elementCount, elementSize));
+        public static void* Alloc(nuint elementCount, nuint elementSize)
+        {
+            nuint size = Size(elementCount, elementSize);
+            return Tracked(Allocate(size), size, 1);
+        }
 
-        public static void* AllocZeroed(nuint byteCount) => Allocate(byteCount);
+        public static void* AllocZeroed(nuint byteCount) => Tracked(Allocate(byteCount), byteCount, 1);
 
-        public static void* AllocZeroed(nuint elementCount, nuint elementSize) => Allocate(Size(elementCount, elementSize));
+        public static void* AllocZeroed(nuint elementCount, nuint elementSize)
+        {
+            nuint size = Size(elementCount, elementSize);
+            return Tracked(Allocate(size), size, 1);
+        }
 
         public static void Free(void* ptr)
         {
-            if (ptr != null)
-                Platform.free(ptr);
+            if (ptr == null)
+                return;
+            if (LeakReport.Enabled)
+                LeakReport.Remove(ptr);
+            Platform.free(ptr);
+        }
+
+        // With Zero.LeakReport: a block the program got, listed until it is
+        // freed (System.Runtime.LeakReport). Allocate stays untracked, for
+        // the aligned blocks, listed by their aligned address. frames: the
+        // public method's calls to here (inlined, this adds none).
+        private static void* Tracked(void* block, nuint byteCount, int frames)
+        {
+            if (LeakReport.Enabled)
+                LeakReport.Add(block, LeakReport.Native, byteCount, null, frames);
+            return block;
         }
 
         public static void Clear(void* ptr, nuint byteCount) => Platform.memset(ptr, 0, byteCount);
@@ -28,7 +50,18 @@ namespace System.Runtime.InteropServices
         // Alloc, the memory past the old end isn't zeroed: realloc doesn't
         // say how large the block was. A null ptr is Alloc; if it runs out,
         // the program ends with the old block still allocated.
-        public static void* Realloc(void* ptr, nuint byteCount) => Reallocate(ptr, byteCount);
+        public static void* Realloc(void* ptr, nuint byteCount)
+        {
+            void* block = Reallocate(ptr, byteCount);
+            if (LeakReport.Enabled)
+            {
+                if (ptr == null)
+                    LeakReport.Add(block, LeakReport.Native, byteCount, null, 1);
+                else
+                    LeakReport.Move(ptr, block, byteCount);
+            }
+            return block;
+        }
 
         // A block from calloc, larger than asked for so that an aligned
         // address fits in it with the block's own pointer just below that
@@ -41,7 +74,7 @@ namespace System.Runtime.InteropServices
             byte* block = (byte*)Allocate(byteCount + extra);
             byte* aligned = Align(block, alignment);
             ((void**)aligned)[-1] = block;
-            return aligned;
+            return Tracked(aligned, byteCount, 1);
         }
 
         // Only for a pointer from AlignedAlloc or AlignedRealloc, as in .NET.
@@ -66,13 +99,18 @@ namespace System.Runtime.InteropServices
             if (aligned != block + offset)
                 Platform.memmove(aligned, block + offset, byteCount);
             ((void**)aligned)[-1] = block;
+            if (LeakReport.Enabled)
+                LeakReport.Move(ptr, aligned, byteCount);
             return aligned;
         }
 
         public static void AlignedFree(void* ptr)
         {
-            if (ptr != null)
-                Platform.free(((void**)ptr)[-1]);
+            if (ptr == null)
+                return;
+            if (LeakReport.Enabled)
+                LeakReport.Remove(ptr);
+            Platform.free(((void**)ptr)[-1]);
         }
 
         // The bytes an aligned block needs beyond byteCount; raises alignment

@@ -10,6 +10,8 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Buffers.Text;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 [AttributeUsage(AttributeTargets.Method)]
 sealed class ProveAttribute : Attribute;
@@ -189,6 +191,24 @@ static class Specs
         Prove.Assume(s.Length < 4);
         _ = BinaryPrimitives.ReadInt32BigEndian(s);
         return true;
+    }
+
+    // default(Span<T>) set through the local's address (ldloca, initobj).
+    [Prove]
+    static bool DefaultSpanIsEmpty()
+    {
+        Span<int> s = default;
+        return s.Length == 0 && s.IsEmpty;
+    }
+
+    // Ref arithmetic wraps at the native width: on a 32-bit target 2^30 ints
+    // further is 2^32 bytes, the same address.
+    [Prove]
+    static bool RefAddWrapsOn32Bit(Span<int> s)
+    {
+        ref int r = ref MemoryMarshal.GetReference(s);
+        bool same = Unsafe.AreSame(ref Unsafe.Add(ref r, 1 << 30), ref r);
+        return same == (sizeof(nint) == 4);
     }
 
     // A planted mistake: big-endian isn't little-endian (the counterexample

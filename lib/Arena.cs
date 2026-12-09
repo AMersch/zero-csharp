@@ -458,8 +458,8 @@ public partial struct Arena
 
     // Create's first block failed: frees the state first, as with
     // throwOnOutOfMemory the throw goes to a waiting Catch.Run and nothing
-    // would free it after. Out of line: Create is inlined, and in
-    // CreateOwnScratch this cost 400 bytes on the C64.
+    // would free it after. Out of line: kept out of Create's own code,
+    // where it once cost CreateOwnScratch 400 bytes on the C64.
     [MethodImpl(MethodImplOptions.NoInlining)]
     static unsafe void CreateFailed(State* state)
     {

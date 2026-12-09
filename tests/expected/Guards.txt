@@ -24,6 +24,9 @@ Usage: Guards <case>, where the case is one of:
   copyout-after-close  CopyOut on an object scope's variable after `using` closed it
   throw                a throw, inside a try with a matching catch
   throw-null           throw null
+  fault-null           a null dereference after a Catch.Run, outside it
+  fault-divide         an integer division by zero after a Catch.Run, outside it
+  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)
   throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run
   throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run
   threads-list         one List added to from every thread of a Parallel.For (DebugChecks)

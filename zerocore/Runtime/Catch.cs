@@ -125,6 +125,15 @@ namespace System.Runtime
                     s_outOfMemory = &ThrowOutOfMemory;
                 s_swap = &Swap;
                 s_fail = &Fail;
+#if !WASM
+                // A null dereference, and on x64 an integer division by
+                // zero, are faults the compiled code leaves to the processor:
+                // made into throws from here on (Runtime/Faults.cs). Before
+                // s_throw, which lets other threads' first Catch.Run skip
+                // this block: none runs its callback before the handler is
+                // set.
+                Faults.Catch();
+#endif
                 s_throw = &Throw;
             }
             RunInner(frame, body, argument);

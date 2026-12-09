@@ -13,6 +13,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace GuardsSample;
 
@@ -48,6 +49,9 @@ public static class Program
             Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
+            Console.WriteLine("  fault-null           a null dereference after a Catch.Run, outside it");
+            Console.WriteLine("  fault-divide         an integer division by zero after a Catch.Run, outside it");
+            Console.WriteLine("  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
             Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
             Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
@@ -160,6 +164,9 @@ public static class Program
             case "copyout-after-close": CopyOutAfterClose(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
+            case "fault-null": FaultNull(); break;
+            case "fault-divide": FaultDivide(Opaque(0)); break;
+            case "signal-sent": SignalSent(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
             case "throw-in-parallel-for": ThrowInParallelFor(); break;
             case "threads-list": ThreadsList(); break;
@@ -618,6 +625,40 @@ public static class Program
     {
         throw null;
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static string NoText() => null;
+
+    static int s_faultSink;
+
+    // A Catch.Run sets the fault handler (zerocore/Runtime/Faults.cs). A
+    // fault outside any then ends the program with the exception's name,
+    // where without the handler it would end with a signal and no message.
+    static void FaultNull()
+    {
+        Catch.Run(static () => { });
+        s_faultSink = NoText().Length;
+    }
+
+    static void FaultDivide(int zero)
+    {
+        Catch.Run(static () => { });
+        s_faultSink = 7 / zero;
+    }
+
+    // A SIGSEGV sent, not made by the processor, after a Catch.Run set its
+    // handler: it still ends the program, as without one, instead of being
+    // lost.
+    static void SignalSent()
+    {
+        Catch.Run(static () => { });
+        Console.WriteLine("Sending SIGSEGV");
+        raise(11);
+        Console.WriteLine("The signal was lost");
+    }
+
+    [DllImport("*")]
+    static safe extern int raise(int signal);
 
     // A type whose static constructor throws.
     static class Settings

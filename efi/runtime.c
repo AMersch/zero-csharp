@@ -813,6 +813,20 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+int raise(int signal)
+{
+    (void)signal;
+    return -1;
+}
+
 int usleep(u32 microseconds)
 {
     efi_system->boot_services->stall(microseconds);
@@ -847,6 +861,13 @@ int ZeroBacktrace(void **frames, int max)
 }
 
 void *ZeroImageStart(void) { return 0; }
+
+// For zerocore's Runtime/Faults.cs: no fault handlers here (and memory at
+// address 0 reads), so no code to watch either.
+void ZeroManagedCode(void **start, void **end) { *start = 0; *end = 0; }
+void *ZeroAddFaultFilter(void *filter) { (void)filter; return 0; }
+void ZeroRemoveFaultFilter(void *filter) { (void)filter; }
+int ZeroHasExceptionHandler(u64 pc) { (void)pc; return 0; }
 void *ZeroImageEnd(void) { return 0; }
 
 // For the ZERO_TRACE_FILE copy of a trace (Environment.WriteTrace), which

@@ -9,6 +9,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -126,6 +127,11 @@ public static unsafe class Program
     // library, the main thread unloads it, and only then does the thread end:
     // a key destructor left behind for the thread's values would be called
     // with the library gone.
+    //
+    // nu_faults sets the library's fault handler. While the library is
+    // loaded, a NullReferenceException in this program must still reach
+    // .NET's handler; once it's unloaded, a fault left to a handler still in
+    // the process would call into freed memory.
     private static int Unload(string path)
     {
         const int rounds = 1500;
@@ -133,10 +139,20 @@ public static unsafe class Program
         {
             IntPtr library = NativeLibrary.Load(path);
             CallExports(library);
+            if (!CatchesFaults(library) || !DotNetCatches())
+            {
+                Console.WriteLine($"unload: faults went wrong while loaded, round {i}");
+                return 1;
+            }
             NativeLibrary.Free(library);
             if (IsLoaded(path))
             {
                 Console.WriteLine($"unload: still loaded after round {i}");
+                return 1;
+            }
+            if (!DotNetCatches())
+            {
+                Console.WriteLine($"unload: .NET's NullReferenceException went wrong after round {i}");
                 return 1;
             }
         }
@@ -165,6 +181,26 @@ public static unsafe class Program
     }
 
     private static readonly string[] s_unloadExports = { "nu_scratch", "nu_thread_static", "nu_culture", "nu_cctor" };
+
+    private static bool CatchesFaults(IntPtr library)
+        => ((delegate* unmanaged<int>)NativeLibrary.GetExport(library, "nu_faults"))() == 42;
+
+    private static string s_noText;
+
+    // A null dereference in this program, which .NET makes a
+    // NullReferenceException.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool DotNetCatches()
+    {
+        try
+        {
+            return s_noText.Length < 0;
+        }
+        catch (NullReferenceException)
+        {
+            return true;
+        }
+    }
 
     private static void CallExports(IntPtr library)
     {

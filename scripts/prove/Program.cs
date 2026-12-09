@@ -935,12 +935,16 @@ sealed class Proof(World world, int nativeWidth)
         var problems = new List<string>();
         var answered = new HashSet<int>();
         bool sat = false;
-        var lines = output.Split('\n');
+        // A z3 built for Windows ends its lines with \r\n.
+        var lines = output.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
         for (int i = 0; i < lines.Length; i++)
         {
             if (!lines[i].StartsWith('#'))
                 continue;
-            int index = int.Parse(lines[i][1..]);
+            // Anything else starting with # isn't an answer; questions left
+            // without one fail the run below.
+            if (!int.TryParse(lines[i].AsSpan(1), out int index) || index < 0 || index >= _obligations.Count)
+                continue;
             var o = _obligations[index];
             string answer = i + 1 < lines.Length ? lines[i + 1].Trim() : "";
             if (answer is "unsat" or "sat" or "unknown")

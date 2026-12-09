@@ -56,7 +56,7 @@ var world = new World(modules);
 Module specs = modules[^1];
 string only = Environment.GetEnvironmentVariable("PROVE_ONLY");
 
-int failures = 0;
+int failures = 0, ran = 0;
 foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 {
     bool mustFail = specs.HasAttribute(h, "ProveFailsAttribute");
@@ -65,6 +65,7 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
     string name = specs.R.GetString(specs.R.GetMethodDefinition(h).Name);
     if (only is { Length: > 0 } && name != only)
         continue;
+    ran++;
     foreach (int width in (Environment.GetEnvironmentVariable("PROVE_WIDTHS") ?? "32,64").Split(',').Select(int.Parse))
     {
         var sw = Stopwatch.StartNew();
@@ -88,6 +89,12 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
             failures++;
         Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {name} (nint {width}): {result} [{sw.ElapsedMilliseconds} ms]");
     }
+}
+// A misspelled or renamed spec must not pass by checking nothing.
+if (ran == 0)
+{
+    Console.WriteLine($"FAIL no spec{(only is { Length: > 0 } ? " named " + only : "")}");
+    return 1;
 }
 return failures == 0 ? 0 : 1;
 
@@ -439,6 +446,11 @@ sealed class Proof(World world, int nativeWidth)
         var md = m.R.GetMethodDefinition(method.H);
         if (md.RelativeVirtualAddress == 0)
             throw new Unsupported("no IL body: " + method.Key);
+        // A static constructor runs before the method and could throw; it
+        // isn't modeled, so the method isn't either.
+        var owner = m.R.GetTypeDefinition(md.GetDeclaringType());
+        if (owner.GetMethods().Any(c => m.R.GetString(m.R.GetMethodDefinition(c).Name) == ".cctor"))
+            throw new Unsupported("the static constructor of " + m.TypeName(md.GetDeclaringType()));
         var body = m.Pe.GetMethodBody(md.RelativeVirtualAddress);
         if (body.ExceptionRegions.Length > 0)
             throw new Unsupported("try blocks in " + method.Key);

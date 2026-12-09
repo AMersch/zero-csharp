@@ -108,6 +108,19 @@ static class Specs
         return BitOperations.RotateLeft(v, k) == expected;
     }
 
+    [Prove]
+    static bool RotateLeft64(ulong v, int k)
+    {
+        int s = k & 63;
+        ulong expected = 0;
+        for (int i = 0; i < 64; i++)
+            if (((v >> i) & 1) != 0)
+                expected |= 1ul << ((i + s) & 63);
+        return BitOperations.RotateLeft(v, k) == expected;
+    }
+
+    // With RotateLeft proved against the reference, the round trips prove
+    // RotateRight is its inverse.
     [Prove] static bool RotateRoundTrip32(uint v, int k) => BitOperations.RotateRight(BitOperations.RotateLeft(v, k), k) == v;
     [Prove] static bool RotateRoundTrip64(ulong v, int k) => BitOperations.RotateRight(BitOperations.RotateLeft(v, k), k) == v;
 
@@ -125,9 +138,9 @@ static class Specs
     [ProveFails] static bool CheckedUnsignedToInt(uint v) => checked((int)v) >= 0;
 
     // A planted mistake: the check must name an input.
+    [ProveFails] static bool WrongPopCount(uint v) => BitOperations.PopCount(v) == RefPopCount(v & 0x7FFFFFFF, 32);
     // Debug.Assert without a message passes null for it.
     [ProveFails] static bool AssertWithoutMessage(uint v) { System.Diagnostics.Debug.Assert(v != 7); return true; }
-    [ProveFails] static bool WrongPopCount(uint v) => BitOperations.PopCount(v) == RefPopCount(v & 0x7FFFFFFF, 32);
 
     // ---- System.Math
 
@@ -136,7 +149,7 @@ static class Specs
     {
         Prove.Assume(min <= max);
         int r = Math.Clamp(v, min, max);
-        return r >= min && r <= max && (v < min || v > max || r == v);
+        return r == (v < min ? min : v > max ? max : v);
     }
 
     // .NET throws OverflowException for MinValue (without the Assume, the

@@ -9,6 +9,8 @@ builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer wa
 list-index|ArenaList: index out of range
 array-index|IndexOutOfRangeException
 span-index|IndexOutOfRangeException
+vector-element|Specified argument was out of the range of valid values.
+vector-type|Specified type is not supported
 span-slice|Span: slice out of range
 copy-too-short|ReadOnlySpan: destination too short
 out-of-memory|Arena "small":|Arena: out of memory

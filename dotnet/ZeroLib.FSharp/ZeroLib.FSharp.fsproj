@@ -9,7 +9,16 @@
     <!-- zero mode's name: lib/ lets FSharp.Control see its internals (InternalsVisibleTo). -->
     <AssemblyName>FSharp.Control</AssemblyName>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- FSharp.Core's first .NET 11 release, not the one the packing SDK
+         bundles: the package lists it as its lowest FSharp.Core. A library
+         packed with an older SDK 11 lists the older FSharp.Core that SDK
+         bundles, and NuGet takes that one, the nearer, and fails a project
+         that installs the library: a downgrade from ours (NU1605). -->
+    <PackageReference Include="FSharp.Core" Version="11.0.100" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="Attributes.fs" />
     <Compile Include="../../fsharp/core/span.fs" />

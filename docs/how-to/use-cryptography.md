@@ -257,7 +257,7 @@ there give the roots yourself.
 | Signatures | RSA PKCS #1 v1.5 (2048 to 8192 bits in practice) and ECDSA P-256, P-384, with SHA-256, 384 or 512 |
 | Not accepted | SHA-1 (refused, as browsers do), RSA-PSS inside certificates, P-521, Ed25519 |
 | Revocation | not checked: set `RevocationMode` to `NoCheck`. Left at .NET's default (`Online`), `Build` reports `RevocationStatusUnknown` and refuses the chain |
-| Name constraints | not checked: a CA certificate with them is refused (`HasNotSupportedNameConstraint`) |
+| Name constraints | checked as .NET on Linux checks them (OpenSSL's rules): DNS names, e-mail addresses, URIs, IP addresses and directory names, on every certificate under a CA that has them, the trusted root included. A subtree with a minimum or maximum, or of another kind, is `HasNotSupportedNameConstraint` |
 
 A certificate that is malformed throws `CryptographicException` when you load it:
 

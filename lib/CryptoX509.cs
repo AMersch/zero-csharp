@@ -72,6 +72,7 @@ public sealed class X509Certificate2 : X509Certificate
     int _subjectStart, _subjectLength;
     int _spkiStart, _spkiLength;
     int _sanStart, _sanLength; // the GeneralNames SEQUENCE's contents, if present
+    int _ncStart, _ncLength;   // the NameConstraints SEQUENCE, if present
 
     internal int VersionNumber;
     internal SignatureKind SignatureAlgorithmKind;
@@ -81,7 +82,7 @@ public sealed class X509Certificate2 : X509Certificate
     internal int KeyUsageFlags = -1;                  // -1: no key usage extension
     internal bool HasExtendedKeyUsage, ExtendedKeyUsageAny, ExtendedKeyUsageServer, ExtendedKeyUsageClient;
     internal bool HasUnsupportedCriticalExtension;
-    internal bool HasNameConstraints;
+    internal bool HasNameConstraints, NameConstraintsReadable;
 
     RSA _rsa;
     ECDsa _ecdsa;
@@ -265,7 +266,13 @@ public sealed class X509Certificate2 : X509Certificate
                     case 15: if (!ParseKeyUsage(value)) return false; continue;
                     case 37: if (!ParseExtendedKeyUsage(value)) return false; continue;
                     case 17: if (!ParseSubjectAlternativeName(value)) return false; continue;
-                    case 30: HasNameConstraints = true; break; // not checked: see X509Chain
+                    case 30:
+                        // Checked by X509Chain (NameConstraints); a critical one
+                        // that can't be read is refused as unsupported.
+                        ParseNameConstraints(value);
+                        if (NameConstraintsReadable)
+                            continue;
+                        break;
                 }
             }
             if (critical)
@@ -310,6 +317,46 @@ public sealed class X509Certificate2 : X509Certificate
             else if (DerReader.Same(oid, AnyExtendedKeyUsageOid)) ExtendedKeyUsageAny = true;
         }
         return !list.Failed && !outer.Failed;
+    }
+
+    // NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL,
+    //     excludedSubtrees [1] GeneralSubtrees OPTIONAL }
+    // GeneralSubtree ::= SEQUENCE { base GeneralName, minimum [0] DEFAULT 0, maximum [1] OPTIONAL }
+    // One that can't be read still loads, as on .NET; X509Chain refuses it
+    // (NameConstraintsReadable false).
+    void ParseNameConstraints(ReadOnlySpan<byte> value)
+    {
+        HasNameConstraints = true;
+        DerReader outer = new DerReader(value);
+        outer.Read(DerReader.Sequence, out ReadOnlySpan<byte> whole);
+        outer.End();
+        DerReader constraints = new DerReader(whole);
+        DerReader fields = constraints.ReadSequence();
+        for (int which = 0; which < 2; which++)
+        {
+            if (!fields.TryRead(DerReader.Context(which), out ReadOnlySpan<byte> list))
+                continue;
+            DerReader subtrees = new DerReader(list);
+            if (!subtrees.HasData)
+                return; // SIZE (1..MAX)
+            while (subtrees.HasData)
+            {
+                DerReader subtree = subtrees.ReadSequence();
+                subtree.ReadAny(out _, out _);
+                subtree.TryRead(DerReader.ContextPrimitive(0), out _);
+                subtree.TryRead(DerReader.ContextPrimitive(1), out _);
+                subtree.End();
+                if (subtree.Failed)
+                    return;
+            }
+            if (subtrees.Failed)
+                return;
+        }
+        fields.End();
+        if (outer.Failed || fields.Failed)
+            return;
+        NameConstraintsReadable = true;
+        Locate(whole, out _ncStart, out _ncLength);
     }
 
     bool ParseSubjectAlternativeName(ReadOnlySpan<byte> value)
@@ -395,6 +442,8 @@ public sealed class X509Certificate2 : X509Certificate
     internal ReadOnlySpan<byte> SubjectEncoded => _raw.AsSpan(_subjectStart, _subjectLength);
     internal ReadOnlySpan<byte> SubjectPublicKeyInfo => _raw.AsSpan(_spkiStart, _spkiLength);
     internal bool IsSelfIssued => DerReader.Same(IssuerEncoded, SubjectEncoded);
+    internal ReadOnlySpan<byte> NameConstraintsEncoded => _raw.AsSpan(_ncStart, _ncLength);
+    internal ReadOnlySpan<byte> SubjectAlternativeNames => _raw.AsSpan(_sanStart, _sanLength); // the GeneralNames' contents
 
     /// <summary>The certificate's DER encoding.</summary>
     public byte[] RawData => _raw.AsSpan().ToArray();
@@ -561,7 +610,8 @@ public sealed class X509Certificate2 : X509Certificate
     /// the subject alternative names, and against the common name only if there are none
     /// (and <paramref name="allowCommonName"/>). A wildcard "*.example.com" stands for one
     /// whole label: it matches "www.example.com", not "example.com" or "a.b.example.com".
-    /// Host names compare without regard to ASCII case, and a final dot is ignored.
+    /// Against the alternative names, host names compare without regard to ASCII case, and
+    /// a final dot is ignored; the common name must be the host name, ignoring case only.
     /// </summary>
     public bool MatchesHostname(string hostname, bool allowWildcards = true, bool allowCommonName = true)
     {
@@ -597,17 +647,14 @@ public sealed class X509Certificate2 : X509Certificate
         }
         if (anyNames || !allowCommonName || isAddress)
             return false;
-        string commonName = DistinguishedName.Find(SubjectEncoded, DistinguishedName.CommonName);
-        if (commonName == null)
-            return false;
-        Span<byte> name = commonName.Length <= 256 ? stackalloc byte[commonName.Length] : new byte[commonName.Length];
-        for (int i = 0; i < commonName.Length; i++)
-        {
-            if (commonName[i] > 0x7F)
-                return false;
-            name[i] = (byte)commonName[i];
-        }
-        return HostMatches(name, host, allowWildcards);
+        // As .NET: the common name is compared with the host name as a
+        // whole, ignoring case only: no wildcard, and no final dot dropped
+        // on either side. (Name constraints check only common names that
+        // look like plain DNS names, as OpenSSL does; a wildcard here would
+        // let "*.google.com" under a root limited to example.com through.)
+        // Only a single common name, alone in its RDN, as on .NET.
+        string commonName = DistinguishedName.FindOnly(SubjectEncoded, DistinguishedName.CommonName);
+        return commonName != null && commonName.Equals(hostname, StringComparison.OrdinalIgnoreCase);
     }
 
     // A DNS name from the certificate (ASCII) against the host name.
@@ -969,6 +1016,40 @@ internal static class DistinguishedName
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// The value of the one attribute of this type, if there is exactly one and
+    /// it is alone in its RDN (not "CN=a + O=b"); else null.
+    /// </summary>
+    internal static string FindOnly(ReadOnlySpan<byte> name, ReadOnlySpan<byte> type)
+    {
+        string found = null;
+        int count = 0;
+        DerReader outer = new DerReader(name);
+        DerReader rdns = outer.ReadSequence();
+        while (rdns.HasData)
+        {
+            DerReader set = new DerReader(rdns.Read(DerReader.Set));
+            int inSet = 0;
+            bool hasType = false;
+            while (set.HasData)
+            {
+                DerReader attribute = set.ReadSequence();
+                ReadOnlySpan<byte> oid = attribute.ReadOid();
+                ReadOnlySpan<byte> value = attribute.ReadAny(out int tag, out _);
+                inSet++;
+                if (!attribute.Failed && DerReader.Same(oid, type))
+                {
+                    hasType = true;
+                    count++;
+                    found = DecodeString(tag, value);
+                }
+            }
+            if (hasType && inSet > 1)
+                return null;
+        }
+        return count == 1 ? found : null;
     }
 
     /// <summary>.NET's format: the most specific part first, "CN=a, O=b, C=US".</summary>

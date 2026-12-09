@@ -1,0 +1,6 @@
+PASS Vector128<int> (12 checks)
+PASS Vector128<double> (5 checks)
+PASS Vector128<float> (2 checks)
+PASS Vector256, Vector64 (4 checks)
+
+All checks passed.

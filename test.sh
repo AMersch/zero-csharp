@@ -64,6 +64,7 @@ SMALL_SAMPLES=(
     SmallBuilders
     SmallIntegers
     SmallDoubles
+    SmallVectors
     SmallObjects
     SmallEquality
     SmallArena
@@ -154,6 +155,7 @@ SAMPLES=(
     Crypto
     CryptoErrors
     Certificates
+    NameConstraints
     CryptoRandom
     Formats
     Parsing
@@ -170,6 +172,7 @@ SAMPLES=(
     TensorsAvx
     QueriesAvx
     Avx2Ops
+    Vectors
     TensorTypes
     NetCollections
     Json
@@ -263,6 +266,7 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    Vectors
     NetCollections
     Json
     JsonErrors
@@ -417,6 +421,7 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    Vectors
     NetCollections
     Json
     JsonErrors

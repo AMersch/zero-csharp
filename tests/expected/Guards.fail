@@ -58,6 +58,7 @@ set-changed|Unhandled exception: Collection was modified; enumeration operation 
 set-grew-in-predicate|IndexOutOfRangeException
 null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source')
 list-parallel-grown|Unhandled exception: Collection was modified; enumeration operation may not execute.
+list-parallel-moved|seen 6|Unhandled exception: Collection was modified; enumeration operation may not execute.
 dict-parallel-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 bad-base64|Convert.FromBase64String: not valid Base64
 string-builder-range|Unhandled exception: Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'length')

@@ -83,6 +83,7 @@ public static class Program
             Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
             Console.WriteLine("  null-string-query    a query over a null string");
             Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
+            Console.WriteLine("  list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it");
             Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
             Console.WriteLine("  bad-base64           Convert.FromBase64String on text that isn't Base64");
             Console.WriteLine("  string-builder-range a StringBuilder.Remove past the end");
@@ -222,6 +223,24 @@ public static class Program
                 // One Add: the list stays in its array of 4, so nothing is freed
                 // under the chunk; the check after the run sees the new Count.
                 grown.AsQuery().AsParallel().Where(x => { if (x == 1) grown.Add(x); return true; }).Count();
+                break;
+            case "list-parallel-moved":
+                List<int> moved = new() { 1, Opaque(2), 3 };
+                int movedSum = 0;
+                // The first item moves the list to a bigger array; the run goes
+                // on reading the old one, which the list keeps until it ends
+                // (List.StartRead), so the sum is the items' own: 6. Freed, as
+                // it once was, it could read anything (macOS: MallocScribble=1).
+                moved.AsQuery().AsParallel().Where(x =>
+                {
+                    if (x == 1)
+                        for (int i = 0; i < 100; i++)
+                            moved.Add(0);
+                    movedSum += x;
+                    if (x == 3)
+                        Console.WriteLine($"seen {movedSum}");
+                    return true;
+                }).Count();
                 break;
             case "dict-parallel-changed":
                 Dictionary<int, int> squares = new() { [1] = 1, [Opaque(2)] = 4 };

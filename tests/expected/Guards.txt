@@ -58,6 +58,7 @@ Usage: Guards <case>, where the case is one of:
   set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere
   null-string-query    a query over a null string
   list-parallel-grown  a List grown by a lambda of AsParallel over it
+  list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it
   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
   bad-base64           Convert.FromBase64String on text that isn't Base64
   string-builder-range a StringBuilder.Remove past the end

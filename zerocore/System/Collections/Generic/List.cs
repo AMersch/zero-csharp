@@ -30,7 +30,7 @@ namespace System.Collections.Generic
 
         internal T[] _items;     // null until the first item, or capacity 0
         private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
-        private T[] _sorting;    // the array a Sort is in, kept until it ends
+        private T[] _reading;    // the array a Sort or a parallel query reads, kept until it ends
         internal int _size;
         internal int _version;
 
@@ -101,13 +101,32 @@ namespace System.Collections.Generic
             return old;
         }
 
-        // Gives back an array the list has moved out of, unless a Sort is
-        // still in it (a comparer that adds to the list moves it, and the
-        // sort goes on in the old array, as in .NET; Sort frees it at the end).
+        // Gives back an array the list has moved out of, unless a Sort or a
+        // parallel query still reads it (a comparer or a lambda that adds to
+        // the list moves it, and the reader goes on in the old array, as in
+        // .NET; EndRead frees it at the end).
         internal void FreeOld(T[] old)
         {
-            if (old != _sorting)
+            if (old != _reading)
                 CollectionMemory.Free(old, _home);
+        }
+
+        // For code that reads the list's array while it runs code of the
+        // caller's: Sort, and lib's AsParallel over a List (SeqParallel.cs).
+        // The array stays allocated if that code moves the list to another,
+        // until EndRead, which takes what StartRead gave.
+        internal T[] StartRead(T[] items)
+        {
+            T[] outer = _reading; // a reader of this list inside another one
+            _reading = items;
+            return outer;
+        }
+
+        internal void EndRead(T[] items, T[] outer)
+        {
+            _reading = outer;
+            if (_items != items)
+                FreeOld(items);
         }
 
         /// <summary>How many items there are.</summary>
@@ -626,22 +645,19 @@ namespace System.Collections.Generic
             public Comparison<T> Comparison;
         }
 
-        // Sorts in the list's array, which stays the sort's (_sorting) even if
+        // Sorts in the list's array, which stays the sort's (StartRead) even if
         // the comparer moves the list to another, as .NET's garbage collector
         // would keep it; it is freed when the sort ends, or when the comparer
         // throws: a throw skips the rest of this method, finally blocks and
         // all (Runtime/Catch.cs), so where one can be caught (lib's Catch.Run
-        // was called) the sort runs under a mark of its own to put _sorting
+        // was called) the sort runs under a mark of its own to put _reading
         // back before throwing on.
         private void SortItems(SortCall call)
         {
             T[] items = _items;
-            T[] outer = _sorting; // a Sort of this list in a comparer of this one
-            _sorting = items;
+            T[] outer = StartRead(items);
             Exception thrown = CollectionMemory.CallUnderMark(this, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
-            _sorting = outer;
-            if (_items != items)
-                FreeOld(items);
+            EndRead(items, outer);
             if (thrown != null)
                 throw thrown;
         }

@@ -13,7 +13,7 @@
 #   bug: <what goes wrong>, fix pending   remove the line with the fix
 #   fine: <why>                           why the view can't go wrong here
 
-ListItems`1::Run: CollectionsMarshal::AsSpan passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # bug: a lambda that grows the list frees the array the other chunks are still reading; the size check after the run comes too late, fix pending
+ListItems`1::Run: CollectionsMarshal::AsSpan passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # fine: the list keeps the array (StartRead) until the run ends, so a lambda that grows it moves the list but frees nothing the chunks read; the size check after the run then stops the program, as .NET
 ArenaListItems`1::Run: ArenaList`1::AsSpan passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # fine: stale at worst; an item a lambda adds meanwhile isn't read, as on .NET
 ArenaQueueItems`1::Run: ArenaQueue`1::ItemsNow passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # fine: stale at worst, as ArenaListItems
 ArenaStackItems`1::Run: ArenaList`1::AsSpan passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # fine: stale at worst, as ArenaListItems

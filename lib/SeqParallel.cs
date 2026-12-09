@@ -614,14 +614,23 @@ public readonly struct ListItems<T> : IParallelItems<T>
     {
         // A List's items as they are now, as PLINQ reads a List by index. A
         // lambda that changes the list's size meanwhile is a mistake (a race
-        // on .NET too); growing would free the array the chunks read, so it
-        // stops the program after the run, with .NET's message for a change.
+        // on .NET too): it stops the program after the run, with .NET's
+        // message for a change. A lambda that grows the list moves it to a
+        // new array; the chunks go on reading the old one, which the list
+        // keeps until the run ends (StartRead), as .NET's GC would.
         int count = _list.Count;
         int capacity = _list.Capacity;
         TPartial result;
-        // SAFETY: the span is read only while Run runs; the check below
-        // catches a lambda that resized the list meanwhile.
+#if ZERO_DOTNET
+        // SAFETY: .NET's GC keeps the array while the span is in use.
         unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
+#else
+        T[] items = _list._items;
+        T[] outer = _list.StartRead(items);
+        // SAFETY: the span is the array StartRead keeps until EndRead.
+        unsafe { result = SeqParallel.Run<T, TOut, TStage, TPartial, TTerminal>(CollectionsMarshal.AsSpan(_list), stage, terminal); }
+        _list.EndRead(items, outer);
+#endif
         if (_list.Count != count || _list.Capacity != capacity)
             throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
         return result;

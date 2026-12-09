@@ -86,33 +86,57 @@ public struct Llama
                 l.VocabSize = Math.Abs(header[5]);
                 l.SeqLen = header[6];
                 bool shared = header[5] > 0;
-                if (l.Dim <= 0 || l.Heads <= 0 || l.KvHeads <= 0 || l.Dim % l.Heads != 0 || l.Heads % l.KvHeads != 0)
+                // RoPE turns pairs of values, so a head's size is even; the
+                // tokenizer's byte fallback uses ids 3 to 258.
+                if (l.Dim <= 0 || l.HiddenDim <= 0 || l.Layers <= 0 || l.Heads <= 0 || l.KvHeads <= 0
+                    || l.VocabSize < 259 || l.SeqLen <= 0
+                    || l.Dim % l.Heads != 0 || l.Heads % l.KvHeads != 0 || l.Dim / l.Heads % 2 != 0)
                     return default;
                 l._headSize = l.Dim / l.Heads;
-                l._kvDim = l.Dim * l.KvHeads / l.Heads;
+                l._kvDim = l._headSize * l.KvHeads; // at most Dim, so no overflow
                 l._kvMul = l.Heads / l.KvHeads;
 
-                // The weights, in the file's order.
+                // The weights, in the file's order. Each part is a product of
+                // header sizes, checked against what is left of the file before
+                // it is taken (by division, so a product can't overflow).
                 long dim = l.Dim, hidden = l.HiddenDim, layers = l.Layers, kv = l._kvDim, vocab = l.VocabSize;
+                long left = (model.Length - 28) / sizeof(float);
+                bool fits = true;
                 float* p = (float*)(m + 28);
-                float* Take(ref float* at, long count) { float* start = at; at += count; return start; }
-                l._embedding = Take(ref p, vocab * dim);
-                l._rmsAttention = Take(ref p, layers * dim);
-                l._wq = Take(ref p, layers * dim * dim);
-                l._wk = Take(ref p, layers * dim * kv);
-                l._wv = Take(ref p, layers * dim * kv);
-                l._wo = Take(ref p, layers * dim * dim);
-                l._rmsFfn = Take(ref p, layers * dim);
-                l._w1 = Take(ref p, layers * hidden * dim);
-                l._w2 = Take(ref p, layers * dim * hidden);
-                l._w3 = Take(ref p, layers * hidden * dim);
-                l._rmsFinal = Take(ref p, dim);
-                Take(ref p, (long)l.SeqLen * l._headSize); // two old RoPE tables, unused
-                l._classifier = shared ? l._embedding : Take(ref p, vocab * dim);
-                if ((byte*)p - m > model.Length)
+                static float* Take(ref float* at, ref long left, ref bool fits, long a, long b, long c = 1)
+                {
+                    if (!fits || a > left / b / c)
+                    {
+                        fits = false;
+                        return null;
+                    }
+                    long count = a * b * c;
+                    float* start = at;
+                    at += count;
+                    left -= count;
+                    return start;
+                }
+                l._embedding = Take(ref p, ref left, ref fits, vocab, dim);
+                l._rmsAttention = Take(ref p, ref left, ref fits, layers, dim);
+                l._wq = Take(ref p, ref left, ref fits, layers, dim, dim);
+                l._wk = Take(ref p, ref left, ref fits, layers, dim, kv);
+                l._wv = Take(ref p, ref left, ref fits, layers, dim, kv);
+                l._wo = Take(ref p, ref left, ref fits, layers, dim, dim);
+                l._rmsFfn = Take(ref p, ref left, ref fits, layers, dim);
+                l._w1 = Take(ref p, ref left, ref fits, layers, hidden, dim);
+                l._w2 = Take(ref p, ref left, ref fits, layers, dim, hidden);
+                l._w3 = Take(ref p, ref left, ref fits, layers, hidden, dim);
+                l._rmsFinal = Take(ref p, ref left, ref fits, dim, 1);
+                Take(ref p, ref left, ref fits, l.SeqLen, l._headSize); // two old RoPE tables, unused
+                l._classifier = shared ? l._embedding : Take(ref p, ref left, ref fits, vocab, dim);
+                if (!fits)
                     return default;
                 if (maxPositions > 0 && maxPositions < l.SeqLen)
                     l.SeqLen = maxPositions;
+                // The caches' sizes are ints: a header can ask for more.
+                if ((long)l.Layers * l.SeqLen * l._kvDim > int.MaxValue
+                    || (long)l.Heads * l.SeqLen > int.MaxValue)
+                    return default;
 
                 // Run state.
                 l._x = arena.AllocArray<float>(l.Dim);
@@ -145,7 +169,7 @@ public struct Llama
             // SAFETY: t holds length bytes (Create's caller), and every read is
             // checked against that length first.
             int vocab = VocabSize;
-            _pieces = (byte**)arena.Alloc((nuint)(vocab * sizeof(byte*)));
+            _pieces = (byte**)arena.AllocArray<nint>(vocab);
             _pieceLengths = arena.AllocArray<int>(vocab);
             _scores = arena.AllocArray<float>(vocab);
             _rawBytes = arena.AllocArray<byte>(256);
@@ -161,7 +185,11 @@ public struct Llama
             for (int i = 0; i < size; i++)
                 _table[i] = -1;
 
-            _maxPieceLength = *(int*)t;
+            // The longest piece the header allows; _merge, which joins two,
+            // is sized from the longest there is.
+            int allowed = *(int*)t, longest = 0;
+            if (allowed < 0)
+                return false;
             int at = 4;
             for (int id = 0; id < vocab; id++)
             {
@@ -170,8 +198,10 @@ public struct Llama
                 _scores[id] = *(float*)(t + at);
                 int n = *(int*)(t + at + 4);
                 at += 8;
-                if (n < 0 || at + n > length)
+                if (n < 0 || n > allowed || n > length - at)
                     return false;
+                if (n > longest)
+                    longest = n;
                 _pieces[id] = t + at;
                 _pieceLengths[id] = n;
                 at += n;
@@ -184,6 +214,11 @@ public struct Llama
                     _table[slot] = id;
                 }
             }
+            // Every piece is inside the tokenizer, so 2 * longest + 2 fits
+            // an int unless the tokenizer is over a gigabyte.
+            if (longest > (int.MaxValue - 2) / 2)
+                return false;
+            _maxPieceLength = longest;
             _merge = arena.AllocArray<byte>(2 * _maxPieceLength + 2);
             return _merge != null;
         }

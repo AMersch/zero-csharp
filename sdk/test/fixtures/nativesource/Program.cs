@@ -19,7 +19,11 @@ static class Program
 {
     static int Main()
     {
+#if NO_CALL
+        Console.WriteLine("answer: none");
+#else
         Console.WriteLine($"answer: {Native.Answer()}");
+#endif
         return 0;
     }
 }

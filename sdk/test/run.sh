@@ -397,8 +397,24 @@ test_cross_targets() {
     local name="cross targets" dir other other_arch
     can_build "$name" || return
     dir=$(fixture native cross)
+    # Marshal takes Windows' allocators on Windows (LocalAlloc, CoTaskMemAlloc)
+    # and NativeMemory on UEFI, which shares the LLP64 zerocore: the SDK's
+    # Zero.Platform.Windows switch must drop the Windows calls there.
+    cat > "$dir/Program.cs" <<'EOF'
+public static class Program
+{
+    public static int Main()
+    {
+        System.Runtime.InteropServices.Marshal.FreeHGlobal(System.Runtime.InteropServices.Marshal.AllocHGlobal(16));
+        System.Runtime.InteropServices.Marshal.FreeCoTaskMem(System.Runtime.InteropServices.Marshal.AllocCoTaskMem(16));
+        Out.Line("hi");
+        return 0;
+    }
+}
+EOF
     if ! run_in "$dir" cross-win build -p:ZeroTarget=win-x64; then fail "$name" "win-x64 build failed"; return; fi
     if ! is_pe "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe isn't a Windows program"; return; fi
+    if ! LC_ALL=C grep -qai 'ole32\.dll' "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe doesn't import the COM allocator from ole32.dll"; return; fi
     if ! run_in "$dir" cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
     if ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native.exe" arm64; then fail "$name" "native.exe isn't a Windows arm64 program"; return; fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
@@ -656,6 +672,20 @@ test_native_source() {
         echo "     (no clang: the host's C and assembly not built)"
     else
         if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
+        # A Feature no [FeatureSwitchDefinition] names (ZERO025), twice: a
+        # failed build is no up-to-date one.
+        for attempt in 1 2; do
+            if run_in "$dir" nativesource-mismatch-host build -p:EveryTarget=true -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the host build with a misspelled feature worked"; return; fi
+            if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO025 for the host build"; return; fi
+        done
+        # A program that doesn't call the source: no error, the link leaves it out.
+        if ! run_in "$dir" nativesource-nocall build -p:EveryTarget=true -p:NoCall=true; then fail "$name" "the host build that doesn't call the source failed"; return; fi
+        if [ "$("$exe")" != "answer: none" ]; then fail "$name" "the host program that doesn't call the source printed: $("$exe")"; return; fi
+        if ! run_in "$dir" nativesource-every-recover build -p:EveryTarget=true; then fail "$name" "the host build after the misspelled feature failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C again: $("$exe")"; return; fi
+        # Two names, one with a space after it, one the SDK's: as ILC gets them.
+        if ! run_in "$dir" nativesource-two-features build -p:EveryTarget=true -p:TwoFeatures=true; then fail "$name" "the host build with two feature names failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program with two feature names didn't answer from its C: $("$exe")"; return; fi
         # Only a header changes: the program is built again, with it.
         cp "$dir/include/answer.h" "$WORK/nativesource-answer.h"
         echo '#define OFFSET 12' > "$dir/include/answer.h"
@@ -721,6 +751,10 @@ test_native_source() {
     else
         echo "     (no qemu-system-arm: the microcontroller programs built, not run)"
     fi
+    # After the header and .incbin checks, which a build here would weaken.
+    if run_in "$dir" nativesource-mismatch-r4 build -p:ZeroTarget=r4 -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the r4 build with a misspelled feature worked"; return; fi
+    if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO025 for r4"; return; fi
+    if ! run_in "$dir" nativesource-nocall-r4 build -p:ZeroTarget=r4 -p:NoCall=true; then fail "$name" "the r4 build that doesn't call the source failed"; return; fi
     if ! c64_usable; then
         echo "     (this host doesn't build for the C64 and the X16)"
         pass "$name"
@@ -730,6 +764,8 @@ test_native_source() {
         if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
+        if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
+        if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO025 for $target"; return; fi
     done
     # Only the file the assembly .includes changes: the C64 program is built again.
     echo 'ANSWER = 91' > "$dir/answer.inc"
@@ -1196,6 +1232,100 @@ test_crash_trace() {
             if ! grep -qE '^at( \+0x[0-9a-f]+)+$' <<< "$out"; then fail "$name" "$config: no trace under the message: '$out'"; return; fi
         fi
     done
+    pass "$name"
+}
+
+# Allocation-site traces use the same maps and streaming parser as crashes.
+# Only leading runtime helpers disappear: similarly named application methods
+# and any runtime frame below an application frame must remain.
+test_allocation_report_names() {
+    local name="allocation report names" dir=$WORK/allocation-report-names tool
+    tool=$ROOT/sdk/ZeroCSharp.Sdk/payload/tools/zero-bitcode/zero-bitcode.dll
+    mkdir -p "$dir"
+    cat > "$dir/sites.map" <<'EOF'
+             VMA              LMA     Size Align Out     In      Symbol
+          400100           400100      100     16 .text
+          400110           400110       10     1                 S_P_CoreLib_System_Runtime_AllocationReport__Allocate
+          400120           400120       10     1                 S_P_CoreLib_System_Runtime_ObjectAllocator__AllocateFromHeap
+          400130           400130       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__AllocateZeroed
+          400140           400140       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhpNewArray
+          400150           400150       10     1                 Example_Program__FirstSite
+          400160           400160       10     1                 Example_System_Runtime_RuntimeExports__Allocate
+          400170           400170       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__NewArray
+          400180           400180       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhBox
+EOF
+    printf 'never freed: 117 bytes in 1 allocations\n  117 bytes in 1 allocations\nat +0x111 +0x121 +0x131 +0x141 +0x171 +0x181 +0x151 +0x161 +0x111\n' > "$dir/input.txt"
+    LOG=$dir/named.log
+    if ! dotnet "$tool" name-trace "$dir/sites.map" "$dir/input.txt" > "$LOG" 2>&1; then fail "$name" "name-trace failed"; return; fi
+    cat > "$dir/expected.txt" <<'EOF'
+never freed: 117 bytes in 1 allocations
+  117 bytes in 1 allocations
+   at Example_Program__FirstSite +0x1
+   at Example_System_Runtime_RuntimeExports__Allocate +0x1
+   at S_P_CoreLib_System_Runtime_AllocationReport__Allocate +0x1
+EOF
+    if ! same_output "$LOG" "$dir/expected.txt" "$dir/diff.txt"; then fail "$name" "$(cat "$dir/diff.txt")"; return; fi
+    pass "$name"
+}
+
+# Reports run on normal return and Environment.Exit, independently of crash
+# traces. The baseline includes a list object, but not its freed backing arrays
+# or the arena's scoped array. Lasting() deliberately escapes that arena.
+test_allocation_report() {
+    local name="allocation report" dir exe map out base bytes count added mode status allocations frame
+    can_build "$name" || return
+    dir=$(fixture allocationreport)
+    exe=$(exe "$dir/bin/Release/$TFM/allocationreport")
+    map="$dir/bin/Release/$TFM/allocationreport.map"
+    if ! run_in "$dir" allocationreport-off build -c Release -v:n; then fail "$name" "default build failed"; return; fi
+    out=$("$exe" 1 2>&1)
+    if [[ "$out" == *"never freed:"* ]] || [ -e "$map" ]; then fail "$name" "Release enabled allocation diagnostics by default"; return; fi
+    if grep -q '<MethodCode Name="S_P_CoreLib_System_Runtime_AllocationReport__' "$dir/obj/Release/$TFM/zero-native.$HOST_RID.map.xml"; then
+        fail "$name" "default-off program retained allocation report methods"; return
+    fi
+    if ! run_in "$dir" allocationreport-on build -c Release -v:n -p:ZeroAllocationReport=true -p:StackTraceSupport=false -p:ZeroUnwindTables=false; then fail "$name" "opt-in build failed"; return; fi
+    if [ ! -s "$map" ]; then fail "$name" "Release opt-in wrote no map"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.AllocationReport=true' "$LOG" ||
+       ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG" ||
+       grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then
+        fail "$name" "opt-in didn't preserve unwind tables independently of crash tracing"; return
+    fi
+    base=$("$exe" 0 2>&1 | tr -d '\r')
+    bytes=$(sed -n 's/^never freed: \([0-9]*\) bytes in [0-9]* allocations$/\1/p' <<< "$base")
+    count=$(sed -n 's/^never freed: [0-9]* bytes in \([0-9]*\) allocations$/\1/p' <<< "$base")
+    if [ -z "$bytes" ] || [ -z "$count" ] || [ "$bytes" -ge 4096 ]; then fail "$name" "scoped or freed arrays were counted: '$base'"; return; fi
+    for mode in 1 2 3; do
+        "$exe" "$mode" > "$WORK/allocationreport-out.txt" 2> "$WORK/allocationreport-saved.txt"
+        status=$?
+        if { [ "$mode" != 2 ] && [ "$status" != 0 ]; } || { [ "$mode" = 2 ] && [ "$status" != 23 ]; }; then fail "$name" "mode $mode: exit $status"; return; fi
+        added=$(sed -n 's/^added bytes: \([0-9]*\)\r*$/\1/p' "$WORK/allocationreport-out.txt")
+        if [ -z "$added" ]; then fail "$name" "mode $mode: missing allocation size"; return; fi
+        # Three FirstSite, SecondSite, LastingSite and two strings; mode 3
+        # adds 64 of each site per thread and this thread's statics.
+        allocations=7
+        [ "$mode" != 3 ] || allocations=264
+        out=$(tr -d '\r' < "$WORK/allocationreport-saved.txt")
+        if [ "$(grep -c '^never freed:' <<< "$out")" != 1 ] ||
+           ! grep -qx "never freed: $((bytes + added)) bytes in $((count + allocations)) allocations" <<< "$out"; then
+            fail "$name" "mode $mode: wrong never-freed totals: '$out'"; return
+        fi
+        if ! run_in "$dir" allocationreport-saved build -t:ZeroNameTrace -c Release -p:ZeroTrace="$WORK/allocationreport-saved.txt"; then fail "$name" "saved report naming failed"; return; fi
+        for frame in FirstSite SecondSite LastingSite ConcatFirst ConcatSecond; do
+            if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
+        done
+        # Both reach the heap through String.Concat: still two sites.
+        if ! awk '/[0-9]+ bytes in [0-9]+ allocations/ { if (a && b) both = 1; a = b = 0 }
+                  /_Program__ConcatFirst \+0x/ { a = 1 }
+                  /_Program__ConcatSecond \+0x/ { b = 1 }
+                  END { if (a && b) both = 1; exit both }' "$LOG"; then
+            fail "$name" "mode $mode: the two concatenations are one site"; return
+        fi
+        if grep -q '^   at S_P_CoreLib_System_Runtime_\(AllocationReport__\|RuntimeExports__Allocate\|ObjectAllocator__AllocateFromHeap\)' "$LOG"; then
+            fail "$name" "named allocation sites start in runtime helpers"; return
+        fi
+    done
+    if ! run_in "$dir" allocationreport-run run -c Release --no-build -p:ZeroAllocationReport=true -- 1; then fail "$name" "dotnet run failed"; return; fi
+    if ! grep -q '_Program__FirstSite +0x' "$LOG"; then fail "$name" "Release dotnet run didn't name allocation sites"; return; fi
     pass "$name"
 }
 
@@ -3381,7 +3511,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
+    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder

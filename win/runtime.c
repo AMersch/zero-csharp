@@ -733,11 +733,13 @@ typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 // fault_filter runs first, so it leaves that thread's faults alone.
 // Otherwise each such fault would be a FailFast that prints a trace, walks
 // the stack again, faults again, and never ends.
-// A thread-local slot says so; without one (TlsAlloc failed) the walking
-// thread's id does, as long as one thread walks at a time.
+// A thread-local slot says so; without one (TlsAlloc failed) a slot of
+// backtrace_threads does, one per walking thread (the allocation report
+// walks on every allocation, on any thread), 0 in a free slot.
 static u32 backtrace_key;
 static int backtrace_key_state; // 0: new, 1: creating, 2: ready, 3: unavailable
-static volatile u32 backtrace_thread;
+#define BACKTRACE_SLOTS 64
+static volatile u32 backtrace_threads[BACKTRACE_SLOTS];
 IMPORT u32 GetCurrentThreadId(void);
 IMPORT u32 GetCurrentProcessId(void);
 
@@ -750,8 +752,11 @@ static int in_backtrace(void)
         SetLastError(error);
         return inside;
     }
-    u32 thread = backtrace_thread;
-    return thread && thread == GetCurrentThreadId();
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < BACKTRACE_SLOTS; i++)
+        if (backtrace_threads[i] == thread)
+            return 1;
+    return 0;
 }
 
 static int fault_filter(void *pointers)
@@ -1977,13 +1982,21 @@ int ZeroBacktrace(void **frames, int max)
     int keyed = __atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2;
     // Not again inside a walk (a fault in it that ends in a FailFast).
     if (keyed ? TlsGetValue(backtrace_key) || !TlsSetValue(backtrace_key, (void *)1)
-              : backtrace_thread == GetCurrentThreadId())
+              : in_backtrace())
     {
         SetLastError(error);
         return 0;
     }
+    // Without a thread-local slot, a slot of its own; with every slot taken
+    // (64 threads walking at once) the walk goes on unmarked.
+    int slot = -1;
     if (!keyed)
-        backtrace_thread = GetCurrentThreadId();
+    {
+        u32 thread = GetCurrentThreadId();
+        for (int i = 0; i < BACKTRACE_SLOTS && slot < 0; i++)
+            if (__sync_bool_compare_and_swap(&backtrace_threads[i], 0, thread))
+                slot = i;
+    }
     int count = 0;
     // Unlike FailFast, a caught throw must go on even if an unwind table
     // leads our x64 walker to an unreadable address: an access violation
@@ -1999,8 +2012,8 @@ int ZeroBacktrace(void **frames, int max)
 #endif
     if (keyed)
         TlsSetValue(backtrace_key, 0);
-    else
-        backtrace_thread = 0;
+    else if (slot >= 0)
+        __atomic_store_n(&backtrace_threads[slot], 0, __ATOMIC_RELEASE);
     SetLastError(error);
     return count;
 }

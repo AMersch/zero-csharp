@@ -422,6 +422,8 @@ public sealed class CrossThread
     public int Received = -1;
 }
 #else
+namespace NetworkRacesSample;
+
 public static class Program
 {
     public static int Main()

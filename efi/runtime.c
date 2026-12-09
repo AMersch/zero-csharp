@@ -119,6 +119,51 @@ void *realloc(void *block, usize size)
     return moved;
 }
 
+// ---- Windows' allocators, for Marshal -----------------------------------------
+//
+// UEFI shares the LLP64 zerocore with Windows, where Marshal calls LocalAlloc
+// and the COM allocator. The SDK and build.sh pass Zero.Platform.Windows=false,
+// which drops those calls; a build without the switch keeps them behind
+// IsWindows(), false here when the program runs. These let such a build link,
+// and do what the Windows functions do, on the pool. With the switch nothing
+// calls them, and the linker leaves them out.
+
+void *LocalAlloc(unsigned int flags, usize size)
+{
+    return (flags & 0x40) ? calloc(1, size) : malloc(size); // LMEM_ZEROINIT
+}
+
+void *LocalReAlloc(void *block, usize size, unsigned int flags)
+{
+    (void)flags;
+    return block ? realloc(block, size) : 0;
+}
+
+void *LocalFree(void *block)
+{
+    free(block);
+    return 0;
+}
+
+void *CoTaskMemAlloc(usize size)
+{
+    return malloc(size);
+}
+
+void *CoTaskMemRealloc(void *block, usize size)
+{
+    if (block && size == 0) {
+        free(block);
+        return 0;
+    }
+    return realloc(block, size);
+}
+
+void CoTaskMemFree(void *block)
+{
+    free(block);
+}
+
 // ---- standard input and output ----------------------------------------------
 //
 // Run by the UEFI Shell with "> file" or "< file", the program's output or

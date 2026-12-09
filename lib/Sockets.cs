@@ -1278,7 +1278,7 @@ internal readonly struct ObjectHome
 // Fiber.Closing. At most a byte or two sits in a pipe (Pending), so a write
 // never blocks, even to a thread that has stopped waiting. Pipes are made
 // once per thread and kept: a thread that ends leaves its two descriptors.
-static class Wakes
+static partial class Wakes
 {
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);

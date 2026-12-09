@@ -49,6 +49,19 @@ To build the native program and the .NET one together, list both in the project 
 (`linux-x64;dotnet`); [Build for several targets](build-for-several-targets.html) shows how, and how
 one package serves zero programs and .NET programs alike.
 
+### Publish with NativeAOT
+
+`lib/` makes no code while the program runs, so the .NET build can also be published as a
+NativeAOT program, in both modes below, without a trim or AOT warning from `lib/`:
+
+```bash
+dotnet publish -c Release -p:ZeroTarget=dotnet -p:PublishAot=true
+bin/Release/net11.0/osx-arm64/publish/MyApp
+```
+
+An ordinary .NET project with `PublishAot` can also use a zero library built for .NET
+([Libraries](#libraries)).
+
 ## Two modes: whose `Task`
 
 `lib/` has its own `Task`, streams, sockets, timers and `Console`, with the same names as .NET's,
@@ -130,6 +143,14 @@ every sample check that comes out differently, and why.
 - **Fibers are threads.** Each fiber is a system thread, and only one runs at a time, so the
   program behaves the same. A switch costs about a microsecond, and a call that blocks in .NET or the
   system (`Thread.Sleep`) holds up the other fibers.
+- **`[ThreadStatic]` fields travel with the turn.** In zero mode the fibers of a thread share its
+  `[ThreadStatic]` fields, being that thread. On .NET, code written when compiling copies them from
+  the thread giving up the turn to the one taking it, for `lib/`'s fields and, with `lib/`'s own
+  types, the program's. It can't reach a field whose type is private to a class that isn't
+  `partial`: that field stays each fiber's own, and the build warns with ZERO024. Declare the class
+  `partial`, or give the field a public or internal type. A field whose type is a struct, other
+  than a number, a pointer or an enum, isn't carried either (ZERO024 names it too), nor a field of
+  a generic class.
 - **Cryptography and TLS are .NET's.** Hashes, ciphers, certificates and `SslStream` are the
   platform's own, not `lib/`'s. `SslStream` runs over `lib/`'s sockets.
 - **Cultures need opting in.** A program runs in .NET's invariant globalization mode, where strings

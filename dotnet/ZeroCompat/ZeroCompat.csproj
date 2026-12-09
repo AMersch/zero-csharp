@@ -24,6 +24,8 @@
     <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs" />
     <Compile Include="../../lib/CryptoX25519.cs" />
     <Compile Include="*.cs" />
+    <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.ThreadStatics/ZeroCSharp.ThreadStatics.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />

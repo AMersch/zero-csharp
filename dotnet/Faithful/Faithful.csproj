@@ -38,6 +38,8 @@
     <Compile Include="../../lib/CryptoX25519.cs" />
     <Compile Include="../ZeroCompat/Shims.cs;../ZeroCompat/Fibers.cs;../ZeroCompat/Additions.cs" />
     <Compile Include="*.cs" />
+    <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.ThreadStatics/ZeroCSharp.ThreadStatics.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
     <!-- lib/'s JsonSerializer is the program's: its [JsonSerializable] contexts
          get lib/'s generator, not .NET's (removed below). -->

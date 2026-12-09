@@ -111,10 +111,11 @@ if [ -n "$BCL" ]; then
         exit 1
     fi
 else
-    # lib/'s [JsonSerializable] and XmlSerializer generators, which
+    # lib/'s [JsonSerializable] and XmlSerializer generators, and the one
+    # that carries [ThreadStatic] fields between fibers' threads, which
     # dotnet/Faithful loads (the samples are built without their references,
     # so they must be built first).
-    for generator in ZeroCSharp.Json ZeroCSharp.Xml; do
+    for generator in ZeroCSharp.Json ZeroCSharp.Xml ZeroCSharp.ThreadStatics; do
         echo "[dotnet] $generator"
         if ! dotnet build -v q -c Release "sdk/$generator" > "$OUT/$generator.build.txt" 2>&1; then
             grep -E " error " "$OUT/$generator.build.txt" | sort -u | head -20

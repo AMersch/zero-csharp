@@ -143,79 +143,17 @@ public static partial class Fiber
     // lib/'s [ThreadStatic] fields: in zero mode the fibers of a thread share
     // them, being that thread (the scheduler's state, the queue of
     // continuations in lib/Tasks.cs, the timers due). Here they travel with
-    // the turn like the pthread keys' values: one generated method copies
-    // them all out of the thread giving the turn up, another into the thread
-    // taking it. Not this file's own (each thread's turn), nor the marks of
-    // Catch.Run, which each fiber has for itself in zero mode too.
-    static class ThreadStatics
+    // the turn like the pthread keys' values: Save copies them all out of the
+    // thread giving the turn up, Restore into the thread taking it. Not this
+    // file's own (each thread's turn), nor the marks of Catch.Run, which each
+    // fiber has for itself in zero mode too. The code is written when
+    // compiling, by sdk/ZeroCSharp.ThreadStatics, not made at run time:
+    // NativeAOT, and any project that sets PublishAot, can't make code then.
+    static partial class ThreadStatics
     {
-        static readonly string[] s_perFiber = { "t_turn", "t_waitingForTurn", "t_plainWait", "t_slice", "t_innermost", "t_allocate", "t_context" };
-
-        public static readonly int Count;
-        public static readonly Action<object[], long[]> Save, Restore;
-
-        static ThreadStatics()
-        {
-            var fields = new System.Collections.Generic.List<System.Reflection.FieldInfo>();
-            const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public
-                | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly;
-            foreach (Type type in typeof(Fiber).Assembly.GetTypes())
-            {
-                if (type.ContainsGenericParameters)
-                    continue;
-                foreach (var field in type.GetFields(all))
-                    if (field.IsDefined(typeof(ThreadStaticAttribute), false) && Array.IndexOf(s_perFiber, field.Name) < 0)
-                        fields.Add(field);
-            }
-            Count = fields.Count;
-            Save = Build(fields, save: true);
-            Restore = Build(fields, save: false);
-        }
-
-        static Action<object[], long[]> Build(System.Collections.Generic.List<System.Reflection.FieldInfo> fields, bool save)
-        {
-            var method = new System.Reflection.Emit.DynamicMethod(save ? "SaveThreadStatics" : "RestoreThreadStatics", typeof(void),
-                new[] { typeof(object[]), typeof(long[]) }, typeof(Fiber).Module, skipVisibility: true);
-            var il = method.GetILGenerator();
-            for (int i = 0; i < fields.Count; i++)
-            {
-                var field = fields[i];
-                Type type = field.FieldType;
-                bool reference = !type.IsValueType && !type.IsPointer && !type.IsFunctionPointer;
-                if (!reference && !(type.IsPointer || type.IsFunctionPointer || type.IsPrimitive || type.IsEnum))
-                    Environment.FailFast("ZeroCompat: can't carry the [ThreadStatic] " + field.DeclaringType + "." + field.Name + " between fibers' threads");
-                il.Emit(reference ? System.Reflection.Emit.OpCodes.Ldarg_0 : System.Reflection.Emit.OpCodes.Ldarg_1);
-                il.Emit(System.Reflection.Emit.OpCodes.Ldc_I4, i);
-                if (save)
-                {
-                    il.Emit(System.Reflection.Emit.OpCodes.Ldsfld, field);
-                    if (reference)
-                        il.Emit(System.Reflection.Emit.OpCodes.Stelem_Ref);
-                    else
-                    {
-                        il.Emit(System.Reflection.Emit.OpCodes.Conv_I8);
-                        il.Emit(System.Reflection.Emit.OpCodes.Stelem_I8);
-                    }
-                }
-                else if (reference)
-                {
-                    il.Emit(System.Reflection.Emit.OpCodes.Ldelem_Ref);
-                    il.Emit(System.Reflection.Emit.OpCodes.Castclass, type);
-                    il.Emit(System.Reflection.Emit.OpCodes.Stsfld, field);
-                }
-                else
-                {
-                    il.Emit(System.Reflection.Emit.OpCodes.Ldelem_I8);
-                    // Pointers and native ints take conv.i; the smaller types are truncated by the store.
-                    il.Emit(type.IsPointer || type.IsFunctionPointer || type == typeof(nint) || type == typeof(nuint)
-                        ? System.Reflection.Emit.OpCodes.Conv_I
-                        : type == typeof(long) || type == typeof(ulong) ? System.Reflection.Emit.OpCodes.Nop : System.Reflection.Emit.OpCodes.Conv_I4);
-                    il.Emit(System.Reflection.Emit.OpCodes.Stsfld, field);
-                }
-            }
-            il.Emit(System.Reflection.Emit.OpCodes.Ret);
-            return method.CreateDelegate<Action<object[], long[]>>();
-        }
+        public static partial int Count { get; }
+        public static partial void Save(object[] objects, long[] numbers);
+        public static partial void Restore(object[] objects, long[] numbers);
     }
 
     static void LeaveCarried(Carried carried)

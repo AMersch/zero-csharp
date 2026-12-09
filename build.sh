@@ -2408,6 +2408,10 @@ case "$TARGET" in
         # The XmlSerializer generator, for lib/'s XmlSerializer.
         echo "[dotnet] sdk/ZeroCSharp.Xml -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.Xml -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The code that carries [ThreadStatic] fields between fibers' threads
+        # on ZeroTarget=dotnet (dotnet/ZeroCompat/Fibers.cs).
+        echo "[dotnet] sdk/ZeroCSharp.ThreadStatics -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.ThreadStatics -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         rm -f "$PAYLOAD_DIR/analyzers/"*.pdb "$PAYLOAD_DIR/analyzers/"*.deps.json
         # UEFI: efi/'s objects for each architecture, and libm as one library.
         for arch in x64 arm64; do

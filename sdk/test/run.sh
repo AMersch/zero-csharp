@@ -286,7 +286,7 @@ test_payload_complete() {
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
              analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll THIRD-PARTY-NOTICES.txt \
-             dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
+             dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
         if [ ! -s "$payload/$f" ]; then fail "payload complete" "missing $f"; return; fi
@@ -397,8 +397,24 @@ test_cross_targets() {
     local name="cross targets" dir other other_arch
     can_build "$name" || return
     dir=$(fixture native cross)
+    # Marshal takes Windows' allocators on Windows (LocalAlloc, CoTaskMemAlloc)
+    # and NativeMemory on UEFI, which shares the LLP64 zerocore: the SDK's
+    # Zero.Platform.Windows switch must drop the Windows calls there.
+    cat > "$dir/Program.cs" <<'EOF'
+public static class Program
+{
+    public static int Main()
+    {
+        System.Runtime.InteropServices.Marshal.FreeHGlobal(System.Runtime.InteropServices.Marshal.AllocHGlobal(16));
+        System.Runtime.InteropServices.Marshal.FreeCoTaskMem(System.Runtime.InteropServices.Marshal.AllocCoTaskMem(16));
+        Out.Line("hi");
+        return 0;
+    }
+}
+EOF
     if ! run_in "$dir" cross-win build -p:ZeroTarget=win-x64; then fail "$name" "win-x64 build failed"; return; fi
     if ! is_pe "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe isn't a Windows program"; return; fi
+    if ! LC_ALL=C grep -qai 'ole32\.dll' "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe doesn't import the COM allocator from ole32.dll"; return; fi
     if ! run_in "$dir" cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
     if ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native.exe" arm64; then fail "$name" "native.exe isn't a Windows arm64 program"; return; fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
@@ -656,6 +672,20 @@ test_native_source() {
         echo "     (no clang: the host's C and assembly not built)"
     else
         if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
+        # A Feature no [FeatureSwitchDefinition] names (ZERO025), twice: a
+        # failed build is no up-to-date one.
+        for attempt in 1 2; do
+            if run_in "$dir" nativesource-mismatch-host build -p:EveryTarget=true -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the host build with a misspelled feature worked"; return; fi
+            if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO025 for the host build"; return; fi
+        done
+        # A program that doesn't call the source: no error, the link leaves it out.
+        if ! run_in "$dir" nativesource-nocall build -p:EveryTarget=true -p:NoCall=true; then fail "$name" "the host build that doesn't call the source failed"; return; fi
+        if [ "$("$exe")" != "answer: none" ]; then fail "$name" "the host program that doesn't call the source printed: $("$exe")"; return; fi
+        if ! run_in "$dir" nativesource-every-recover build -p:EveryTarget=true; then fail "$name" "the host build after the misspelled feature failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C again: $("$exe")"; return; fi
+        # Two names, one with a space after it, one the SDK's: as ILC gets them.
+        if ! run_in "$dir" nativesource-two-features build -p:EveryTarget=true -p:TwoFeatures=true; then fail "$name" "the host build with two feature names failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program with two feature names didn't answer from its C: $("$exe")"; return; fi
         # Only a header changes: the program is built again, with it.
         cp "$dir/include/answer.h" "$WORK/nativesource-answer.h"
         echo '#define OFFSET 12' > "$dir/include/answer.h"
@@ -721,6 +751,10 @@ test_native_source() {
     else
         echo "     (no qemu-system-arm: the microcontroller programs built, not run)"
     fi
+    # After the header and .incbin checks, which a build here would weaken.
+    if run_in "$dir" nativesource-mismatch-r4 build -p:ZeroTarget=r4 -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the r4 build with a misspelled feature worked"; return; fi
+    if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO025 for r4"; return; fi
+    if ! run_in "$dir" nativesource-nocall-r4 build -p:ZeroTarget=r4 -p:NoCall=true; then fail "$name" "the r4 build that doesn't call the source failed"; return; fi
     if ! c64_usable; then
         echo "     (this host doesn't build for the C64 and the X16)"
         pass "$name"
@@ -730,6 +764,8 @@ test_native_source() {
         if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
         out=$dir/bin/Debug/$TFM/$target/nativesource.prg
         if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
+        if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
+        if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO025 for $target"; return; fi
     done
     # Only the file the assembly .includes changes: the C64 program is built again.
     echo 'ANSWER = 91' > "$dir/answer.inc"
@@ -1196,6 +1232,100 @@ test_crash_trace() {
             if ! grep -qE '^at( \+0x[0-9a-f]+)+$' <<< "$out"; then fail "$name" "$config: no trace under the message: '$out'"; return; fi
         fi
     done
+    pass "$name"
+}
+
+# Allocation-site traces use the same maps and streaming parser as crashes.
+# Only leading runtime helpers disappear: similarly named application methods
+# and any runtime frame below an application frame must remain.
+test_allocation_report_names() {
+    local name="allocation report names" dir=$WORK/allocation-report-names tool
+    tool=$ROOT/sdk/ZeroCSharp.Sdk/payload/tools/zero-bitcode/zero-bitcode.dll
+    mkdir -p "$dir"
+    cat > "$dir/sites.map" <<'EOF'
+             VMA              LMA     Size Align Out     In      Symbol
+          400100           400100      100     16 .text
+          400110           400110       10     1                 S_P_CoreLib_System_Runtime_AllocationReport__Allocate
+          400120           400120       10     1                 S_P_CoreLib_System_Runtime_ObjectAllocator__AllocateFromHeap
+          400130           400130       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__AllocateZeroed
+          400140           400140       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhpNewArray
+          400150           400150       10     1                 Example_Program__FirstSite
+          400160           400160       10     1                 Example_System_Runtime_RuntimeExports__Allocate
+          400170           400170       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__NewArray
+          400180           400180       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhBox
+EOF
+    printf 'never freed: 117 bytes in 1 allocations\n  117 bytes in 1 allocations\nat +0x111 +0x121 +0x131 +0x141 +0x171 +0x181 +0x151 +0x161 +0x111\n' > "$dir/input.txt"
+    LOG=$dir/named.log
+    if ! dotnet "$tool" name-trace "$dir/sites.map" "$dir/input.txt" > "$LOG" 2>&1; then fail "$name" "name-trace failed"; return; fi
+    cat > "$dir/expected.txt" <<'EOF'
+never freed: 117 bytes in 1 allocations
+  117 bytes in 1 allocations
+   at Example_Program__FirstSite +0x1
+   at Example_System_Runtime_RuntimeExports__Allocate +0x1
+   at S_P_CoreLib_System_Runtime_AllocationReport__Allocate +0x1
+EOF
+    if ! same_output "$LOG" "$dir/expected.txt" "$dir/diff.txt"; then fail "$name" "$(cat "$dir/diff.txt")"; return; fi
+    pass "$name"
+}
+
+# Reports run on normal return and Environment.Exit, independently of crash
+# traces. The baseline includes a list object, but not its freed backing arrays
+# or the arena's scoped array. Lasting() deliberately escapes that arena.
+test_allocation_report() {
+    local name="allocation report" dir exe map out base bytes count added mode status allocations frame
+    can_build "$name" || return
+    dir=$(fixture allocationreport)
+    exe=$(exe "$dir/bin/Release/$TFM/allocationreport")
+    map="$dir/bin/Release/$TFM/allocationreport.map"
+    if ! run_in "$dir" allocationreport-off build -c Release -v:n; then fail "$name" "default build failed"; return; fi
+    out=$("$exe" 1 2>&1)
+    if [[ "$out" == *"never freed:"* ]] || [ -e "$map" ]; then fail "$name" "Release enabled allocation diagnostics by default"; return; fi
+    if grep -q '<MethodCode Name="S_P_CoreLib_System_Runtime_AllocationReport__' "$dir/obj/Release/$TFM/zero-native.$HOST_RID.map.xml"; then
+        fail "$name" "default-off program retained allocation report methods"; return
+    fi
+    if ! run_in "$dir" allocationreport-on build -c Release -v:n -p:ZeroAllocationReport=true -p:StackTraceSupport=false -p:ZeroUnwindTables=false; then fail "$name" "opt-in build failed"; return; fi
+    if [ ! -s "$map" ]; then fail "$name" "Release opt-in wrote no map"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.AllocationReport=true' "$LOG" ||
+       ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG" ||
+       grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then
+        fail "$name" "opt-in didn't preserve unwind tables independently of crash tracing"; return
+    fi
+    base=$("$exe" 0 2>&1 | tr -d '\r')
+    bytes=$(sed -n 's/^never freed: \([0-9]*\) bytes in [0-9]* allocations$/\1/p' <<< "$base")
+    count=$(sed -n 's/^never freed: [0-9]* bytes in \([0-9]*\) allocations$/\1/p' <<< "$base")
+    if [ -z "$bytes" ] || [ -z "$count" ] || [ "$bytes" -ge 4096 ]; then fail "$name" "scoped or freed arrays were counted: '$base'"; return; fi
+    for mode in 1 2 3; do
+        "$exe" "$mode" > "$WORK/allocationreport-out.txt" 2> "$WORK/allocationreport-saved.txt"
+        status=$?
+        if { [ "$mode" != 2 ] && [ "$status" != 0 ]; } || { [ "$mode" = 2 ] && [ "$status" != 23 ]; }; then fail "$name" "mode $mode: exit $status"; return; fi
+        added=$(sed -n 's/^added bytes: \([0-9]*\)\r*$/\1/p' "$WORK/allocationreport-out.txt")
+        if [ -z "$added" ]; then fail "$name" "mode $mode: missing allocation size"; return; fi
+        # Three FirstSite, SecondSite, LastingSite and two strings; mode 3
+        # adds 64 of each site per thread and this thread's statics.
+        allocations=7
+        [ "$mode" != 3 ] || allocations=264
+        out=$(tr -d '\r' < "$WORK/allocationreport-saved.txt")
+        if [ "$(grep -c '^never freed:' <<< "$out")" != 1 ] ||
+           ! grep -qx "never freed: $((bytes + added)) bytes in $((count + allocations)) allocations" <<< "$out"; then
+            fail "$name" "mode $mode: wrong never-freed totals: '$out'"; return
+        fi
+        if ! run_in "$dir" allocationreport-saved build -t:ZeroNameTrace -c Release -p:ZeroTrace="$WORK/allocationreport-saved.txt"; then fail "$name" "saved report naming failed"; return; fi
+        for frame in FirstSite SecondSite LastingSite ConcatFirst ConcatSecond; do
+            if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
+        done
+        # Both reach the heap through String.Concat: still two sites.
+        if ! awk '/[0-9]+ bytes in [0-9]+ allocations/ { if (a && b) both = 1; a = b = 0 }
+                  /_Program__ConcatFirst \+0x/ { a = 1 }
+                  /_Program__ConcatSecond \+0x/ { b = 1 }
+                  END { if (a && b) both = 1; exit both }' "$LOG"; then
+            fail "$name" "mode $mode: the two concatenations are one site"; return
+        fi
+        if grep -q '^   at S_P_CoreLib_System_Runtime_\(AllocationReport__\|RuntimeExports__Allocate\|ObjectAllocator__AllocateFromHeap\)' "$LOG"; then
+            fail "$name" "named allocation sites start in runtime helpers"; return
+        fi
+    done
+    if ! run_in "$dir" allocationreport-run run -c Release --no-build -p:ZeroAllocationReport=true -- 1; then fail "$name" "dotnet run failed"; return; fi
+    if ! grep -q '_Program__FirstSite +0x' "$LOG"; then fail "$name" "Release dotnet run didn't name allocation sites"; return; fi
     pass "$name"
 }
 
@@ -3213,6 +3343,14 @@ test_fsharp_c64() {
     # About 50 KB for the program, its heap and its stack.
     size=$(wc -c < "$prg" | tr -d ' ')
     if [ "$size" -gt 45000 ]; then fail "$name" "fspaddles.prg is $size bytes, more than 45000"; return; fi
+    if bash -c 'source ./env.sh && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
+        if ! bash -c 'source ./env.sh && "$LLVM_MOS/bin/llvm-nm" "$1"' _ "$prg.elf" > "$WORK/fspaddles-symbols.txt"; then
+            fail "$name" "could not read C64 symbols"; return
+        fi
+        if grep -q 'ZeroSpanHelpers' "$WORK/fspaddles-symbols.txt"; then
+            fail "$name" "unused F# span helpers are linked into the C64 program"; return
+        fi
+    fi
     if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
         echo "     (no VICE or ./setup.sh --c64 tools: built, not run)"
         pass "$name"
@@ -3227,6 +3365,32 @@ test_fsharp_c64() {
     fi
     if ! same_output "$WORK/fspaddles.out" tests/expected/Paddles.txt "$WORK/fspaddles.diff"; then
         fail "$name" "not the C# game's match: $(cat "$WORK/fspaddles.diff")"; return
+    fi
+    pass "$name"
+}
+
+test_fsharp_span_helpers() {
+    local name="F# span helpers" dir mode
+    can_build "$name" || return
+    dir=$(fixture fstoplevel fs-span-helpers)
+    cp "$ROOT/samples/SpanHelpers.fs" "$dir/Program.fs"
+    if ! run_in "$dir" fs-span-zero build -p:WarningsAsErrors=FS0009; then fail "$name" "zero build failed"; return; fi
+    if ! "$(exe "$dir/bin/Debug/$TFM/fstoplevel")" > "$WORK/fs-span.out" ||
+       ! same_output "$WORK/fs-span.out" "$ROOT/tests/expected/SpanHelpers.fs.txt" "$WORK/fs-span.diff"; then
+        fail "$name" "zero output differs"; return
+    fi
+    if dotnet_target_usable; then
+        for mode in Zero Net; do
+            if ! run_in "$dir" "fs-span-dotnet-$mode" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes="$mode" -p:WarningsAsErrors=FS0009; then
+                fail "$name" ".NET $mode build failed"; return
+            fi
+            if ! dotnet "$dir/bin/Debug/net11.0/fstoplevel.dll" > "$WORK/fs-span.out" ||
+               ! same_output "$WORK/fs-span.out" "$ROOT/tests/expected/SpanHelpers.fs.txt" "$WORK/fs-span.diff"; then
+                fail "$name" ".NET $mode output differs"; return
+            fi
+        done
+    else
+        echo "     (.NET builds unavailable on this host)"
     fi
     pass "$name"
 }
@@ -3381,7 +3545,7 @@ test_fsharp_native_library_errors() {
 
 ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
+    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
@@ -3392,7 +3556,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode failure_keeps_output
+    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
     native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
@@ -3400,7 +3564,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 
@@ -3963,6 +4127,7 @@ FSHARP_DOC_SAMPLES=(
     Files
     Streams
     Catches
+    Faults
     Fibers
     SmallConsoleError
 )
@@ -4043,6 +4208,132 @@ EOF
     printf 'printfn "%%d" Shapes.Squares.Table.[63]\n' > "$dir/Program.fs"
     if run_in "$dir" fscomptime build -c Release; then fail "$name" "the F# build with a static let passed"; return; fi
     if ! grep -q "Shapes.fs([0-9]*,[0-9]*): error ZERO017: Shapes.Squares is marked \[Comptime\].*F# sets.*Store into other static" "$LOG"; then fail "$name" "no ZERO017 for F#'s static let"; return; fi
+    pass "$name"
+}
+
+# F# literal tables warn without [Comptime] if their startup doesn't fold.
+# The same data in a C# span property needs no startup allocation.
+test_fsharp_tables() {
+    local name="F# constant module tables" dir config out i binding map
+    can_build "$name" || return
+    dir=$(fixture fstables)
+    if ! run_in "$dir" fstables-folded build -c Release; then fail "$name" "plain literal build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "a folded literal warned"; return; fi
+    for config in Release; do
+        if ! run_in "$dir" "fstables-$config" build -c "$config" -p:TableEffect=true; then fail "$name" "$config build failed"; return; fi
+        if ! grep -q 'Program.fs(13,.*warning ZERO024: Program.table.*256 elements.*file of its own.*C# ReadOnlySpan<T> literal property' "$LOG"; then
+            fail "$name" "no named ZERO024 with source line and fix ($config)"; return
+        fi
+        if grep -q 'ZERO017' "$LOG"; then fail "$name" "ZERO017 without [Comptime]"; return; fi
+        out=$("$(exe "$dir/bin/$config/$TFM/fstables")" | tr -d '\r\n')
+        if [ "$out" != "table: 32640" ]; then fail "$name" "printed: $out"; return; fi
+    done
+    if ! run_in "$dir" fstables-again build -c Release -p:TableEffect=true; then fail "$name" "incremental build failed"; return; fi
+    if ! grep -q 'warning ZERO024' "$LOG"; then fail "$name" "no incremental warning"; return; fi
+    for config in first second; do
+        if run_in "$dir" "fstables-error-$config" build -c Release -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
+            fail "$name" "WarningsAsErrors passed ($config)"; return
+        fi
+        if ! grep -q 'error ZERO024' "$LOG"; then fail "$name" "no ZERO024 error ($config)"; return; fi
+    done
+    if ! run_in "$dir" fstables-nowarn build -c Release -p:TableEffect=true -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
+    if grep -q 'warning ZERO024' "$LOG"; then fail "$name" "NoWarn still warned"; return; fi
+    # The fix the warning gives first: the table alone in a file of its own
+    # folds, though Program.fs still writes at startup.
+    if ! run_in "$dir" fstables-file build -c Release -p:TableEffect=true -p:TableFile=true; then fail "$name" "own-file build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "a table in its own file warned"; return; fi
+    map=$(ls "$dir"/obj/Release/"$TFM"/zero-native.*.map.xml 2> /dev/null | head -1)
+    if [ -z "$map" ] || ! grep -q 'StartupCode_fstables___Program___cctor' "$map"; then
+        fail "$name" "no map of the own-file program to check"; return
+    fi
+    if grep -q 'StartupCode_fstables___Data___cctor' "$map"; then
+        fail "$name" "a table in its own file didn't fold"; return
+    fi
+    out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
+    if [ "$out" != "table: 32640" ]; then fail "$name" "own file printed: $out"; return; fi
+    if ! run_in "$dir" fstables-span build -c Release -p:TableEffect=true -p:TableSpan=true; then fail "$name" "span build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "span property warned"; return; fi
+    out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
+    if [ "$out" != "table: 32640" ]; then fail "$name" "span printed: $out"; return; fi
+    # RVA literals and per-element stores, both sides of the cutoff, and
+    # arrays which aren't constant module tables.
+    {
+        echo 'module Cases'
+        printf 'let small = [|'
+        for ((i = 0; i < 63; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet cutoff = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet strings = [|'
+        for ((i = 0; i < 64; i++)); do printf '"%d"; ' "$i"; done
+        printf '|]\nlet local () = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet computed = Array.init 64 id\nlet dynamic = [|'
+        for ((i = 0; i < 64; i++)); do printf 'local().Length; '; done
+        printf '|]\ntype Holder() =\n    static let held = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\n    static member Held = held\n'
+    } > "$dir/Cases.fs"
+    for config in Release; do
+        if ! run_in "$dir" "fstables-cases-$config" build -c "$config" -p:TableSpan=true -p:TableCases=true; then
+            fail "$name" "cases build failed ($config)"; return
+        fi
+        for binding in cutoff strings; do
+            if ! grep -q "warning ZERO024: Cases.$binding.*64 elements" "$LOG"; then
+                fail "$name" "no warning for $binding ($config)"; return
+            fi
+        done
+        # A class's static let can't fold in any file: its own message.
+        if ! grep -q 'warning ZERO024: Cases.Holder.*64 elements in a type.s static let' "$LOG"; then
+            fail "$name" "no static let warning ($config)"; return
+        fi
+        if grep -q 'ZERO024: Cases\.\(small\|local\|computed\|dynamic\)' "$LOG"; then
+            fail "$name" "warned about a small, local, or computed array ($config)"; return
+        fi
+    done
+    pass "$name"
+}
+
+# A size comparison of the same F# program and table, not two languages'
+# different runtimes. NoInlining keeps the lookup in the linked program.
+test_fsharp_tables_c64() {
+    local name="F# constant module tables on the C64" dir program before after file symbols
+    if ! c64_usable; then skip "$name" "this host doesn't build for the C64"; return; fi
+    dir=$(fixture fstables fstables-c64)
+    program=$dir/bin/Release/$TFM/c64/fstables.prg
+    if ! run_in "$dir" fstables-c64-before build -c Release -p:ZeroTarget=c64 -p:TableEffect=true; then
+        fail "$name" "array build failed"; return
+    fi
+    if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "C64 symbol table not read"; return; fi
+    before=$(wc -c < "$program" | tr -d ' ')
+    symbols=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION/payload/tools/zero-bitcode/zero-bitcode.dll" tools llvm-mos)/bin/llvm-nm
+    symbols=$(exe "$symbols")
+    "$symbols" "$program.elf" > "$WORK/fstables-c64-before.nm"
+    if ! grep -q 'Program__at' "$WORK/fstables-c64-before.nm"; then fail "$name" "array lookup folded away"; return; fi
+    if ! run_in "$dir" fstables-c64-again build -c Release -p:ZeroTarget=c64 -p:TableEffect=true; then
+        fail "$name" "incremental build failed"; return
+    fi
+    if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no incremental C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "incremental C64 symbol table not read"; return; fi
+    if run_in "$dir" fstables-c64-error build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
+        fail "$name" "C64 WarningsAsErrors passed"; return
+    fi
+    if ! grep -q 'error ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 ZERO024 error"; return; fi
+    if ! run_in "$dir" fstables-c64-after build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableSpan=true; then
+        fail "$name" "span build failed"; return
+    fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "C64 span warned"; return; fi
+    after=$(wc -c < "$program" | tr -d ' ')
+    "$symbols" "$program.elf" > "$WORK/fstables-c64-after.nm"
+    if ! grep -q 'Program__at' "$WORK/fstables-c64-after.nm"; then fail "$name" "span lookup folded away"; return; fi
+    if ! run_in "$dir" fstables-c64-file build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableFile=true; then
+        fail "$name" "own-file build failed"; return
+    fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "C64 table in its own file warned"; return; fi
+    file=$(wc -c < "$program" | tr -d ' ')
+    echo "     C64 fstables: F# array $before bytes; C# span $after bytes; F# array in its own file $file bytes"
+    if [ "$after" -ge "$before" ]; then fail "$name" "span didn't reduce the C64 program"; return; fi
+    if [ "$file" -ge "$before" ]; then fail "$name" "own file didn't reduce the C64 program"; return; fi
     pass "$name"
 }
 

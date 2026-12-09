@@ -119,6 +119,51 @@ void *realloc(void *block, usize size)
     return moved;
 }
 
+// ---- Windows' allocators, for Marshal -----------------------------------------
+//
+// UEFI shares the LLP64 zerocore with Windows, where Marshal calls LocalAlloc
+// and the COM allocator. The SDK and build.sh pass Zero.Platform.Windows=false,
+// which drops those calls; a build without the switch keeps them behind
+// IsWindows(), false here when the program runs. These let such a build link,
+// and do what the Windows functions do, on the pool. With the switch nothing
+// calls them, and the linker leaves them out.
+
+void *LocalAlloc(unsigned int flags, usize size)
+{
+    return (flags & 0x40) ? calloc(1, size) : malloc(size); // LMEM_ZEROINIT
+}
+
+void *LocalReAlloc(void *block, usize size, unsigned int flags)
+{
+    (void)flags;
+    return block ? realloc(block, size) : 0;
+}
+
+void *LocalFree(void *block)
+{
+    free(block);
+    return 0;
+}
+
+void *CoTaskMemAlloc(usize size)
+{
+    return malloc(size);
+}
+
+void *CoTaskMemRealloc(void *block, usize size)
+{
+    if (block && size == 0) {
+        free(block);
+        return 0;
+    }
+    return realloc(block, size);
+}
+
+void CoTaskMemFree(void *block)
+{
+    free(block);
+}
+
 // ---- standard input and output ----------------------------------------------
 //
 // Run by the UEFI Shell with "> file" or "< file", the program's output or
@@ -768,6 +813,20 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+int raise(int signal)
+{
+    (void)signal;
+    return -1;
+}
+
 int usleep(u32 microseconds)
 {
     efi_system->boot_services->stall(microseconds);
@@ -802,6 +861,13 @@ int ZeroBacktrace(void **frames, int max)
 }
 
 void *ZeroImageStart(void) { return 0; }
+
+// For zerocore's Runtime/Faults.cs: no fault handlers here (and memory at
+// address 0 reads), so no code to watch either.
+void ZeroManagedCode(void **start, void **end) { *start = 0; *end = 0; }
+void *ZeroAddFaultFilter(void *filter) { (void)filter; return 0; }
+void ZeroRemoveFaultFilter(void *filter) { (void)filter; }
+int ZeroHasExceptionHandler(u64 pc) { (void)pc; return 0; }
 void *ZeroImageEnd(void) { return 0; }
 
 // For the ZERO_TRACE_FILE copy of a trace (Environment.WriteTrace), which

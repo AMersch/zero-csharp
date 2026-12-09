@@ -65,7 +65,7 @@
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
-#         ZERO_GUARDS (see bflat_flags),
+#         ZERO_GUARDS, ZERO_ALLOCATION_REPORT (1: report never-freed heap allocations; see bflat_flags),
 #         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 #         ARM_DEBUG (1: --pico2, --r4 and --riscv programs carry C# lines for a debugger)
 set -euo pipefail
@@ -89,6 +89,7 @@ SMALL_SAMPLES=(
     SmallNative
     SmallNativeSource
     SmallLists
+    SmallOrdering
     SmallDicts
     SmallStrDicts
     SmallText
@@ -135,6 +136,7 @@ ALL_SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
     ScratchCatches
     Network
     NetworkRaces
@@ -212,7 +214,7 @@ ALL_SAMPLES=(
 # program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Faults "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -232,6 +234,7 @@ DOS_SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
     ScratchCatches
     Dice
     Pipe
@@ -517,7 +520,7 @@ done
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network NetworkRaces Processes Https "
+NOT_UEFI=" Directories Network NetworkRaces Processes Https Faults "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")
@@ -617,6 +620,7 @@ bflat_flags() {
     # ZERO_GUARDS=1: Arena.DebugChecks and Arena.GuardPages on from the first
     # arena, as in the SDK's Debug builds (lib/Arena.cs, GuardsFromBuild).
     [ -z "${ZERO_GUARDS:-}" ] || echo --feature Zero.DebugChecks=true --feature Zero.GuardPages=true
+    [ "${ZERO_ALLOCATION_REPORT:-}" != 1 ] || echo --feature Zero.Diagnostics.AllocationReport=true
     case "$1" in
         # The smallest program: no trace when it fails (Environment.FailFast).
         Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
@@ -655,11 +659,12 @@ if [ -z "${KEEP_SYMBOLS:-}" ]; then
     LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all --ldflags "-z nosectionheader")
 fi
 
-# unwind_flags SAMPLE: a sample built without the crash trace leaves out the
+# unwind_flags SAMPLE: a sample built without either diagnostic trace leaves out the
 # unwind tables too, 15 to 20% of a program: nothing else reads them
 # (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why).
 unwind_flags() {
-    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ " $(bflat_flags "$1" | tr '\n' ' ') " == *" Zero.Diagnostics.CrashTrace=false "* ]]; then
+    local flags=" $(bflat_flags "$1" | tr '\n' ' ') "
+    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ "$flags" == *" Zero.Diagnostics.CrashTrace=false "* ]] && [[ "$flags" != *" Zero.Diagnostics.AllocationReport=true "* ]]; then
         echo --ldflags -T --ldflags sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld
     fi
 }
@@ -1186,6 +1191,7 @@ c64_shadow_stack() {
     case "$1" in
         SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
         SmallScratch | SmallFormats | SmallConsoleError | SmallCatches) echo 512 ;; # use 112, 164, 172, 200; their heaps need the room
+        SmallOrdering) echo 2048 ;; # uses 1420, also with ZERO_STACK_CHECK: Main's queries each keep their own room (1284 bytes)
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
 }
@@ -1570,7 +1576,7 @@ build_win() {
         # zero_start (win/start.c) makes them first. The later /entry wins.
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
+            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" --feature Zero.Platform.Windows=true $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
             --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
         rm -f "$WIN_BIN/$name.pdb"
     done
@@ -1831,7 +1837,7 @@ build_uefi() {
         echo "[bflat] $name -> bin/uefi/$name.efi"
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" $(bflat_flags "$name") \
+            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" --feature Zero.Platform.Windows=false $(bflat_flags "$name") \
             --ldflags "$UEFI_OBJ/start.obj $UEFI_OBJ/runtime.obj $UEFI_OBJ/machine.obj $UEFI_OBJ/stack.obj $UEFI_OBJ/zerocore.obj $UEFI_OBJ/libm.lib" \
             -o "bin/uefi/$name.efi"
         rm -f "bin/uefi/$name.pdb"
@@ -2290,7 +2296,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_ALLOCATION_REPORT="${ZERO_ALLOCATION_REPORT:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         -e PICO2_CLOCK="${PICO2_CLOCK:-}" -e ARM_DEBUG="${ARM_DEBUG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
@@ -2368,7 +2374,7 @@ case "$TARGET" in
         # lib/'s own types (the default: dotnet/Faithful). With .NET's own
         # (ZeroDotnetTypes=Net) lib/ comes from the ZeroCSharp.Dotnet.Net
         # package, and a C# program compiles only compat-net/'s startup.
-        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs "$PAYLOAD_DIR/dotnet/compat/"
+        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
         cp dotnet/Sample/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the

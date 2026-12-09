@@ -1,0 +1,21 @@
+ok   string.Length of null throws NullReferenceException
+ok   and so does an element of a null array
+ok   and a store into one
+ok   and its Length
+ok   and a field of a null object
+ok   and a field more than 64 KB into it
+ok   and a 72 KB struct copied out of it
+ok   and a virtual call on it
+ok   and an interface call
+ok   and a call of a null delegate
+ok   a fault three calls down comes back, skipping the rest of each call
+ok   an int divided by zero throws DivideByZeroException
+ok   and so does its remainder
+ok   and a long divided by zero
+ok   and a uint
+ok   int.MinValue / -1 throws OverflowException
+ok   and so does long.MinValue / -1
+ok   int.MinValue / 1 is no fault
+ok   400 faults in a row are each caught
+ok   a fault on another thread comes back to that thread's Catch.Run
+ok   an inner Catch.Run keeps its fault from the outer

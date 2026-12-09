@@ -13,6 +13,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace GuardsSample;
 
@@ -48,6 +49,9 @@ public static class Program
             Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
+            Console.WriteLine("  fault-null           a null dereference after a Catch.Run, outside it");
+            Console.WriteLine("  fault-divide         an integer division by zero after a Catch.Run, outside it");
+            Console.WriteLine("  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
             Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
             Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
@@ -66,11 +70,14 @@ public static class Program
             Console.WriteLine("  min-of-none          a query Min with no items");
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
+            Console.WriteLine("  abs-min-value        Math.Abs of int.MinValue, which has no positive twin");
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
             Console.WriteLine("  distinct-full        a Distinct whose arena runs out of memory");
             Console.WriteLine("  order-full           an OrderBy whose arena runs out of memory");
             Console.WriteLine("  join-full            a Join whose arena runs out of memory for its lookup");
             Console.WriteLine("  order-after-reset    an ordered query read after its arena was reset (DebugChecks)");
+            Console.WriteLine("  top-after-end        OrderBy(...).Take(n)'s Current read after its last item");
+            Console.WriteLine("  top-after-reset      OrderBy(...).Take(n) read after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
             Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
@@ -158,6 +165,9 @@ public static class Program
             case "copyout-after-close": CopyOutAfterClose(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
+            case "fault-null": FaultNull(); break;
+            case "fault-divide": FaultDivide(Opaque(0)); break;
+            case "signal-sent": SignalSent(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
             case "throw-in-parallel-for": ThrowInParallelFor(); break;
             case "threads-list": ThreadsList(); break;
@@ -173,11 +183,14 @@ public static class Program
             case "array-as-ilist": Console.WriteLine(Boxed(new string[1]) is IList<object>); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
+            case "abs-min-value": Math.Abs(Opaque(int.MinValue)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
             case "distinct-full": Seq.Range(0, Opaque(100_000)).Distinct(Arena.Create(256, maxCapacity: 256)).Count(); break;
             // Sum reads the items, so the query sorts (a Count would take the range's count).
             case "order-full": Seq.Range(0, Opaque(100_000)).OrderByDescending(Arena.Create(256, maxCapacity: 256), static x => x).Sum(); break;
             case "order-after-reset": OrderAfterReset(); break;
+            case "top-after-end": TopAfterEnd(); break;
+            case "top-after-reset": TopAfterReset(); break;
             // Sum reads the results, so the lookup is made.
             case "join-full": Seq.Range(0, Opaque(10)).Join(Arena.Create(256, maxCapacity: 256), Seq.Range(0, Opaque(100_000)),
                 static x => x, static y => y, static (x, y) => x + y).Sum(); break;
@@ -326,6 +339,27 @@ public static class Program
         ordered.MoveNext();
         unsafe { arena.Reset(); }
         Console.WriteLine(ordered.Current);
+    }
+
+    // Its positions in order are only as many as it takes: Current after
+    // the last one has no position to read.
+    static void TopAfterEnd()
+    {
+        Arena arena = Arena.Create(1024);
+        var top = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x).Take(2);
+        while (top.MoveNext()) { }
+        Console.WriteLine(top.Current);
+    }
+
+    // As OrderAfterReset, through Take's source: its positions are freed too.
+    static void TopAfterReset()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(1024);
+        var top = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x).Take(2);
+        top.MoveNext();
+        unsafe { arena.Reset(); }
+        Console.WriteLine(top.Current);
     }
 
     static void ListAfterReset()
@@ -593,6 +627,40 @@ public static class Program
     {
         throw null;
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static string NoText() => null;
+
+    static int s_faultSink;
+
+    // A Catch.Run sets the fault handler (zerocore/Runtime/Faults.cs). A
+    // fault outside any then ends the program with the exception's name,
+    // where without the handler it would end with a signal and no message.
+    static void FaultNull()
+    {
+        Catch.Run(static () => { });
+        s_faultSink = NoText().Length;
+    }
+
+    static void FaultDivide(int zero)
+    {
+        Catch.Run(static () => { });
+        s_faultSink = 7 / zero;
+    }
+
+    // A SIGSEGV sent, not made by the processor, after a Catch.Run set its
+    // handler: it still ends the program, as without one, instead of being
+    // lost.
+    static void SignalSent()
+    {
+        Catch.Run(static () => { });
+        Console.WriteLine("Sending SIGSEGV");
+        raise(11);
+        Console.WriteLine("The signal was lost");
+    }
+
+    [DllImport("*")]
+    static safe extern int raise(int signal);
 
     // A type whose static constructor throws.
     static class Settings

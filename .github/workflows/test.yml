@@ -255,6 +255,16 @@ jobs:
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/static-stores/check.sh
+      # A view of a collection's storage (a member marked [StorageView]) kept
+      # while code of the caller's runs, which may grow the collection and
+      # move or free that storage: the bug of PR #436's first version. Reads
+      # the same IL, then checks the check against its own cases.
+      - name: Views of collection storage held across caller code
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: |
+          scripts/exclusivity/check.sh
+          scripts/exclusivity/check.sh --self-test
       # Catch blocks zerocore and lib/ compile for zero mode, where a throw
       # never reaches one: code that silently never runs, usually ported
       # from .NET (scripts/dead-catches). Reads the same IL, every zerocore
@@ -329,7 +339,8 @@ jobs:
   # The programs the windows job built and ran under Wine, run on Windows itself:
   # the ones whose Windows code is this repository's own (files, directories,
   # streams, sockets over Winsock, fibers), where Wine can behave differently
-  # (it doesn't reset a connection closed with linger 0, for one).
+  # (it doesn't reset a connection closed with linger 0, for one), and Core's
+  # Marshal allocator ownership checks under page heap.
   windows-native:
     needs: windows
     if: always() && needs.windows.result != 'skipped'
@@ -360,7 +371,7 @@ jobs:
         timeout-minutes: 60
         run: |
           failed=0
-          for name in Files Paths Directories Streams Network Processes Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
+          for name in Core Files Paths Directories Streams Network Processes Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
             # Not `out=$(...); status=$?`: under bash -e a failing program
             # would end the loop there, before its output is shown.
             status=0
@@ -752,6 +763,13 @@ jobs:
             11.0.x
       - name: Build and run each harness
         run: scripts/check-harnesses.sh
+      # The editor projects, which CLAUDE.md names as the type-check without
+      # bflat: zerocore, lib/ and every sample compile as ordinary C#.
+      - name: Type-check the solution
+        run: |
+          scripts/llama-model-cs.sh bin/gen/Stories260K.cs
+          dotnet build BflatTest.slnx -v q
+          dotnet build BflatTest.slnx -v q -p:ZeroTestHooks=true
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.

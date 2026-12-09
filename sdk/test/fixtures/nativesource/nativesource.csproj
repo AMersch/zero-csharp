@@ -8,21 +8,30 @@
        (C64 in capitals: target names are compared in any case.) -->
   <PropertyGroup>
     <ZeroNativeIncludePath>shared</ZeroNativeIncludePath>
+    <!-- AnswerFeature: the sources' Feature; another name than the C#'s
+         [FeatureSwitchDefinition] stops the build (ZERO025). -->
+    <AnswerFeature Condition="'$(AnswerFeature)' == ''">Fixture.NativeAnswer</AnswerFeature>
+    <!-- TwoFeatures=true: two names, one with a space after it and one
+         the SDK's own: each checked as ILC gets it (split, trimmed). -->
+    <AnswerFeature Condition="'$(TwoFeatures)' == 'true'">Fixture.NativeAnswer ;Zero.DebugChecks</AnswerFeature>
+    <!-- NoCall=true: the program doesn't call the source at all, which
+         is no error (the link leaves it out). -->
+    <DefineConstants Condition="'$(NoCall)' == 'true'">$(DefineConstants);NO_CALL</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
-    <ZeroNativeSource Include="answer-6502.s" ZeroTarget="C64;cx16" Feature="Fixture.NativeAnswer" />
-    <ZeroNativeSource Include="native/answer.c" ZeroTarget="pico2; r4" Feature="Fixture.NativeAnswer" />
+    <ZeroNativeSource Include="answer-6502.s" ZeroTarget="C64;cx16" Feature="$(AnswerFeature)" />
+    <ZeroNativeSource Include="native/answer.c" ZeroTarget="pico2; r4" Feature="$(AnswerFeature)" />
     <ZeroNativeSource Include="native/table.S" ZeroTarget="pico2;r4" />
   </ItemGroup>
   <!-- EveryTarget=true: the C for every target too: the host's program
        answers 90 from it, compiled by a clang found on the machine. -->
   <ItemGroup Condition="'$(EveryTarget)' == 'true'">
-    <ZeroNativeSource Include="native/answer.c" Feature="Fixture.NativeAnswer" />
+    <ZeroNativeSource Include="native/answer.c" Feature="$(AnswerFeature)" />
   </ItemGroup>
   <!-- HostAssembly=true: x64 or arm64 assembly (93) for the host's target
        and the others bflat links. -->
   <ItemGroup Condition="'$(HostAssembly)' == 'true'">
-    <ZeroNativeSource Include="native/answer-host.S" Feature="Fixture.NativeAnswer" />
+    <ZeroNativeSource Include="native/answer-host.S" Feature="$(AnswerFeature)" />
   </ItemGroup>
   <!-- BadTarget=true: a target name that isn't one (ZERO021). -->
   <ItemGroup Condition="'$(BadTarget)' == 'true'">

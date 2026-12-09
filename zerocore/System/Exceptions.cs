@@ -121,7 +121,40 @@ namespace System
     {
         public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string message) : base(message) { }
-        public ArgumentException(string message, string paramName) : base(paramName == null ? message : message + " (Parameter '" + paramName + "')") { }
+        public ArgumentException(string message, string paramName)
+            : base(paramName == null ? message : message + " (Parameter '" + paramName + "')")
+        {
+            _paramName = paramName;
+        }
+
+        // A message already made, with the parameter it names.
+        internal ArgumentException(string fullMessage, string paramName, bool _) : base(fullMessage)
+        {
+            _paramName = paramName;
+        }
+
+        private readonly string _paramName;
+
+        // For ThrowHelpers.Fail's exceptions, whose message names the
+        // parameter: read from the message only if ParamName is asked for,
+        // so a program that never asks doesn't carry the reading (2.4 KB on
+        // the C64).
+        internal const string InMessage = "\0in the message";
+
+        public virtual string ParamName => (object)_paramName == (object)InMessage ? NameInMessage(Message) : _paramName;
+
+        // The x of the " (Parameter 'x')" .NET's messages end their first
+        // line with; null without one.
+        private static string NameInMessage(string message)
+        {
+            const string Mark = " (Parameter '";
+            int start = message.IndexOf(Mark, StringComparison.Ordinal);
+            if (start < 0)
+                return null;
+            start += Mark.Length;
+            int end = message.IndexOf("')", start, StringComparison.Ordinal);
+            return end < 0 ? null : message.Substring(start, end - start);
+        }
 
         public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
         {
@@ -137,6 +170,7 @@ namespace System
         public ArgumentNullException() : base("Value cannot be null.") { }
         public ArgumentNullException(string paramName) : base("Value cannot be null.", paramName) { }
         public ArgumentNullException(string paramName, string message) : base(message, paramName) { }
+        internal ArgumentNullException(string fullMessage, string paramName, bool _) : base(fullMessage, paramName, false) { }
 
         public static void ThrowIfNull(object argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
         {
@@ -184,13 +218,19 @@ namespace System
         public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }
         public ArgumentOutOfRangeException(string paramName) : base("Specified argument was out of the range of valid values.", paramName) { }
         public ArgumentOutOfRangeException(string paramName, string message) : base(message, paramName) { }
+        internal ArgumentOutOfRangeException(string fullMessage, string paramName, bool _) : base(fullMessage, paramName, false) { }
 
         // .NET's message with the value that was out of range on a line of its own.
         public ArgumentOutOfRangeException(string paramName, object actualValue, string message)
             : base((paramName == null ? message : message + " (Parameter '" + paramName + "')")
-                + (actualValue == null ? "" : "\nActual value was " + actualValue.ToString() + "."))
+                + (actualValue == null ? "" : "\nActual value was " + actualValue.ToString() + "."), paramName, false)
         {
+            _actualValue = actualValue;
         }
+
+        private readonly object _actualValue;
+
+        public virtual object ActualValue => _actualValue;
 
         // .NET's checks (generic over INumberBase there), for the integer types.
         public static void ThrowIfNegative(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)

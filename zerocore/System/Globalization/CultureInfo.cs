@@ -427,13 +427,13 @@ namespace System.Globalization
         public CultureNotFoundException(string paramName, string message) : base(message, paramName) { }
 
         public CultureNotFoundException(string paramName, string invalidCultureName, string message)
-            : base(WithName(message, paramName, invalidCultureName == null ? null : invalidCultureName + " is an invalid culture identifier."))
+            : base(WithName(message, paramName, invalidCultureName == null ? null : invalidCultureName + " is an invalid culture identifier."), paramName, false)
         {
             InvalidCultureName = invalidCultureName;
         }
 
         public CultureNotFoundException(string paramName, int invalidCultureId, string message)
-            : base(WithName(message, paramName, invalidCultureId.ToString() + " (0x" + invalidCultureId.ToString("x4") + ") is an invalid culture identifier."))
+            : base(WithName(message, paramName, invalidCultureId.ToString() + " (0x" + invalidCultureId.ToString("x4") + ") is an invalid culture identifier."), paramName, false)
         {
             InvalidCultureId = invalidCultureId;
         }

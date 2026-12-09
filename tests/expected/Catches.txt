@@ -152,4 +152,8 @@ ok   string.CopyTo names a count past the end as .NET does
 ok   string.ToCharArray compares a negative start as uint, as .NET does
 ok   a throw inside string.Join comes back, and Join still works
 ok   an empty ToCharArray is the shared empty array
+ok   ArgumentNullException.ParamName is the argument's expression
+ok   ArgumentOutOfRangeException keeps ParamName and ActualValue
+ok   string.IndexOf names startIndex in ParamName
+ok   ArgumentException without a parameter has no ParamName
 All checks passed.

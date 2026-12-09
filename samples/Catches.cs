@@ -1064,6 +1064,19 @@ public static class Program
         Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
             "an empty ToCharArray is the shared empty array");
 
+        // The parameter an argument exception names, and the value that was
+        // out of range, as .NET keeps them.
+        e = Catch.Run(() => ArgumentNullException.ThrowIfNull(NoText()));
+        Check(e is ArgumentNullException { ParamName: "NoText()" }, "ArgumentNullException.ParamName is the argument's expression");
+        e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3)));
+        Check(e is ArgumentOutOfRangeException { ParamName: "Opaque(-3)", ActualValue: -3 },
+            "ArgumentOutOfRangeException keeps ParamName and ActualValue");
+        e = Catch.Run(() => abc.IndexOf('a', 5));
+        Check(e is ArgumentOutOfRangeException { ParamName: "startIndex" }, "string.IndexOf names startIndex in ParamName");
+        Check(new ArgumentException("m").ParamName == null && new ArgumentException("m", "p").ParamName == "p"
+            && new ArgumentOutOfRangeException("p").ActualValue == null,
+            "ArgumentException without a parameter has no ParamName");
+
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;
     }

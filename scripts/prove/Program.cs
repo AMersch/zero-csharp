@@ -1181,7 +1181,7 @@ sealed class Proof(World world, int nativeWidth)
             Val b = Pop(), a = Pop();
             if (a.Ref is not null && b.Ref is not null)
                 return a.Ref.Mem == b.Ref.Mem ? _s.Compare(op, a.Ref.Offset, b.Ref.Offset)
-                    : op == "=" ? Cond.False : throw new Unsupported("comparing refs into different memory");
+                    : throw new Unsupported("comparing refs into different memory (they can be the same address)");
             (a, b) = Same(a, b);
             return _s.Compare(op, a, b);
         }
@@ -1639,7 +1639,7 @@ sealed class Proof(World world, int nativeWidth)
             span = args.Length == 1 ? args[0].Span : null;
         if (span is null)
             throw new Unsupported($"Span member {name} on something not a span");
-        Val ElemOffset(Val index) => _s.Binary("bvadd", span.Start, _s.Binary("bvmul", _s.Resize(index, 64, false), Smt.Const((ulong)elem, 64)));
+        Val ElemOffset(Val index) => Wrap(_s.Binary("bvadd", span.Start, _s.Binary("bvmul", _s.Resize(index, 64, false), Smt.Const((ulong)elem, 64))));
         switch (name)
         {
             case "get_Length":
@@ -1716,7 +1716,9 @@ sealed class Proof(World world, int nativeWidth)
             case "AreSame":
             {
                 RefV b = RefOf(Pop()), a = RefOf(Pop());
-                stack.Add(_s.FromCond(a.Mem == b.Mem ? _s.Compare("=", a.Offset, b.Offset) : Cond.False));
+                if (a.Mem != b.Mem)
+                    throw new Unsupported("Unsafe.AreSame on refs into different memory (they can be the same address)");
+                stack.Add(_s.FromCond(_s.Compare("=", a.Offset, b.Offset)));
                 return true;
             }
             case "ByteOffset":

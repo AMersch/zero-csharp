@@ -193,6 +193,63 @@ static class Specs
         return true;
     }
 
+    // Writes exactly the four bytes, for every span that has room: no write
+    // outside the span (Store is an unchecked Unsafe.WriteUnaligned).
+    [Prove]
+    static bool WriteInt32BigEndian(Span<byte> s, int v)
+    {
+        Prove.Assume(s.Length >= 4);
+        BinaryPrimitives.WriteInt32BigEndian(s, v);
+        return BigEndian32(s) == v;
+    }
+
+    [Prove]
+    static bool WriteUInt16LittleEndianKeepsTheRest(Span<byte> s, ushort v)
+    {
+        Prove.Assume(s.Length >= 3);
+        byte third = s[2];
+        BinaryPrimitives.WriteUInt16LittleEndian(s, v);
+        return (s[0] | s[1] << 8) == v && s[2] == third;
+    }
+
+    // Too short: false, and the span is left as it was.
+    [Prove]
+    static bool TryWriteInt32BigEndian(Span<byte> s, int v)
+    {
+        byte first = s.Length > 0 ? s[0] : (byte)0;
+        bool ok = BinaryPrimitives.TryWriteInt32BigEndian(s, v);
+        if (ok != (s.Length >= 4))
+            return false;
+        return ok ? BigEndian32(s) == v : s.Length == 0 || s[0] == first;
+    }
+
+    [ProveFails("calls FailFast")]
+    static bool WriteInt32BigEndianTooShort(Span<byte> s, int v)
+    {
+        Prove.Assume(s.Length < 4);
+        BinaryPrimitives.WriteInt32BigEndian(s, v);
+        return true;
+    }
+
+    // A planted mistake: a write one int past the end must be caught.
+    [ProveFails("writes outside its memory")]
+    static bool WritesPastTheEnd(Span<byte> s, int v)
+    {
+        Prove.Assume(s.Length >= 4);
+        Unsafe.WriteUnaligned(ref Unsafe.Add(ref MemoryMarshal.GetReference(s), s.Length - 3), v);
+        return true;
+    }
+
+    // A slice's start wraps like other ref arithmetic: on a 32-bit target,
+    // 2^30 ints into a span is 2^32 bytes, the same address.
+    [Prove]
+    static bool SliceWrapsOn32Bit(Span<int> s)
+    {
+        Prove.Assume(s.Length > 1 << 30);
+        bool same = Unsafe.AreSame(ref s.Slice(1 << 30)[0], ref s[0]);
+        return same == (sizeof(nint) == 4);
+    }
+
     // default(Span<T>) set through the local's address (ldloca, initobj).
     [Prove]
     static bool DefaultSpanIsEmpty()

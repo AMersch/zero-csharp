@@ -185,10 +185,10 @@ public struct Llama
             for (int i = 0; i < size; i++)
                 _table[i] = -1;
 
-            _maxPieceLength = *(int*)t;
-            // _merge joins two pieces: none may be longer than this (and
-            // 2 * _maxPieceLength + 2 must fit an int).
-            if (_maxPieceLength < 0 || _maxPieceLength > length / 2)
+            // The longest piece the header allows; _merge, which joins two,
+            // is sized from the longest there is.
+            int allowed = *(int*)t, longest = 0;
+            if (allowed < 0)
                 return false;
             int at = 4;
             for (int id = 0; id < vocab; id++)
@@ -198,8 +198,10 @@ public struct Llama
                 _scores[id] = *(float*)(t + at);
                 int n = *(int*)(t + at + 4);
                 at += 8;
-                if (n < 0 || n > _maxPieceLength || n > length - at)
+                if (n < 0 || n > allowed || n > length - at)
                     return false;
+                if (n > longest)
+                    longest = n;
                 _pieces[id] = t + at;
                 _pieceLengths[id] = n;
                 at += n;
@@ -212,6 +214,11 @@ public struct Llama
                     _table[slot] = id;
                 }
             }
+            // Every piece is inside the tokenizer, so 2 * longest + 2 fits
+            // an int unless the tokenizer is over a gigabyte.
+            if (longest > (int.MaxValue - 2) / 2)
+                return false;
+            _maxPieceLength = longest;
             _merge = arena.AllocArray<byte>(2 * _maxPieceLength + 2);
             return _merge != null;
         }

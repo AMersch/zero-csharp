@@ -167,19 +167,19 @@ public static class Program
             if (Create(model, bad[i], bad[i + 1], tokenizer, arena))
                 return false;
         // A tokenizer of 259 pieces: the longest allowed, then each score and
-        // length, the first piece 4 bytes and the rest empty. It is taken;
-        // not with a first piece longer than the file, nor longer than the
-        // longest the tokenizer allows.
-        Span<int> pieces = stackalloc int[1 + 3 + 258 * 2];
-        pieces[0] = 4;
-        pieces[2] = 4;
+        // length, the first piece 4096 bytes (most of the file) and the rest
+        // empty. It is taken; not with a first piece longer than the file,
+        // nor longer than the longest the tokenizer allows.
+        Span<int> pieces = stackalloc int[1 + 2 + 1024 + 258 * 2];
+        pieces[0] = 4096;
+        pieces[2] = 4096;
         if (!Create(model, -1, 0, Bytes(pieces), arena))
             return false;
         pieces[2] = 0x7FFFFFF8;
         if (Create(model, -1, 0, Bytes(pieces), arena))
             return false;
         pieces[0] = 1;
-        pieces[2] = 4;
+        pieces[2] = 4096;
         return !Create(model, -1, 0, Bytes(pieces), arena);
     }
 

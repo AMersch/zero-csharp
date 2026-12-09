@@ -400,7 +400,9 @@ namespace Internal.Runtime.CompilerHelpers
         // build stops, and the SDK explains ILC's message (ZERO015).
         private static void ThrowPlatformNotSupportedException() => Environment.FailFast("PlatformNotSupportedException");
         private static void ThrowArgumentException() => Environment.FailFast("ArgumentException");
-        private static void ThrowArgumentOutOfRangeException() => Fail(RuntimeFailure.ArgumentOutOfRange, "ArgumentOutOfRangeException");
+        // .NET's message: a Catch.Run sees it as the exception's Message.
+        private static void ThrowArgumentOutOfRangeException()
+            => Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values.");
         private static void ThrowDataMisalignedException() => Environment.FailFast("DataMisalignedException");
     }
 }

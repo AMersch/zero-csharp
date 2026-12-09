@@ -47,6 +47,7 @@ Certificates|@macos 1025: PSS|the PSS signature made with the 1025-bit key doesn
 Certificates|@macos 2047: key read|as 1025: macOS reports 2048 for a key of 2047 bits
 Certificates|@macos revocation unknown|macOS reports RevocationStatusUnknown without OfflineRevocation (Linux reports both, as lib/ does)
 Certificates|@macos only the leaf overlooked|macOS builds the chain with only the leaf's revocation overlooked (Linux refuses it, as lib/ does)
+Certificates|@macos 4096-bit key, 72-bit exponent: refused|macOS's .NET accepts an RSA key whose public exponent is wider than 64 bits; .NET on Linux (OpenSSL) refuses it, as lib/ does
 Sorting|back to ordinal|with ICU, which the sample needs for its cultures, .NET's invariant culture compares strings by language rules ("a" before "B"); zerocore's compares them by character code, as .NET does in its invariant globalization mode, the default elsewhere
 Cultures|current UI and installed|.NET's InstalledUICulture is the system's; zerocore has no system culture
 Cultures|no default for threads|the program sets DefaultThreadCurrentCulture to the invariant culture at startup, so that threads (lib/'s fibers here) don't start in the user's locale as .NET's would
@@ -54,3 +55,12 @@ Locales|@linux ?Japanese date*|depends on the system's ICU: 78.2 writes ja-JP's 
 Sorting|the invariant culture ignores it, as .NET's invariant mode|with ICU, which the sample needs for its cultures, .NET's invariant culture applies NumericOrdering ("a2" before "a10"); zerocore's ignores it, as .NET does in its invariant globalization mode
 SortingRoot|(sample)|it tests a zero-mode build switch (ZeroIdeographOrders=false: Chinese, Japanese and Korean ideographs in the root order, for a smaller program), which .NET has no equivalent of: ICU sorts them in each culture's own order
 NetworkRaces|(sample)|it forces lib/'s socket races through test hooks built only with ZERO_TEST_HOOKS=1 (lib/TestHooks.cs) into lib/'s own fiber and wake-pipe code; .NET has neither the hooks nor that code
+NameConstraints|(sample:macos)|macOS checks name constraints with its own code, not OpenSSL: it reports every broken rule as InvalidNameConstraints (not HasNotPermittedNameConstraint or HasExcludedNameConstraint), and decides some names differently (canonical directory names, common names); the expected flags are .NET on Linux's
+NameConstraints|?uri-query|the URI host depends on the OpenSSL .NET loads: 3.5 (the SDK's Docker image, which the expected flags come from) cuts it as OSSL_parse_url does, at user@ and at the first of : / ? #; 3.0 (Ubuntu 24.04, CI's runner) cuts it at the first : or / and compares what is left, so these give other flags there
+NameConstraints|?uri-query-in|as above
+NameConstraints|?uri-colon-in-path|as above
+NameConstraints|?uri-at-in-path|as above
+NameConstraints|?excl-uri-userinfo|as above
+NameConstraints|?excl-uri-query|as above
+NameConstraints|?excl-uri-colon-in-path|as above
+NameConstraints|?excl-uri-colon-in-query|as above

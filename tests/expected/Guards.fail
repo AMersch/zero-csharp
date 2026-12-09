@@ -47,6 +47,8 @@ distinct-full|Unhandled exception: Insufficient memory to continue the execution
 order-full|Unhandled exception: Insufficient memory to continue the execution of the program.
 join-full|Unhandled exception: Insufficient memory to continue the execution of the program.
 order-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
+top-after-end|ArenaList: index out of range
+top-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
 list-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 set-grew-in-predicate|IndexOutOfRangeException

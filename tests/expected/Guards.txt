@@ -47,6 +47,8 @@ Usage: Guards <case>, where the case is one of:
   order-full           an OrderBy whose arena runs out of memory
   join-full            a Join whose arena runs out of memory for its lookup
   order-after-reset    an ordered query read after its arena was reset (DebugChecks)
+  top-after-end        OrderBy(...).Take(n)'s Current read after its last item
+  top-after-reset      OrderBy(...).Take(n) read after its arena was reset (DebugChecks)
   list-changed         a List changed while a query over it runs
   set-changed          a HashSet changed while a query over it runs
   set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere

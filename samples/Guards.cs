@@ -71,6 +71,8 @@ public static class Program
             Console.WriteLine("  order-full           an OrderBy whose arena runs out of memory");
             Console.WriteLine("  join-full            a Join whose arena runs out of memory for its lookup");
             Console.WriteLine("  order-after-reset    an ordered query read after its arena was reset (DebugChecks)");
+            Console.WriteLine("  top-after-end        OrderBy(...).Take(n)'s Current read after its last item");
+            Console.WriteLine("  top-after-reset      OrderBy(...).Take(n) read after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-changed         a List changed while a query over it runs");
             Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
             Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
@@ -178,6 +180,8 @@ public static class Program
             // Sum reads the items, so the query sorts (a Count would take the range's count).
             case "order-full": Seq.Range(0, Opaque(100_000)).OrderByDescending(Arena.Create(256, maxCapacity: 256), static x => x).Sum(); break;
             case "order-after-reset": OrderAfterReset(); break;
+            case "top-after-end": TopAfterEnd(); break;
+            case "top-after-reset": TopAfterReset(); break;
             // Sum reads the results, so the lookup is made.
             case "join-full": Seq.Range(0, Opaque(10)).Join(Arena.Create(256, maxCapacity: 256), Seq.Range(0, Opaque(100_000)),
                 static x => x, static y => y, static (x, y) => x + y).Sum(); break;
@@ -326,6 +330,27 @@ public static class Program
         ordered.MoveNext();
         unsafe { arena.Reset(); }
         Console.WriteLine(ordered.Current);
+    }
+
+    // Its positions in order are only as many as it takes: Current after
+    // the last one has no position to read.
+    static void TopAfterEnd()
+    {
+        Arena arena = Arena.Create(1024);
+        var top = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x).Take(2);
+        while (top.MoveNext()) { }
+        Console.WriteLine(top.Current);
+    }
+
+    // As OrderAfterReset, through Take's source: its positions are freed too.
+    static void TopAfterReset()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(1024);
+        var top = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x).Take(2);
+        top.MoveNext();
+        unsafe { arena.Reset(); }
+        Console.WriteLine(top.Current);
     }
 
     static void ListAfterReset()

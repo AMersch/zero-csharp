@@ -33,6 +33,30 @@ public static class Program
     }
 
     static Arena s_arena;
+    // 1000 on 64-bit machines, 64 on 32-bit ones, so the pattern fits a small
+    // machine's scratch memory.
+    static int s_depth;
+    static int s_nesting;
+
+    // (?:b|(?:b|...a...)): 1 if it matches a and b but not c, + 2 if it is
+    // refused without its )'s, at the innermost (.
+    static int Nest() => Arena.Scratch(static (scoped ScratchScope scratch) =>
+    {
+        ScratchText pattern = scratch.Text();
+        for (int i = 0; i < s_depth; i++)
+            pattern.Append("(?:b|");
+        pattern.Append('a');
+        int unclosed = pattern.Length;
+        for (int i = 0; i < s_depth; i++)
+            pattern.Append(')');
+        bool ok = Regex.TryCreate(s_arena, pattern.AsSpan(), RegexOptions.None,
+            out Regex deep, out _, out _)
+            && deep.IsMatch("a") && deep.IsMatch("b") && !deep.IsMatch("c");
+        bool refused = !Regex.TryCreate(s_arena, pattern.AsSpan().Slice(0, unclosed),
+            RegexOptions.None, out _, out string error, out int at)
+            && error == "missing )" && at == 5 * (s_depth - 1);
+        return (ok ? 1 : 0) + (refused ? 2 : 0);
+    });
 
     static Regex R(string pattern, RegexOptions options = RegexOptions.None)
         => Regex.Create(s_arena, pattern, options);
@@ -270,6 +294,17 @@ public static class Program
             && mixed.GroupNumberFromName("nope") == -1);
         Check("split", SplitInto("(?<sep>[a-z])", "1a2", "[1|a|2]"));
         Section("named groups");
+
+        // Groups nested deep: the parser and the compiler keep the open
+        // groups in scratch memory, not on the stack, so this compiles and
+        // matches, as in .NET. Fibers checks the same on a fiber's small
+        // stack, where recursing a level per group overflowed it (WebAssembly,
+        // which builds this sample, has no fibers).
+        s_depth = sizeof(nint) == 8 ? 1000 : 64;
+        s_nesting = Nest();
+        Check("deeply nested groups", (s_nesting & 1) != 0);
+        Check("an unclosed one among them", (s_nesting & 2) != 0);
+        Section("nesting");
 
         Console.WriteLine();
         if (s_failures == 0)

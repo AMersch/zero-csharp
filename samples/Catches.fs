@@ -159,9 +159,20 @@ check "state kept" (calls.Value = 1 && Result.isError changed)
 
 // abs throws for MinValue, which has no positive twin, as FSharp.Core does.
 let mutable minValue = Int32.MinValue
-check "abs of Int32.MinValue throws" (match Catch.result (fun () -> abs minValue |> ignore) with
-                                      | Error (:? OverflowException) -> true
-                                      | _ -> false)
+let mutable minValue64 = Int64.MinValue
+let mutable minValue16 = Int16.MinValue
+let mutable minValue8 = SByte.MinValue
+let overflows f = match Catch.result f with
+                  | Error (:? OverflowException) -> true
+                  | _ -> false
+check "abs of Int32.MinValue throws" (overflows (fun () -> abs minValue |> ignore))
+check "and of Int64, Int16 and SByte MinValue" (overflows (fun () -> abs minValue64 |> ignore)
+                                                && overflows (fun () -> abs minValue16 |> ignore)
+                                                && overflows (fun () -> abs minValue8 |> ignore))
+check "while MinValue + 1 gives MaxValue" (abs (minValue + 1) = Int32.MaxValue
+                                           && abs (minValue64 + 1L) = Int64.MaxValue
+                                           && abs (minValue16 + 1s) = Int16.MaxValue
+                                           && abs (minValue8 + 1y) = SByte.MaxValue)
 
 File.Delete("catches.log") |> ignore
 printfn "%s" (if failures = 0 then "All checks passed." else sprintf "%d checks FAILED." failures)

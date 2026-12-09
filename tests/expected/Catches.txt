@@ -63,6 +63,8 @@ ok   an Exception[] isn't an IComparable<string>[]
 ok   nor is an Exception an IComparable<string>
 ok   checked arithmetic that overflows throws OverflowException
 ok   and so does Math.Abs of int.MinValue, as on .NET
+ok   and of long, short and sbyte MinValue
+ok   while MinValue + 1 gives MaxValue
 ok   a cast to the wrong type throws InvalidCastException
 ok   and none of them changed what they would have
 ok   a closed StringWriter throws ObjectDisposedException

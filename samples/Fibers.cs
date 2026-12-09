@@ -588,10 +588,11 @@ public static class Program
         // stack compile and match on a fiber with 4 times that stack, where
         // recursing a level per group overflowed it.
         s_regexDepth = Fiber.MinStackSize / 16;
-        s_regexArena = Arena.Create(64 * 1024);
+        s_regexArena = Arena.Create(4096);
         Fiber.Spawn(0, static _ => s_regexNested = NestedRegex(),
             4 * Fiber.MinStackSize);
         Fiber.Run();
+        unsafe { s_regexArena.Destroy(); } // SAFETY: the regex is done with.
         Check("a deeply nested regex on a small stack", s_regexNested);
         Section("Regex on a small stack");
 

@@ -408,7 +408,7 @@ sealed class Proof(World world, int nativeWidth)
     const int MaxDepth = 40;
     readonly Smt _s = new();
     readonly List<Obligation> _obligations = new();
-    readonly List<(string Name, Slot Slot)> _inputs = new();
+    readonly List<(string Name, Slot Slot, int Bits)> _inputs = new();
     readonly Stack<string> _calls = new();
 
     public void RunSpec(Module m, MethodDefinitionHandle h)
@@ -429,13 +429,18 @@ sealed class Proof(World world, int nativeWidth)
             // In SMT the inputs are in_<name>: a spec's parameter could be called
             // t0 (a name made here) or "and".
             name = "in_" + name;
-            _inputs.Add((name, slot));
-            Val v = _s.Resize(_s.Fresh(name, slot.Bits), slot.StackWidth, slot.Signed);
+            Val v;
             if (sig.ParameterTypes[i] == "Boolean")
             {
-                v = _s.Fresh(name + "_b", 32);
-                _inputs[^1] = (name + "_b", slot);
+                // A bool is 0 or 1, at the stack's 32 bits.
+                v = _s.Fresh(name, 32);
+                _inputs.Add((name, slot, 32));
                 _s.Defs.Append($"(assert (bvule {v.Smt} (_ bv1 32)))\n");
+            }
+            else
+            {
+                v = _s.Resize(_s.Fresh(name, slot.Bits), slot.StackWidth, slot.Signed);
+                _inputs.Add((name, slot, slot.Bits));
             }
             args[i] = v;
         }
@@ -968,7 +973,7 @@ sealed class Proof(World world, int nativeWidth)
     {
         // ((v #x80000000) (w #x0000000000000001))
         var parts = new List<string>();
-        foreach (var (name, slot) in _inputs)
+        foreach (var (name, slot, bits) in _inputs)
         {
             int at = model.IndexOf("(" + name + " ", StringComparison.Ordinal);
             if (at < 0) continue;
@@ -981,7 +986,6 @@ sealed class Proof(World world, int nativeWidth)
             else if (lit.StartsWith("#b")) k = Convert.ToUInt64(lit[2..], 2);
             else if (lit.StartsWith("(_ bv") && ulong.TryParse(lit[5..].Split(' ')[0], out k)) { }
             else { parts.Add($"{name[3..]} = {lit}"); continue; }
-            int bits = name.EndsWith("_b") ? 32 : slot.Bits;
             string dec = slot.Signed ? Smt.Sx(k, bits).ToString() : k.ToString();
             parts.Add($"{name[3..]} = {dec} (0x{k:X})");
         }

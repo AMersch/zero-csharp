@@ -1,0 +1,17 @@
+<!-- Writes the code that carries [ThreadStatic] fields between the threads
+     that run fibers on .NET (dotnet/ZeroCompat/Fibers.cs): the dotnet/ builds
+     and the SDK (ZeroTarget=dotnet, lib/'s own types) load it into the C#
+     compiler. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <NoWarn>$(NoWarn);RS2008</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

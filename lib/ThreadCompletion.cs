@@ -173,7 +173,7 @@ namespace System.Threading.Tasks
 // thread's Fiber.Run (Fiber.IoWaiter), which takes the list and completes
 // the tasks. Registered with Fiber.Run while sources are outstanding, so Run
 // waits for them.
-sealed class ThreadInbox : Fiber.IoWaiter
+sealed partial class ThreadInbox : Fiber.IoWaiter
 {
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);

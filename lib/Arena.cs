@@ -2147,7 +2147,7 @@ public partial struct Arena
 
     // In a class of its own, as ScopeRecords: programs that never claim
     // don't lay out its statics.
-    static class HeldList
+    static partial class HeldList
     {
         // Set once any thread lists a claim: until then Catch.Run reads nothing.
         internal static bool s_any;

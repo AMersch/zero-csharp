@@ -72,3 +72,4 @@ NameConstraints|?excl-uri-userinfo|as above
 NameConstraints|?excl-uri-query|as above
 NameConstraints|?excl-uri-colon-in-path|as above
 NameConstraints|?excl-uri-colon-in-query|as above
+Unicode|TryGetBytes with too little room allocates nothing|.NET's UTF8Encoding.TryGetBytes allocates 112 bytes (208 the first time) when the destination is too small, also in a plain .NET 11 program; zerocore's allocates nothing

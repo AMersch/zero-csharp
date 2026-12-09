@@ -913,7 +913,7 @@ namespace System.Threading.Tasks
     // Which thread made a TaskCompletionSource. Tasks belong to their thread
     // and nothing in them is locked, so completing one from another thread
     // (a C library's callback thread, say) would corrupt it: stopped here.
-    static class OwnThread
+    static partial class OwnThread
     {
         [ThreadStatic] static byte t_marker;
 
@@ -969,7 +969,7 @@ namespace System.Threading.Tasks
     // Owners that wait again and again (CancelAfter, PeriodicTimer) keep one
     // subclass, which overrides Due rather than completing, and Schedule it
     // each time: no allocation per wait.
-    class DelayTimer : Task
+    partial class DelayTimer : Task
     {
         long _due;
         DelayTimer? _next, _previous;
@@ -1755,7 +1755,7 @@ namespace System.Runtime.CompilerServices
         internal override void Completed(Task task) => AsyncMethods.Ready(this);
     }
 
-    internal static class AsyncMethods
+    internal static partial class AsyncMethods
     {
         sealed class Box<TStateMachine>(TStateMachine stateMachine, Task task) : Continuation where TStateMachine : IAsyncStateMachine
         {

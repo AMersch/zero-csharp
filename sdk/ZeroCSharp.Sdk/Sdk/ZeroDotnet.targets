@@ -84,6 +84,9 @@
     <Compile Include="$(ZeroDotnetDir)lib/*.cs" Link="Zero/lib/%(Filename)%(Extension)" Visible="false" />
     <Compile Include="$(ZeroDotnetDir)compat/*.cs" Link="Zero/compat/%(Filename)%(Extension)" Visible="false" />
     <Compile Include="$(ZeroDotnetDir)compat-zero/*.cs" Link="Zero/compat/%(Filename)%(Extension)" Visible="false" />
+    <!-- Writes the code that carries the [ThreadStatic] fields of lib/ and of
+         the program between the threads fibers run on (compat/Fibers.cs). -->
+    <Analyzer Include="$(ZeroSdkRoot)payload/analyzers/ZeroCSharp.ThreadStatics.dll" />
   </ItemGroup>
   <!-- C# with .NET's own types: nothing of lib/ has a .NET type's name, so it
        can be an assembly here too, the one F# projects use: C# libraries,

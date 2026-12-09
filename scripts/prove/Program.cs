@@ -184,6 +184,9 @@ sealed record MethodRef(Module M, MethodDefinitionHandle H, string Key);
 sealed class World
 {
     readonly Dictionary<string, MethodRef> _byKey = new();
+    // Keys more than one assembly defines: a reference to one can't be told
+    // apart by name, so it isn't followed.
+    readonly HashSet<string> _ambiguous = new();
     public readonly List<Module> Modules;
 
     public World(List<Module> modules)
@@ -195,7 +198,8 @@ sealed class World
                 var md = m.R.GetMethodDefinition(h);
                 var sig = md.DecodeSignature(new TypeText(m), null);
                 string key = Key(m.TypeName(md.GetDeclaringType()), m.R.GetString(md.Name), sig);
-                _byKey.TryAdd(key, new MethodRef(m, h, key));
+                if (!_byKey.TryAdd(key, new MethodRef(m, h, key)))
+                    _ambiguous.Add(key);
             }
     }
 
@@ -209,16 +213,21 @@ sealed class World
         string key;
         if (token.Kind == HandleKind.MethodDefinition)
         {
-            var md = m.R.GetMethodDefinition((MethodDefinitionHandle)token);
+            // A method of this assembly: that one, whatever others define.
+            var h = (MethodDefinitionHandle)token;
+            var md = m.R.GetMethodDefinition(h);
             key = Key(m.TypeName(md.GetDeclaringType()), m.R.GetString(md.Name), md.DecodeSignature(new TypeText(m), null));
+            return (new MethodRef(m, h, key), key);
         }
-        else if (token.Kind == HandleKind.MemberReference)
+        if (token.Kind == HandleKind.MemberReference)
         {
             var mr = m.R.GetMemberReference((MemberReferenceHandle)token);
             key = Key(m.TypeName(mr.Parent), m.R.GetString(mr.Name), mr.DecodeMethodSignature(new TypeText(m), null));
         }
         else
             throw new Unsupported("a call to a generic method instance");
+        if (_ambiguous.Contains(key))
+            throw new Unsupported("a call to " + key + ", which more than one assembly defines");
         return (_byKey.GetValueOrDefault(key), key);
     }
 }
@@ -874,7 +883,7 @@ sealed class Proof(World world, int nativeWidth)
             dies = true;
             return true;
         }
-        if (key.EndsWith("Prove::Assume(Boolean)Void", StringComparison.Ordinal))
+        if (key == "Prove::Assume(Boolean)Void")
         {
             st.Path = _s.And(st.Path, _s.NonZero(Pop()));
             return true;

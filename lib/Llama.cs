@@ -104,9 +104,10 @@ public struct Llama
                         fits = false;
                         return null;
                     }
+                    long count = a * b * c;
                     float* start = at;
-                    at += a * b * c;
-                    left -= a * b * c;
+                    at += count;
+                    left -= count;
                     return start;
                 }
                 l._embedding = Take(ref p, ref left, ref fits, vocab, dim);

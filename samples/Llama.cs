@@ -84,7 +84,7 @@ public static class Program
             Console.WriteLine("The model or the tokenizer is malformed.");
             return 1;
         }
-        if (!RejectsBadHeaders(arena))
+        if (!RejectsBadHeaders())
         {
             Console.WriteLine("Llama.Create took a model whose header doesn't fit it.");
             return 1;
@@ -138,6 +138,15 @@ public static class Program
 
     // A model of one of everything, 12 floats after its 7-int header, is
     // taken; with any size negative, or too large for the file, it isn't.
+    // In an arena of its own, so the story's arena is left as it was.
+    static bool RejectsBadHeaders()
+    {
+        Arena arena = Arena.Create(4096, "llama-headers");
+        bool rejected = RejectsBadHeaders(arena);
+        unsafe { arena.Destroy(); } // SAFETY: nothing made in it is kept.
+        return rejected;
+    }
+
     static bool RejectsBadHeaders(Arena arena)
     {
         Span<int> model = stackalloc int[7 + 12];

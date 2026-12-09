@@ -121,7 +121,15 @@ namespace System
     {
         public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string message) : base(message) { }
-        public ArgumentException(string message, string paramName) : base(paramName == null ? message : message + " (Parameter '" + paramName + "')") { }
+        // The message holds the parameter as .NET's Message shows it, made
+        // once here rather than in a Message override; none for null or "".
+        public ArgumentException(string message, string paramName)
+            : base(paramName == null || paramName.Length == 0 ? message : message + " (Parameter '" + paramName + "')")
+        {
+            ParamName = paramName;
+        }
+
+        public virtual string ParamName { get; }
 
         public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
         {

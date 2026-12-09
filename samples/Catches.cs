@@ -51,6 +51,7 @@ public ref struct Abandoned
 public static class Program
 {
     static int s_failed;
+    static object s_nothing;
 
     // Takes many[index..] one inside the other, each left by a finally
     // block, and throws (or returns) inside the last.
@@ -245,6 +246,12 @@ public static class Program
         e = Catch.Run(() => ArgumentException.ThrowIfNullOrEmpty(empty));
         Check(e is ArgumentException && e is not ArgumentNullException && e.Message == "The value cannot be an empty string. (Parameter 'empty')",
             "ArgumentException.ThrowIfNullOrEmpty");
+        Check(e is ArgumentException { ParamName: "empty" }, "and its ParamName");
+        e = Catch.Run(() => ArgumentNullException.ThrowIfNull(s_nothing));
+        Check(e is ArgumentNullException { ParamName: "s_nothing" } && e.Message == "Value cannot be null. (Parameter 's_nothing')",
+            "ArgumentNullException.ThrowIfNull: ParamName and Message");
+        e = Catch.Run(() => throw new ArgumentException("bad", ""));
+        Check(e is ArgumentException { ParamName: "" } && e.Message == "bad", "an empty ParamName adds nothing to Message");
         int big = 5;
         e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfGreaterThan(big, 3));
         Check(e is ArgumentOutOfRangeException && e.Message == "big ('5') must be less than or equal to '3'. (Parameter 'big')" + Environment.NewLine + "Actual value was 5.",

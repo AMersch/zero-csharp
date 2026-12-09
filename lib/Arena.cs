@@ -433,7 +433,24 @@ public partial struct Arena
                 return default;
             }
         }
+#if !ZERO_DOTNET
+        // Listed until Destroy, for the report of what Main left behind.
+        if (System.Runtime.LeakReport.Enabled)
+            unsafe { System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); } // SAFETY: only keeps the address
+#endif
         return new Arena { _state = state };
+    }
+
+    // Lib's own memory, kept for good on purpose (each thread's scratch
+    // arena and format buffer, pools of blocks reused, never freed): off
+    // the leak report's list (zerocore's LeakReport), as it isn't the
+    // program's to free.
+    internal static unsafe void KeptForGood(void* memory)
+    {
+#if !ZERO_DOTNET
+        if (System.Runtime.LeakReport.Enabled)
+            unsafe { System.Runtime.LeakReport.Remove(memory); } // SAFETY: only forgets the address
+#endif
     }
 
     // Create's first block failed: frees the state first, as with
@@ -1306,6 +1323,10 @@ public partial struct Arena
                 }
                 record->Next = null;
                 record->Ticket = Catch.Opened((nint)record, &Abandoned);
+#if !ZERO_DOTNET
+                if (System.Runtime.LeakReport.Enabled)
+                    System.Runtime.LeakReport.Add(record, System.Runtime.LeakReport.Scope, 0, null, 2);
+#endif
                 return record;
             }
         }
@@ -1343,6 +1364,10 @@ public partial struct Arena
                 // throw gives it back too.
                 Catch.Closing(record->Ticket);
                 record->Generation = generation + 1;
+#if !ZERO_DOTNET
+                if (System.Runtime.LeakReport.Enabled)
+                    System.Runtime.LeakReport.Remove(record);
+#endif
                 Push(record, record);
                 return true;
             }
@@ -1357,6 +1382,10 @@ public partial struct Arena
                 // SAFETY: value is a record Take listed, still open.
                 ScopeRecord* record = (ScopeRecord*)value;
                 record->Generation++;
+#if !ZERO_DOTNET
+                if (System.Runtime.LeakReport.Enabled)
+                    System.Runtime.LeakReport.Remove(record);
+#endif
                 Push(record, record);
             }
         }
@@ -1691,6 +1720,10 @@ public partial struct Arena
                 Forget(&state->Busy);
         }
 
+#if !ZERO_DOTNET
+        if (System.Runtime.LeakReport.Enabled)
+            unsafe { System.Runtime.LeakReport.Remove(state); } // SAFETY: only forgets the address
+#endif
         unsafe
         {
             if (state->BeforeFree != null)

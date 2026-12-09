@@ -115,7 +115,11 @@ internal abstract class TimerFiber
                     s_free = control->NextFree;
                 System.Threading.Volatile.Write(ref s_lock, 0);
                 if (control == null)
-                    return (Control*)NativeMemory.AllocZeroed((nuint)sizeof(Control));
+                {
+                    control = (Control*)NativeMemory.AllocZeroed((nuint)sizeof(Control));
+                    Arena.KeptForGood(control);
+                    return control;
+                }
                 uint uses = control->Uses;
                 *control = default;
                 control->Uses = uses;

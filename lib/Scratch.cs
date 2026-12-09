@@ -860,6 +860,7 @@ public partial struct Arena
         // instead cost every program with a scratch arena 400 bytes on the C64.
         Arena arena = Create(ScratchBlockSize, "scratch", throwOnOutOfMemory: true,
             maxCapacity: ScratchMaxCapacity);
+        unsafe { KeptForGood(arena._state); } // SAFETY: only reads the address
         ScratchThread* thread = NewScratchThread(arena);
         // For Catch.Run: see ScratchForCatch.
         ScratchForCatch.s_instance = ArenaScratchForCatch.Instance;
@@ -1453,6 +1454,7 @@ public partial struct Arena
                 buffer = (FormatBuffer*)System.Runtime.InteropServices.NativeMemory.Alloc((nuint)sizeof(FormatBuffer) + size);
                 if (buffer == null)
                     Environment.FailFast("Arena.OpenFormatScope: out of memory");
+                KeptForGood(buffer);
                 buffer->Start = (byte*)(buffer + 1);
                 buffer->Ptr = buffer->Start;
                 buffer->End = buffer->Start + size;

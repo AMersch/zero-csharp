@@ -274,7 +274,11 @@ namespace System.Threading
                         s_free = pending->NextFree;
                     Volatile.Write(ref s_lock, 0);
                     if (pending == null)
-                        return (PendingCancel*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)sizeof(PendingCancel));
+                    {
+                        pending = (PendingCancel*)System.Runtime.InteropServices.NativeMemory.AllocZeroed((nuint)sizeof(PendingCancel));
+                        Arena.KeptForGood(pending);
+                        return pending;
+                    }
                     pending->NextFree = null;
                     return pending;
                 }

@@ -414,6 +414,48 @@ Many small blocks mean the first block is too small for the workload. `arena.Pea
 arena ever held at once: run the workload, read it, and pass that as the first block's size so the
 arena never has to grow.
 
+## Find leaks
+
+An arena frees everything at once, so a forgotten `free` can't leak one object. What can leak is the
+arena itself: a function that creates one and returns without `Destroy` loses all of its blocks, and
+in a loop or a server's request handler it loses them again on every call. An object scope never
+disposed, or a `NativeMemory` block never freed, piles up the same way. Nothing goes wrong at once:
+memory grows until the program ends or runs out.
+
+A Debug build lists such things on standard error when `Main` returns. It lists what was made more than
+once at the same place and is still alive, with where it was made:
+
+```text
+leak: 3 arenas never destroyed ("request"), made at:
+   at Server_Program__HandleRequest +0x24
+   at Server_Program__Main +0xa4
+leak: 4 NativeMemory blocks never freed (160 bytes), allocated at:
+   at Server_Program__Parse +0x20
+   at Server_Program__Main +0xd4
+```
+
+`dotnet run` names the methods, as it does in a crash trace. Run elsewhere, the lines show offsets;
+`zero-bitcode name-trace` with the program's `.map` names them.
+
+Things the program keeps on purpose don't show: one arena made in `Main`, a buffer a static holds.
+The system takes all of a program's memory back when it ends, so only places that made more than one
+are listed. The same rule means one arena lost by a function that runs once isn't listed either. The
+places are where the library was called from: a loop and a helper called from several places each
+count as one place. Arenas `lib/` makes for itself, such as each thread's scratch arena, aren't listed.
+
+The report doesn't change the exit code, and `Environment.Exit` skips it, as a program that calls it
+means to leave what it holds. It is on in Debug builds of programs for Linux, macOS, Windows, the
+iOS simulator and Android. A native library, `ZeroTarget=dotnet`, UEFI and the small machines don't
+have it: those last have no stack walk to say where things were made. Set `ZeroLeakReport` to choose:
+
+```xml
+<PropertyGroup>
+  <ZeroLeakReport>false</ZeroLeakReport>
+</PropertyGroup>
+```
+
+In the repository, `ZERO_LEAK_REPORT=1 ./build.sh` turns it on for every sample.
+
 ## Other checks
 
 Three more find mistakes that aren't about arena memory:

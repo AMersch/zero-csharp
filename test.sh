@@ -167,6 +167,7 @@ SAMPLES=(
     Locales
     Sorting
     SortingRoot
+    Leaks
     Keys
     Tensors
     TensorsAvx
@@ -192,11 +193,12 @@ SAMPLES=(
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
-# SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot "
+# SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
+# needs a stack walk, which WebAssembly and UEFI don't have.
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network NetworkRaces Processes "
+NOT_UEFI=" Directories Network NetworkRaces Processes Leaks "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
 NOT_PAGE=" Files Streams Directories "
@@ -611,6 +613,12 @@ run_all() {
             expected=$(mktemp)
             { grep '^out ' "$EXPECTED/$name.txt"; grep -v '^out ' "$EXPECTED/$name.txt"; } > "$expected"
         fi
+        # Leaks' report says where each leak was made: a trace, whose offsets
+        # change with every build and whose outer frames differ by target.
+        # Each trace becomes one line here; the names are checked below.
+        if [ "$name" = Leaks ]; then
+            out=$(echo "$out" | awk '/^(at \+0x|   at )/ { if (!t) print "   at ..."; t = 1; next } { t = 0; print }')
+        fi
         if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
             out=$(echo "$out" | grep -v '^Arena used:' || true)
             expected=$(mktemp)
@@ -774,6 +782,26 @@ run_all() {
             fi
             ;;
     esac
+
+    # Leaks' report names where each leak was made: the program's method
+    # that called Arena.Create, AllocateObjectsHere or NativeMemory.Alloc.
+    if [[ " ${samples[*]} " == *" Leaks "* ]] && [ -n "$symbols" ]; then
+        local leaks_symbols=${symbols/Guards/Leaks}
+        status=0
+        if [ -n "$why" ] || [ ! -e "$leaks_symbols" ]; then
+            echo "skip Leaks names where each leak was made (${why:-no $leaks_symbols})"
+        elif out=$("${run[@]}" Leaks < /dev/null 2>&1) || status=$?; \
+            [ "$status" = 0 ] \
+            && [[ "$out" == *"arenas never destroyed (\"request\"), made at:"*"   at Leaks_LeaksSample_Program__HandleRequest +0x"*"object scopes never disposed, opened at:"* ]] \
+            && [[ "$out" == *"object scopes never disposed, opened at:"*"   at Leaks_LeaksSample_Program__OpenAndForget +0x"*"NativeMemory blocks never freed"* ]] \
+            && [[ "$out" == *"bytes), allocated at:"*"   at Leaks_LeaksSample_Program__Parse +0x"* ]]; then
+            echo "ok   Leaks names where each leak was made"
+        else
+            echo "FAIL Leaks: the report doesn't name HandleRequest, OpenAndForget and Parse (exit code $status)"
+            echo "$out" | tail -12 | sed 's/^/       /'
+            failures=$((failures + 1))
+        fi
+    fi
 
     # Console.Error writes to standard error, not standard output: with it
     # thrown away, only SmallConsoleError's "out" lines are left. (Where the

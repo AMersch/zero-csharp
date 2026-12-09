@@ -56,9 +56,12 @@ static class Program
             Marks.Set(3);
             Local.t_x = 4;
             Locked.Touch();
+            Counters.Current = 5;
+            Boxes.numbers = 6;
             Fiber.Yield();
             ch.Send(Counters.Shared * 100 + Boxes.Get());
             ch.Send(Counters.t_context * 1000 + Marks.Get() * 100 + Local.t_x * 10 + Locked.Seen);
+            ch.Send(Counters.Current * 10 + Boxes.numbers);
         });
         Fiber.Spawn(0, static _ =>
         {
@@ -68,10 +71,13 @@ static class Program
             Marks.Set(Marks.Get() + 1);
             Local.t_x++;
             Locked.Look();
+            Counters.Current++;
+            Boxes.numbers++;
         });
         int shared = await seen.ReceiveAsync();
         int more = await seen.ReceiveAsync();
-        Console.WriteLine($"thread statics the fibers share: {shared} {more}");
+        int last = await seen.ReceiveAsync();
+        Console.WriteLine($"thread statics the fibers share: {shared} {more} {last}");
 
         await Task.Delay(20);
         File.WriteAllText("dotnettarget.tmp", "written by lib/'s File\n");
@@ -91,6 +97,8 @@ static class Counters
     [ThreadStatic] public static int Shared;
     // Named like one of dotnet/ZeroCompat's own, which each fiber keeps.
     [ThreadStatic] public static int t_context;
+    // An auto-property's backing field.
+    [field: ThreadStatic] public static int Current { get; set; }
 }
 
 // Modifiers that go before `partial` in the generated part.
@@ -125,6 +133,8 @@ partial class Boxes
     sealed class Box { public int Value; }
 
     [ThreadStatic] static Box t_box;
+    // Named like a parameter of the generated copying method.
+    [ThreadStatic] public static int numbers;
 
     public static void Set(int value) => t_box = new Box { Value = value };
     public static void Add(int value)

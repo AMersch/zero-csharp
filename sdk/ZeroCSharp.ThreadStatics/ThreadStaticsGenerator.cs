@@ -65,9 +65,9 @@ namespace ZeroCSharp.ThreadStatics
         // Accessor: the owner's name as [UnsafeAccessorType] takes it, for a
         // field whose owner isn't partial; null for one copied in its owner.
         sealed record Field(EquatableArray<Owner> Owners, string Name, string RawName, string Type, Kind Kind,
-            string? Accessor, string? Problem, Location? Location)
+            string? Accessor, string? Problem, Location? Location, string Shown)
         {
-            public string Display => string.Join(".", Owners.Select(o => o.Name)) + "." + Name;
+            public string Display => string.Join(".", Owners.Select(o => o.Name)) + "." + Shown;
         }
 
         enum Kind { Reference, Integer, Boolean, Pointer, Single, Double }
@@ -78,6 +78,20 @@ namespace ZeroCSharp.ThreadStatics
                 "System.ThreadStaticAttribute",
                 static (node, _) => node is VariableDeclaratorSyntax,
                 static (ctx, _) => Describe((IFieldSymbol)ctx.TargetSymbol, ctx.TargetNode.GetLocation()));
+            // [field: ThreadStatic] on an auto-property: the attribute is the
+            // backing field's, which ForAttributeWithMetadataName doesn't see.
+            IncrementalValuesProvider<Field?> backing = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) => node is PropertyDeclarationSyntax p && p.AttributeLists.Any(l =>
+                    l.Target?.Identifier.IsKind(SyntaxKind.FieldKeyword) == true),
+                static (ctx, ct) =>
+                {
+                    if (ctx.SemanticModel.GetDeclaredSymbol(ctx.Node, ct) is not IPropertySymbol property)
+                        return null;
+                    IFieldSymbol? field = property.ContainingType.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(f =>
+                        SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property)
+                        && f.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.ThreadStaticAttribute"));
+                    return field == null ? null : Describe(field, ctx.Node.GetLocation());
+                });
             // Only a compilation with Fiber.ThreadStatics, declared partial for
             // this generator to fill: the dotnet/ builds of lib/, and programs
             // that compile lib/ in.
@@ -85,7 +99,8 @@ namespace ZeroCSharp.ThreadStatics
                 c.GetTypeByMetadataName("Fiber+ThreadStatics") is { } t
                 && t.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is TypeDeclarationSyntax d
                     && d.Modifiers.Any(SyntaxKind.PartialKeyword)));
-            context.RegisterSourceOutput(fields.Collect().Combine(wanted), static (spc, input) =>
+            context.RegisterSourceOutput(fields.Collect().Combine(backing.Collect()).Select(
+                    static (both, _) => both.Left.AddRange(both.Right)).Combine(wanted), static (spc, input) =>
             {
                 if (!input.Right)
                     return;
@@ -120,7 +135,9 @@ namespace ZeroCSharp.ThreadStatics
             INamedTypeSymbol? notPartial = owners.FirstOrDefault(t => t.IsFileLocal
                 || !t.DeclaringSyntaxReferences.All(r =>
                     r.GetSyntax() is TypeDeclarationSyntax d && d.Modifiers.Any(SyntaxKind.PartialKeyword)));
-            if (notPartial == null && field.IsReadOnly)
+            // A property's backing field has a name C# can't write.
+            bool backing = field.AssociatedSymbol != null;
+            if (notPartial == null && (field.IsReadOnly || backing))
                 notPartial = field.ContainingType;
             // Generic types: each instantiation has its own fields, which the
             // code here can't name.
@@ -131,7 +148,7 @@ namespace ZeroCSharp.ThreadStatics
             else if (notPartial != null && Nameable(type))
                 accessor = (field.ContainingNamespace.IsGlobalNamespace ? "" : field.ContainingNamespace.ToDisplayString() + ".")
                     + string.Join("+", owners.Select(t => t.MetadataName));
-            else if (notPartial != null && (notPartial.IsFileLocal || field.IsReadOnly))
+            else if (notPartial != null && (notPartial.IsFileLocal || field.IsReadOnly || backing))
                 problem = $"its type '{type.ToDisplayString()}' isn't public or internal";
             else if (notPartial != null)
                 problem = $"its type '{type.ToDisplayString()}' isn't public or internal; declare '{notPartial.ToDisplayString()}' partial, or give the field a public or internal type";
@@ -162,7 +179,8 @@ namespace ZeroCSharp.ThreadStatics
                 t.ContainingNamespace.IsGlobalNamespace ? "" : t.ContainingNamespace.ToDisplayString(),
                 Modifiers(t), Keyword(t), Escape(t.Name), t.IsStatic, t.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))).ToArray();
             return new Field(new EquatableArray<Owner>(described), Escape(field.Name), field.Name,
-                type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), kind, accessor, problem, location);
+                type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), kind, accessor, problem, location,
+                backing ? field.AssociatedSymbol!.Name : field.Name);
         }
 
         // Whether code outside the field's owner can name its type.
@@ -292,14 +310,16 @@ namespace ZeroCSharp.ThreadStatics
             text.Append($"{i3}// SAFETY: copies each field's value; nothing is read through a pointer.\n");
             text.Append($"{i3}unchecked\n{i3}{{\n{i3}unsafe\n{i3}{{\n");
             text.Append($"{i4}if (save)\n{i4}{{\n");
+            // Each field named with its type: a field called `save`, `objects`
+            // or `numbers` would otherwise be the method's parameter.
             foreach ((Field field, int index) in node.Fields)
-                text.Append($"{i4}    {SaveStatement(field, index, field.Name)}\n");
+                text.Append($"{i4}    {SaveStatement(field, index, owner.QualifiedName + "." + field.Name)}\n");
             text.Append($"{i4}}}\n{i4}else\n{i4}{{\n");
             foreach ((Field field, int index) in node.Fields)
-                text.Append($"{i4}    {RestoreStatement(field, index, field.Name)}\n");
+                text.Append($"{i4}    {RestoreStatement(field, index, owner.QualifiedName + "." + field.Name)}\n");
             text.Append($"{i4}}}\n{i3}}}\n{i3}}}\n");
             foreach (Node nested in node.Nested)
-                text.Append($"{i3}{nested.Owner.Name}.{MethodName}(save, objects, numbers);\n");
+                text.Append($"{i3}{nested.Owner.QualifiedName}.{MethodName}(save, objects, numbers);\n");
             text.Append($"{i2}}}\n");
             foreach (Node nested in node.Nested)
             {

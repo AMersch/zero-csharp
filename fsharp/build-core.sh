@@ -58,7 +58,7 @@ dotnet "$ZERO_FSHARP_SDK/FSharp/fsc.dll" --nologo --noframework --targetprofile:
     --out:"$out/FSharp.Core.dll" \
     "$here/core/prelude.fs" "$here/core/attrs.fs" "$here/core/core.fs" "$here/core/ops.fs" "$here/core/local.fs" \
     "$here/core/event.fs" "$here/core/seqcore.fs" "$here/core/seq.fs" "$here/core/collections.fs" "$here/core/map.fs" "$here/core/set.fs" "$here/core/string.fs" "$here/core/option.fs" "$here/core/lazy.fs" \
-    "$here/core/nativeptr.fs" "$here/core/printf.fs"
+    "$here/core/nativeptr.fs" "$here/core/span.fs" "$here/core/printf.fs"
 
 # Explicit type arguments (Array.zeroCreate<int>) must compile without FS0686,
 # and bind in the standard FSharp.Core's order (check/TypeArgs.fs and

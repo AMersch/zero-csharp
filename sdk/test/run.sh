@@ -3343,6 +3343,14 @@ test_fsharp_c64() {
     # About 50 KB for the program, its heap and its stack.
     size=$(wc -c < "$prg" | tr -d ' ')
     if [ "$size" -gt 45000 ]; then fail "$name" "fspaddles.prg is $size bytes, more than 45000"; return; fi
+    if bash -c 'source ./env.sh && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
+        if ! bash -c 'source ./env.sh && "$LLVM_MOS/bin/llvm-nm" "$1"' _ "$prg.elf" > "$WORK/fspaddles-symbols.txt"; then
+            fail "$name" "could not read C64 symbols"; return
+        fi
+        if grep -q 'ZeroSpanHelpers' "$WORK/fspaddles-symbols.txt"; then
+            fail "$name" "unused F# span helpers are linked into the C64 program"; return
+        fi
+    fi
     if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
         echo "     (no VICE or ./setup.sh --c64 tools: built, not run)"
         pass "$name"
@@ -3357,6 +3365,32 @@ test_fsharp_c64() {
     fi
     if ! same_output "$WORK/fspaddles.out" tests/expected/Paddles.txt "$WORK/fspaddles.diff"; then
         fail "$name" "not the C# game's match: $(cat "$WORK/fspaddles.diff")"; return
+    fi
+    pass "$name"
+}
+
+test_fsharp_span_helpers() {
+    local name="F# span helpers" dir mode
+    can_build "$name" || return
+    dir=$(fixture fstoplevel fs-span-helpers)
+    cp "$ROOT/samples/SpanHelpers.fs" "$dir/Program.fs"
+    if ! run_in "$dir" fs-span-zero build -p:WarningsAsErrors=FS0009; then fail "$name" "zero build failed"; return; fi
+    if ! "$(exe "$dir/bin/Debug/$TFM/fstoplevel")" > "$WORK/fs-span.out" ||
+       ! same_output "$WORK/fs-span.out" "$ROOT/tests/expected/SpanHelpers.fs.txt" "$WORK/fs-span.diff"; then
+        fail "$name" "zero output differs"; return
+    fi
+    if dotnet_target_usable; then
+        for mode in Zero Net; do
+            if ! run_in "$dir" "fs-span-dotnet-$mode" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes="$mode" -p:WarningsAsErrors=FS0009; then
+                fail "$name" ".NET $mode build failed"; return
+            fi
+            if ! dotnet "$dir/bin/Debug/net11.0/fstoplevel.dll" > "$WORK/fs-span.out" ||
+               ! same_output "$WORK/fs-span.out" "$ROOT/tests/expected/SpanHelpers.fs.txt" "$WORK/fs-span.diff"; then
+                fail "$name" ".NET $mode output differs"; return
+            fi
+        done
+    else
+        echo "     (.NET builds unavailable on this host)"
     fi
     pass "$name"
 }
@@ -3530,7 +3564,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

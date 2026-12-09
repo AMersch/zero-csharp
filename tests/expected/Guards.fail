@@ -35,6 +35,7 @@ threads-dict|Arena "shared":|Arena.DebugChecks: a Dict was used by two threads a
 threads-claims-deep|Arena.DebugChecks: more than 16 arena or collection operations inside each other
 union-no-case|Unhandled exception: InvalidOperationException
 debug-assert|Debug.Assert failed: count > 0: the queue is empty|  in DebugAssert at Guards.cs:
+contract-requires|Contract.Requires failed: count > 0: the queue is empty|  in ContractRequires at Guards.cs:
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
 range-too-long|Range: out of range for the length
 array-variance-cast|Casts that need generic variance aren't supported

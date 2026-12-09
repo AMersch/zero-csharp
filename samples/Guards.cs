@@ -8,8 +8,10 @@
 // tests/expected/Guards.fail, so a guard that stops working is noticed.
 //
 // Debug.Assert and Debug.Fail only exist where DEBUG is defined (the SDK
-// defines it in Debug builds); build.sh doesn't, so this file does.
+// defines it in Debug builds); build.sh doesn't, so this file does. The same
+// goes for Contract.Requires and CONTRACTS_FULL.
 #define DEBUG
+#define CONTRACTS_FULL
 
 using System;
 using System.Collections.Generic;
@@ -60,6 +62,7 @@ public static class Program
             Console.WriteLine("  threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)");
             Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
+            Console.WriteLine("  contract-requires    a Contract.Requires whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
             Console.WriteLine("  range-too-long       an array range that ends past the array");
             Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
@@ -175,6 +178,7 @@ public static class Program
             case "threads-claims-deep": ThreadsClaimsDeep(); break;
             case "union-no-case": UnionNoCase(); break;
             case "debug-assert": DebugAssert(Opaque(0)); break;
+            case "contract-requires": ContractRequires(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
             case "range-too-long": RangeTooLong(Opaque(10)); break;
             case "array-variance-cast": Console.WriteLine(Boxed(new IEnumerable<string>[1]) is IEnumerable<object>[]); break;
@@ -755,6 +759,12 @@ public static class Program
             Right r => r.Value,
         };
         // docs:end
+    }
+
+    static int ContractRequires(int count)
+    {
+        System.Diagnostics.Contracts.Contract.Requires(count > 0, "the queue is empty");
+        return count;
     }
 
     // docs:debug-assert

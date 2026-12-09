@@ -55,6 +55,7 @@ IMPORT int VirtualProtect(void *address, u64 size, u32 protection, u32 *old);
 IMPORT void *VirtualAlloc(void *address, u64 size, u32 type, u32 protection);
 IMPORT int VirtualFree(void *address, u64 size, u32 type);
 IMPORT void *AddVectoredExceptionHandler(u32 first, int (*handler)(void *pointers));
+IMPORT u32 RemoveVectoredExceptionHandler(void *handle);
 IMPORT void Sleep(u32 milliseconds);
 IMPORT int *_errno(void);
 

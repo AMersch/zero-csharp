@@ -648,6 +648,7 @@ public class MemoryStream : Stream
     }
 
     /// <summary>The stream's bytes, without copying them. Good until the stream next grows.</summary>
+    [StorageView]
     public ReadOnlySpan<byte> AsSpan() => new ReadOnlySpan<byte>(_buffer, _origin, _length - _origin);
 
     /// <summary>Writes the stream's bytes, all of them, to <paramref name="stream"/>.</summary>

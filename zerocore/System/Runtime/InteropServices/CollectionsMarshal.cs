@@ -13,6 +13,7 @@ namespace System.Runtime.InteropServices
         /// use. The list's own AddRange and InsertRange take it as their
         /// source safely.
         /// </summary>
+        [System.Runtime.CompilerServices.StorageView]
         public static Span<T> AsSpan<T>(List<T> list)
             => list == null ? default : ArrayTypeCheck.Own(list._items, 0, list._size);
     }

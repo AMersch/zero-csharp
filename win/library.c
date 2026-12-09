@@ -5,12 +5,14 @@
 // (start.c) does before Main. It doesn't touch the console's code page: that
 // belongs to the program that loaded the library. On unload (FreeLibrary)
 // zerocore deletes the thread-local keys it made, which would outlive the
-// library otherwise; not when the process ends, when nothing needs freeing
-// and other threads may still be running the library's code.
+// library otherwise, and the fault handlers it added are taken away; not
+// when the process ends, when nothing needs freeing and other threads may
+// still be running the library's code.
 //
 // It runs under Windows' loader lock: setting up static fields only allocates
 // (HeapAlloc, through calloc), static constructors run later, on first use,
-// and deleting the keys only frees memory.
+// deleting the keys only frees memory, and removing a vectored exception
+// handler takes only that list's own lock.
 //
 // Compiled with clang for x86_64-pc-windows-msvc.
 
@@ -21,6 +23,7 @@
 
 void ZeroInitializeLibrary(void);
 void ZeroShutdownLibrary(void);
+void zero_remove_fault_filters(void);
 
 int zero_dll_start(void *instance, u32 reason, void *reserved)
 {
@@ -32,7 +35,10 @@ int zero_dll_start(void *instance, u32 reason, void *reserved)
         ZeroInitializeLibrary();
     } else if (reason == DLL_PROCESS_DETACH && reserved == 0) {
         // reserved is null for FreeLibrary, not null when the process ends.
+        // The fault filters go too: a Catch.Run's (zerocore takes it away)
+        // and Arena.GuardPages' (runtime.c's sigaction).
         ZeroShutdownLibrary();
+        zero_remove_fault_filters();
     }
     return 1;
 }

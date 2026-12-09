@@ -1377,12 +1377,14 @@ program's symbols, and takes the reason from NativeAOT-LLVM's output.
 
 <div class="lang-text" data-lang="fsharp">
 
-F# static values are never worked out while compiling. fsc sets a file's top-level values and its
-types' `static let` values from one startup class for the whole file, and the native compiler won't run
-code that stores into another type's statics. Even `let table = [| 1; 2; 3 |]` is built when the program
-starts. So `[<Comptime>]` on an F# type with static values always fails the build (ZERO017 says "Store
-into other static"). For an F# lookup table that costs nothing at startup, put it in a C# library, as a
-`ReadOnlySpan` property or a `[Comptime]` class.
+Plain F# module array literals can fold in optimized builds: their fields are in the file's startup
+class, whose constructor writes its own statics. A type's `static let` instead uses an `init@` guard
+in another type, which ILC cannot write: `[<Comptime>]` reports ZERO017 ("Store into other static").
+Other initialization in the same file can also prevent its module arrays from folding. ZERO024 warns
+about constant module arrays of 64 or more elements in a startup constructor that did not fold.
+Moving the table to a file of its own, with only constant numeric arrays, makes it fold whatever the
+other files do. Or put the finished data in a C# library as a `ReadOnlySpan` literal property.
+Wrapping an F# array in a span still allocates it.
 
 </div>
 

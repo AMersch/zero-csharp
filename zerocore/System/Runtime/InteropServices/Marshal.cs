@@ -169,12 +169,17 @@ namespace System.Runtime.InteropServices
         }
 
         // A zero-terminated UTF-8 copy, for FreeCoTaskMem. Null gives 0.
+        // AllocFor directly, as AllocCoTaskMem does: the leak report's place
+        // for the block is then the program's call to this.
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint StringToCoTaskMemUTF8(string? s)
         {
             if (s == null)
                 return 0;
             int count = Text.Encoding.UTF8.GetByteCount(s);
-            byte* block = (byte*)AllocCoTaskMem(count + 1);
+            byte* block = (byte*)NativeMemory.AllocFor((nuint)(uint)(count + 1));
             fixed (char* chars = s)
                 Text.Encoding.UTF8.GetBytes(chars, s.Length, block, count);
             block[count] = 0;

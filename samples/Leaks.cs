@@ -118,7 +118,9 @@ public static class Program
         for (int i = 0; i < 2; i++)
             Interop();
 
-        // A scope disposed, then two left open.
+        // A scope disposed, then four left open: two from one place
+        // (OpenAndForget), reported, and one each from OpenHere and
+        // OpenThere, not reported.
         unsafe { using (s_forever.OpenObjectScope()) { } } // SAFETY: nothing made inside
         Console.WriteLine("Done: the report follows on stderr.");
         OpenAndForget(s_forever);

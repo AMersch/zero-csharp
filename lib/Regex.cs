@@ -1036,6 +1036,7 @@ internal ref struct RegexCompiler
         return _nodes.Count - 1;
     }
 
+    [StorageView]
     ref Node At(int index) => ref _nodes[index];
 
     // ---- parsing -------------------------------------------------------------
@@ -1570,6 +1571,7 @@ internal ref struct RegexCompiler
         return Program.Count - 1;
     }
 
+    [StorageView]
     ref Regex.Inst Inst(int index) => ref Program[index];
 
     enum Step : byte

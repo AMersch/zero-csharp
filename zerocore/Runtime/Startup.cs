@@ -105,9 +105,17 @@ namespace Internal.Runtime.CompilerHelpers
         internal static bool s_library;
 
         // And this when it unloads (on Windows, not when the process ends):
-        // the thread-local keys it made are deleted (ThreadKeys).
+        // the thread-local keys it made are deleted (ThreadKeys), and the
+        // fault handler a Catch.Run set is taken away (Faults), so the
+        // process doesn't call into the freed library on its next fault.
         [RuntimeExport("ZeroShutdownLibrary")]
-        private static void ShutdownLibrary() => ThreadKeys.Delete();
+        private static void ShutdownLibrary()
+        {
+            ThreadKeys.Delete();
+            delegate*<void> release = Faults.s_release;
+            if (release != null)
+                release();
+        }
 #endif
 
         // What the compiler calls instead on Windows, where .NET's arguments

@@ -89,6 +89,7 @@ SMALL_SAMPLES=(
     SmallNative
     SmallNativeSource
     SmallLists
+    SmallOrdering
     SmallDicts
     SmallStrDicts
     SmallText
@@ -136,6 +137,7 @@ ALL_SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
     ScratchCatches
     Network
     NetworkRaces
@@ -214,7 +216,7 @@ ALL_SAMPLES=(
 # program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Faults "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -234,6 +236,7 @@ DOS_SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
     ScratchCatches
     Dice
     Pipe
@@ -519,7 +522,7 @@ done
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network NetworkRaces Processes Https "
+NOT_UEFI=" Directories Network NetworkRaces Processes Https Faults "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")
@@ -1197,6 +1200,7 @@ c64_shadow_stack() {
     case "$1" in
         SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
         SmallScratch | SmallFormats | SmallConsoleError | SmallCatches) echo 512 ;; # use 112, 164, 172, 200; their heaps need the room
+        SmallOrdering) echo 2048 ;; # uses 1420, also with ZERO_STACK_CHECK: Main's queries each keep their own room (1284 bytes)
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
 }
@@ -2379,7 +2383,7 @@ case "$TARGET" in
         # lib/'s own types (the default: dotnet/Faithful). With .NET's own
         # (ZeroDotnetTypes=Net) lib/ comes from the ZeroCSharp.Dotnet.Net
         # package, and a C# program compiles only compat-net/'s startup.
-        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs "$PAYLOAD_DIR/dotnet/compat/"
+        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
         cp dotnet/Sample/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the

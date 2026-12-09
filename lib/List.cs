@@ -212,6 +212,7 @@ public struct ArenaList<T> where T : unmanaged
 
     /// <summary>View of the current items.</summary>
     /// <safety>The span is invalidated by Add (growth), RemoveAt, Clear and resetting the arena.</safety>
+    [StorageView]
     public unsafe Span<T> AsSpan()
     {
         if (_header == null)

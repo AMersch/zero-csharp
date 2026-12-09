@@ -714,12 +714,14 @@ namespace Microsoft.FSharp.Core
         [<CompiledName("Abs")>]
         let inline abs (value: ^T) : ^T =
              (^T: (static member Abs : ^T -> ^T) (value))
-             when ^T : int32 = let x : int32 = retype value in retype (if x < 0 then -x else x)
-             when ^T : int64 = let x : int64 = retype value in retype (if x < 0L then -x else x)
+             // The integers call Math.Abs, as FSharp.Core does: it throws
+             // OverflowException for MinValue, which has no positive twin.
+             when ^T : int32 = let x : int32 = retype value in retype (System.Math.Abs x)
+             when ^T : int64 = let x : int64 = retype value in retype (System.Math.Abs x)
              when ^T : float = let x : float = retype value in retype (if x < 0.0 then -x else x)
              when ^T : float32 = let x : float32 = retype value in retype (if x < 0.0f then -x else x)
-             when ^T : int16 = let x : int16 = retype value in retype (if x < 0s then -x else x)
-             when ^T : sbyte = let x : sbyte = retype value in retype (if x < 0y then -x else x)
+             when ^T : int16 = let x : int16 = retype value in retype (System.Math.Abs x)
+             when ^T : sbyte = let x : sbyte = retype value in retype (System.Math.Abs x)
              when ^T : decimal = retype (Decimal.Abs(retype value : decimal))
 
         [<NoDynamicInvocation(isLegacy=true)>]

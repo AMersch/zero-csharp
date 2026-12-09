@@ -123,6 +123,7 @@ public struct ArenaQueue<T> where T : unmanaged
     // oldest first, in the list's buffer, which stays where it is until the
     // arena is reset. Unsafe as ArenaList.AsSpan: Enqueue and Dequeue leave
     // the span stale, and resetting the arena leaves it dangling.
+    [StorageView]
     internal unsafe ReadOnlySpan<T> ItemsNow()
     {
         if (_header == null)

@@ -25,6 +25,8 @@
     <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs" />
     <Compile Include="../../lib/CryptoX25519.cs" />
     <Compile Include="../ZeroCompat/Shims.cs;../ZeroCompat/Fibers.cs;../ZeroCompat/Additions.cs" />
+    <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->
+    <Compile Include="../../zerocore/Runtime/SignalChain.cs" />
     <Compile Include="../Faithful/*.cs" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
   </ItemGroup>

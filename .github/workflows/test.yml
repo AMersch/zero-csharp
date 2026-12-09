@@ -255,6 +255,16 @@ jobs:
         if: matrix.arch == 'x64'
         working-directory: zero-csharp
         run: scripts/static-stores/check.sh
+      # A view of a collection's storage (a member marked [StorageView]) kept
+      # while code of the caller's runs, which may grow the collection and
+      # move or free that storage: the bug of PR #436's first version. Reads
+      # the same IL, then checks the check against its own cases.
+      - name: Views of collection storage held across caller code
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: |
+          scripts/exclusivity/check.sh
+          scripts/exclusivity/check.sh --self-test
       # Catch blocks zerocore and lib/ compile for zero mode, where a throw
       # never reaches one: code that silently never runs, usually ported
       # from .NET (scripts/dead-catches). Reads the same IL, every zerocore

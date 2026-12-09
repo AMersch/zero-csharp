@@ -168,7 +168,7 @@ judge() {
         return 1
     elif [ "$status" != 0 ]; then
         echo "FAIL $name: exit code $status"
-        { echo "$out" | grep -E '^ *(failed:|FAIL )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
+        { echo "$out" | grep -E '^ *(failed:|FAIL:? )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
         [ "$status" -ge 100 ] && return 3
         return 1
     elif [[ "$TIMED$HEAP_MEASURED" == *" $name "* ]]; then echo "ok   $name (exit code only)"; return 0

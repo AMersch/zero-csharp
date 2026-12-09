@@ -212,7 +212,10 @@ public static class Program
         written = Encoding.UTF8.GetBytes(text, buffer);
         read = unicode.GetChars(unicode.Preamble, chars);
         bool fits = Encoding.UTF8.TryGetBytes(text, buffer.Slice(0, 3), out int none);
-        Check("span overloads allocate nothing", GC.GetTotalAllocatedBytes() == before && read == 1 && chars[0] == '﻿');
+        long allocated = GC.GetTotalAllocatedBytes() - before;
+        Check(allocated == 0 ? "span overloads allocate nothing"
+            : $"span overloads allocate nothing ({allocated} bytes allocated)",
+            allocated == 0 && read == 1 && chars[0] == '﻿');
         Check("TryGetBytes: not enough room", !fits && none == 0);
         Check("TryGetChars", Encoding.UTF8.TryGetChars(buffer.Slice(0, written), chars, out int count) && count == text.Length);
         Section("encoding examples");

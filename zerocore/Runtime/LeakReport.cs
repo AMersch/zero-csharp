@@ -33,9 +33,12 @@ namespace System.Runtime
 
         internal const int Arena = 0, Scope = 1, Native = 2;
 
-        // Return addresses kept per entry, innermost first: Add's own, the
-        // library's way in, then the program's, for the report.
-        private const int Depth = 12;
+        // Return addresses kept per entry, innermost first: the walk's import
+        // stub when unoptimized, Add's own, the library's way in (3 at most),
+        // then the program's, for the report: the place and two callers. No
+        // more, as on x64 and Windows each frame costs a lookup in the
+        // unwind tables (Platform.ZeroFrameWalk).
+        private const int Depth = 8;
 
         // An arena's name is copied when it is listed: the string may be
         // freed before Main returns (one made in a scope).
@@ -92,7 +95,7 @@ namespace System.Runtime
             if (s_installed == 0 && Interlocked.CompareExchange(ref s_installed, 1, 0) == 0)
                 s_nextAtMainReturn = Environment.AddAtMainReturn(&AtMainReturn);
             void** frames = stackalloc void*[Depth];
-            int count = Platform.ZeroBacktrace(frames, Depth);
+            int count = Platform.ZeroFrameWalk(frames, Depth);
             // No stack walk (UEFI's finds none; glibc's when its unwinder
             // won't load): no place to tell entries apart by, so none listed.
             if (count <= 0)

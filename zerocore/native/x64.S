@@ -269,6 +269,15 @@ ZeroSystem:
 ZeroBacktrace:
     jmp     backtrace@PLT
 
+// ZeroFrameWalk, for the leak report (see arm64.S): glibc's backtrace here
+// too. C# code on x64 keeps no frame pointer in many methods (those that
+// make no frame, and rbp is a register like the others), so only .eh_frame
+// says where the callers are. The report asks for only the frames it needs.
+    .global ZeroFrameWalk
+    .type ZeroFrameWalk, @function
+ZeroFrameWalk:
+    jmp     backtrace@PLT
+
     .hidden __ehdr_start
     .global ZeroImageStart
     .type ZeroImageStart, @function

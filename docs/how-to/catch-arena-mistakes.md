@@ -448,6 +448,11 @@ as one too, and a loop the compiler unrolled, calling `Arena.Create` itself, as 
 makes for itself, such as each thread's scratch arena, aren't listed, nor the scopes F#'s `arena { }`
 opens and closes.
 
+Each arena, scope and block it lists costs a walk up the stack when it is made. On arm64 (macOS, Linux,
+Android, the iOS simulator) that is a few loads, about 20 ns. On x64 and Windows, where C# code keeps
+no frame pointer, it is a lookup in the unwind tables, a microsecond or more: a Debug program that
+makes millions of blocks a second there runs noticeably slower, and can turn it off.
+
 The report doesn't change the exit code, and `Environment.Exit` skips it, as a program that calls it
 means to leave what it holds. It is on in Debug builds of programs for Linux, macOS, Windows, the
 iOS simulator and Android. A native library, `ZeroTarget=dotnet`, UEFI and the small machines don't

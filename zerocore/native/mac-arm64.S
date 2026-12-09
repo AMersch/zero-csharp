@@ -236,6 +236,35 @@ _ZeroSystem:
 _ZeroBacktrace:
     b       _backtrace
 
+// ZeroFrameWalk(frames, max), for the leak report: as arm64.S's, the frame
+// records followed here (libSystem's backtrace costs 70 ns a call).
+    .globl _ZeroFrameWalk
+    .p2align 2
+_ZeroFrameWalk:
+    mov     w3, #0
+    cmp     w1, #0
+    b.le    2f
+    str     x30, [x0]
+    mov     w3, #1
+    mov     x2, x29
+1:  cmp     w3, w1
+    b.ge    2f
+    tst     x2, #15
+    b.ne    2f
+    ldp     x4, x5, [x2]
+    cbz     x5, 2f
+    str     x5, [x0, w3, uxtw #3]
+    add     w3, w3, #1
+    cmp     x4, x2
+    b.ls    2f
+    sub     x6, x4, x2
+    cmp     x6, #0x100000
+    b.hi    2f
+    mov     x2, x4
+    b       1b
+2:  mov     w0, w3
+    ret
+
     .globl _ZeroImageStart
     .p2align 2
 _ZeroImageStart:

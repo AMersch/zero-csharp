@@ -1958,6 +1958,14 @@ int ZeroBacktrace(void **frames, int max)
     return count;
 }
 
+// For the leak report (zerocore's LeakReport): the same walk. Windows'
+// unwinder reads the unwind tables, as C# code on x64 keeps no frame
+// pointer in many methods; the report asks for only the frames it needs.
+int ZeroFrameWalk(void **frames, int max)
+{
+    return ZeroBacktrace(frames, max);
+}
+
 void *ZeroImageStart(void)
 {
     return __ImageBase;

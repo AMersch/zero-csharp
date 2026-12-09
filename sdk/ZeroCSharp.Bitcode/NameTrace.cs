@@ -45,7 +45,7 @@ static partial class NameTrace
                     @"|S_P_CoreLib_System_Runtime_InteropServices_Marshal__(AllocHGlobal|AllocCoTaskMem|ReAllocHGlobal|ReAllocCoTaskMem)" +
                     @"|BflatLib_Arena_ScopeRecords__Take" +
                     @"|BflatLib_Arena__(Create|AllocateObjectsHere|StartObjects|OpenObjectScope|OpenObjects|OpenObjectsForBuilder)" +
-                    @"|RhpThrowEx|RhpFallbackFailFast|ZeroBacktrace|backtrace)$")]
+                    @"|RhpThrowEx|RhpFallbackFailFast|ZeroBacktrace|ZeroFrameWalk|backtrace)$")]
     private static partial Regex ZerocoreFrame();
 
     // lld's ELF map: "VMA LMA Size Align" and a name, indented by what it is.

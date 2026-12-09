@@ -7,6 +7,7 @@ Console.WriteLine(Caches.Unit(1) + " " + Caches.Kept(0) + " " + Caches.Twice(21)
 Caches.SetNames(new[] { "n" });
 Console.WriteLine(Caches.AddAll(new[] { "a", "b" }));
 Caches.Clear();
+Console.WriteLine(Caches.Shared().Name + " " + Pool2<int>.Items().Length + " " + Pool2<int>.Remember(3) + " " + Caches.Pair() + " " + new Grower().Grow());
 
 static class Caches
 {
@@ -60,6 +61,53 @@ static class Caches
     {
         Func<int, int> twice = y => y * 2;
         return twice(x);
+    }
+
+    // Through the static's address: a helper given it by ref fills it.
+    static Cache s_shared;
+    public static Cache Shared()
+    {
+        Fill(ref s_shared); // warns
+        return s_shared;
+    }
+
+    static void Fill(ref Cache slot) => slot ??= new Cache();
+
+    // A struct that holds an array.
+    static (string[] Items, int Count) s_pair;
+    public static int Pair()
+    {
+        s_pair = (new string[1], 1); // warns
+        return s_pair.Count;
+    }
+}
+
+// A generic type's statics: the stores name them through MemberRefs.
+static class Pool2<T>
+{
+    static T[] s_items;
+    static T[] Last { get; set; }
+
+    public static T[] Items() => s_items ??= new T[1]; // warns
+
+    public static int Remember(int n)
+    {
+        Last = new T[n]; // warns
+        return Last.Length;
+    }
+}
+
+// [ScopeSafe] on an instance field: scripts/static-stores' business, not
+// ZERO025's, which doesn't warn about it.
+sealed class Grower
+{
+    [ScopeSafe("the grower's own, made where it is", nameof(Grow))]
+    string[] _items;
+
+    public int Grow()
+    {
+        _items = new string[2];
+        return _items.Length;
     }
 }
 

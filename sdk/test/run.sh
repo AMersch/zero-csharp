@@ -3374,11 +3374,12 @@ test_fsharp_unsafe_calls() {
 # F# module initialization, the [ScopeSafe] one and the compiler's lambda
 # caches must not. Built with and without Optimize; the programs still run.
 test_statics_filled_on_first_use() {
-    local name="statics filled on first use" fixture file dir want got opt exe
+    local name="statics filled on first use" fixture file dir want got opt exe cs_dir
     can_build "$name" || return
     for fixture in csstatics:Program.cs fsstatics:Caches.fs; do
         file=${fixture#*:}
         dir=$(fixture "${fixture%%:*}")
+        [ "${fixture%%:*}" = csstatics ] && cs_dir=$dir
         want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
         for opt in true false; do
             rm -rf "$dir/bin" "$dir/obj"
@@ -3405,8 +3406,9 @@ test_statics_filled_on_first_use() {
     if ! grep -q 'warning ZERO025: Caches.unitOf fills the static Caches.units outside a static constructor' "$WORK/fsstatics.log"; then
         fail "$name" "a module's let mutable isn't named as the module's value"; return
     fi
-    # Warned again in a build with nothing changed; as an error, every build fails.
-    dir=$(fixture csstatics)
+    # Warned again in a build with nothing changed (the project the loop
+    # built, not a fresh copy); as an error, every build fails.
+    dir=$cs_dir
     if ! run_in "$dir" csstatics-again build; then fail "$name" "the second build failed"; return; fi
     if ! grep -q 'warning ZERO025' "$LOG"; then fail "$name" "a build with nothing changed didn't warn again"; return; fi
     if run_in "$dir" csstatics-error build -p:WarningsAsErrors=ZERO025; then fail "$name" "built with WarningsAsErrors=ZERO025"; return; fi

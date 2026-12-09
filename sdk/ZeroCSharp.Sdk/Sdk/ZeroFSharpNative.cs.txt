@@ -1221,6 +1221,7 @@ public class ZeroFSharpNative : Task
         {
             int parent = Cell(CustomAttribute, row, 0);
             if ((parent & 31) != 1) continue;    // not on a Field
+            if ((Cell(Field, parent >> 5, 0) & 0x10) == 0) continue;    // an instance field's: scripts/static-stores checks those
             int typeToken = AttributeType(Cell(CustomAttribute, row, 1));
             int table = typeToken >> 24, typeRow = typeToken & 0xFFFFFF;
             if ((table != TypeRef && table != TypeDef) || Str(Cell(table, typeRow, 1)) != "ScopeSafeAttribute") continue;
@@ -1248,38 +1249,59 @@ public class ZeroFSharpNative : Task
             int p = FileOffset(rva), end;
             if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
             else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
-            int code = p, previous = -1;
+            // Decoded first: an ldsflda's store is found by what follows it.
+            int code = p;
+            var ops = new List<int[]>();    // IL offset, opcode, token (0 if none)
             while (p < end)
             {
                 int offset = p - code;
                 int op = _pe[p++];
                 if (op == 0xFE) op = 0xFE00 | _pe[p++];
                 int operand = OperandSize(op, p);
-                if (HasToken(op))
+                ops.Add(new[] { offset, op, HasToken(op) ? U32(p) : 0 });
+                p += operand;
+            }
+            for (int n = 0; n < ops.Count; n++)
+            {
+                int offset = ops[n][0], op = ops[n][1], token = ops[n][2];
+                int previous = n > 0 ? ops[n - 1][1] : -1;
+                if (token == 0) continue;
+                int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+                if (op == 0x80 || op == 0x7F)
                 {
-                    int token = U32(p);
-                    int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
-                    if (op == 0x80 && table == Field && previous != 0x14 && previous != 0x72 && previous != 0x7E)
-                        stores.Add(new[] { m, row, offset });    // stsfld, but not ldnull, ldstr or ldsfld before it
-                    if (op == 0x28 || op == 0x6F)
+                    // A field of a generic type of this assembly: a MemberRef.
+                    int field = table == Field ? row : table == MemberRef ? MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 4, Field) : 0;
+                    if (field == 0) continue;
+                    if (op == 0x80 && previous != 0x14 && previous != 0x72 && previous != 0x7E)
+                        stores.Add(new[] { m, field, offset });    // stsfld, but not ldnull, ldstr or ldsfld before it
+                    // ldsflda of a field a static constructor doesn't own alone,
+                    // written through (Interlocked.CompareExchange, a struct's
+                    // field, a ref passed on).
+                    else if (op == 0x7F && (Cell(Field, field, 0) & 0x20) == 0 && WritesThrough(ops, n))
+                        stores.Add(new[] { m, field, offset });
+                }
+                if (op == 0x28 || op == 0x6F)
+                {
+                    if (table == MethodSpec) { int coded = Cell(MethodSpec, row, 0); table = MethodDefOrRef[coded % 2]; row = coded >> 1; }
+                    // A generic type's own method (an auto-property's setter): a MemberRef.
+                    if (table == MemberRef && MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 5, MethodDef) is int own && own != 0)
                     {
-                        if (table == MethodSpec) { int coded = Cell(MethodSpec, row, 0); table = MethodDefOrRef[coded % 2]; row = coded >> 1; }
-                        if (table == MethodDef)
-                        {
-                            if (!callers.TryGetValue(row, out List<int[]> sites)) callers[row] = sites = new List<int[]>();
-                            sites.Add(new[] { m, offset, previous });    // what the argument was, for a setter
-                        }
-                        else if (table == MemberRef && Str(Cell(MemberRef, row, 1)) == "Lasting")
-                        {
-                            int parent = Cell(MemberRef, row, 0);
-                            int parentTable = MemberRefParent[parent % 8], parentRow = parent >> 3;
-                            if ((parentTable == TypeRef || parentTable == TypeDef) && Str(Cell(parentTable, parentRow, 1)) == "ObjectAllocator")
-                                lasting[m] = true;
-                        }
+                        table = MethodDef;
+                        row = own;
+                    }
+                    if (table == MethodDef)
+                    {
+                        if (!callers.TryGetValue(row, out List<int[]> sites)) callers[row] = sites = new List<int[]>();
+                        sites.Add(new[] { m, offset, previous });    // what the argument was, for a setter
+                    }
+                    else if (table == MemberRef && Str(Cell(MemberRef, row, 1)) == "Lasting")
+                    {
+                        int parent = Cell(MemberRef, row, 0);
+                        int parentTable = MemberRefParent[parent % 8], parentRow = parent >> 3;
+                        if ((parentTable == TypeRef || parentTable == TypeDef) && Str(Cell(parentTable, parentRow, 1)) == "ObjectAllocator")
+                            lasting[m] = true;
                     }
                 }
-                p += operand;
-                previous = op;
             }
         }
 
@@ -1394,15 +1416,115 @@ public class ZeroFSharpNative : Task
     }
 
     // Whether a field's type holds a reference: a class, string, object,
-    // array or type parameter; not a value type (nor a struct holding one).
+    // array or type parameter, or a struct with one in its fields or its
+    // type arguments. A struct of another assembly counts by its type
+    // arguments only: its fields aren't read here.
     private bool HoldsReference(int field)
     {
         CompressedLength(_blobs + Cell(Field, field, 2), out int p);
         p++;    // FIELD
+        return TypeHoldsReference(ref p, 0);
+    }
+
+    private Dictionary<int, bool> _structHolds;
+
+    // The type at p (a signature's), and p moved past it while the answer is
+    // false (once true, where p ends doesn't matter).
+    private bool TypeHoldsReference(ref int p, int depth)
+    {
         while (_pe[p] == 0x1F || _pe[p] == 0x20) { p++; CompressedInt(ref p); }    // modreq, modopt
-        int type = _pe[p];
-        if (type == 0x15) type = _pe[p + 1];    // GENERICINST: CLASS or VALUETYPE
-        return type == 0x0E || type == 0x12 || type == 0x14 || type == 0x1C || type == 0x1D || type == 0x13 || type == 0x1E;
+        int type = _pe[p++];
+        if ((type >= 0x02 && type <= 0x0D) || type == 0x18 || type == 0x19) return false;    // bool ... double, nint, nuint
+        if (type == 0x0F) { TypeHoldsReference(ref p, depth); return false; }    // a pointer
+        if (type == 0x1B) return false;    // a function pointer
+        if (type == 0x11)    // VALUETYPE
+        {
+            int coded = CompressedInt(ref p);
+            return TypeDefOrRef[coded % 4] == TypeDef && StructHoldsReference(coded >> 2, depth);
+        }
+        if (type == 0x15)    // GENERICINST
+        {
+            int kind = _pe[p++];
+            int coded = CompressedInt(ref p), count = CompressedInt(ref p);
+            if (kind == 0x12) return true;
+            for (int k = 0; k < count; k++)
+                if (TypeHoldsReference(ref p, depth)) return true;
+            return TypeDefOrRef[coded % 4] == TypeDef && StructHoldsReference(coded >> 2, depth);
+        }
+        return true;    // class, string, object, arrays, type parameters, refs
+    }
+
+    private bool StructHoldsReference(int type, int depth)
+    {
+        if (depth > 16) return false;
+        if (_structHolds == null) _structHolds = new Dictionary<int, bool>();
+        if (_structHolds.TryGetValue(type, out bool known)) return known;
+        _structHolds[type] = false;    // a struct can't contain itself
+        int fields = _rows[Field];
+        int first = Cell(TypeDef, type, 4), next = type < _rows[TypeDef] ? Cell(TypeDef, type + 1, 4) : fields + 1;
+        bool any = false;
+        for (int f = first; f < next && f <= fields && !any; f++)
+        {
+            if ((Cell(Field, f, 0) & 0x10) != 0) continue;    // static
+            CompressedLength(_blobs + Cell(Field, f, 2), out int p);
+            p++;
+            any = TypeHoldsReference(ref p, depth + 1);
+        }
+        _structHolds[type] = any;
+        return any;
+    }
+
+    // A MemberRef's parent when it is a type of this assembly (a generic
+    // one's instance, GENERICINST TypeDef ...): the TypeDef, or 0.
+    private int MemberRefOwnType(int memberRef)
+    {
+        int parent = Cell(MemberRef, memberRef, 0);
+        int parentTable = MemberRefParent[parent % 8], parentRow = parent >> 3;
+        if (parentTable == TypeSpec)
+        {
+            int q = _blobs + Cell(TypeSpec, parentRow, 0);
+            CompressedLength(q, out q);
+            if (_pe[q] != 0x15) return 0;
+            q += 2;
+            int coded = CompressedInt(ref q);
+            parentTable = TypeDefOrRef[coded % 4];
+            parentRow = coded >> 2;
+        }
+        return parentTable == TypeDef ? parentRow : 0;
+    }
+
+    // The type's only field (column 4, table Field) or method (column 5,
+    // MethodDef) of this name; 0 if none, or several (overloads).
+    private int MemberNamed(int type, string name, int column, int table)
+    {
+        if (type == 0) return 0;
+        int rows = _rows[table];
+        int first = Cell(TypeDef, type, column), next = type < _rows[TypeDef] ? Cell(TypeDef, type + 1, column) : rows + 1;
+        int found = 0;
+        for (int row = first; row < next && row <= rows; row++)
+            if (Str(Cell(table, row, table == Field ? 1 : 3)) == name)
+            {
+                if (found != 0) return 0;
+                found = row;
+            }
+        return found;
+    }
+
+    // After an ldsflda: does something within a few instructions write
+    // through the address, or pass it to a call (which may)? As
+    // scripts/static-stores does.
+    private static bool WritesThrough(List<int[]> ops, int at)
+    {
+        for (int n = at + 1; n < ops.Count && n <= at + 8; n++)
+            switch (ops[n][1])
+            {
+                case 0x7D: case 0x81: case 0x51: case 0xDF:    // stfld, stobj, stind.ref, stind.i
+                case 0x28: case 0x6F: case 0xFE15:             // call, callvirt, initobj
+                    return true;
+                case 0x7B: case 0x7C: case 0x71:               // ldfld, ldflda, ldobj: a read
+                    return false;
+            }
+        return false;
     }
 
     // A SerString at p (null for 0xFF), and where the next value starts.

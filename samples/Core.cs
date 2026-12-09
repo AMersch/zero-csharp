@@ -759,60 +759,6 @@ public static class Program
         Check("64-bit Exchange and CompareExchange", Interlocked.Exchange(ref big, -1) == (1L << 41) + 1 && Interlocked.CompareExchange(ref big, 5, -1) == -1 && big == 5);
         nint pointer = 100;
         Check("pointer-sized", Interlocked.CompareExchange(ref pointer, 200, 100) == 100 && Interlocked.Exchange(ref pointer, 300) == 200 && pointer == 300);
-        string held = Opaque("a"), replacement = Opaque("b");
-        Check("a reference: CompareExchange<T>", Interlocked.CompareExchange(ref held, replacement, "x") == "a" && held == "a"
-            && (object)Interlocked.CompareExchange(ref held, replacement, held) == (object)"a" && (object)held == (object)replacement);
-        object boxed = null;
-        Check("object, Exchange<T>", Interlocked.CompareExchange(ref boxed, held, null) == null && (object)boxed == (object)replacement
-            && (object)Interlocked.Exchange(ref held, "c") == (object)replacement && held == "c");
-        uint unsigned = (uint)Opaque(3);
-        ulong wideUnsigned = ulong.MaxValue;
-        Check("uint and ulong", Interlocked.CompareExchange(ref unsigned, 4u, 3u) == 3u && unsigned == 4u
-            && Interlocked.Exchange(ref wideUnsigned, 1ul) == ulong.MaxValue && wideUnsigned == 1ul);
-        float single = Opaque(1.5f);
-        double precise = Opaque(-0.0);
-        Check("float and double compare bit for bit", Interlocked.CompareExchange(ref single, 2.5f, 1.5f) == 1.5f && single == 2.5f
-            && Interlocked.CompareExchange(ref precise, 1.0, 0.0) == 0.0 && double.IsNegative(precise)
-            && Interlocked.Exchange(ref precise, 3.0) == 0.0 && precise == 3.0);
-        Span<byte> bytes = stackalloc byte[] { 1, 2, 3, 4 };
-        Check("a byte leaves its neighbours", Interlocked.CompareExchange(ref bytes[2], 30, 3) == 3 && Interlocked.Exchange(ref bytes[1], 20) == 2
-            && Interlocked.CompareExchange(ref bytes[3], 9, 5) == 4 && bytes[0] == 1 && bytes[1] == 20 && bytes[2] == 30 && bytes[3] == 4);
-        Span<short> halves = stackalloc short[] { -1, 2 };
-        Check("a short", Interlocked.CompareExchange(ref halves[1], -2, 2) == 2 && Interlocked.Exchange(ref halves[0], 7) == -1 && halves[0] == 7 && halves[1] == -2);
-        // A short 3 bytes into a word, as in a packed struct, spans two
-        // words; the bytes around it stay as they were.
-        long packed = 0x0807_0605_0403_0201L + Opaque(0);
-        bool straddles;
-        unsafe
-        {
-            // SAFETY: bytes 3 and 4 of the local long packed.
-            ref short across = ref *(short*)((byte*)&packed + 3);
-            straddles = Interlocked.CompareExchange(ref across, 0x1234, 0x0504) == 0x0504
-                && Interlocked.CompareExchange(ref across, 0x5678, 0x0504) == 0x1234
-                && Interlocked.Exchange(ref across, unchecked((short)0xABCD)) == 0x1234;
-        }
-        Check("a short across two words", straddles && packed == 0x0807_06AB_CD03_0201L);
-        uint tally = (uint)Opaque(0);
-        ulong wideCount = ulong.MaxValue;
-        Check("uint and ulong Add, Increment, Decrement", Interlocked.Decrement(ref tally) == uint.MaxValue && Interlocked.Increment(ref tally) == 0u
-            && Interlocked.Add(ref tally, 5u) == 5u && Interlocked.Increment(ref wideCount) == 0ul && Interlocked.Decrement(ref wideCount) == ulong.MaxValue);
-        int bits = Opaque(0b1100);
-        long wideBits = 1L << 40 | 1;
-        uint unsignedBits = (uint)Opaque(0xF0);
-        ulong wideUnsignedBits = 0xFF00ul;
-        Check("And and Or return what was there", Interlocked.And(ref bits, 0b0100) == 0b1100 && Interlocked.Or(ref bits, 0b0001) == 0b0100 && bits == 0b0101
-            && Interlocked.Or(ref wideBits, 2) == (1L << 40 | 1) && Interlocked.And(ref wideBits, 1L << 40) == (1L << 40 | 3) && Interlocked.Read(ref wideBits) == 1L << 40
-            && Interlocked.And(ref unsignedBits, 0x30u) == 0xF0u && unsignedBits == 0x30u
-            && Interlocked.Or(ref wideUnsignedBits, 0xFul) == 0xFF00ul && Interlocked.Read(ref wideUnsignedBits) == 0xFF0Ful);
-        System.Globalization.NumberStyles styles = (System.Globalization.NumberStyles)Opaque((int)System.Globalization.NumberStyles.AllowHexSpecifier);
-        Span<byte> smallBits = stackalloc byte[] { 0x0F, 0x55 };
-        short halfBits = (short)Opaque(0x0F0F);
-        Check("And and Or of an enum, a byte and a short", Interlocked.Or(ref styles, System.Globalization.NumberStyles.AllowLeadingWhite) == System.Globalization.NumberStyles.AllowHexSpecifier
-            && styles == (System.Globalization.NumberStyles.AllowHexSpecifier | System.Globalization.NumberStyles.AllowLeadingWhite)
-            && Interlocked.And(ref smallBits[0], (byte)0x3C) == 0x0F && smallBits[0] == 0x0C && smallBits[1] == 0x55
-            && Interlocked.Or(ref halfBits, (short)0x7000) == 0x0F0F && halfBits == 0x7F0F);
-        DayOfWeek day = (DayOfWeek)Opaque((int)DayOfWeek.Monday);
-        Check("an enum", Interlocked.CompareExchange(ref day, DayOfWeek.Friday, DayOfWeek.Monday) == DayOfWeek.Monday && day == DayOfWeek.Friday);
         Interlocked.MemoryBarrier();
         Section("Interlocked");
 

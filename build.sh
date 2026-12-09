@@ -129,6 +129,7 @@ ALL_SAMPLES=(
     VirtualTest
     Casts
     Core
+    Atomics
     ModuleInitializers
     Platform
     Bits
@@ -230,6 +231,7 @@ DOS_SAMPLES=(
     VirtualTest
     Casts
     Core
+    Atomics
     ModuleInitializers
     Bits
     Files
@@ -398,6 +400,7 @@ ARM_SAMPLES=(
     VirtualTest
     Casts
     Core
+    Atomics
     Bits
     Files
     Paths

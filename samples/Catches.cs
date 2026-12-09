@@ -309,18 +309,25 @@ public static class Program
         Check(e is NotSupportedException, "and CompareExchange of a Nullable of one");
         e = Catch.Run(static () => { float f = 1; Interlocked.And(ref f, 2f); });
         Check(e is NotSupportedException, "Interlocked.And of a float throws NotSupportedException");
+#if !ZERO_DOTNET
         // A short at 7 past an 8-byte boundary: no CompareExchange here can
-        // reach both its bytes at once.
+        // reach both its bytes at once (#459). Not on .NET, whose answer
+        // depends on the processor: x64 changes it with one split-locked
+        // instruction, ARM64 throws as zero mode does.
         e = Catch.Run(static () =>
         {
             unsafe
             {
-                long* words = stackalloc long[2];
-                // SAFETY: bytes 7 and 8 of the two longs above.
-                Interlocked.Exchange(ref *(short*)((byte*)words + 7), 1);
+                // An 8-aligned spot made by hand: a 32-bit target's stack may
+                // only be 4-aligned.
+                byte* bytes = stackalloc byte[24];
+                byte* aligned = (byte*)(((nuint)bytes + 7) & ~(nuint)7);
+                // SAFETY: bytes 7 and 8 past aligned, inside the 24 above.
+                Interlocked.Exchange(ref *(short*)(aligned + 7), 1);
             }
         });
         Check(e is DataMisalignedException, "Interlocked on a short across 8-byte words throws DataMisalignedException");
+#endif
 
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });

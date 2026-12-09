@@ -153,8 +153,8 @@ namespace System.Threading
         public static ulong Decrement(ref ulong location) => Add(ref location, ulong.MaxValue);
 
         /// <summary>Reads a 64-bit variable in one piece, also on 32-bit targets.</summary>
-        public static long Read(ref long location) => CompareExchange(ref location, 0, 0);
-        public static ulong Read(ref ulong location) => CompareExchange(ref location, 0ul, 0ul);
+        public static long Read(ref readonly long location) => Volatile.Read(ref Unsafe.AsRef(in location));
+        public static ulong Read(ref readonly ulong location) => Volatile.Read(ref Unsafe.AsRef(in location));
 
         /// <summary>Stores the variable AND <paramref name="value"/>. Returns what the variable held.</summary>
         public static int And(ref int location, int value)
@@ -318,8 +318,16 @@ namespace System.Threading
         // 8-byte boundary no such doubleword holds it, and no atomic
         // operation here can change it: DataMisalignedException, as .NET
         // gives where its hardware can't either.
+        // On the microcontrollers (INTERRUPTS) it throws too: they have no
+        // 64-bit exclusive, so the 64-bit CompareExchange only holds
+        // interrupts off on its own core and could undo the other core's
+        // write to a byte beside the variable; their processors can't change
+        // an unaligned halfword atomically either.
         private static uint StraddlingCompareExchange(void* address, uint value, uint comparand, bool exchange)
         {
+#if INTERRUPTS
+            throw new DataMisalignedException();
+#else
             if (((nuint)address & 7) == 7)
                 throw new DataMisalignedException();
             int shift = (int)((nuint)address & 7) * 8;
@@ -337,6 +345,7 @@ namespace System.Threading
                 if (CompareExchange(ref word, replaced, old) == old)
                     return current;
             }
+#endif
         }
 
         public static object CompareExchange(ref object location, object value, object comparand)

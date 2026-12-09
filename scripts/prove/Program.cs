@@ -949,8 +949,13 @@ sealed class Proof(World world, int nativeWidth)
             if (at < 0) continue;
             int start = at + name.Length + 2, end = model.IndexOf(')', start);
             string lit = model[start..end].Trim();
-            ulong k = lit.StartsWith("#x") ? Convert.ToUInt64(lit[2..], 16)
-                : lit.StartsWith("#b") ? Convert.ToUInt64(lit[2..], 2) : 0;
+            // z3 writes #x.. or #b..; (_ bvN W) is valid SMT-LIB too. Anything
+            // else is shown as z3 wrote it rather than guessed.
+            ulong k;
+            if (lit.StartsWith("#x")) k = Convert.ToUInt64(lit[2..], 16);
+            else if (lit.StartsWith("#b")) k = Convert.ToUInt64(lit[2..], 2);
+            else if (lit.StartsWith("(_ bv") && ulong.TryParse(lit[5..].Split(' ')[0], out k)) { }
+            else { parts.Add($"{name[3..]} = {lit}"); continue; }
             int bits = name.EndsWith("_b") ? 32 : slot.Bits;
             string dec = slot.Signed ? Smt.Sx(k, bits).ToString() : k.ToString();
             parts.Add($"{name[3..]} = {dec} (0x{k:X})");

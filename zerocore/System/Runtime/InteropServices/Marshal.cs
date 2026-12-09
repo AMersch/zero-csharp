@@ -15,11 +15,16 @@ namespace System.Runtime.InteropServices
         // size, as in .NET, which zero-extends it.
         // Those that hand out blocks aren't inlined, and use NativeMemory's
         // AllocFor and ReallocFor: so the leak report finds where the
-        // program called them (NativeMemory.Alloc).
+        // program called them (NativeMemory.Alloc). Inlined as before on the
+        // -d WASM targets, which have no report.
+#if !WASM
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint AllocHGlobal(int cb) => (nint)NativeMemory.AllocFor((nuint)(nint)cb);
 
+#if !WASM
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint AllocHGlobal(nint cb) => (nint)NativeMemory.AllocFor((nuint)cb);
 
         public static void FreeHGlobal(nint hglobal)
@@ -28,10 +33,14 @@ namespace System.Runtime.InteropServices
                 NativeMemory.Free((void*)hglobal);
         }
 
+#if !WASM
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint ReAllocHGlobal(nint pv, nint cb) => (nint)NativeMemory.ReallocFor((void*)pv, (nuint)cb);
 
+#if !WASM
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint AllocCoTaskMem(int cb) => (nint)NativeMemory.AllocFor((nuint)(uint)cb);
 
         public static void FreeCoTaskMem(nint ptr)
@@ -47,7 +56,9 @@ namespace System.Runtime.InteropServices
             ptr == 0 || (OperatingSystem.IsWindows() && (nuint)ptr < 0x10000);
 
         // A size of 0 frees the block and returns 0, as CoTaskMemRealloc does.
+#if !WASM
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint ReAllocCoTaskMem(nint pv, int cb)
         {
             if (cb == 0)

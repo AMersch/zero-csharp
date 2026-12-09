@@ -9,8 +9,12 @@ namespace System.Runtime.InteropServices
         // leak report's Add themselves (Listed): so with Zero.LeakReport,
         // where a block was made is the method that called them, at the
         // same depth in every build. A call more each, in programs that
-        // allocate with calloc anyway.
+        // allocate with calloc anyway. Not on the -d WASM targets (the C64,
+        // DOS, WebAssembly, the microcontrollers), which have no report:
+        // there they are inlined as before.
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         public static void* Alloc(nuint byteCount)
         {
             void* block = Allocate(byteCount);
@@ -19,7 +23,9 @@ namespace System.Runtime.InteropServices
             return block;
         }
 
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         public static void* Alloc(nuint elementCount, nuint elementSize)
         {
             nuint size = Size(elementCount, elementSize);
@@ -29,7 +35,9 @@ namespace System.Runtime.InteropServices
             return block;
         }
 
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         public static void* AllocZeroed(nuint byteCount)
         {
             void* block = Allocate(byteCount);
@@ -38,7 +46,9 @@ namespace System.Runtime.InteropServices
             return block;
         }
 
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         public static void* AllocZeroed(nuint elementCount, nuint elementSize)
         {
             nuint size = Size(elementCount, elementSize);
@@ -50,7 +60,9 @@ namespace System.Runtime.InteropServices
 
         // For Marshal, whose methods aren't inlined either: Alloc from a
         // method one call further out (3: Listed, this and Marshal's).
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         internal static void* AllocFor(nuint byteCount)
         {
             void* block = Allocate(byteCount);
@@ -90,7 +102,9 @@ namespace System.Runtime.InteropServices
         // Alloc, the memory past the old end isn't zeroed: realloc doesn't
         // say how large the block was. A null ptr is Alloc; if it runs out,
         // the program ends with the old block still allocated.
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         public static void* Realloc(void* ptr, nuint byteCount)
         {
             void* block = ReallocateBlock(ptr, byteCount);
@@ -100,7 +114,9 @@ namespace System.Runtime.InteropServices
         }
 
         // For Marshal: Realloc from a method one call further out.
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         internal static void* ReallocFor(void* ptr, nuint byteCount)
         {
             void* block = ReallocateBlock(ptr, byteCount);
@@ -125,12 +141,16 @@ namespace System.Runtime.InteropServices
         // address, where AlignedFree finds it. Plain C# on calloc and free,
         // so it works the same on every target; posix_memalign, Windows'
         // _aligned_malloc and C11's aligned_alloc each miss some of them.
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         public static void* AlignedAlloc(nuint byteCount, nuint alignment) => AlignedAllocate(byteCount, alignment);
 
         // AlignedAlloc's, and AlignedRealloc's for null: not inlined, so the
         // leak report counts 3 frames, Listed, this and the public method.
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         private static void* AlignedAllocate(nuint byteCount, nuint alignment)
         {
             nuint extra = Extra(ref alignment, byteCount);
@@ -144,7 +164,9 @@ namespace System.Runtime.InteropServices
 
         // Only for a pointer from AlignedAlloc or AlignedRealloc, as in .NET.
         // The alignment may differ from the block's old one.
+#if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
+#endif
         public static void* AlignedRealloc(void* ptr, nuint byteCount, nuint alignment)
         {
             if (ptr == null)

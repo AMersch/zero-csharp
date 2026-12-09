@@ -23,7 +23,9 @@ namespace System.Globalization
 
         private static CultureInfo s_invariant, s_defaultThread, s_defaultThreadUI;
 
-#if NET
+#if ZERO_HARNESS
+        // scripts/cultures-check, on .NET: its GC moves objects, so the
+        // cultures can't be kept as addresses behind a pthread key.
         private static readonly AsyncLocal<CultureInfo> s_threadCurrent = new(), s_threadCurrentUI = new();
 
         private static CultureInfo ThreadCulture(bool ui) => (ui ? s_threadCurrentUI : s_threadCurrent).Value;

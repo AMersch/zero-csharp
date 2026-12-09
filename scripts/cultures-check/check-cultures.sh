@@ -40,6 +40,7 @@ cat > "$work/check.csproj" <<'EOT'
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>disable</ImplicitUsings>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <DefineConstants>$(DefineConstants);ZERO_HARNESS</DefineConstants>
     <NoWarn>CS0660;CS0661;CS8981;CS0169;CS0414;CS0108;CS0436;CS0105;CS0162</NoWarn>
   </PropertyGroup>
 </Project>

@@ -138,7 +138,9 @@ namespace System
         // Without a name given, the one its message names: zerocore's own
         // checks (ThrowHelpers.Fail) put it only there. Read only when asked,
         // so a program that never asks doesn't carry the reading (2.4 KB on
-        // the C64).
+        // the C64). Unlike .NET, an exception made with no name and a message
+        // that ends in " (Parameter 'x')" answers x: telling Fail's apart
+        // grew every program that catches by 200-500 bytes on the C64.
         public virtual string ParamName => _paramName ?? NameInMessage(Message);
 
         // Names read from messages, each made once where nothing frees it:
@@ -224,6 +226,10 @@ namespace System
         internal static void GreaterThan(string paramName, long value, long other)
             => Fail(paramName, value, "') must be less than or equal to '", other.ToString());
 
+        // Compared as uint, as .NET's ToCharArray does: ActualValue is a uint.
+        internal static void GreaterThan(string paramName, uint value, uint other)
+            => Fail(paramName, value, "') must be less than or equal to '", other.ToString(), true);
+
         internal static void GreaterThanOrEqual(string paramName, long value, long other)
             => Fail(paramName, value, "') must be less than '", other.ToString());
 
@@ -231,16 +237,16 @@ namespace System
             => Fail(paramName, value, "') must be greater than or equal to '", other.ToString());
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        private static void Fail(string paramName, long value, string rule, string other)
+        private static void Fail(string paramName, long value, string rule, string other, bool unsigned = false)
         {
             bool catching;
             unsafe { catching = System.Runtime.CatchFrames.s_throw != null; } // SAFETY: only compared with null
             if (catching)
             {
                 string message = paramName + " ('" + value.ToString() + rule + (other == null ? "" : other + "'.");
-                // Boxed as .NET's int arguments are; a negative int
-                // compared as uint (ToCharArray) is a uint there.
-                object actual = value is >= int.MinValue and <= int.MaxValue ? (int)value : (uint)value;
+                // Boxed as .NET's arguments are: ints, or a uint where the
+                // check compares as one.
+                object actual = unsigned ? (uint)value : (int)value;
                 throw new ArgumentOutOfRangeException(paramName, actual, message);
             }
             Environment.FailFast("Specified argument was out of the range of valid values.");

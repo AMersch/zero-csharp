@@ -158,4 +158,5 @@ ok   string.IndexOf names startIndex in ParamName
 ok   ArgumentException without a parameter has no ParamName
 ok   string.IndexOf ignoring case keeps an int ActualValue, as .NET does
 ok   Convert.FromHexString(null) names s, as .NET does
+ok   string.ToCharArray compares as uint, so ActualValue is a uint
 All checks passed.

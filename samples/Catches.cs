@@ -1082,6 +1082,8 @@ public static class Program
         e = Catch.Run(() => Convert.FromHexString(NoText()));
         Check(e is ArgumentNullException { ParamName: "s" } && e.Message == "Value cannot be null. (Parameter 's')",
             "Convert.FromHexString(null) names s, as .NET does");
+        e = Catch.Run(() => abc.ToCharArray(Opaque(5), 0));
+        Check(e is ArgumentOutOfRangeException { ActualValue: uint and 5 }, "string.ToCharArray compares as uint, so ActualValue is a uint");
 
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;

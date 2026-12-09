@@ -1,0 +1,301 @@
+// Example: Arena.CopyOut, which copies what a value reaches out of an arena,
+// so the arena can be emptied while the value lives on.
+// Build: ./build.sh ArenaCopies
+//
+// Immutable data (an F# record, a persistent list) makes a new version on
+// every change and leaves the old one behind. Without a garbage collector
+// nothing frees it. Two arenas taking turns keep it bounded: changes allocate
+// in the live one, and now and then the value is copied into the other and
+// the live one is emptied, garbage and all.
+
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+
+namespace ArenaCopiesSample;
+
+sealed class Node
+{
+    public int Value;
+    public string Name;
+    public Node Next;
+}
+
+struct Entry
+{
+    public string Key;
+    public int Count;
+    public object Extra;
+}
+
+// An immutable board, as an F# record would be: every change makes a new one.
+sealed class Board
+{
+    public readonly Node Cards;      // a persistent list, newest first
+    public readonly Board Previous;  // undo, as long as Depth allows
+    public readonly int Count;
+
+    public Board(Node cards, Board previous, int count)
+    {
+        Cards = cards;
+        Previous = previous;
+        Count = count;
+    }
+
+    // At most this many boards back, and this many cards.
+    public const int Depth = 10;
+    public const int MaxCards = 50;
+
+    // The new card in front of the newest others, rebuilt as F#'s
+    // List.truncate would: every change leaves the old nodes behind.
+    public Board Add(int value)
+        => new Board(new Node { Value = value, Name = "card " + value, Next = Truncate(Cards, MaxCards - 1) },
+                     Trim(this, Depth - 1), Math.Min(Count + 1, MaxCards));
+
+    static Node Truncate(Node cards, int keep)
+        => cards == null || keep == 0 ? null : new Node { Value = cards.Value, Name = cards.Name, Next = Truncate(cards.Next, keep - 1) };
+
+    static Board Trim(Board board, int keep)
+        => board == null || keep == 0 ? null : new Board(board.Cards, Trim(board.Previous, keep - 1), board.Count);
+
+    public int Sum()
+    {
+        int sum = 0;
+        for (Node n = Cards; n != null; n = n.Next)
+            sum += n.Value;
+        return sum;
+    }
+}
+
+public static class Program
+{
+    static Arena s_first = Arena.Create(4096, "first");
+    static Arena s_second = Arena.Create(4096, "second");
+
+    // docs:copy-out-move
+    // The value copied out of `from` into `to`, then `from` emptied,
+    // old versions and all.
+    static T Move<T>(ref Arena from, ref Arena to, T value) where T : class
+    {
+        Arena.ObjectScope objects;
+        // SAFETY: what is made here is the copy, which is kept; `to`
+        // isn't emptied while the caller keeps it.
+        unsafe { objects = to.AllocateObjectsHere(); }
+        T copy;
+        using (objects)
+            copy = from.CopyOut(value);
+        // SAFETY: nothing from `from` is used after the copy.
+        unsafe { from.Reset(); }
+        return copy;
+    }
+    // docs:end
+
+    // Whether value lives in arena. On .NET objects aren't in arenas (the
+    // collector has them), and the copy is the value itself: true there, so
+    // both print the same.
+    static bool In(Arena arena, object value)
+    {
+#if ZERO_DOTNET
+        return arena.IsCreated;
+#else
+        // SAFETY: only compares the address.
+        unsafe { return arena.IsLive((void*)Unsafe.As<object, nint>(ref value)); }
+#endif
+    }
+
+    static bool NotIn(Arena arena, object value)
+    {
+#if ZERO_DOTNET
+        return arena.IsCreated;
+#else
+        return !In(arena, value);
+#endif
+    }
+
+    static Arena.ObjectScope Into(Arena arena)
+    {
+        // SAFETY: each caller keeps only what it copies out before a Reset.
+        unsafe { return arena.AllocateObjectsHere(); }
+    }
+
+    public static void Main()
+    {
+        LongList();
+        SharingAndCycles();
+        OutsideIsShared();
+        Arrays();
+        Collections();
+        Closure();
+        Model();
+        Edges();
+    }
+
+    // Ten thousand nodes: deep, so a copy by recursion would need ten
+    // thousand frames; CopyOut keeps a list instead.
+    static void LongList()
+    {
+        Node head = null;
+        using (Into(s_first))
+            for (int i = 1; i <= 10000; i++)
+                head = new Node { Value = i, Next = head };
+        head = Move(ref s_first, ref s_second, head);
+
+        int count = 0, sum = 0;
+        bool allMoved = true;
+        for (Node n = head; n != null; n = n.Next)
+        {
+            count++;
+            sum += n.Value;
+            allMoved &= In(s_second, n) && NotIn(s_first, n);
+        }
+        Console.WriteLine($"Long list: {count} nodes, sum {sum}, all in the new arena: {allMoved}");
+    }
+
+    static void SharingAndCycles()
+    {
+        Node[] holder;
+        using (Into(s_second))
+        {
+            Node a = new Node { Value = 1 }, b = new Node { Value = 2 };
+            a.Next = b;
+            b.Next = a; // a cycle
+            holder = new[] { a, a, b };
+        }
+        holder = Move(ref s_second, ref s_first, holder);
+        Console.WriteLine($"Shared stays shared: {ReferenceEquals(holder[0], holder[1])}");
+        Console.WriteLine($"Cycle kept: {ReferenceEquals(holder[0].Next.Next, holder[0])}, {ReferenceEquals(holder[0].Next, holder[2])}");
+    }
+
+    // Only what lives in the arena is copied: a literal and an object from
+    // the heap are the same objects afterwards.
+    static void OutsideIsShared()
+    {
+        Node outside = new Node { Value = 7 };
+        Node inside;
+        string made;
+        using (Into(s_first))
+        {
+            inside = new Node { Name = "literal", Next = new Node { Name = "made " + Echo(42), Next = outside } };
+            made = inside.Next.Name;
+        }
+        bool madeIn = In(s_first, made);
+        inside = Move(ref s_first, ref s_second, inside);
+        Console.WriteLine($"Literal shared: {ReferenceEquals(inside.Name, "literal")}, heap object shared: {ReferenceEquals(inside.Next.Next, outside)}");
+        Console.WriteLine($"String made in the arena copied: {madeIn && In(s_second, inside.Next.Name)}, \"{inside.Next.Name}\"");
+    }
+
+    static void Arrays()
+    {
+        object[] all;
+        using (Into(s_second))
+        {
+            int[] numbers = { 3, 1, 4, 1, 5 };
+            var entries = new Entry[3];
+            for (int i = 0; i < entries.Length; i++)
+                entries[i] = new Entry { Key = "key " + i, Count = i * 10, Extra = new Node { Value = i } };
+            all = new object[] { numbers, entries, 1234567890123L, 3.25, "text " + Echo(9), null };
+        }
+        all = Move(ref s_second, ref s_first, all);
+
+        int[] n = (int[])all[0];
+        var e = (Entry[])all[1];
+        bool entriesOk = e.Length == 3 && In(s_first, e);
+        for (int i = 0; i < e.Length; i++)
+            entriesOk &= e[i].Key == "key " + i && e[i].Count == i * 10 && ((Node)e[i].Extra).Value == i && In(s_first, e[i].Key) && In(s_first, e[i].Extra);
+        Console.WriteLine($"int[]: {string.Join(",", n)}");
+        Console.WriteLine($"Structs with references: {entriesOk}");
+        Console.WriteLine($"Boxed long and double: {(long)all[2]}, {(double)all[3]}; string: {(string)all[4]}; null: {all[5] == null}");
+    }
+
+    // A collection's arrays come from where it was made. A copy grows where
+    // the copy is, not in the emptied arena.
+    static void Collections()
+    {
+        List<string> list;
+        Dictionary<string, int> counts;
+        object[] both;
+        using (Into(s_first))
+        {
+            list = new List<string> { "a", "b" };
+            counts = new Dictionary<string, int>();
+            for (int i = 0; i < 20; i++)
+                counts["w" + i] = i;
+            both = new object[] { list, counts };
+        }
+        both = Move(ref s_first, ref s_second, both);
+        list = (List<string>)both[0];
+        counts = (Dictionary<string, int>)both[1];
+
+        // Grow both, then empty the arena they came from once more: their
+        // new arrays must not have gone there.
+        nuint before = s_first.Used;
+        for (int i = 0; i < 100; i++)
+        {
+            list.Add("x" + i);
+            counts["more" + i] = i;
+        }
+        bool grewElsewhere = s_first.Used == before;
+        // SAFETY: nothing lives in s_first now.
+        unsafe { s_first.Reset(); }
+        Console.WriteLine($"List: {list.Count} items, [{list[0]}, {list[1]}, {list[101]}]; dictionary: {counts.Count} keys, w7 = {counts["w7"]}, more99 = {counts["more99"]}");
+        Console.WriteLine($"Copies grow where they are: {grewElsewhere}");
+    }
+
+    static void Closure()
+    {
+        Func<int, int> add;
+        using (Into(s_second))
+        {
+            Node captured = new Node { Value = 100 };
+            add = x => x + captured.Value;
+        }
+        add = Move(ref s_second, ref s_first, add);
+        Console.WriteLine($"Closure: {add(5)}");
+    }
+
+    // The pattern: 20000 changes to an immutable board, which keeps ten
+    // boards of undo. Every change leaves garbage; the arenas take turns.
+    static void Model()
+    {
+        const nuint Limit = 64 * 1024;
+        Board board = new Board(null, null, 0);
+        nuint peak = 0;
+        int moves = 0;
+        for (int i = 1; i <= 20000; i++)
+        {
+            // docs:copy-out-loop
+            // Every change makes a new board in the live arena, s_first.
+            // Past the limit, the board moves to s_second, and the two
+            // swap: the copy's arena is the live one now.
+            using (Into(s_first))
+                board = board.Add(i % 7);
+            if (s_first.Used > Limit)
+            {
+                board = Move(ref s_first, ref s_second, board);
+                (s_first, s_second) = (s_second, s_first);
+                moves++;
+            }
+            // docs:end
+            nuint used = s_first.Used + s_second.Used;
+            if (used > peak)
+                peak = used;
+        }
+        int depth = 0;
+        for (Board b = board; b != null; b = b.Previous)
+            depth++;
+        Console.WriteLine($"Model: {board.Count} cards, sum {board.Sum()}, {depth} boards of undo, undo sum {board.Previous.Sum()}");
+#if ZERO_DOTNET
+        moves = int.MaxValue; // .NET's collector frees the old boards; the arenas stay empty
+#endif
+        Console.WriteLine($"Memory stayed bounded: {moves > 10 && peak < 2 * Limit}");
+    }
+
+    static void Edges()
+    {
+        Node outside = new Node { Value = 1 };
+        Console.WriteLine($"Not in the arena: same object {ReferenceEquals(s_first.CopyOut(outside), outside)}; null: {s_first.CopyOut<Node>(null) == null}");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int Echo(int value) => value;
+}

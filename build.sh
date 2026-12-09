@@ -125,6 +125,7 @@ ALL_SAMPLES=(
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts
@@ -226,6 +227,7 @@ DOS_SAMPLES=(
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts

@@ -41,6 +41,9 @@ public static class Program
             Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)");
             Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)");
             Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)");
+            Console.WriteLine("  copy-out-root-outside  Arena.CopyOut of a heap object that holds an arena's objects");
+            Console.WriteLine("  copy-out-heap-list  Arena.CopyOut of a heap List whose items are an arena's objects");
+            Console.WriteLine("  copy-out-same-arena  Arena.CopyOut while objects go into the same arena");
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)");
@@ -160,6 +163,9 @@ public static class Program
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
             case "buffer-full": BufferFull(); break;
+            case "copy-out-root-outside": CopyOutRootOutside(); break;
+            case "copy-out-heap-list": CopyOutHeapList(); break;
+            case "copy-out-same-arena": CopyOutSameArena(); break;
             case "lambda-in-scope": LambdaInScope(); break;
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "cache-in-scope": CacheInScope(); break;
@@ -528,6 +534,54 @@ public static class Program
         // Half the address space: no system has that much to give.
         arena.Alloc(~(nuint)0 / 2);
         // docs:end
+    }
+
+    // The holder is made on the heap, its item in the arena: copying the
+    // holder copies nothing (it isn't in the arena), and once the arena is
+    // emptied the item would be freed memory.
+    static void CopyOutRootOutside()
+    {
+        Arena arena = Arena.Create(4096, "copied");
+        Arena fresh = Arena.Create(4096, "fresh");
+        object[] holder = new object[1];
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
+        using (objects)
+            holder[0] = new int[4];
+        unsafe { objects = fresh.AllocateObjectsHere(); } // SAFETY: as above.
+        using (objects)
+            holder = arena.CopyOut(holder);
+        Console.WriteLine(holder.Length);
+    }
+
+    // The arena's object is two steps away from the root: List -> its
+    // array (both on the heap, made before the scope) -> the item.
+    static void CopyOutHeapList()
+    {
+        Arena arena = Arena.Create(4096, "copied");
+        Arena fresh = Arena.Create(4096, "fresh");
+        List<object> holder = new(4);
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
+        using (objects)
+            holder.Add(new int[4]);
+        unsafe { objects = fresh.AllocateObjectsHere(); } // SAFETY: as above.
+        using (objects)
+            holder = arena.CopyOut(holder);
+        Console.WriteLine(holder.Count);
+    }
+
+    static void CopyOutSameArena()
+    {
+        Arena arena = Arena.Create(4096, "same");
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
+        using (objects)
+        {
+            int[] numbers = new int[4];
+            numbers = arena.CopyOut(numbers);
+            Console.WriteLine(numbers.Length);
+        }
     }
 
     static void ArenaLimit()

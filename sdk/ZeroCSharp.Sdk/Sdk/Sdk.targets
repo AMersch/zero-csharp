@@ -150,11 +150,13 @@
     <ZeroGuardPages Condition="'$(ZeroGuardPages)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64')">true</ZeroGuardPages>
     <ZeroGuardPages Condition="'$(ZeroGuardPages)' == ''">false</ZeroGuardPages>
     <!-- ZeroLeakReport (Sdk.props): on in Debug builds of programs for
-         Linux, macOS, Windows, the iOS simulator and Android, the targets
-         with a stack walk. Not for native libraries (no Main to return), not
-         on .NET (lib's arenas there aren't listed yet), not for UEFI or the
-         small machines (no stack walk). -->
-    <ZeroLeakReport Condition="'$(ZeroLeakReport)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroDotnet)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64')">true</ZeroLeakReport>
+         arm64 Linux, macOS, the iOS simulator and Android, where the stack
+         walk it takes per arena, scope and block follows frame records
+         (3 to 20 ns). Opt-in on x64 Linux and on Windows: their walk reads
+         unwind tables, about 2 µs each time. Not for native libraries (no
+         Main to return), not on .NET (lib's arenas there aren't listed
+         yet), not for UEFI or the small machines (no stack walk). -->
+    <ZeroLeakReport Condition="'$(ZeroLeakReport)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroDotnet)' != 'true' and ('$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64')">true</ZeroLeakReport>
     <ZeroLeakReport Condition="'$(ZeroLeakReport)' == ''">false</ZeroLeakReport>
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>

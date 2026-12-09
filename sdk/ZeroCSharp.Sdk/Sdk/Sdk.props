@@ -171,7 +171,8 @@
          never destroyed, object scopes never disposed, NativeMemory blocks
          never freed, each with where it was made (docs: Find leaks). Only
          a report: the exit code stays Main's. On in Debug builds of programs
-         for Linux, macOS, Windows, the iOS simulator and Android; set in
+         for arm64 Linux, macOS, the iOS simulator and Android; on x64 Linux
+         and Windows, where it is slower, set it to true. Set in
          Sdk.targets. -->
     <!-- dotnet publish builds Release, as it does for .NET 8 and later (which
          decide by the target framework, and don't know this one). -->

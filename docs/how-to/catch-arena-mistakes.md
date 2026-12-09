@@ -451,16 +451,19 @@ opens and closes.
 Each arena, scope and block it lists costs a walk up the stack when it is made. On arm64 (macOS, Linux,
 Android, the iOS simulator) that is a few loads, about 20 ns. On x64 and Windows, where C# code keeps
 no frame pointer, it is a lookup in the unwind tables, a microsecond or more: a Debug program that
-makes millions of blocks a second there runs noticeably slower, and can turn it off.
+makes millions of blocks a second there would run noticeably slower, so there it is off unless asked
+for.
 
 The report doesn't change the exit code, and `Environment.Exit` skips it, as a program that calls it
-means to leave what it holds. It is on in Debug builds of programs for Linux, macOS, Windows, the
-iOS simulator and Android. A native library, `ZeroTarget=dotnet`, UEFI and the small machines don't
-have it: those last have no stack walk to say where things were made. Set `ZeroLeakReport` to choose:
+means to leave what it holds. It is on in Debug builds of programs for arm64 Linux, macOS, the iOS
+simulator and Android. On x64 Linux and on Windows it is there when asked for. A native library,
+`ZeroTarget=dotnet`, UEFI and the small machines don't have it: those last have no stack walk to say
+where things were made. Set `ZeroLeakReport` to choose:
 
 ```xml
 <PropertyGroup>
-  <ZeroLeakReport>false</ZeroLeakReport>
+  <!-- true on x64 Linux or Windows; false to turn it off in Debug -->
+  <ZeroLeakReport>true</ZeroLeakReport>
 </PropertyGroup>
 ```
 

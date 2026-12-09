@@ -107,10 +107,11 @@ public static class Program
         Check("a short", Interlocked.CompareExchange(ref halves[1], -2, 2) == 2 && Interlocked.Exchange(ref halves[0], 7) == -1 && halves[0] == 7 && halves[1] == -2);
         // A short 3 bytes past an 8-byte boundary, as in a packed struct,
         // spans two words; the bytes around it stay as they were. The
-        // microcontrollers (32-bit Arm and RISC-V, which report Arm) throw
+        // microcontrollers (32-bit Arm and RISC-V) throw
         // DataMisalignedException instead: no 64-bit exclusive to do it with.
         Exception straddleError = Catch.Run(static () => s_straddles = Straddles());
-        Check("a short across two words", RuntimeInformation.ProcessArchitecture == Architecture.Arm
+        Check("a short across two words", RuntimeInformation.ProcessArchitecture
+            is Architecture.Arm or Architecture.RiscV32
             ? straddleError is DataMisalignedException
             : straddleError == null && s_straddles);
         Section("8- and 16-bit variables");

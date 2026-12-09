@@ -24,8 +24,10 @@
 // software path, the one the 8-, 16- and 32-bit targets run. Each spec is
 // proved twice, with 32- and 64-bit native ints.
 //
-// Loops unroll: a loop with a constant bound runs exactly; one that runs on
-// past Limit visits of an instruction is reported unless Z3 proves it can't.
+// Loops unroll, up to Limit visits of each instruction in the whole spec
+// (nested loops count together): a loop with a constant bound within that
+// runs exactly; one that runs on past it is reported unless Z3 proves it
+// can't.
 //
 // What it doesn't do: floats, structs, arrays, spans, fields, instance
 // methods, generics. A spec that reaches one is reported as skipped, with
@@ -67,9 +69,9 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
     {
         var sw = Stopwatch.StartNew();
         string result;
+        var proof = new Proof(world, width);
         try
         {
-            var proof = new Proof(world, width);
             proof.RunSpec(specs, h);
             result = proof.Check(z3);
         }
@@ -77,8 +79,9 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
         {
             result = "skipped: " + e.Message;
         }
-        // A [ProveFails] spec checks the check: Z3 must find its counterexample.
-        bool ok = mustFail ? result != "proved" && !result.StartsWith("skipped") : result == "proved";
+        // A [ProveFails] spec checks the check: Z3 must find its counterexample
+        // (a timeout or a z3 that didn't run doesn't count).
+        bool ok = mustFail ? proof.Refuted : result == "proved";
         if (mustFail)
             result = ok ? "fails, as it must: " + result : "should fail but " + result;
         if (!ok)
@@ -398,6 +401,8 @@ sealed class Proof(World world, int nativeWidth)
         if (!md.Attributes.HasFlag(MethodAttributes.Static))
             throw new Unsupported("a spec must be static");
         var sig = md.DecodeSignature(new TypeText(m), null);
+        if (sig.ReturnType != "Boolean")
+            throw new Unsupported("a spec must return bool");
         var names = md.GetParameters().Select(p => m.R.GetParameter(p)).Where(p => p.SequenceNumber > 0)
             .OrderBy(p => p.SequenceNumber).Select(p => m.R.GetString(p.Name)).ToList();
         var args = new Val[sig.ParameterTypes.Length];
@@ -405,6 +410,9 @@ sealed class Proof(World world, int nativeWidth)
         {
             Slot slot = SlotOf(sig.ParameterTypes[i]);
             string name = i < names.Count ? names[i] : "a" + i;
+            // In SMT the inputs are in_<name>: a spec's parameter could be called
+            // t0 (a name made here) or "and".
+            name = "in_" + name;
             _inputs.Add((name, slot));
             Val v = _s.Resize(_s.Fresh(name, slot.Bits), slot.StackWidth, slot.Signed);
             if (sig.ParameterTypes[i] == "Boolean")
@@ -635,12 +643,15 @@ sealed class Proof(World world, int nativeWidth)
             case ILOpCode.Ldc_i4: Push(Smt.Const((ulong)(long)r.ReadInt32(), 32)); Next(); return;
             case ILOpCode.Ldc_i8: Push(Smt.Const((ulong)r.ReadInt64(), 64)); Next(); return;
             case ILOpCode.Ldstr: r.ReadInt32(); Push(new Val("str", 0, null)); Next(); return;
+            case ILOpCode.Ldnull: Push(new Val("null", 0, null)); Next(); return;
             case ILOpCode.Dup: Push(stack[^1]); Next(); return;
             case ILOpCode.Pop: Pop(); Next(); return;
             case ILOpCode.Sizeof:
             {
                 var t = MetadataTokens.EntityHandle(r.ReadInt32());
-                string n = m.TypeName(t);
+                string n = t.Kind == HandleKind.TypeSpecification
+                    ? m.R.GetTypeSpecification((TypeSpecificationHandle)t).DecodeSignature(new TypeText(m), null)
+                    : m.TypeName(t);
                 Push(Smt.Const(n switch
                 {
                     "System.IntPtr" or "System.UIntPtr" => (ulong)nativeWidth / 8,
@@ -840,9 +851,10 @@ sealed class Proof(World world, int nativeWidth)
             Oblige(st, _s.NonZero(Pop()), "fails a Debug.Assert", method, pc);
             return true;
         }
-        if (key.StartsWith("System.Environment::FailFast(", StringComparison.Ordinal))
+        if (key.StartsWith("System.Environment::FailFast(", StringComparison.Ordinal)
+            || key.StartsWith("System.Diagnostics.Debug::Fail(", StringComparison.Ordinal))
         {
-            Oblige(st, Cond.False, "calls FailFast", method, pc);
+            Oblige(st, Cond.False, key.Contains("::Fail(") ? "calls Debug.Fail" : "calls FailFast", method, pc);
             dies = true;
             return true;
         }
@@ -855,6 +867,9 @@ sealed class Proof(World world, int nativeWidth)
     }
 
     // ------------------------------------------------------------ Z3
+
+    // True once Check has found a counterexample, with every question answered.
+    public bool Refuted { get; private set; }
 
     public string Check(string z3)
     {
@@ -888,17 +903,23 @@ sealed class Proof(World world, int nativeWidth)
             File.Delete(tmp);
 
         var problems = new List<string>();
+        var answered = new HashSet<int>();
+        bool sat = false;
         var lines = output.Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {
             if (!lines[i].StartsWith('#'))
                 continue;
-            var o = _obligations[int.Parse(lines[i][1..])];
+            int index = int.Parse(lines[i][1..]);
+            var o = _obligations[index];
             string answer = i + 1 < lines.Length ? lines[i + 1].Trim() : "";
+            if (answer is "unsat" or "sat" or "unknown")
+                answered.Add(index);
             if (answer == "unsat")
                 continue;
             if (answer == "sat")
             {
+                sat = true;
                 string model = "";
                 int j = i + 2;
                 while (j < lines.Length && !lines[j].StartsWith('#')) model += lines[j++].Trim() + " ";
@@ -907,8 +928,14 @@ sealed class Proof(World world, int nativeWidth)
             else
                 problems.Add($"{o.What} at {o.Where}: z3 says {answer}");
         }
-        if (lines.All(l => !l.StartsWith('#')))
-            return "z3 failed: " + output.Trim() + errors.Result;
+        // Every question must have its answer, or z3 stopped partway (killed,
+        // out of memory) and the ones it never reached would pass unchecked.
+        // z3 exits with 1 even then, for get-value after unsat ("model is not
+        // available"), so that is the one error allowed.
+        string odd = string.Join("\n", lines.Where(l => l.StartsWith("(error") && !l.Contains("model is not available")));
+        if (answered.Count != _obligations.Count || odd.Length > 0)
+            return $"z3 failed: {answered.Count} of {_obligations.Count} answered\n{odd}\n{errors.Result}".TrimEnd();
+        Refuted = sat;
         return problems.Count == 0 ? "proved" : string.Join("\n       ", problems.Distinct());
     }
 
@@ -926,7 +953,7 @@ sealed class Proof(World world, int nativeWidth)
                 : lit.StartsWith("#b") ? Convert.ToUInt64(lit[2..], 2) : 0;
             int bits = name.EndsWith("_b") ? 32 : slot.Bits;
             string dec = slot.Signed ? Smt.Sx(k, bits).ToString() : k.ToString();
-            parts.Add($"{name} = {dec} (0x{k:X})");
+            parts.Add($"{name[3..]} = {dec} (0x{k:X})");
         }
         return parts.Count == 0 ? model.Trim() : string.Join(", ", parts);
     }

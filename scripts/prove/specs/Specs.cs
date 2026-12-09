@@ -125,6 +125,8 @@ static class Specs
     [ProveFails] static bool CheckedUnsignedToInt(uint v) => checked((int)v) >= 0;
 
     // A planted mistake: the check must name an input.
+    // Debug.Assert without a message passes null for it.
+    [ProveFails] static bool AssertWithoutMessage(uint v) { System.Diagnostics.Debug.Assert(v != 7); return true; }
     [ProveFails] static bool WrongPopCount(uint v) => BitOperations.PopCount(v) == RefPopCount(v & 0x7FFFFFFF, 32);
 
     // ---- System.Math
@@ -143,4 +145,10 @@ static class Specs
     [Prove] static bool AbsLong(long v) { Prove.Assume(v != long.MinValue); long r = Math.Abs(v); return r >= 0 && (r == v || r == -v); }
     [Prove] static bool AbsShort(short v) { Prove.Assume(v != short.MinValue); short r = Math.Abs(v); return r >= 0 && (r == v || r == -v); }
     [Prove] static bool AbsSByte(sbyte v) { Prove.Assume(v != sbyte.MinValue); sbyte r = Math.Abs(v); return r >= 0 && (r == v || r == -v); }
+    // MinValue has no absolute value: Abs throws, as on .NET (it returned
+    // MinValue before #452). These fail only by the throw.
+    [ProveFails] static bool AbsIntMinValueThrows(int v) { Prove.Assume(v == int.MinValue); _ = Math.Abs(v); return true; }
+    [ProveFails] static bool AbsLongMinValueThrows(long v) { Prove.Assume(v == long.MinValue); _ = Math.Abs(v); return true; }
+    [ProveFails] static bool AbsShortMinValueThrows(short v) { Prove.Assume(v == short.MinValue); _ = Math.Abs(v); return true; }
+    [ProveFails] static bool AbsSByteMinValueThrows(sbyte v) { Prove.Assume(v == sbyte.MinValue); _ = Math.Abs(v); return true; }
 }

@@ -372,21 +372,29 @@ namespace System.Runtime.Intrinsics.Mos
 //   macOS program links), which passes the rest on to the system's library.
 public static class NativeResolver
 {
-    static readonly System.Collections.Generic.HashSet<System.Reflection.Assembly> s_registered = new();
-
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void Register() => Register(typeof(NativeResolver).Assembly);
 
     /// <summary>The same for a program's own DllImports (dotnet/Sample/ZeroStartup.cs).</summary>
     public static void Register(System.Reflection.Assembly assembly)
     {
-        // Once for an assembly: .NET refuses a second resolver, and a program
-        // that has all of this in its own assembly (the SDK's) asks twice.
-        lock (s_registered)
+        // Once for an assembly: a program that has all of this in its own
+        // assembly (the SDK's) asks twice, and .NET refuses the second
+        // resolver, which is the check. Nothing of lib/ may run before the
+        // resolver is in place (a lock here was lib/'s Monitor in such a
+        // program): a libc import called first binds "libc" to the system's
+        // library, and NativeAOT keeps that for every libc import after.
+        try
         {
-            if (!s_registered.Add(assembly))
-                return;
+            SetResolver(assembly);
         }
+        catch (InvalidOperationException)
+        {
+        }
+    }
+
+    static void SetResolver(System.Reflection.Assembly assembly)
+    {
         NativeLibrary.SetDllImportResolver(assembly, static (name, assembly, path) =>
         {
             if (name is not ("*" or "libc" or "libm.so.6"))
@@ -396,9 +404,12 @@ public static class NativeResolver
                 // Next to the program (the SDK copies it there), or where
                 // NuGet puts a package's native asset for a .NET project that
                 // installed an F# zero library (runtimes/osx/native, found
-                // through the program's deps.json).
-                string local = System.IO.Path.Combine(AppContext.BaseDirectory, "libzerocompat.dylib");
-                return System.IO.File.Exists(local) ? NativeLibrary.Load(local) : NativeLibrary.Load("libzerocompat", assembly, null);
+                // through the program's deps.json). Nothing of lib/ in here:
+                // its File calls libc, so asking it from the resolver would
+                // resolve libc again, and NativeAOT keeps the library that
+                // inner lookup found (the system's) for every libc import.
+                return NativeLibrary.TryLoad(AppContext.BaseDirectory + "libzerocompat.dylib", out nint local)
+                    ? local : NativeLibrary.Load("libzerocompat", assembly, null);
             }
             if (OperatingSystem.IsLinux())
                 return NativeLibrary.Load(name == "libm.so.6" ? "libm.so.6" : "libc.so.6");

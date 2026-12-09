@@ -157,6 +157,12 @@ let changed: Result<unit, exn> =
 // docs:end
 check "state kept" (calls.Value = 1 && Result.isError changed)
 
+// abs throws for MinValue, which has no positive twin, as FSharp.Core does.
+let mutable minValue = Int32.MinValue
+check "abs of Int32.MinValue throws" (match Catch.result (fun () -> abs minValue |> ignore) with
+                                      | Error (:? OverflowException) -> true
+                                      | _ -> false)
+
 File.Delete("catches.log") |> ignore
 printfn "%s" (if failures = 0 then "All checks passed." else sprintf "%d checks FAILED." failures)
 exit failures

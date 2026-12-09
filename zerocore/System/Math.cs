@@ -74,8 +74,12 @@ namespace System
             return negative ? unchecked((long)(0 - product)) : (long)product;
         }
 
-        public static int Abs(int value) => value < 0 ? -value : value;
-        public static long Abs(long value) => value < 0 ? -value : value;
+        // MinValue has no positive twin in its type: .NET throws
+        // OverflowException for it. `checked` reuses the runtime's overflow
+        // failure (8 bytes on the C64) where a throw with .NET's own message
+        // costs 1.7 KB.
+        public static int Abs(int value) => value < 0 ? checked(-value) : value;
+        public static long Abs(long value) => value < 0 ? checked(-value) : value;
 
         [Intrinsic]
         public static double Abs(double value) => Platform.fabs(value);
@@ -185,8 +189,8 @@ namespace System
         public const double Tau = 6.283185307179586476925;
 
         public static float Abs(float value) => MathF.Abs(value);
-        public static short Abs(short value) => (short)(value < 0 ? -value : value);
-        public static sbyte Abs(sbyte value) => (sbyte)(value < 0 ? -value : value);
+        public static short Abs(short value) => value < 0 ? checked((short)-value) : value;
+        public static sbyte Abs(sbyte value) => value < 0 ? checked((sbyte)-value) : value;
         public static float Min(float a, float b) => MathF.Min(a, b);
         public static float Max(float a, float b) => MathF.Max(a, b);
         public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;

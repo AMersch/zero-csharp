@@ -403,6 +403,8 @@ public static class Program
         Check(e == null && (string)Things[0] == "no", "nor is an Exception an IComparable<string>");
         e = Catch.Run(static () => { checked { Numbers[0] += int.MaxValue + Opaque(0); } });
         Check(e is OverflowException, "checked arithmetic that overflows throws OverflowException");
+        e = Catch.Run(static () => { Numbers[0] = Math.Abs(int.MinValue + Opaque(0)); });
+        Check(e is OverflowException, "and so does Math.Abs of int.MinValue, as on .NET");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));
         Check(e is InvalidCastException, "a cast to the wrong type throws InvalidCastException");
         Check(Numbers[0] == 1 && Numbers[1] == 2 && Words[0] == "a", "and none of them changed what they would have");

@@ -42,6 +42,7 @@ seq-range-negative|Unhandled exception: Specified argument was out of the range 
 min-of-none|Unhandled exception: Sequence contains no elements
 sum-one-by-one|Unhandled exception: Arithmetic operation resulted in an overflow.
 sum-short|Unhandled exception: Arithmetic operation resulted in an overflow.
+abs-min-value|OverflowException
 parallel-min-of-none|Unhandled exception: Sequence contains no elements
 distinct-full|Unhandled exception: Insufficient memory to continue the execution of the program.
 order-full|Unhandled exception: Insufficient memory to continue the execution of the program.

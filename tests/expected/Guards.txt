@@ -42,6 +42,7 @@ Usage: Guards <case>, where the case is one of:
   min-of-none          a query Min with no items
   sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes
   sum-short            the same, straight over a span too short for lanes
+  abs-min-value        Math.Abs of int.MinValue, which has no positive twin
   parallel-min-of-none an AsParallel Min with no items
   distinct-full        a Distinct whose arena runs out of memory
   order-full           an OrderBy whose arena runs out of memory

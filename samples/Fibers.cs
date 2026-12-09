@@ -187,6 +187,29 @@ public static class Program
 
     static TaskCompletionSource s_schedulerStarted;
 
+    // A constructor, run outside the fibers, that runs fibers itself: they
+    // share its thread, so as in .NET they go on with the statics as they
+    // are so far, rather than wait for a constructor that waits for them.
+    static class PumpedConstructor
+    {
+        static readonly int s_value;
+        internal static int SeenByFiber;
+
+        static PumpedConstructor()
+        {
+            s_value = 1;
+            Fiber.Spawn(0, static _ => SeenByFiber = Read());
+            Fiber.Run();
+            s_value = 42;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Read() => s_value;
+    }
+
+    static Lazy<int> s_pumped;
+    static Exception s_pumpedError;
+
     // A task can return the scheduler to Main while its fiber is still
     // running a factory or constructor. Main cannot spin on that fiber.
     static void CheckSchedulerGuard(bool lazyValue)
@@ -236,6 +259,17 @@ public static class Program
         Fiber.Spawn(0, static _ => Check("constructor fiber", SuspendedConstructor.Read() == 42));
         Fiber.Spawn(0, static _ => Check("waiting fiber sees completed statics", SuspendedConstructor.Read() == 42));
         Fiber.Run();
+
+        Check("a constructor's own fibers go on", PumpedConstructor.Read() == 42 && PumpedConstructor.SeenByFiber == 1);
+
+        // A factory, likewise: .NET's Lazy throws for the same thread.
+        s_pumped = new Lazy<int>(static () =>
+        {
+            Fiber.Spawn(0, static _ => s_pumpedError = Catch.Run(static () => { int unused = s_pumped.Value; }));
+            Fiber.Run();
+            return 42;
+        });
+        Check("a factory's own fibers read it as recursion", s_pumped.Value == 42 && s_pumpedError is InvalidOperationException);
         Section("Initialization");
     }
 #endif

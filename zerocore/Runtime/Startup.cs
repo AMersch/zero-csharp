@@ -525,16 +525,17 @@ namespace System.Runtime.CompilerServices
         }
 
 
-        // With fibers: once C# handlers are installed, they must not
-        // interrupt a constructor on their core. Fibers can finish in a
-        // different order than they started: restore the mask only when the
-        // last hold ends.
+        // With fibers: once C# handlers are installed, a constructor runs
+        // with its core's interrupts held off, as without. The mask belongs
+        // to each fiber (Fiber's switches keep it: FiberExecution.
+        // HoldInterrupts), so a constructor that yields or sleeps holds them
+        // off only while its own fiber runs, and each call puts back the
+        // mask it found. Each core's slots tell its code outside the fibers,
+        // and an interrupt handler, apart from the fibers.
         private struct CoreState
         {
             public nint WaitingFor;
             public nint InterruptWait;
-            public uint SavedMask;
-            public int Holds;
         }
 
         private static CoreState s_core0, s_core1;
@@ -548,13 +549,9 @@ namespace System.Runtime.CompilerServices
             uint saved = zero_cctor_begin();
             bool secondCore = Platform.zero_core_number() != 0;
             ref CoreState core = ref (secondCore ? ref s_core1 : ref s_core0);
-            bool holding = saved != uint.MaxValue;
-            if (holding && core.Holds++ == 0)
-                core.SavedMask = saved;
             ref nint wait = ref (inInterrupt ? ref core.InterruptWait : ref core.WaitingFor);
             Initialize(context, fiber, fiber != null ? fiber : (nint*)Unsafe.AsPointer(ref wait), secondCore);
-            if (holding && --core.Holds == 0)
-                zero_cctor_end(core.SavedMask);
+            zero_cctor_end(saved);
         }
 #elif WASM
         // One thread (WebAssembly, DOS, the C64): without fibers, the
@@ -584,10 +581,11 @@ namespace System.Runtime.CompilerServices
         // Initialize's work for one thread, without its lock or thread
         // owners, which a 6502 pays for in code: the constructor's runner
         // goes on its stack's list; another fiber waits, yielding, until
-        // it's over; the same fiber (recursion) or one in a cycle of
-        // constructors goes on with the statics as they are so far. Code
-        // outside the fibers can't wait for one, nor a fiber for it: neither
-        // could go on, so the program stops instead of hanging.
+        // it's over; the same fiber (recursion), one in a cycle of
+        // constructors, or one that the code outside the fibers runs while
+        // it runs the constructor goes on with the statics as they are so
+        // far. Code outside the fibers can't wait for a fiber's: it would
+        // never go on, so the program stops instead of hanging.
         // FiberExecution.Hooks.RunConstructor: virtual, so that this code is
         // only in a program that both runs static constructors and has fibers.
         internal static void RunOrWaitWithFibers(StaticClassConstructionContext* context)
@@ -621,9 +619,12 @@ namespace System.Runtime.CompilerServices
                     context->cctorMethodAddress = 0;
                     return;
                 }
-                if (entry->Owner == me || WaitsFor(entry->Owner, me))
+                // The same thread's code goes on, as in .NET: recursion, and
+                // fibers that the code outside them, running the constructor,
+                // runs (Fiber.Run, Task.Wait).
+                if (entry->Owner == me || entry->Owner == outside || WaitsFor(entry->Owner, me))
                     return;
-                if (me == outside || entry->Owner == outside)
+                if (me == outside)
                     Environment.FailFast("Static constructor: the initializer is suspended on this thread.");
                 *me = (nint)context;
                 FiberExecution.Wait();
@@ -760,12 +761,19 @@ namespace System.Runtime.CompilerServices
                 return;
             }
 
-            if (entry->Owner == me)
+            // .NET's same-thread rule: the thread's own code goes on with the
+            // statics as they are so far. That covers the fibers and handlers
+            // of the thread (or core) whose code outside the fibers runs the
+            // constructor: it runs them itself (Fiber.Run, Task.Wait).
+            if (entry->Owner == me || (entry->Thread == thread && !entry->Fiber))
             {
                 Unlock();
                 return;
             }
-            if (entry->Thread == thread && (fiber == null || !entry->Fiber))
+            // A constructor suspended in a fiber can't go on until this
+            // thread's code outside the fibers (or a handler) returns to the
+            // scheduler: waiting would never end.
+            if (entry->Thread == thread && fiber == null)
             {
                 Unlock();
                 Environment.FailFast("Static constructor: the initializer is suspended on this thread.");

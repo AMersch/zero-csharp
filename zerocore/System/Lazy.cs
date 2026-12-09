@@ -100,18 +100,27 @@ namespace System
                 }
                 if (state == Created)
                     return _value;
-                nint creator = Volatile.Read(ref _creator);
-                if (creator == me)
-                    throw new InvalidOperationException("ValueFactory attempted to access the Value property of this instance.");
-                // An interrupt may consume a ready value or run an unclaimed
-                // factory, but must never wait for an in-progress one.
+                // An interrupt may take a ready value or run an unclaimed
+                // factory. It can't wait for one its own core runs: what it
+                // interrupted can't go on until it returns (nested handlers
+                // share an id, so this comes before the recursion check).
+                // The other core's, it waits for.
                 if (inInterrupt)
                 {
-                    if (Volatile.Read(ref _state) != Creating)
-                        continue;
-                    Environment.FailFast("Lazy<T>: an interrupt handler cannot wait for a value factory.");
+                    if (Volatile.Read(ref _state) == Creating && Volatile.Read(ref _creatorThread) == thread)
+                        Environment.FailFast("Lazy<T>: an interrupt handler cannot wait for a value factory its core runs.");
+                    continue;
                 }
-                if ((fiber == null || creator == thread) && Volatile.Read(ref _creatorThread) == thread)
+                // Recursion, as .NET: the factory's own reads, and a fiber's
+                // while the factory, run by this thread outside the fibers,
+                // runs them (Fiber.Run, Task.Wait): fibers share the thread.
+                nint creator = Volatile.Read(ref _creator);
+                if (creator == me || (fiber != null && creator == thread))
+                    throw new InvalidOperationException("ValueFactory attempted to access the Value property of this instance.");
+                // Code outside the fibers can't wait for a factory suspended
+                // in one of its own fibers: that fiber runs only once it
+                // returns to the scheduler.
+                if (fiber == null && Volatile.Read(ref _creatorThread) == thread)
                     Environment.FailFast("Lazy<T>: the value factory is suspended on this thread's fiber scheduler.");
                 if (fiber != null)
                     FiberExecution.Wait();

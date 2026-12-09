@@ -1692,6 +1692,26 @@
       <FileWrites Include="$(IntermediateOutputPath)zero-fsharp-check.stamp" />
     </ItemGroup>
   </Target>
+  <!--
+    C# and F#, programs and libraries alike: the warning ZERO025 for a
+    static filled outside a static constructor (a cache filled on first use),
+    which inside an object scope would keep a pointer into memory the scope
+    frees (Sdk/ZeroFSharpNative.cs.txt, CheckStaticStores). Not on .NET,
+    which has no object scopes. ZeroStaticsCheck=false turns it off.
+  -->
+  <Target Name="ZeroStaticsCheck" AfterTargets="CoreCompile"
+          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroStaticsCheck)' != 'false'"
+          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-statics-check.stamp">
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" CheckStatics="true">
+      <Output TaskParameter="Clean" PropertyName="_ZeroStaticsCheckClean" />
+    </ZeroFSharpNative>
+    <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
+    <Touch Files="$(IntermediateOutputPath)zero-statics-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroStaticsCheckClean)' == 'true'" />
+    <Delete Files="$(IntermediateOutputPath)zero-statics-check.stamp" Condition="'$(_ZeroStaticsCheckClean)' != 'true'" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-statics-check.stamp" />
+    </ItemGroup>
+  </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>
       <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" />

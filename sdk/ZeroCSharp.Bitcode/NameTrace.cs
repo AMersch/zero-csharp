@@ -42,7 +42,7 @@ static partial class NameTrace
                     @"|S_P_CoreLib_System_Runtime_Platform__\w+" +
                     @"|S_P_CoreLib_System_Runtime_LeakReport__Add" +
                     @"|S_P_CoreLib_System_Runtime_InteropServices_NativeMemory__\w+" +
-                    @"|S_P_CoreLib_System_Runtime_InteropServices_Marshal__(AllocHGlobal|AllocCoTaskMem|ReAllocHGlobal|ReAllocCoTaskMem|StringToCoTaskMemUTF8)(_\d+)?" +
+                    @"|S_P_CoreLib_System_Runtime_InteropServices_Marshal__(AllocHGlobal|AllocCoTaskMem|ReAllocHGlobal|ReAllocCoTaskMem|StringToCoTaskMemUTF8|HGlobal|CoTaskMem)(_\d+)?" +
                     @"|BflatLib_Arena_ScopeRecords__Take" +
                     @"|BflatLib_Arena__(Create|AllocateObjectsHere|StartObjects|OpenObjectScope|OpenObjects|OpenObjectsForBuilder)(_\d+)?" +
                     @"|RhpThrowEx|RhpFallbackFailFast|ZeroBacktrace|ZeroFrameWalk|backtrace)$")]

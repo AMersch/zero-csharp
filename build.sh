@@ -1576,7 +1576,7 @@ build_win() {
         # zero_start (win/start.c) makes them first. The later /entry wins.
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
+            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" --feature Zero.Platform.Windows=true $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
             --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
         rm -f "$WIN_BIN/$name.pdb"
     done
@@ -1837,7 +1837,7 @@ build_uefi() {
         echo "[bflat] $name -> bin/uefi/$name.efi"
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" $(bflat_flags "$name") \
+            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" --feature Zero.Platform.Windows=false $(bflat_flags "$name") \
             --ldflags "$UEFI_OBJ/start.obj $UEFI_OBJ/runtime.obj $UEFI_OBJ/machine.obj $UEFI_OBJ/stack.obj $UEFI_OBJ/zerocore.obj $UEFI_OBJ/libm.lib" \
             -o "bin/uefi/$name.efi"
         rm -f "bin/uefi/$name.pdb"

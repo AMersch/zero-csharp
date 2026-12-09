@@ -12,6 +12,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 
 namespace System.Net.Security;
@@ -228,6 +229,13 @@ internal sealed class TlsRecordLayer : IDisposable
     internal string Error;
     internal byte ErrorAlert;
 
+    /// <summary>
+    /// Why a record couldn't be sent (a NetworkStream's write timed out or
+    /// failed). The other end can't read anything sealed after it, so every
+    /// later write is dropped too.
+    /// </summary>
+    internal string WriteError;
+
     internal TlsRecordLayer(Stream inner) { _inner = inner; }
 
     internal bool Encrypting => _write != null;
@@ -314,19 +322,26 @@ internal sealed class TlsRecordLayer : IDisposable
         return true;
     }
 
-    /// <summary>Sends data as records of this type, encrypted once there is a write key.</summary>
-    internal void Write(byte contentType, ReadOnlySpan<byte> data)
+    /// <summary>
+    /// Sends data as records of this type, encrypted once there is a write key.
+    /// False if one couldn't be sent (WriteError).
+    /// </summary>
+    internal bool Write(byte contentType, ReadOnlySpan<byte> data)
     {
         do
         {
             int n = Math.Min(data.Length, MaxPlaintext);
-            WriteOne(contentType, data.Slice(0, n));
+            if (!WriteOne(contentType, data.Slice(0, n)))
+                return false;
             data = data.Slice(n);
         } while (!data.IsEmpty);
+        return true;
     }
 
-    void WriteOne(byte contentType, ReadOnlySpan<byte> data)
+    bool WriteOne(byte contentType, ReadOnlySpan<byte> data)
     {
+        if (WriteError != null)
+            return false;
         _out ??= new byte[HeaderSize + MaxPlaintext + 1 + TagSize];
         Span<byte> record;
         if (_write == null || contentType == ChangeCipherSpec)
@@ -356,16 +371,27 @@ internal sealed class TlsRecordLayer : IDisposable
         }
         FirstRecord = false;
         _inner.Write(record);
+        // A NetworkStream doesn't throw when a send fails or times out (.NET's
+        // does): the record's sequence number is used, so it must not pass as sent.
+        if (_inner is NetworkStream network && network.LastWriteError != SocketError.Success)
+        {
+            WriteError = network.LastWriteError == SocketError.TimedOut
+                ? "a record couldn't be sent in time (WriteTimeout)"
+                : "the connection broke while a record was sent";
+            return false;
+        }
+        return true;
     }
 
-    /// <summary>Sends an alert: close_notify is a warning, everything else fatal.</summary>
-    internal void SendAlert(byte description)
+    /// <summary>Sends an alert: close_notify is a warning, everything else fatal. False if it couldn't be sent.</summary>
+    internal bool SendAlert(byte description)
     {
         Span<byte> alert = stackalloc byte[2];
         alert[0] = description == TlsAlert.CloseNotify || description == TlsAlert.UserCanceled ? (byte)1 : (byte)2;
         alert[1] = description;
-        Write(Alert, alert);
+        bool sent = Write(Alert, alert);
         _inner.Flush();
+        return sent;
     }
 
     internal void Flush() => _inner.Flush();

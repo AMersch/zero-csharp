@@ -58,16 +58,17 @@ namespace System.Runtime.InteropServices
             return block;
         }
 
-        // For Marshal, whose methods aren't inlined either: Alloc from a
-        // method one call further out (3: Listed, this and Marshal's).
+        // For Marshal, whose methods aren't inlined either: Alloc from
+        // further out. frames: the calls from the program to the leak
+        // report's Add, Listed's and this one included.
 #if !WASM
         [MethodImpl(MethodImplOptions.NoInlining)]
 #endif
-        internal static void* AllocFor(nuint byteCount)
+        internal static void* AllocFor(nuint byteCount, int frames)
         {
             void* block = Allocate(byteCount);
             if (LeakReport.Enabled)
-                Listed(block, byteCount, 3);
+                Listed(block, byteCount, frames);
             return block;
         }
 
@@ -87,8 +88,9 @@ namespace System.Runtime.InteropServices
         // none of them is inlined, at any optimization, so the count holds.
         // Called only with the switch on, so a program without it pays no
         // call.
+        // Marshal's Windows blocks (LocalAlloc, CoTaskMemAlloc) use it too.
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void Listed(void* block, nuint byteCount, int frames)
+        internal static void Listed(void* block, nuint byteCount, int frames)
             => LeakReport.Add(block, LeakReport.Native, byteCount, null, frames);
 
         public static void Clear(void* ptr, nuint byteCount) => Platform.memset(ptr, 0, byteCount);

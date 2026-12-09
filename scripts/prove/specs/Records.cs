@@ -1,0 +1,135 @@
+// Business rules over records: a record class, a record struct and an
+// account whose method has a contract over its fields. A counterexample
+// names each field, and enums by name.
+
+using System;
+using System.Diagnostics.Contracts;
+
+enum Tier { Basic, Silver, Gold }
+
+sealed record Order(int Total, Tier Tier, bool Coupon);
+
+readonly record struct Parcel(int Grams, bool Express);
+
+sealed class Account
+{
+    public int Balance;
+    public int Limit;  // how far below zero it may go
+
+    // Ensures speak of the account after the call: Balance as it is then,
+    // OldValue(Balance) as it was.
+    public void Withdraw(int amount)
+    {
+        Contract.Requires(amount > 0);
+        Contract.Requires(Limit >= 0 && Balance >= -Limit);
+        Contract.Requires(amount <= (long)Balance + Limit);
+        Contract.Ensures(Balance == Contract.OldValue(Balance) - amount);
+        Contract.Ensures(Limit == Contract.OldValue(Limit));
+        Contract.Ensures(Balance >= -Limit);
+        Balance -= amount;
+    }
+}
+
+static class Pricing
+{
+    static int RawDiscount(Order o)
+    {
+        int percent = o.Tier == Tier.Gold ? 15 : o.Tier == Tier.Silver ? 10 : 0;
+        if (o.Coupon)
+            percent += 10;
+        if (o.Total >= 1000)
+            percent += 5;   // big orders
+        return percent;
+    }
+
+    // "No one gets more than 25% off": Gold, a coupon and a big order make 30.
+    [ProveFails("breaks its Ensures")]
+    static int Discount(Order o)
+    {
+        Contract.Ensures(Contract.Result<int>() <= 25);
+        return RawDiscount(o);
+    }
+
+    static int DiscountCapped(Order o)
+    {
+        Contract.Ensures(Contract.Result<int>() >= 0 && Contract.Result<int>() <= 25);
+        return Math.Min(RawDiscount(o), 25);
+    }
+
+    // A record made here keeps what it was given; `with` changes one field.
+    [Prove]
+    static bool NewOrderKeepsTotal(int total)
+        => new Order(total, Tier.Silver, true).Total == total;
+
+    [Prove]
+    static bool WithKeepsTheRest(Order o)
+    {
+        Order plain = o with { Coupon = false };
+        return plain.Total == o.Total && plain.Tier == o.Tier && !plain.Coupon;
+    }
+
+    // "Every parcel has a fee": the rules leave out exactly 1000 grams.
+    [ProveFails("breaks its Ensures")]
+    static int Fee(Parcel p)
+    {
+        Contract.Requires(p.Grams > 0);
+        Contract.Ensures(Contract.Result<int>() > 0);
+        int fee = p.Grams < 1000 ? 5 : p.Grams > 1000 && p.Grams <= 5000 ? 10 : p.Grams > 5000 ? 20 : -1;
+        return p.Express ? fee * 2 : fee;
+    }
+}
+
+// The first version of Account: Balance + Limit in int overflows, so a
+// rich account (Balance near int.MaxValue) can't withdraw at all.
+sealed class AccountV1
+{
+    public int Balance;
+    public int Limit;
+
+    public void Withdraw(int amount)
+    {
+        Contract.Requires(amount > 0 && Limit >= 0 && Balance >= -Limit);
+        Contract.Requires(amount <= Balance + Limit);
+        Balance -= amount;
+    }
+
+    [ProveFails("breaks the Requires of AccountV1::Withdraw: amount <= Balance + Limit")]
+    public static void PayRent(AccountV1 a, int rent)
+    {
+        Contract.Requires(rent > 0 && a.Limit >= 0 && a.Balance >= -a.Limit);
+        if (rent <= a.Balance)
+            a.Withdraw(rent);
+    }
+}
+
+static class Bank
+{
+    // Withdraws only what the account allows.
+    static void PayRent(Account a, int rent)
+    {
+        Contract.Requires(rent > 0);
+        Contract.Requires(a.Limit >= 0 && a.Balance >= -a.Limit);
+        Contract.Ensures(a.Balance >= -a.Limit);
+        if (rent <= a.Balance)
+            a.Withdraw(rent);
+    }
+
+    // One more than the account allows.
+    [ProveFails("breaks the Requires of Account::Withdraw")]
+    static void Overdraw(Account a)
+    {
+        Contract.Requires(a.Limit >= 0 && a.Balance >= -a.Limit && a.Balance < 1000);
+        a.Withdraw(a.Balance + a.Limit + 1);
+    }
+
+    // Without Withdraw's Ensures that Limit stays, nothing would be known
+    // of it after the call: the call may write any memory.
+    [Prove]
+    static bool LimitStays(Account a, int amount)
+    {
+        Prove.Assume(amount > 0 && a.Limit >= 0 && a.Balance >= -a.Limit && amount <= a.Balance && a.Balance < 1_000_000);
+        int limit = a.Limit;
+        a.Withdraw(amount);
+        return a.Limit == limit && a.Balance >= 0;
+    }
+}

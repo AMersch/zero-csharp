@@ -49,27 +49,38 @@
 //
 // Contracts (System.Diagnostics.Contracts, built with CONTRACTS_FULL): a
 // method that calls Contract.Requires or Ensures is proved on its own, the
-// way Code Contracts' static checker did. Its Requires are assumed, its
-// Ensures checked at each return (Contract.Result<T>() is the value
-// returned). A call to it doesn't run its body: only its contract block,
-// on the caller's arguments, so its Requires are checked at the call ("breaks
-// the Requires of X") against what the caller knows, and its Ensures are
-// all the caller learns of the result. So a requirement moves up the calls
-// to the code that reads the input. The methods with contracts in the
-// specs' assembly are proved, and every one a proof called: a proof that
-// relied on a contract which isn't proved isn't proved either. Memory after
-// such a call is anything, unless its IL and everything it calls write
-// none. Contract.Assert is checked, Assume assumed; Invariant, ForAll and
-// the rest are skipped.
+// way Code Contracts' static checker did. Its contract block runs before
+// the body, where its Requires are assumed and OldValue keeps its values,
+// and again after each return, where its Ensures must hold of the memory
+// left and of Contract.Result<T>(), the value returned. A call to it doesn't
+// run its body: the block runs before the call on the caller's arguments,
+// so its Requires are checked there ("breaks the Requires of X") against
+// what the caller knows, and again after it, so its Ensures are all the
+// caller learns. So a requirement moves up the calls to the code that
+// reads the input. The methods with contracts in the specs' assembly are
+// proved, and every one a proof called: a proof that relied on a contract
+// which isn't proved isn't proved either. Memory after such a call is
+// anything (but what its Ensures say), unless its IL and everything it
+// calls write none. Contract.Assert is checked, Assume assumed; Invariant,
+// ForAll and the rest are skipped.
 //
 // Arrays of numbers are kept as spans are: a region of their own and a
 // length, an argument any length; ldelem and stelem are checked against it,
 // new T[n] against a negative n. An array is never null here.
 //
-// What it doesn't do: floats, structs (but spans), arrays of anything but
-// numbers, fields, instance methods (but a span's own), generic types (but
-// Span<T>). A spec that reaches one is reported as skipped, with what
-// stopped it.
+// Structs and classes (records too, C#'s and F#'s) whose fields hold
+// numbers, bools, chars, enums and structs of those: a struct's value is
+// its bytes as one bit-vector, an object is memory of its own with its
+// fields one after another (new runs its constructor there). An argument
+// of a class type, `this` included, is any object, never null; a field of
+// null fails. Instance methods are called when no override can stand in
+// for them (not virtual, or sealed). A counterexample shows each field,
+// and an enum by its name.
+//
+// What it doesn't do: floats, fields holding strings, arrays or other
+// objects, arrays of anything but numbers, virtual calls, generic types
+// (but Span<T>). A spec that reaches one is reported as skipped, with
+// what stopped it.
 //
 // Usage: dotnet Prove.dll <z3> <assembly.dll> ...   (the last one holds the
 // specs). Exit code 1 if a spec fails or is skipped. PROVE_ONLY names one
@@ -77,6 +88,7 @@
 
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.Numerics;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
@@ -295,8 +307,13 @@ sealed class World
     // from another assembly names the field through a MemberReference.
     public readonly HashSet<string> StoredStatics = new();
 
-    // Enum types by name, with their underlying type ("Int32").
+    // Enum types by name, with their underlying type ("Int32"), and the
+    // names of their values (for counterexamples).
     public readonly Dictionary<string, string> Enums = new();
+    public readonly Dictionary<string, Dictionary<ulong, string>> EnumNames = new();
+
+    // Every type the assemblies define, by name; null for a name two define.
+    public readonly Dictionary<string, (Module M, TypeDefinitionHandle H)?> Types = new();
 
     public World(List<Module> modules)
     {
@@ -304,15 +321,33 @@ sealed class World
         foreach (Module m in modules)
             foreach (var th in m.R.TypeDefinitions)
             {
+                string name = m.TypeName(th);
+                if (!Types.TryAdd(name, (m, th)))
+                    Types[name] = null;
                 var td = m.R.GetTypeDefinition(th);
                 if (td.BaseType.IsNil || m.TypeName(td.BaseType) != "System.Enum")
                     continue;
+                var names = new Dictionary<ulong, string>();
                 foreach (var fh in td.GetFields())
                 {
                     var fd = m.R.GetFieldDefinition(fh);
                     if (m.R.GetString(fd.Name) == "value__")
-                        Enums.TryAdd(m.TypeName(th), fd.DecodeSignature(new TypeText(m), null));
+                        Enums.TryAdd(name, fd.DecodeSignature(new TypeText(m), null));
+                    else if (!fd.GetDefaultValue().IsNil)
+                    {
+                        var c = m.R.GetConstant(fd.GetDefaultValue());
+                        var blob = m.R.GetBlobReader(c.Value);
+                        ulong v = c.TypeCode switch
+                        {
+                            ConstantTypeCode.SByte => (ulong)blob.ReadSByte(), ConstantTypeCode.Byte => blob.ReadByte(),
+                            ConstantTypeCode.Int16 => (ulong)blob.ReadInt16(), ConstantTypeCode.UInt16 => blob.ReadUInt16(),
+                            ConstantTypeCode.Int32 => (ulong)blob.ReadInt32(), ConstantTypeCode.UInt32 => blob.ReadUInt32(),
+                            ConstantTypeCode.Int64 => (ulong)blob.ReadInt64(), _ => blob.ReadUInt64(),
+                        };
+                        names.TryAdd(v, m.R.GetString(fd.Name));
+                    }
                 }
+                EnumNames.TryAdd(name, names);
             }
         foreach (Module m in modules)
             foreach (var h in m.R.MethodDefinitions)
@@ -444,7 +479,14 @@ sealed record Cond(string Smt, bool? K)
 sealed record Slot(int StackWidth, int Bits, bool Signed, char Kind = 's', int ElemBytes = 0)
 {
     public string Why { get; init; }   // the type, for a slot the check can't model
+    // The struct, class or enum it holds, by name (fields and names in
+    // counterexamples); a class's slot is a ref ('r') to its object.
+    public string Type { get; init; }
 }
+
+// A struct's or a class's fields: each at its byte offset, as the slot it
+// is kept in. A struct's value is its bytes (Size of them) as one number.
+sealed record Layout(string Type, int Size, bool IsValueType, List<(string Name, int Offset, Slot Slot)> Fields);
 
 sealed class Smt
 {
@@ -639,12 +681,26 @@ sealed class Frame
     public Slot[] ArgSlots, LocalSlots;
     public int[] ArgRegion, LocalRegion;
     public string[] TypeArgs;
-    // A call to a method with contracts runs only its contract block (up to
-    // BlockEnd) from CallSite: its Requires are checked there, its Ensures
-    // assumed about Result, the value it returns.
-    public string CallSite;
+    // A method with contracts: how this run treats them (null for one
+    // without). A pass at a call site, or the one after a return, runs
+    // only the contract block, up to BlockEnd.
+    public Pass Pass;
     public int BlockEnd;
-    public Val Result;
+}
+
+// The contract block runs before a method's body (Requires hold, OldValue
+// keeps its values) and again after it returns (Ensures hold of the memory
+// it leaves, OldValue gives the kept values). At a call site (CallSite set)
+// both passes stand for the body, which doesn't run: the caller must meet
+// Requires and learns Ensures. In the method's own proof the body runs
+// between them: Requires are assumed and Ensures must hold (Where).
+sealed class Pass
+{
+    public bool After;
+    public string CallSite, Where;
+    public Val Result;  // Contract.Result<T>(): the value returned
+    public readonly Dictionary<int, Val> Old = new();
+    public bool BlockOnly => CallSite is not null || After;
 }
 
 sealed record Return(Cond Path, Val Value, ImmutableDictionary<int, string> Mem);
@@ -661,14 +717,14 @@ sealed class Proof(World world, int nativeWidth)
     readonly Stack<string> _calls = new();
     readonly List<Region> _regions = new();
     readonly List<(string Name, int ElemBytes)> _spanInputs = new();
+    readonly List<(string Name, Layout Layout)> _objectInputs = new();
     string _z3;
 
     public void RunSpec(Module m, MethodDefinitionHandle h, string z3)
     {
         _z3 = z3;
         var md = m.R.GetMethodDefinition(h);
-        if (!md.Attributes.HasFlag(MethodAttributes.Static))
-            throw new Unsupported("a spec must be static");
+        bool instance = !md.Attributes.HasFlag(MethodAttributes.Static);
         var sig = md.DecodeSignature(new TypeText(m), null);
         string where = m.TypeName(md.GetDeclaringType()) + "::" + m.R.GetString(md.Name);
         // A method with a contract is checked against it; a spec without one
@@ -679,11 +735,16 @@ sealed class Proof(World world, int nativeWidth)
         bool returnsBool = sig.ReturnType == "Boolean" && !contracted;
         var names = md.GetParameters().Select(p => m.R.GetParameter(p)).Where(p => p.SequenceNumber > 0)
             .OrderBy(p => p.SequenceNumber).Select(p => m.R.GetString(p.Name)).ToList();
-        var args = new Val[sig.ParameterTypes.Length];
+        // An instance method's object (or struct) is an input too: `this`,
+        // any fields, never null.
+        string owner = m.TypeName(md.GetDeclaringType());
+        if (instance)
+            names.Insert(0, "this");
+        var args = new Val[sig.ParameterTypes.Length + (instance ? 1 : 0)];
         var mem = ImmutableDictionary<int, string>.Empty;
         for (int i = 0; i < args.Length; i++)
         {
-            Slot slot = SlotOf(sig.ParameterTypes[i]);
+            Slot slot = instance && i == 0 ? new Slot(0, 0, false, 'r') { Type = owner } : SlotOf(sig.ParameterTypes[i - (instance ? 1 : 0)]);
             string name = i < names.Count ? names[i] : "a" + i;
             // In SMT the inputs are in_<name>: a spec's parameter could be called
             // t0 (a name made here) or "and".
@@ -700,10 +761,20 @@ sealed class Proof(World world, int nativeWidth)
                 args[i] = new("span", 0, null, Span: new(_regions.Count - 1, Smt.Const(0, 64), len, slot.ElemBytes));
                 continue;
             }
+            if (slot.Kind == 'r' && slot.Type is not null)
+            {
+                // An object: any fields, never null, in memory of its own.
+                Layout l = LayoutOf(slot.Type);
+                _regions.Add(new(name, Smt.Const((ulong)l.Size, 64)));
+                mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
+                _objectInputs.Add((name, l));
+                args[i] = new("object", 0, null, Ref: new(_regions.Count - 1, Smt.Const(0, 64)));
+                continue;
+            }
             if (slot.Kind != 's')
-                throw new Unsupported("a spec argument of type " + sig.ParameterTypes[i]);
+                throw new Unsupported("a spec argument of type " + sig.ParameterTypes[i - (instance ? 1 : 0)]);
             Val v;
-            if (sig.ParameterTypes[i] == "Boolean")
+            if (slot.Type == "Boolean")
             {
                 // A bool is 0 or 1, at the stack's 32 bits.
                 v = _s.Fresh(name, 32);
@@ -717,26 +788,25 @@ sealed class Proof(World world, int nativeWidth)
             }
             args[i] = v;
         }
-        var rets = Run(self, args, [], Cond.True, mem);
+        var pass = contracted ? new Pass { Where = where, Result = FreshResult(sig.ReturnType) } : null;
+        var rets = Run(self, args, [], Cond.True, mem, pass);
         foreach (var ret in rets)
         {
             if (returnsBool)
-            {
                 _obligations.Add(new(ret.Path, _s.NonZero(ret.Value), "returns false", where));
-                continue;
-            }
             if (!contracted)
                 continue;
-            // Each Ensures, of the value this return gives.
-            Cond path = _root.Result is null ? ret.Path : _s.And(ret.Path, _s.Compare("=", _root.Result, ret.Value));
-            foreach (var (holds, what) in _ensures)
-                _obligations.Add(new(path, holds, what, where));
+            // The contract block again, after this return: its Ensures, of
+            // the value returned and the memory left.
+            pass.After = true;
+            Cond path = pass.Result is null ? ret.Path : _s.And(ret.Path, _s.Compare("=", pass.Result, ret.Value));
+            Run(self, args, [], path, ret.Mem, pass);
         }
     }
 
     // Runs a method on these arguments, under this path and memory; returns
     // each way it returns.
-    List<Return> Run(MethodRef method, Val[] args, string[] typeArgs, Cond entry, ImmutableDictionary<int, string> mem, string callSite = null)
+    List<Return> Run(MethodRef method, Val[] args, string[] typeArgs, Cond entry, ImmutableDictionary<int, string> mem, Pass pass = null)
     {
         if (_calls.Count > MaxDepth)
             throw new Unsupported("calls nest too deep (recursion?) in " + method.Key);
@@ -752,16 +822,18 @@ sealed class Proof(World world, int nativeWidth)
         var body = m.Pe.GetMethodBody(md.RelativeVirtualAddress);
         if (body.ExceptionRegions.Length > 0)
             throw new Unsupported("try blocks in " + method.Key);
-        var f = new Frame { Method = method, Il = body.GetILReader(), TypeArgs = typeArgs, CallSite = callSite };
-        if (_calls.Count == 0)
-            _root = f;
-        if (callSite is not null)
+        var f = new Frame { Method = method, Il = body.GetILReader(), TypeArgs = typeArgs, Pass = pass };
+        if (pass is { BlockOnly: true })
             f.BlockEnd = Contracts(method).BlockEnd;
         f.LocalSlots = body.LocalSignature.IsNil ? []
             : m.R.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(new TypeText(m), null)
                 .Select(t => TrySlotOf(Subst(t, typeArgs)) ?? new Slot(-1, -1, false, 'x') { Why = Subst(t, typeArgs) }).ToArray();
         var sig = md.DecodeSignature(new TypeText(m), null);
         f.ArgSlots = sig.ParameterTypes.Select(t => SlotOf(Subst(t, typeArgs))).ToArray();
+        // An instance method's argument 0 is `this`: a ref to the object, or
+        // to the struct.
+        if ((md.Attributes & MethodAttributes.Static) == 0)
+            f.ArgSlots = [new Slot(0, 0, false, 'r') { Type = m.TypeName(md.GetDeclaringType()) }, .. f.ArgSlots];
 
         // Arguments and locals whose address is taken live in memory of their own.
         f.ArgRegion = Enumerable.Repeat(-1, f.ArgSlots.Length).ToArray();
@@ -804,10 +876,10 @@ sealed class Proof(World world, int nativeWidth)
             // Assume) unrolls on paths Z3 can rule out: ask now and then.
             if (n % 16 == 0 && !Feasible(st.Path))
                 continue;
-            if (f.CallSite is not null && pc >= f.BlockEnd)
+            if (f.Pass is { BlockOnly: true } && pc >= f.BlockEnd)
             {
                 // The end of the contract block: the method returns its Result.
-                rets.Add(new(st.Path, sig.ReturnType == "Void" ? null : ResultOf(f, Subst(sig.ReturnType, typeArgs)), st.Mem));
+                rets.Add(new(st.Path, f.Pass.Result, st.Mem));
                 continue;
             }
             if (n > Limit)
@@ -1081,23 +1153,18 @@ sealed class Proof(World world, int nativeWidth)
         return mem;
     }
 
-    // Contract.Result<T>() of a run: a value of its own, made on first use.
+    // A value for Contract.Result<T>(), or null for a method that returns
+    // nothing or something Result can't stand for.
     int _results;
-    Val ResultOf(Frame f, string type)
+    Val FreshResult(string type)
     {
-        if (f.Result is not null)
-            return f.Result;
-        Slot slot = SlotOf(type);
-        if (slot.Kind != 's')
-            throw new Unsupported("Contract.Result of type " + type);
-        return f.Result = _s.Resize(_s.Fresh($"result{_results++}", slot.Bits), slot.StackWidth, slot.Signed);
+        if (type == "Void" || TrySlotOf(type) is not { Kind: 's' } slot)
+            return null;
+        return _s.Resize(_s.Fresh($"result{_results++}", slot.Bits), slot.StackWidth, slot.Signed);
     }
 
-    // The methods whose contracts a proof took on trust (it called them),
-    // and the root's Ensures, checked at each of its returns.
+    // The methods whose contracts a proof took on trust (it called them).
     public readonly SortedSet<string> Relies = new();
-    readonly List<(Cond Holds, string What)> _ensures = new();
-    Frame _root;
 
     // The text of a string literal the IL pushed (a contract's expression
     // or message), or null.
@@ -1119,37 +1186,55 @@ sealed class Proof(World world, int nativeWidth)
                 string message = count > 1 ? TextOf(a[1]) : null, expression = count > 2 ? TextOf(a[2]) : null;
                 Cond c = _s.NonZero(a[0]);
                 string text = string.Join(": ", new[] { expression, message }.Where(x => x is not null));
+                Pass pass = f.Pass;
                 if (name == "Assert")
                     Oblige(st, c, "fails a Contract.Assert" + (text.Length > 0 ? ": " + text : ""), f.Method, pc);
-                else if (name == "Requires" && f.CallSite is not null)
+                else if (name == "Assume")
+                    st.Path = _s.And(st.Path, c);
+                else if (pass is null)
+                    throw new Unsupported("Contract.Requires in " + Short(f.Method.Key) + " outside its contract block");
+                else if (pass.After)
+                    ;  // met before the body
+                else if (pass.CallSite is not null)
                 {
                     // Checked where it is called, against what the caller knows.
                     if (st.Path.K != false && c.K != true)
-                        _obligations.Add(new(st.Path, c, $"breaks the Requires of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), f.CallSite));
+                        _obligations.Add(new(st.Path, c, $"breaks the Requires of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), pass.CallSite));
                 }
-                else if (name == "Requires" && f != _root)
-                    throw new Unsupported("Contract.Requires in " + Short(f.Method.Key) + " outside its contract block");
                 else
-                    st.Path = _s.And(st.Path, c);  // the method's own Requires, or an Assume
+                    st.Path = _s.And(st.Path, c);  // the method's own Requires
                 return true;
             }
             case "Ensures":
             {
                 string message = count > 1 ? TextOf(Pop()) : null;
                 Cond c = _s.NonZero(Pop());
-                if (f.CallSite is not null)
+                Pass pass = f.Pass ?? throw new Unsupported("Contract.Ensures in " + Short(f.Method.Key) + " outside its contract block");
+                if (!pass.After)
+                    return true;  // holds after the body
+                if (pass.CallSite is not null)
                     st.Path = _s.And(st.Path, c);  // the caller may rely on it
-                else if (f == _root)
-                    _ensures.Add((_s.Or(_s.Not(st.Path), c), $"breaks its Ensures{(message is null ? "" : ": " + message)} (IL_{pc:x4})"));
-                else
-                    throw new Unsupported("Contract.Ensures in " + Short(f.Method.Key) + " outside its contract block");
+                else if (st.Path.K != false && c.K != true)
+                    _obligations.Add(new(st.Path, c, $"breaks its Ensures{(message is null ? "" : ": " + message)} (IL_{pc:x4})", pass.Where));
                 return true;
             }
             case "Result":
-                stack.Add(ResultOf(f, Subst(ReturnType(f.Method), f.TypeArgs)));
+                stack.Add(f.Pass?.Result ?? throw new Unsupported("Contract.Result of " + Short(f.Method.Key) + ", of a type it can't stand for"));
                 return true;
             case "OldValue":
-                return true;  // the contract block runs first: its values are the old ones
+            {
+                Pass pass = f.Pass ?? throw new Unsupported("Contract.OldValue outside a contract block");
+                if (!pass.After)
+                    pass.Old[pc] = stack[^1];
+                else if (pass.Old.TryGetValue(pc, out Val old))
+                {
+                    stack.RemoveAt(stack.Count - 1);
+                    stack.Add(old);
+                }
+                else
+                    throw new Unsupported("Contract.OldValue on a path the first pass didn't take");
+                return true;
+            }
             case "EndContractBlock":
                 return true;
         }
@@ -1330,6 +1415,69 @@ sealed class Proof(World world, int nativeWidth)
         try { return SlotOf(type); } catch (Unsupported) { return null; }
     }
 
+    // The fields of a struct or class the assemblies define, laid out one
+    // after another (a base class's first), without padding: only the
+    // prover reads this layout, through ldfld, stfld and ldflda. Fields
+    // hold numbers, bools, chars, enums and structs of those.
+    readonly Dictionary<string, Layout> _layouts = new();
+    Layout LayoutOf(string type)
+    {
+        if (_layouts.TryGetValue(type, out Layout known))
+            return known ?? throw new Unsupported("a struct that holds itself: " + type);
+        if (!world.Types.TryGetValue(type, out var def))
+            throw new Unsupported("a value of type " + type);
+        if (def is not var (m, h))
+            throw new Unsupported("type " + type + ", which two assemblies define");
+        var td = m.R.GetTypeDefinition(h);
+        if (td.GetGenericParameters().Count > 0)
+            throw new Unsupported("generic type " + type);
+        if ((td.Attributes & TypeAttributes.LayoutMask) == TypeAttributes.ExplicitLayout)
+            throw new Unsupported("explicit layout of " + type);
+        string baseType = td.BaseType.IsNil ? null : m.TypeName(td.BaseType);
+        bool isValue = baseType == "System.ValueType";
+        _layouts[type] = null;
+        try { return _layouts[type] = Lay(m, td, type, baseType, isValue); }
+        catch (Unsupported) { _layouts.Remove(type); throw; }
+    }
+
+    Layout Lay(Module m, TypeDefinition td, string type, string baseType, bool isValue)
+    {
+        var fields = new List<(string, int, Slot)>();
+        int size = 0;
+        if (!isValue && baseType is not null and not "System.Object")
+        {
+            Layout b = LayoutOf(baseType);
+            fields.AddRange(b.Fields);
+            size = b.Size;
+        }
+        foreach (var fh in td.GetFields())
+        {
+            var fd = m.R.GetFieldDefinition(fh);
+            if ((fd.Attributes & FieldAttributes.Static) != 0)
+                continue;
+            string ft = fd.DecodeSignature(new TypeText(m), null);
+            Slot slot = SlotOf(ft);
+            if (slot.Kind != 's')
+                throw new Unsupported($"field {m.R.GetString(fd.Name)} of {type}, of type {ft}");
+            fields.Add((m.R.GetString(fd.Name), size, slot));
+            size += slot.Bits / 8;
+        }
+        return new(type, Math.Max(size, isValue ? 1 : 0), isValue, fields);
+    }
+
+    // The field a ldfld, stfld or ldflda names: its layout and place.
+    (Layout Of, int Offset, Slot Slot) Field(Module m, int token)
+    {
+        string full = FieldName(m, token);
+        int at = full.LastIndexOf("::", StringComparison.Ordinal);
+        Layout l = LayoutOf(full[..at]);
+        string name = full[(at + 2)..];
+        foreach (var fl in l.Fields)
+            if (fl.Name == name)
+                return (l, fl.Offset, fl.Slot);
+        throw new Unsupported("field " + full);
+    }
+
     Slot SlotOf(string type)
     {
         if (type.EndsWith('&'))
@@ -1342,8 +1490,16 @@ sealed class Proof(World world, int nativeWidth)
         if (type.StartsWith("System.Span`1<", StringComparison.Ordinal) || type.StartsWith("System.ReadOnlySpan`1<", StringComparison.Ordinal))
             return new(0, 0, false, 'S', SizeOf(type[(type.IndexOf('<') + 1)..^1]));
         if (world.Enums.TryGetValue(type, out string underlying))
-            type = underlying;
-        return ScalarSlot(Primitive(type));
+            return ScalarSlot(Primitive(underlying)) with { Type = type };
+        string p = Primitive(type);
+        if (p == "Boolean")
+            return ScalarSlot(p) with { Type = "Boolean" };
+        if (p is "Boolean" or "Byte" or "SByte" or "Char" or "UInt16" or "Int16" or "Int32" or "UInt32" or "Int64"
+            or "UInt64" or "IntPtr" or "UIntPtr" || p.EndsWith('*'))
+            return ScalarSlot(p);
+        Layout l = LayoutOf(type);
+        // A struct: its bytes as one number. A class: a ref to its object.
+        return l.IsValueType ? new Slot(8 * l.Size, 8 * l.Size, false) { Type = type } : new Slot(0, 0, false, 'r') { Type = type };
     }
 
     // "System.Int32" (a type token) and "Int32" (a signature) alike.
@@ -1358,7 +1514,7 @@ sealed class Proof(World world, int nativeWidth)
         "Int64" or "UInt64" or "Double" => 8,
         "IntPtr" or "UIntPtr" => nativeWidth / 8,
         var t when t.EndsWith('*') => nativeWidth / 8,
-        var t => throw new Unsupported("the size of " + t),
+        var t => SlotOf(t) is { Kind: 's' } slot ? slot.Bits / 8 : throw new Unsupported("the size of " + t),
     };
 
     Slot ScalarSlot(string type) => type switch
@@ -1513,6 +1669,56 @@ sealed class Proof(World world, int nativeWidth)
         }
 
         Slot TypeSlot(int token) => SlotOf(Subst(m.TypeName(MetadataTokens.EntityHandle(token)), f.TypeArgs));
+
+        // A call's arguments, popped: room for `this` first when skip is 1.
+        Val[] PopArgs(Callee callee, string[] methodArgs, int skip)
+        {
+            var cargs = new Val[skip + callee.Sig.ParameterTypes.Length];
+            for (int i = cargs.Length - 1; i >= skip; i--)
+                cargs[i] = StoreTo(Pop(), SlotOf(Subst(callee.Sig.ParameterTypes[i - skip], methodArgs)));
+            return cargs;
+        }
+
+        // Runs a callee (its body, or its contract block when it has one) and
+        // joins its returns; false when every path through it fails.
+        bool Invoke(Callee callee, Val[] cargs, string[] methodArgs, out Val result)
+        {
+            List<Return> crets;
+            if (Contracts(callee.Def).Has)
+            {
+                // Its contract, not its body (that is proved on its own): the
+                // block before (Requires), the memory it may change, the
+                // block after (Ensures).
+                Relies.Add(callee.Def.Key);
+                var pass = new Pass { CallSite = Where(method, pc), Result = FreshResult(Subst(callee.Sig.ReturnType, methodArgs)) };
+                var before = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem, pass);
+                if (before.Count == 0)
+                {
+                    result = null;
+                    return false;
+                }
+                Cond path = before.Aggregate(Cond.False, (c, b) => _s.Or(c, b.Path));
+                var mem0 = before.Skip(1).Aggregate(before[0].Mem, (mm, b) => MergeMem(b.Path, b.Mem, mm));
+                pass.After = true;
+                crets = Run(callee.Def, cargs, methodArgs, path, WritesMemory(callee.Def) ? Havoc(mem0) : mem0, pass);
+            }
+            else
+                crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem);
+            result = null;
+            if (crets.Count == 0)
+                return false; // every path through it fails, and is reported
+            Cond reached = Cond.False;
+            ImmutableDictionary<int, string> mem = null;
+            foreach (var ret in crets)
+            {
+                reached = _s.Or(reached, ret.Path);
+                result = result is null || ret.Value is null ? ret.Value : MergeVal(ret.Path, ret.Value, result);
+                mem = mem is null ? ret.Mem : MergeMem(ret.Path, ret.Mem, mem);
+            }
+            st.Path = reached;
+            st.Mem = mem;
+            return true;
+        }
 
         // An array's element: the index (int32, sign-extended, or native
         // int) is checked against its length, as .NET throws.
@@ -1786,29 +1992,33 @@ sealed class Proof(World world, int nativeWidth)
             {
                 var callee = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
                 string key = callee.Key;
-                // Only an exception thrown at once: that path fails whatever its
-                // constructor does. Constructors aren't run, so any other
-                // object (or exception kept for later) isn't modeled.
+                // An exception thrown at once: that path fails whatever its
+                // constructor does, so it isn't run.
                 var peek = r;
-                if (!key.Contains("Exception::.ctor") || peek.RemainingBytes == 0 || peek.ReadByte() != (byte)ILOpCode.Throw)
+                if (key.Contains("Exception::.ctor") && peek.RemainingBytes > 0 && peek.ReadByte() == (byte)ILOpCode.Throw)
+                {
+                    int argc = callee.Sig.ParameterTypes.Length;
+                    for (int i = 0; i < argc; i++) Pop();
+                    Push(new Val("exception", 0, null));
+                    Next(); return;
+                }
+                if (callee.Def is null || callee.TypeArgs.Length > 0)
                     throw new Unsupported("new " + Short(key));
-                int argc = callee.Sig.ParameterTypes.Length;
-                for (int i = 0; i < argc; i++) Pop();
-                Push(new Val("exception", 0, null));
+                // A new object (or struct) in memory of its own, zero, made
+                // by running its constructor on it.
+                string type = key[..key.IndexOf("::", StringComparison.Ordinal)];
+                Layout l = LayoutOf(type);
+                var cargs = PopArgs(callee, [], 1);
+                _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64)));
+                int region = _regions.Count - 1;
+                st.Mem = st.Mem.SetItem(region, ZeroMem());
+                cargs[0] = new("object", 0, null, Ref: new(region, Smt.Const(0, 64)));
+                if (!Invoke(callee, cargs, [], out _))
+                    return;
+                Push(l.IsValueType ? LoadMem(st.Mem, new(region, Smt.Const(0, 64)), l.Size) : cargs[0]);
                 Next(); return;
             }
-            case ILOpCode.Callvirt:
-            {
-                // Only a string's own members, which Special handles.
-                var callee = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
-                if (Special(callee, [], [], st, f, pc, out bool dies))
-                {
-                    if (!dies) Next();
-                    return;
-                }
-                throw new Unsupported("a virtual call to " + Short(callee.Key));
-            }
-            case ILOpCode.Call:
+            case ILOpCode.Call or ILOpCode.Callvirt:
             {
                 var callee = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
                 string[] typeArgs = callee.TypeArgs.Select(t => Subst(t, f.TypeArgs)).ToArray();
@@ -1821,46 +2031,61 @@ sealed class Proof(World world, int nativeWidth)
                 string key = callee.Key;
                 if (callee.Def is null)
                     throw new Unsupported("a call to " + key + ", not in the assemblies given");
-                if (callee.HasThis)
-                    throw new Unsupported("a call to instance method " + Short(key));
                 if (typeArgs.Length > 0)
                     throw new Unsupported("a member of a generic type: " + Short(key));
-                var cargs = new Val[callee.Sig.ParameterTypes.Length];
-                for (int i = cargs.Length - 1; i >= 0; i--)
-                    cargs[i] = StoreTo(Pop(), SlotOf(Subst(callee.Sig.ParameterTypes[i], methodArgs)));
-                List<Return> crets;
-                if (Contracts(callee.Def).Has)
-                {
-                    // Its contract, not its body: checked on its own.
-                    Relies.Add(callee.Def.Key);
-                    var before = st.Mem;
-                    crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem, Where(method, pc));
-                    if (WritesMemory(callee.Def))
-                        crets = crets.Select(c => c with { Mem = Havoc(before) }).ToList();
-                }
-                else
-                    crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem);
-                if (crets.Count == 0)
-                    return; // every path through it fails, and is reported
-                Cond reached = Cond.False;
-                Val result = null;
-                ImmutableDictionary<int, string> mem = null;
-                foreach (var ret in crets)
-                {
-                    reached = _s.Or(reached, ret.Path);
-                    result = result is null || ret.Value is null ? ret.Value : MergeVal(ret.Path, ret.Value, result);
-                    mem = mem is null ? ret.Mem : MergeMem(ret.Path, ret.Mem, mem);
-                }
-                st.Path = reached;
-                st.Mem = mem;
+                if (code == ILOpCode.Callvirt && Overridable(callee.Def))
+                    throw new Unsupported("a virtual call to " + Short(key));
+                var cargs = PopArgs(callee, methodArgs, callee.HasThis ? 1 : 0);
+                if (callee.HasThis)
+                    cargs[0] = Pop().Ref is { } self ? new("this", 0, null, Ref: self) : throw new Unsupported("a call on something not an object");
+                if (!Invoke(callee, cargs, methodArgs, out Val result))
+                    return;
                 string returns = Subst(callee.Sig.ReturnType, methodArgs);
                 if (returns != "Void")
                     Push(StoreTo(result, SlotOf(returns)));
                 Next(); return;
             }
+            case ILOpCode.Ldfld or ILOpCode.Ldflda or ILOpCode.Stfld:
+            {
+                var (l, offset, slot) = Field(m, r.ReadInt32());
+                Val v = code == ILOpCode.Stfld ? StoreTo(Pop(), slot) : null;
+                Val o = Pop();
+                if (o.Ref is not { } at)
+                {
+                    // A struct's value: its field is some of its bits.
+                    if (code != ILOpCode.Ldfld || !l.IsValueType || o.Width != 8 * l.Size)
+                        throw new Unsupported($"a field of something not an object ({l.Type})");
+                    Val bits = _s.Name($"((_ extract {8 * offset + slot.Bits - 1} {8 * offset}) {o.Smt})", slot.Bits);
+                    Push(_s.Resize(bits, slot.StackWidth, slot.Signed));
+                    Next(); return;
+                }
+                if (at.Mem == EmptyRegion())
+                {
+                    Oblige(st, Cond.False, "uses a field of null", method, pc);
+                    return;
+                }
+                var field = new RefV(at.Mem, _s.Binary("bvadd", at.Offset, Smt.Const((ulong)offset, 64)));
+                if (code == ILOpCode.Ldflda)
+                    Push(new("ref", 0, null, Ref: field));
+                else if (code == ILOpCode.Ldfld)
+                    Push(Load(st, field, slot, f, pc));
+                else
+                    Store(st, field, v, slot.Bits / 8, f, pc);
+                Next(); return;
+            }
             default:
                 throw new Unsupported($"IL {code} in {Short(method.Key)}");
         }
+    }
+
+    // Could a virtual call land somewhere else (an override)?
+    static bool Overridable(MethodRef method)
+    {
+        var md = method.M.R.GetMethodDefinition(method.H);
+        if ((md.Attributes & MethodAttributes.Virtual) == 0 || (md.Attributes & MethodAttributes.Final) != 0)
+            return false;
+        var td = method.M.R.GetTypeDefinition(md.GetDeclaringType());
+        return (td.Attributes & TypeAttributes.Sealed) == 0;
     }
 
     static Val Use(Val v) => v.Width < 0 ? throw new Unsupported("a local of type " + v.Smt["unsupported: ".Length..]) : v;
@@ -1921,6 +2146,11 @@ sealed class Proof(World world, int nativeWidth)
         {
             Oblige(st, Cond.False, key.Contains("::Fail(") ? "calls Debug.Fail" : "calls FailFast", method, pc);
             dies = true;
+            return true;
+        }
+        if (key == "System.Object::.ctor()Void")
+        {
+            Pop();
             return true;
         }
         if (key.StartsWith(ContractType, StringComparison.Ordinal))
@@ -2102,7 +2332,8 @@ sealed class Proof(World world, int nativeWidth)
         sb.Append(_s.Defs);
         // Span arguments: their length and first bytes.
         string inputs = string.Join(" ", _inputs.Select(i => i.Name).Concat(_spanInputs.SelectMany(sp =>
-            new[] { sp.Name + "_len" }.Concat(Enumerable.Range(0, 16).Select(k => $"({sp.Name}_mem (_ bv{k} 64))")))));
+            new[] { sp.Name + "_len" }.Concat(Enumerable.Range(0, 16).Select(k => $"({sp.Name}_mem (_ bv{k} 64))"))))
+            .Concat(_objectInputs.SelectMany(o => Enumerable.Range(0, o.Layout.Size).Select(k => $"({o.Name}_mem (_ bv{k} 64))"))));
         for (int i = 0; i < _obligations.Count; i++)
         {
             var o = _obligations[i];
@@ -2177,13 +2408,19 @@ sealed class Proof(World world, int nativeWidth)
             string lit = model[start..end].Trim();
             // z3 writes #x.. or #b..; (_ bvN W) is valid SMT-LIB too. Anything
             // else is shown as z3 wrote it rather than guessed.
-            ulong k;
-            if (lit.StartsWith("#x")) k = Convert.ToUInt64(lit[2..], 16);
-            else if (lit.StartsWith("#b")) k = Convert.ToUInt64(lit[2..], 2);
-            else if (lit.StartsWith("(_ bv") && ulong.TryParse(lit[5..].Split(' ')[0], out k)) { }
-            else { parts.Add($"{name[3..]} = {lit}"); continue; }
-            string dec = slot.Signed ? Smt.Sx(k, bits).ToString() : k.ToString();
-            parts.Add($"{name[3..]} = {dec} (0x{k:X})");
+            if (Literal(lit) is not BigInteger k) { parts.Add($"{name[3..]} = {lit}"); continue; }
+            string shown = slot.Type is null ? $"{(slot.Signed ? Smt.Sx((ulong)k, bits) : (ulong)k)} (0x{(ulong)k:X})" : Shown(k, slot with { Bits = bits });
+            parts.Add($"{name[3..]} = {shown}");
+        }
+        foreach (var (name, layout) in _objectInputs)
+        {
+            BigInteger v = 0;
+            for (int k = layout.Size - 1; k >= 0; k--)
+            {
+                var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem \(_ bv{k} 64\)\) #x([0-9a-f]+)\)");
+                v = (v << 8) | (b.Success ? Convert.ToByte(b.Groups[1].Value, 16) : 0);
+            }
+            parts.Add($"{name[3..]} = {Shown(v, new Slot(0, 8 * layout.Size, false) { Type = layout.Type })}");
         }
         foreach (var (name, elem) in _spanInputs)
         {
@@ -2199,5 +2436,34 @@ sealed class Proof(World world, int nativeWidth)
             parts.Add($"{name[3..]} = {n} items [{string.Join(" ", bytes)}{(n * elem > 16 ? " ..." : "")}]");
         }
         return parts.Count == 0 ? model.Trim() : string.Join(", ", parts);
+    }
+
+    // A field as its code names it: C#'s <Total>k__BackingField and F#'s
+    // Total@ are Total.
+    static string FieldShown(string name)
+        => name.StartsWith('<') && name.IndexOf('>') is > 0 and int end ? name[1..end] : name.TrimEnd('@');
+
+    static BigInteger? Literal(string lit)
+    {
+        if (lit.StartsWith("#x")) return BigInteger.Parse("0" + lit[2..], System.Globalization.NumberStyles.HexNumber);
+        if (lit.StartsWith("#b")) return lit[2..].Aggregate(BigInteger.Zero, (v, c) => (v << 1) | (c - '0'));
+        if (lit.StartsWith("(_ bv") && BigInteger.TryParse(lit[5..].Split(' ')[0], out BigInteger k)) return k;
+        return null;
+    }
+
+    // A value as its type has it: a bool, an enum's name, a struct's or
+    // object's fields.
+    string Shown(BigInteger v, Slot slot)
+    {
+        if (slot.Type == "Boolean")
+            return v.IsZero ? "false" : "true";
+        if (slot.Type is { } t && world.EnumNames.TryGetValue(t, out var names))
+            return names.TryGetValue((ulong)v, out string n) ? $"{n} ({v})" : v.ToString();
+        if (slot.Type is { } lt && _layouts.TryGetValue(lt, out Layout l) && l is not null)
+            return "{ " + string.Join(", ", l.Fields.Select(fl =>
+                $"{FieldShown(fl.Name)} = {Shown((v >> (8 * fl.Offset)) & ((BigInteger.One << fl.Slot.Bits) - 1), fl.Slot)}")) + " }";
+        if (slot.Signed && slot.Bits > 0 && v >= BigInteger.One << (slot.Bits - 1))
+            v -= BigInteger.One << slot.Bits;
+        return v.ToString();
     }
 }

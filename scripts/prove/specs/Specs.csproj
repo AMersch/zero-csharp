@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="Specs.cs" />
     <Compile Include="Contracts.cs" />
+    <Compile Include="Records.cs" />
     <ProjectReference Include="../../../zerocore/ZeroCore.csproj" />
   </ItemGroup>
 </Project>

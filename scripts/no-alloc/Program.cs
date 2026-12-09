@@ -30,15 +30,17 @@
 // read or written, a static method called, an object made. Those count as
 // calls to it, as ILC may not have run it at build time.
 //
-// A throw's path (`throw new X()`, a call that never returns) is not
-// checked for allocations: an exception that leaves a handler ends the
+// A throw's path (`throw new X()`, a call that never returns) doesn't
+// count as allocating: an exception that leaves a handler ends the
 // program, and the only way to catch it, Catch.Run, calls a delegate,
-// which is reported. It is checked for waits: a program that
-// should end would hang instead.
+// which is reported. But what it allocates counts as a wait: malloc takes
+// a lock in glibc (and a Pico's on two cores), so a throw in a handler
+// that interrupted a malloc would hang instead of ending the program.
 //
 // Usage: dotnet run -- <allowed.txt> <assembly.dll> ...
 // Exit code 1 if something is reported or allowed.txt has a line that no
-// longer matches. Lines: `report # why`.
+// longer matches. Lines: `report # why`; a report ending in "..." matches
+// every report that starts with the rest.
 
 using System.Reflection;
 using System.Reflection.Metadata;
@@ -58,15 +60,19 @@ world.ComputeSummaries();
 var found = new NoAlloc(world).Run();
 
 int failures = 0;
+// A line ending in "..." allows every report that starts with what's before
+// it (the chain through zerocore differs between its builds).
+bool Allows(string line, string report)
+    => line.EndsWith("...", StringComparison.Ordinal) ? report.StartsWith(line[..^3], StringComparison.Ordinal) : line == report;
 foreach (string report in found)
 {
-    if (allowed.ContainsKey(report))
+    if (allowed.Keys.Any(line => Allows(line, report)))
         continue;
     Console.WriteLine(report);
     failures++;
 }
 foreach (string line in allowed.Keys)
-    if (!found.Contains(line))
+    if (!found.Any(report => Allows(line, report)))
     {
         Console.WriteLine($"allowed.txt lists a report that no longer happens: {line}");
         failures++;
@@ -111,7 +117,7 @@ sealed class NoAlloc
     // for waits.
     sealed class Direct
     {
-        public string Alloc, Wait, Unseen, ThrowUnseen;
+        public string Alloc, Wait, Unseen, ThrowUnseen, ThrowAlloc;
         public List<MethodRef> Callees = new(), ThrowCallees = new();
     }
     // Per method and kind: why (a direct reason, or the callee that does it).
@@ -147,7 +153,7 @@ sealed class NoAlloc
             foreach (MethodDefinitionHandle h in m.Reader.MethodDefinitions)
                 _direct[new MethodRef(m, h)] = Scan(m, h);
         Close(_allocates, d => d.Alloc ?? d.Unseen, throws: false);
-        Close(_waits, d => d.Wait ?? d.Unseen ?? d.ThrowUnseen, throws: true);
+        Close(_waits, d => d.Wait ?? d.Unseen ?? d.ThrowUnseen ?? d.ThrowAlloc, throws: true);
 
         var found = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var (root, (noAlloc, noLock)) in Roots())
@@ -175,7 +181,7 @@ sealed class NoAlloc
                 if (does.ContainsKey(m))
                     continue;
                 foreach (MethodRef callee in throws ? d.Callees.Concat(d.ThrowCallees) : d.Callees)
-                    if (does.ContainsKey(callee))
+                    if (does.ContainsKey(callee) || (throws && d.ThrowCallees.Contains(callee) && _allocates.ContainsKey(callee)))
                     {
                         does[m] = (null, callee);
                         changed = true;
@@ -186,12 +192,13 @@ sealed class NoAlloc
     }
 
     // B::g -> C::h: new Foo
-    static string Chain(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, MethodRef from)
+    string Chain(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, MethodRef from)
     {
         var path = new List<string>();
         var seen = new HashSet<MethodRef>();
         MethodRef at = from;
-        while (seen.Add(at) && does.TryGetValue(at, out var step))
+        // A wait's chain may go on into what a throw's path allocates.
+        while (seen.Add(at) && (does.TryGetValue(at, out var step) || _allocates.TryGetValue(at, out step)))
         {
             if (step.Why is not null)
                 return path.Count == 0 ? step.Why : string.Join(" -> ", path) + ": " + step.Why;
@@ -266,11 +273,15 @@ sealed class NoAlloc
             switch (i.Op)
             {
                 case 0x8D: // newarr
-                    if (!throws)
+                    if (throws)
+                        d.ThrowAlloc ??= $"new {m.TypeName(MetadataTokens.EntityHandle(i.Token))}[] on a throw's path (malloc may wait for a lock)";
+                    else
                         d.Alloc ??= $"new {m.TypeName(MetadataTokens.EntityHandle(i.Token))}[]";
                     continue;
                 case 0x8C: // box
-                    if (!throws)
+                    if (throws)
+                        d.ThrowAlloc ??= $"box {m.TypeName(MetadataTokens.EntityHandle(i.Token))} on a throw's path (malloc may wait for a lock)";
+                    else
                         d.Alloc ??= $"box {m.TypeName(MetadataTokens.EntityHandle(i.Token))}";
                     continue;
                 case 0x29: // calli
@@ -299,9 +310,11 @@ sealed class NoAlloc
                 d.Wait ??= name;
             if (i.Op is 0x28 or 0x6F && IsSpinLock(m, il, n, name))
                 d.Wait ??= $"spins on a lock ({m.MethodName(h)} loops back to {name})";
-            if (!throwPath)
+            if (i.Op == 0x73 && !IsValueType(m, callee))
             {
-                if (i.Op == 0x73 && !IsValueType(m, callee))
+                if (throwPath)
+                    d.ThrowAlloc ??= $"new {name.Split("::")[0]} on a throw's path (malloc may wait for a lock)";
+                else
                     d.Alloc ??= $"new {name.Split("::")[0]}";
             }
             // zerocore's allocator entries allocate, and that is all they
@@ -309,7 +322,9 @@ sealed class NoAlloc
             // set, which a throw's path may use.
             if (name.StartsWith("RuntimeExports::RhpNew", StringComparison.Ordinal) || name.StartsWith("RuntimeExports::NewArray", StringComparison.Ordinal))
             {
-                if (!throwPath)
+                if (throwPath)
+                    d.ThrowAlloc ??= name + " on a throw's path (malloc may wait for a lock)";
+                else
                     d.Alloc ??= name;
                 continue;
             }

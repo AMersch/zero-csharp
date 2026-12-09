@@ -39,7 +39,7 @@ if [ "${1:-}" = --self-test ]; then
     : > "$work/none.txt"
     dotnet "$work/out/NoAlloc.dll" "$work/none.txt" \
         "$cases/System.Private.CoreLib.dll" "$cases/BflatLib.dll" "$cases/Cases.dll" \
-        | grep '^Cases::' > "$work/reports.txt" || true
+        | grep -E "^(Cases|Throwing)::" > "$work/reports.txt" || true
     if diff -u "$here/test/expected.txt" "$work/reports.txt"; then
         echo "ok: the self-test's $(wc -l < "$here/test/expected.txt" | tr -d ' ') reports, and nothing on the cases that are fine"
         exit 0

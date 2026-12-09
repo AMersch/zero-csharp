@@ -36,17 +36,14 @@ public static class Cases
 
     [NoAlloc] public static int CallsDelegate(Func<int> f) => f();
 
-    // Fine: a struct, a throw's path, Interlocked, Volatile, stackalloc.
+    // Fine: a struct, Interlocked, Volatile. (A span's bounds check is
+    // not: its failure makes an exception, issue #450.)
     [NoAlloc, NoLock]
     public static int Fine(int x)
     {
         var pair = new Pair(x, 2);
-        if (x < 0)
-            throw new ArgumentOutOfRangeException(nameof(x));
         Interlocked.Increment(ref s_count);
-        Span<int> room = stackalloc int[4];
-        room[0] = Volatile.Read(ref s_count);
-        return pair.A + pair.B + room[0];
+        return pair.A + pair.B + Volatile.Read(ref s_count);
     }
 
     // An interrupt handler: checked as if marked with both.
@@ -104,6 +101,15 @@ public static class Cases
         }
         Volatile.Write(ref s_spin, 0);
     }
+}
+
+// A throw's path doesn't count as allocating, but its allocation counts
+// as a wait (malloc may hold a lock the interrupted code took).
+static class Throwing
+{
+    [NoAlloc] public static int ThrowsAllocFine(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x));
+
+    [NoLock] public static int ThrowsMayWait(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x));
 }
 
 static class Table

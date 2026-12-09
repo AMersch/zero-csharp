@@ -11,3 +11,4 @@ Cases::ReadsTable: allocates: Table::.cctor -> Table::MakeEntries: new System.In
 Cases::Sleeps: may wait: Cases::usleep: usleep
 Cases::Spins: may wait: spins on a lock (Cases::Spins loops back to Interlocked::CompareExchange)
 Cases::TakesLock: may wait: Monitor::Enter
+Throwing::ThrowsMayWait: may wait: new ArgumentOutOfRangeException on a throw's path (malloc may wait for a lock)

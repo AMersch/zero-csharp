@@ -110,11 +110,12 @@ static class Table
     static int PriceAnyTable(int[] rates, int input)
         => input == 5 ? Price(rates, input) : -1;
 
-    // Without a Requires of its own, Price's indexing is checked as is.
-    [ProveFails("reads an array out of range")]
+    // Without Price's Requires, the indexing is checked as is: out of range
+    // (which also reads outside the array's memory).
+    [ProveFails("reads an array out of range|reads outside its memory")]
     static int Peek(int[] rates, int level)
     {
-        Contract.Requires(level >= 0);
+        Contract.Requires(rates != null && level >= 0);
         Contract.Ensures(true);
         return rates[level];
     }

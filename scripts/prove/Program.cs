@@ -191,9 +191,12 @@ foreach (var d in done)
     // A [ProveFails] spec checks the check: Z3 must find its counterexample
     // (a timeout or a z3 that didn't run doesn't count), or it must rely on
     // a contract that isn't proved. With a reason, it must fail for that
-    // reason ("calls FailFast"), not for another one (reading past the end).
+    // reason ("calls FailFast") and nothing else (reading past the end too).
+    // Every problem found must be for that reason (or one of "a|b"):
+    // another failure beside it is a failure of its own.
     bool ok = d.MustFail
-        ? (d.Refuted || d.Result.StartsWith("relies on")) && (d.Reason is null || d.Result.Contains(d.Reason))
+        ? (d.Refuted || d.Result.StartsWith("relies on"))
+          && (d.Reason is null || d.Result.Split("\n       ").All(p => d.Reason.Split('|').Any(p.Contains)))
         : d.Result.StartsWith("proved");
     string result = d.Result;
     if (result.StartsWith("proved") && d.Relies.Count > 0)
@@ -1086,6 +1089,11 @@ sealed class Proof(World world, int nativeWidth)
             throw new Unsupported("a static field of another assembly");
         var fd = m.R.GetFieldDefinition((FieldDefinitionHandle)h);
         name = FieldName(m, token);
+        // Its type's static constructor runs at the first read and could
+        // throw; it isn't modeled (as in Run).
+        var owner = m.R.GetTypeDefinition(fd.GetDeclaringType());
+        if (owner.GetMethods().Any(c => m.R.GetString(m.R.GetMethodDefinition(c).Name) == ".cctor"))
+            throw new Unsupported("the static constructor of " + m.TypeName(fd.GetDeclaringType()));
         if (world.StoredStatics.Contains(name))
             throw new Unsupported("static field " + name + ", which a method may set");
         // Data the binary carries (a table): not zero.
@@ -1607,6 +1615,10 @@ sealed class Proof(World world, int nativeWidth)
         _ => throw new Unsupported("a value of type " + type),
     };
 
+    // A ref's byte offset after arithmetic: addresses are native-width, so on
+    // a 32-bit target it wraps at 2^32, as the pointer would.
+    Val Wrap(Val offset) => nativeWidth >= 64 ? offset : _s.Resize(_s.Resize(offset, nativeWidth, false), 64, false);
+
     string Where(MethodRef m, int pc) => $"{Short(m.Key)} IL_{pc:x4}";
 
     static string Short(string key) => key.IndexOf('(') is >= 0 and int i ? key[..i] : key;
@@ -1661,11 +1673,11 @@ sealed class Proof(World world, int nativeWidth)
             if (a.Ref is not null || b.Ref is not null)
             {
                 if (op == "bvadd" && a.Ref is not null && b.Width > 0)
-                    return new("ref", 0, null, Ref: new(a.Ref.Mem, _s.Binary("bvadd", a.Ref.Offset, _s.Resize(b, 64, true))));
+                    return new("ref", 0, null, Ref: new(a.Ref.Mem, Wrap(_s.Binary("bvadd", a.Ref.Offset, _s.Resize(b, 64, true)))));
                 if (op == "bvadd" && b.Ref is not null && a.Width > 0)
-                    return new("ref", 0, null, Ref: new(b.Ref.Mem, _s.Binary("bvadd", b.Ref.Offset, _s.Resize(a, 64, true))));
+                    return new("ref", 0, null, Ref: new(b.Ref.Mem, Wrap(_s.Binary("bvadd", b.Ref.Offset, _s.Resize(a, 64, true)))));
                 if (op == "bvsub" && a.Ref is not null && b.Width > 0)
-                    return new("ref", 0, null, Ref: new(a.Ref.Mem, _s.Binary("bvsub", a.Ref.Offset, _s.Resize(b, 64, true))));
+                    return new("ref", 0, null, Ref: new(a.Ref.Mem, Wrap(_s.Binary("bvsub", a.Ref.Offset, _s.Resize(b, 64, true)))));
                 if (op == "bvsub" && a.Ref is not null && b.Ref is not null && a.Ref.Mem == b.Ref.Mem)
                     return _s.Resize(_s.Binary("bvsub", a.Ref.Offset, b.Ref.Offset), nativeWidth, true);
                 throw new Unsupported("arithmetic on refs of " + op);
@@ -1985,7 +1997,16 @@ sealed class Proof(World world, int nativeWidth)
             }
             case ILOpCode.Initobj:
             {
-                Slot t = TypeSlot(r.ReadInt32());
+                int token = r.ReadInt32();
+                if (stack[^1].Held is HeldV held)
+                {
+                    // default(Span<T>) into a span local or argument.
+                    Pop();
+                    Slot spanSlot = held.IsArg ? argSlots[held.Index] : locals[held.Index];
+                    StoreSlot(held.IsArg, held.Index, Zero(spanSlot));
+                    Next(); return;
+                }
+                Slot t = TypeSlot(token);
                 Store(st, PopRef(), Smt.Const(0, Math.Max(t.Bits, 8)), t.Bits / 8, f, pc);
                 Next(); return;
             }
@@ -2413,14 +2434,14 @@ sealed class Proof(World world, int nativeWidth)
                 Val n = Offset(Pop(), types[1]);
                 RefV at = RefOf(Pop());
                 Val bytes = _s.Binary("bvmul", n, Smt.Const((ulong)SizeOf(methodArgs[0]), 64));
-                stack.Add(new("ref", 0, null, Ref: new(at.Mem, _s.Binary(name == "Add" ? "bvadd" : "bvsub", at.Offset, bytes))));
+                stack.Add(new("ref", 0, null, Ref: new(at.Mem, Wrap(_s.Binary(name == "Add" ? "bvadd" : "bvsub", at.Offset, bytes)))));
                 return true;
             }
             case "AddByteOffset" or "SubtractByteOffset" when types.Length == 2:
             {
                 Val n = Offset(Pop(), types[1]);
                 RefV at = RefOf(Pop());
-                stack.Add(new("ref", 0, null, Ref: new(at.Mem, _s.Binary(name == "AddByteOffset" ? "bvadd" : "bvsub", at.Offset, n))));
+                stack.Add(new("ref", 0, null, Ref: new(at.Mem, Wrap(_s.Binary(name == "AddByteOffset" ? "bvadd" : "bvsub", at.Offset, n)))));
                 return true;
             }
             case "As" when types.Length == 1 && types[0].EndsWith('&'):

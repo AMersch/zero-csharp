@@ -783,8 +783,9 @@ run_all() {
             ;;
     esac
 
-    # Leaks' report names where each leak was made: the program's method
-    # that called Arena.Create, AllocateObjectsHere or NativeMemory.Alloc.
+    # Leaks' report names where each leak was made: first, the program's
+    # method that called Arena.Create, AllocateObjectsHere, NativeMemory.Alloc
+    # or Marshal.AllocHGlobal (name-trace leaves the library's frames out).
     if [[ " ${samples[*]} " == *" Leaks "* ]] && [ -n "$symbols" ]; then
         local leaks_symbols=${symbols/Guards/Leaks}
         status=0
@@ -792,12 +793,13 @@ run_all() {
             echo "skip Leaks names where each leak was made (${why:-no $leaks_symbols})"
         elif out=$("${run[@]}" Leaks < /dev/null 2>&1) || status=$?; \
             [ "$status" = 0 ] \
-            && [[ "$out" == *"arenas never destroyed (\"request\"), made at:"*"   at Leaks_LeaksSample_Program__HandleRequest +0x"*"object scopes never disposed, opened at:"* ]] \
-            && [[ "$out" == *"object scopes never disposed, opened at:"*"   at Leaks_LeaksSample_Program__OpenAndForget +0x"*"NativeMemory blocks never freed"* ]] \
-            && [[ "$out" == *"bytes), allocated at:"*"   at Leaks_LeaksSample_Program__Parse +0x"* ]]; then
+            && [[ "$out" == *"arenas never destroyed (\"request\"), made at:"$'\n'"   at Leaks_LeaksSample_Program__HandleRequest +0x"* ]] \
+            && [[ "$out" == *"object scopes never disposed, opened at:"$'\n'"   at Leaks_LeaksSample_Program__OpenAndForget +0x"* ]] \
+            && [[ "$out" == *"(160 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Parse +0x"* ]] \
+            && [[ "$out" == *"(48 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Interop +0x"* ]]; then
             echo "ok   Leaks names where each leak was made"
         else
-            echo "FAIL Leaks: the report doesn't name HandleRequest, OpenAndForget and Parse (exit code $status)"
+            echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse and Interop (exit code $status)"
             echo "$out" | tail -12 | sed 's/^/       /'
             failures=$((failures + 1))
         fi

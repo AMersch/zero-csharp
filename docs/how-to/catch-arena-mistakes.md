@@ -434,14 +434,19 @@ leak: 4 NativeMemory blocks never freed (160 bytes), allocated at:
    at Server_Program__Main +0xd4
 ```
 
-`dotnet run` names the methods, as it does in a crash trace. Run elsewhere, the lines show offsets;
-`zero-bitcode name-trace` with the program's `.map` names them.
+The program itself prints offsets (`at +0x24 +0xa4`), as a crash trace does. `dotnet run` names
+them: once the program has ended, it prints each trace again with method names, in the report's
+order. `./run.sh` in the repository names them in place, and `zero-bitcode name-trace` with the
+program's `.map` does it for a report saved elsewhere.
 
 Things the program keeps on purpose don't show: one arena made in `Main`, a buffer a static holds.
 The system takes all of a program's memory back when it ends, so only places that made more than one
 are listed. The same rule means one arena lost by a function that runs once isn't listed either. The
-places are where the library was called from: a loop and a helper called from several places each
-count as one place. Arenas `lib/` makes for itself, such as each thread's scratch arena, aren't listed.
+places are where the library was called from: a loop, or a helper called from several places,
+counts as one place. Two functions the linker folds into one, because their code is the same, count
+as one too, and a loop the compiler unrolled, calling `Arena.Create` itself, as several. Arenas `lib/`
+makes for itself, such as each thread's scratch arena, aren't listed, nor the scopes F#'s `arena { }`
+opens and closes.
 
 The report doesn't change the exit code, and `Environment.Exit` skips it, as a program that calls it
 means to leave what it holds. It is on in Debug builds of programs for Linux, macOS, Windows, the

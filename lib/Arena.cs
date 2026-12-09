@@ -371,6 +371,9 @@ public partial struct Arena
     /// fit under the cap, so it fails only when the request itself doesn't fit
     /// in what is left. A first block bigger than the cap is cut down to it.
     /// </summary>
+    // Not inlined: the leak report counts it as the one frame between the
+    // program and its Add.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static Arena Create(nuint blockSize = 4096, string name = null, bool throwOnOutOfMemory = false,
         nuint maxCapacity = 0)
     {
@@ -1101,10 +1104,22 @@ public partial struct Arena
     /// see that. Declare what a lambda inside the scope captures inside the
     /// scope too, or in a method called from it.
     /// </safety>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public unsafe ObjectScope AllocateObjectsHere()
     {
         if (_state == null)
             Environment.FailFast("Arena.AllocateObjectsHere: the arena was not created");
+        // SAFETY: as AllocateObjectsHere's caller promised.
+        unsafe { return StartObjects(3); }
+    }
+
+    // AllocateObjectsHere's work. frames: the library's calls between the
+    // program and the leak report's Add (here: ScopeRecords.Take, this,
+    // AllocateObjectsHere), none of them inlined, so the report's place for
+    // the scope is where the program opened it; 0: not listed.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    unsafe ObjectScope StartObjects(int frames)
+    {
         ObjectScope scope = default;
         scope.State = _state;
         scope.Open = true;
@@ -1113,7 +1128,7 @@ public partial struct Arena
             // SAFETY: ObjectAllocator only stores the pointers; AllocateObject
             // is given this arena's live state, which the caller keeps alive.
             _state->BeforeFree = &CheckObjectsBeforeFree;
-            scope.Record = ScopeRecords.Take();
+            scope.Record = ScopeRecords.Take(frames);
             scope.Generation = scope.Record->Generation;
             System.Runtime.ObjectAllocator.Get(out scope.PreviousAllocate, out scope.PreviousContext);
             System.Runtime.ObjectAllocator.Set(&AllocateObject, _state);
@@ -1148,14 +1163,24 @@ public partial struct Arena
     /// async method that awaits, Task.Delay, Task.Run) must be awaited before
     /// the block ends: the library keeps it on a queue until it runs.
     /// </safety>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public unsafe ObjectScope OpenObjectScope()
+    {
+        // SAFETY: as OpenObjectScope's caller promised.
+        unsafe { return OpenObjects(4); }
+    }
+
+    // OpenObjectScope's work; frames as for StartObjects (here: Take,
+    // StartObjects, this, OpenObjectScope).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    unsafe ObjectScope OpenObjects(int frames)
     {
         if (_state == null)
             Environment.FailFast("Arena.OpenObjectScope: the arena was not created");
         Mark mark = Save();
         ObjectScope scope;
         // SAFETY: as in AllocateObjectsHere.
-        unsafe { scope = AllocateObjectsHere(); }
+        unsafe { scope = StartObjects(frames); }
         scope.Mark = mark;
         scope.FreeOnDispose = true;
         return scope;
@@ -1181,8 +1206,10 @@ public partial struct Arena
     {
         ObjectScope scope;
         // SAFETY: the builder's Run closes it (ObjectsOpenedForBuilder), and
-        // lets out only values that hold nothing from the arena.
-        unsafe { scope = OpenObjectScope(); }
+        // lets out only values that hold nothing from the arena. Not listed
+        // for the leak report (0): the builder closes it, and the program's
+        // frame is past the builder's, at no fixed depth.
+        unsafe { scope = OpenObjects(0); }
         return new OpenedObjects
         {
             PreviousAllocate = scope.PreviousAllocate,
@@ -1295,7 +1322,9 @@ public partial struct Arena
 
         [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
 
-        internal static ScopeRecord* Take()
+        // frames: for the leak report, as StartObjects's.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ScopeRecord* Take(int frames)
         {
             unsafe
             {
@@ -1324,8 +1353,8 @@ public partial struct Arena
                 record->Next = null;
                 record->Ticket = Catch.Opened((nint)record, &Abandoned);
 #if !ZERO_DOTNET
-                if (System.Runtime.LeakReport.Enabled)
-                    System.Runtime.LeakReport.Add(record, System.Runtime.LeakReport.Scope, 0, null, 2);
+                if (System.Runtime.LeakReport.Enabled && frames > 0)
+                    System.Runtime.LeakReport.Add(record, System.Runtime.LeakReport.Scope, 0, null, frames);
 #endif
                 return record;
             }

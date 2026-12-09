@@ -13,9 +13,14 @@ namespace System.Runtime.InteropServices
     {
         // Running out is as for NativeMemory.Alloc. A negative int is a large
         // size, as in .NET, which zero-extends it.
-        public static nint AllocHGlobal(int cb) => AllocHGlobal((nint)cb);
+        // Those that hand out blocks aren't inlined, and use NativeMemory's
+        // AllocFor and ReallocFor: so the leak report finds where the
+        // program called them (NativeMemory.Alloc).
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static nint AllocHGlobal(int cb) => (nint)NativeMemory.AllocFor((nuint)(nint)cb);
 
-        public static nint AllocHGlobal(nint cb) => (nint)NativeMemory.Alloc((nuint)cb);
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static nint AllocHGlobal(nint cb) => (nint)NativeMemory.AllocFor((nuint)cb);
 
         public static void FreeHGlobal(nint hglobal)
         {
@@ -23,9 +28,11 @@ namespace System.Runtime.InteropServices
                 NativeMemory.Free((void*)hglobal);
         }
 
-        public static nint ReAllocHGlobal(nint pv, nint cb) => (nint)NativeMemory.Realloc((void*)pv, (nuint)cb);
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static nint ReAllocHGlobal(nint pv, nint cb) => (nint)NativeMemory.ReallocFor((void*)pv, (nuint)cb);
 
-        public static nint AllocCoTaskMem(int cb) => (nint)NativeMemory.Alloc((nuint)(uint)cb);
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        public static nint AllocCoTaskMem(int cb) => (nint)NativeMemory.AllocFor((nuint)(uint)cb);
 
         public static void FreeCoTaskMem(nint ptr)
         {
@@ -40,6 +47,7 @@ namespace System.Runtime.InteropServices
             ptr == 0 || (OperatingSystem.IsWindows() && (nuint)ptr < 0x10000);
 
         // A size of 0 frees the block and returns 0, as CoTaskMemRealloc does.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         public static nint ReAllocCoTaskMem(nint pv, int cb)
         {
             if (cb == 0)
@@ -47,7 +55,7 @@ namespace System.Runtime.InteropServices
                 NativeMemory.Free((void*)pv);
                 return 0;
             }
-            return (nint)NativeMemory.Realloc((void*)pv, (nuint)(uint)cb);
+            return (nint)NativeMemory.ReallocFor((void*)pv, (nuint)(uint)cb);
         }
 
         public static void Copy(byte[] source, int startIndex, nint destination, int length) => CopyIn(source, startIndex, destination, length);

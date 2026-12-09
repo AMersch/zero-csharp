@@ -65,6 +65,32 @@ public static class Program
         }
     }
 
+    // Blocks from Marshal, lost too: listed where the program called it.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void Interop()
+    {
+        nint block = Marshal.AllocHGlobal(24);
+    }
+
+    // One scope each, left open by two different functions: once per place,
+    // so not reported.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void OpenHere(Arena arena)
+    {
+        // SAFETY: the arena lives until the program ends.
+        unsafe { arena.OpenObjectScope(); }
+    }
+
+    // Not the same code as OpenHere: the linker would fold the two into
+    // one function, at one address, and the report would see one place.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void OpenThere(Arena arena)
+    {
+        arena.Alloc(1);
+        // SAFETY: as above.
+        unsafe { arena.OpenObjectScope(); }
+    }
+
     // An object scope left open: the objects made after it go on into its
     // arena, and nothing puts the previous allocator back.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -89,12 +115,16 @@ public static class Program
             Parse();
         for (int i = 0; i < 4; i++)
             ParseRight();
+        for (int i = 0; i < 2; i++)
+            Interop();
 
         // A scope disposed, then two left open.
         unsafe { using (s_forever.OpenObjectScope()) { } } // SAFETY: nothing made inside
         Console.WriteLine("Done: the report follows on stderr.");
         OpenAndForget(s_forever);
         OpenAndForget(s_forever);
+        OpenHere(s_forever);
+        OpenThere(s_forever);
         return 0;
     }
 }

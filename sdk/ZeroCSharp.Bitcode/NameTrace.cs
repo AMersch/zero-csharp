@@ -30,8 +30,9 @@ static partial class NameTrace
     [GeneratedRegex(@"^at((?: \+0x[0-9a-f]+)+)\r?$")]
     private static partial Regex TraceLine();
 
-    // zerocore's own frames between the failure and the code that failed
-// (and, for the leak report, between the code and where it was listed):
+    // zerocore's own frames between the failure and the code that failed,
+    // and the library's between the program and where the leak report
+    // listed what it made (Arena.Create, NativeMemory.Alloc and the like):
     // exact names (Mach-O's leading underscore removed), left out only at
     // the top.
     [GeneratedRegex(@"^(S_P_CoreLib_System_Environment__(FailFast|WriteTrace)" +
@@ -40,8 +41,10 @@ static partial class NameTrace
                     @"|S_P_CoreLib_System_Runtime_CatchFrames__Throw" +
                     @"|S_P_CoreLib_System_Runtime_Platform__\w+" +
                     @"|S_P_CoreLib_System_Runtime_LeakReport__Add" +
-                    @"|S_P_CoreLib_System_Runtime_InteropServices_NativeMemory__Tracked" +
+                    @"|S_P_CoreLib_System_Runtime_InteropServices_NativeMemory__\w+" +
+                    @"|S_P_CoreLib_System_Runtime_InteropServices_Marshal__(AllocHGlobal|AllocCoTaskMem|ReAllocHGlobal|ReAllocCoTaskMem)" +
                     @"|BflatLib_Arena_ScopeRecords__Take" +
+                    @"|BflatLib_Arena__(Create|AllocateObjectsHere|StartObjects|OpenObjectScope|OpenObjects|OpenObjectsForBuilder)" +
                     @"|RhpThrowEx|RhpFallbackFailFast|ZeroBacktrace|backtrace)$")]
     private static partial Regex ZerocoreFrame();
 

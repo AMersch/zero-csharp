@@ -37,11 +37,16 @@ namespace System.Runtime
         // library's way in, then the program's, for the report.
         private const int Depth = 12;
 
+        // An arena's name is copied when it is listed: the string may be
+        // freed before Main returns (one made in a scope).
+        private const int NameCapacity = 40;
+
         private struct Entry
         {
             public nint Key;      // 0: free
             public nuint Size;    // bytes, for NativeMemory
-            public nint Name;     // an arena's name: a string's address, or 0
+            public fixed byte Name[NameCapacity]; // an arena's name, ASCII ('?' for the rest)
+            public int NameLength;  // -1: none
             public int Kind;
             public int FrameCount;
             public int KeyFrames; // the frames that say where it was made
@@ -71,12 +76,13 @@ namespace System.Runtime
 
         // key made here: an arena's state, a scope's record, a block.
         // libraryFrames: the calls from the program's code to here, not
-        // counting Add (Arena.Create's 1: Create itself). Entries are the
-        // same place when those and the program's frame that called the
-        // library match; the frames further out don't count, so a loop the
-        // compiler unrolled, or a helper called from several places, is one
-        // place. A library frame the compiler inlined shifts the program's
-        // caller into the key: places then only split, never wrongly merge.
+        // counting Add (Arena.Create's 1: Create itself). The callers keep
+        // them out of line ([MethodImpl(NoInlining)]), so the count is the
+        // same in every build, -O0 too. Entries are the same place when
+        // those frames and the program's frame that called the library
+        // match; the frames further out don't count, so a helper called
+        // from several places is one place. (A loop the compiler unrolled
+        // in that frame, calling the library itself, is several.)
         [MethodImpl(MethodImplOptions.NoInlining)]
         internal static void Add(void* key, int kind, nuint size, string name, int libraryFrames)
         {
@@ -87,12 +93,41 @@ namespace System.Runtime
                 s_nextAtMainReturn = Environment.AddAtMainReturn(&AtMainReturn);
             void** frames = stackalloc void*[Depth];
             int count = Platform.ZeroBacktrace(frames, Depth);
+            // No stack walk (UEFI's finds none; glibc's when its unwinder
+            // won't load): no place to tell entries apart by, so none listed.
+            if (count <= 0)
+                return;
+            if (count > Depth)
+                count = Depth;
+            // Add's own frame first: unoptimized (-O0), the walk's import
+            // stub is a frame of its own before it. Add's is the one a few
+            // bytes past Add's start.
+            nint start = (nint)(delegate*<void*, int, nuint, string, int, void>)&Add;
+            int skip = 0;
+            for (int i = 0; i < count && i < 3; i++)
+                if ((nuint)((nint)frames[i] - start) < 0x1000)
+                {
+                    skip = i;
+                    break;
+                }
+            frames += skip;
+            count -= skip;
             Entry entry = default;
             entry.Key = (nint)key;
             entry.Size = size;
-            entry.Name = name == null ? 0 : Unsafe.As<string, nint>(ref name);
+            entry.NameLength = -1;
+            if (name != null)
+            {
+                int length = name.Length < NameCapacity ? name.Length : NameCapacity;
+                for (int i = 0; i < length; i++)
+                {
+                    char c = name[i];
+                    entry.Name[i] = c >= 0x20 && c < 0x7F ? (byte)c : (byte)'?';
+                }
+                entry.NameLength = length;
+            }
             entry.Kind = kind;
-            entry.FrameCount = count < 0 ? 0 : count;
+            entry.FrameCount = count;
             entry.KeyFrames = 1 + libraryFrames + 1;
             if (entry.KeyFrames > entry.FrameCount)
                 entry.KeyFrames = entry.FrameCount;
@@ -291,19 +326,10 @@ namespace System.Runtime
             if (entry->Kind == Arena)
             {
                 Text(" arenas never destroyed"u8);
-                if (entry->Name != 0)
+                if (entry->NameLength >= 0)
                 {
                     Text(" (\""u8);
-                    nint name = entry->Name;
-                    string text = Unsafe.As<nint, string>(ref name);
-                    byte* buffer = stackalloc byte[64];
-                    int length = 0;
-                    for (int i = 0; i < text.Length && length < 64; i++)
-                    {
-                        char c = text[i];
-                        buffer[length++] = c >= 0x20 && c < 0x7F ? (byte)c : (byte)'?';
-                    }
-                    Platform.write(2, buffer, (nuint)length);
+                    Platform.write(2, entry->Name, (nuint)entry->NameLength);
                     Text("\")"u8);
                 }
                 Text(", made at:\n"u8);

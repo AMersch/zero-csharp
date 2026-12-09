@@ -21,7 +21,7 @@ root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$here/Program.cs" "$here/SerializerCheck.cs" "$work/"
+cp "$here/Program.cs" "$here/SerializerCheck.cs" "$root/lib/ScopeSafe.cs" "$work/"
 for f in XmlWriter XmlReader XmlReaderImpl XmlSerializer XmlDocument; do
     perl -pe 's/^namespace System\.Xml(\.Serialization|\.Schema)?$/namespace ZeroXml$1/' "$root/lib/$f.cs" > "$work/$f.cs"
 done

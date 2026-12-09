@@ -728,12 +728,14 @@ typedef struct ExceptionRecord {
 } ExceptionRecord; // EXCEPTION_RECORD
 typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 
-// The thread ZeroBacktrace is walking, or 0. The system's unwinder can read
-// a bad address on a frame it misreads and catch that fault itself;
-// fault_filter runs first, so it leaves that thread's faults alone.
-// Otherwise each such fault would be a FailFast that prints a trace, walks
-// the stack again, faults again, and never ends.
-static volatile u32 backtrace_thread;
+// The threads ZeroBacktrace is walking, 0 in a free slot. The system's
+// unwinder can read a bad address on a frame it misreads and catch that
+// fault itself; fault_filter runs first, so it leaves those threads' faults
+// alone. Otherwise each such fault would be a FailFast that prints a trace,
+// walks the stack again, faults again, and never ends. One slot per walking
+// thread: the allocation report walks on every allocation, on any thread.
+#define BACKTRACE_SLOTS 64
+static volatile u32 backtrace_threads[BACKTRACE_SLOTS];
 IMPORT u32 GetCurrentThreadId(void);
 IMPORT u32 GetCurrentProcessId(void);
 
@@ -741,8 +743,10 @@ static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
-    if (backtrace_thread && backtrace_thread == GetCurrentThreadId())
-        return 0; // EXCEPTION_CONTINUE_SEARCH
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < BACKTRACE_SLOTS; i++)
+        if (backtrace_threads[i] == thread)
+            return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
@@ -1942,9 +1946,16 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
 
 int ZeroBacktrace(void **frames, int max)
 {
-    backtrace_thread = GetCurrentThreadId();
+    // A slot of its own; with every slot taken (64 threads walking at
+    // once) the walk goes on unmarked, as one thread's did before.
+    u32 thread = GetCurrentThreadId();
+    int slot = -1;
+    for (int i = 0; i < BACKTRACE_SLOTS && slot < 0; i++)
+        if (__sync_bool_compare_and_swap(&backtrace_threads[i], 0, thread))
+            slot = i;
     int count = walk_stack(frames, max);
-    backtrace_thread = 0;
+    if (slot >= 0)
+        __atomic_store_n(&backtrace_threads[slot], 0, __ATOMIC_RELEASE);
     return count;
 }
 

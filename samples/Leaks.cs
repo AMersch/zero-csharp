@@ -72,6 +72,14 @@ public static class Program
         nint block = Marshal.AllocHGlobal(24);
     }
 
+    // A string each, kept by two different functions: once per place, so
+    // not reported. (Not the same code: the linker would fold them.)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static nint KeepName() => Marshal.StringToCoTaskMemUTF8("name");
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static nint KeepTitle() => Marshal.StringToCoTaskMemUTF8("a title");
+
     // One scope each, left open by two different functions: once per place,
     // so not reported.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -117,6 +125,7 @@ public static class Program
             ParseRight();
         for (int i = 0; i < 2; i++)
             Interop();
+        nint name = KeepName(), title = KeepTitle();
 
         // A scope disposed, then four left open: two from one place
         // (OpenAndForget), reported, and one each from OpenHere and

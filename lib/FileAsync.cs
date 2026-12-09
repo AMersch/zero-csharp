@@ -51,7 +51,7 @@ using System.Threading.Tasks;
 // place of a fiber (Fiber.IoWaiter). Jobs pass between them on two lock-free
 // lists. Where there are no pipes or threads (DOS, UEFI, microcontrollers,
 // WebAssembly), a job runs at once, blocking, on the calling thread.
-sealed class FileThread : Fiber.IoWaiter
+sealed partial class FileThread : Fiber.IoWaiter
 {
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);

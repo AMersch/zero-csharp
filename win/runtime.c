@@ -728,26 +728,44 @@ typedef struct ExceptionRecord {
 } ExceptionRecord; // EXCEPTION_RECORD
 typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 
-// The threads ZeroBacktrace is walking, 0 in a free slot. The system's
-// unwinder can read a bad address on a frame it misreads and catch that
-// fault itself; fault_filter runs first, so it leaves those threads' faults
-// alone. Otherwise each such fault would be a FailFast that prints a trace,
-// walks the stack again, faults again, and never ends. One slot per walking
-// thread: the allocation report and the leak report (zerocore's LeakReport)
-// walk on every allocation, on any thread.
+// Whether this thread is inside ZeroBacktrace. The system's unwinder can read
+// a bad address on a frame it misreads and catch that fault itself;
+// fault_filter runs first, so it leaves that thread's faults alone.
+// Otherwise each such fault would be a FailFast that prints a trace, walks
+// the stack again, faults again, and never ends.
+// A thread-local slot says so; without one (TlsAlloc failed) a slot of
+// backtrace_threads does, one per walking thread (the allocation report,
+// and on x64 the leak report, walk on every allocation, on any thread), 0
+// in a free slot.
+static u32 backtrace_key;
+static int backtrace_key_state; // 0: new, 1: creating, 2: ready, 3: unavailable
 #define BACKTRACE_SLOTS 64
 static volatile u32 backtrace_threads[BACKTRACE_SLOTS];
 IMPORT u32 GetCurrentThreadId(void);
 IMPORT u32 GetCurrentProcessId(void);
 
+// TlsGetValue sets the last error, which the faulting code may still read.
+static int in_backtrace(void)
+{
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2) {
+        u32 error = GetLastError();
+        int inside = TlsGetValue(backtrace_key) != 0;
+        SetLastError(error);
+        return inside;
+    }
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < BACKTRACE_SLOTS; i++)
+        if (backtrace_threads[i] == thread)
+            return 1;
+    return 0;
+}
+
 static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
-    u32 thread = GetCurrentThreadId();
-    for (int i = 0; i < BACKTRACE_SLOTS; i++)
-        if (backtrace_threads[i] == thread)
-            return 0; // EXCEPTION_CONTINUE_SEARCH
+    if (in_backtrace())
+        return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
@@ -1988,6 +2006,8 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
     for (int step = 0; count < max && step < max + 16; step++)
     {
         u64 pc = CONTEXT_RIP(context), sp = CONTEXT_RSP(context);
+        if (pc == 0 || sp < low || sp >= high)
+            break;
         // The first pc is in this function, at RtlCaptureContext's return;
         // the others are return addresses, so the call is the byte before.
         u64 call = step == 0 ? pc : pc - 1;
@@ -2003,7 +2023,7 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
         {
             // A function without unwind data has no frame: the return
             // address is on top of the stack.
-            if (sp < low || sp + 8 > high)
+            if (high - sp < 8)
                 break;
             CONTEXT_RIP(context) = *(u64 *)sp;
             CONTEXT_RSP(context) = sp + 8;
@@ -2027,16 +2047,55 @@ static inline __attribute__((always_inline)) int walk_stack(void **frames, int m
 
 int ZeroBacktrace(void **frames, int max)
 {
-    // A slot of its own; with every slot taken (64 threads walking at
-    // once) the walk goes on unmarked, as one thread's did before.
-    u32 thread = GetCurrentThreadId();
+    if (max <= 0)
+        return 0;
+    // A caught throw goes on afterwards: the last error is left as it was.
+    u32 error = GetLastError();
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&backtrace_key_state, &expected, 1, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    {
+        backtrace_key = TlsAlloc();
+        __atomic_store_n(&backtrace_key_state,
+            backtrace_key == 0xFFFFFFFF ? 3 : 2, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 1) { }
+    int keyed = __atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2;
+    // Not again inside a walk (a fault in it that ends in a FailFast).
+    if (keyed ? TlsGetValue(backtrace_key) || !TlsSetValue(backtrace_key, (void *)1)
+              : in_backtrace())
+    {
+        SetLastError(error);
+        return 0;
+    }
+    // Without a thread-local slot, a slot of its own; with every slot taken
+    // (64 threads walking at once) the walk goes on unmarked.
     int slot = -1;
-    for (int i = 0; i < BACKTRACE_SLOTS && slot < 0; i++)
-        if (__sync_bool_compare_and_swap(&backtrace_threads[i], 0, thread))
-            slot = i;
-    int count = walk_stack(frames, max);
-    if (slot >= 0)
+    if (!keyed)
+    {
+        u32 thread = GetCurrentThreadId();
+        for (int i = 0; i < BACKTRACE_SLOTS && slot < 0; i++)
+            if (__sync_bool_compare_and_swap(&backtrace_threads[i], 0, thread))
+                slot = i;
+    }
+    int count = 0;
+    // Unlike FailFast, a caught throw must go on even if an unwind table
+    // leads our x64 walker to an unreadable address: an access violation
+    // ends the walk. Anything else (a stack overflow) goes on as it would.
+    // ARM64 uses the system's guarded RtlCaptureStackBackTrace instead.
+#if defined(__x86_64__)
+    __try {
+        count = walk_stack(frames, max);
+    }
+    __except (__exception_code() == 0xC0000005u) { }
+#else
+    count = walk_stack(frames, max);
+#endif
+    if (keyed)
+        TlsSetValue(backtrace_key, 0);
+    else if (slot >= 0)
         __atomic_store_n(&backtrace_threads[slot], 0, __ATOMIC_RELEASE);
+    SetLastError(error);
     return count;
 }
 
@@ -2050,6 +2109,12 @@ int ZeroFrameWalk(void **frames, int max)
     return ZeroBacktrace(frames, max);
 }
 #endif
+
+void ZeroBacktraceShutdown(void)
+{
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2)
+        TlsFree(backtrace_key);
+}
 
 void *ZeroImageStart(void)
 {

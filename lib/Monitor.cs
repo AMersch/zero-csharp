@@ -155,7 +155,7 @@ namespace System.Threading
 
 // A lock's state: who holds it, from which thread, how many times. Owner
 // changes by compare-and-swap; Thread and Count are the holder's to write.
-struct LockOwner
+partial struct LockOwner
 {
 #if ZERO_DOTNET
     internal static nint New()

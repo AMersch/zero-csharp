@@ -82,6 +82,8 @@ namespace Internal.Runtime.CompilerHelpers
                 if (*module != null)
                     InitializeModule(*module);
             }
+            if (ExceptionTrace.Supported)
+                ExceptionTrace.Prepare();
 #endif
         }
 

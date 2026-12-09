@@ -92,6 +92,7 @@ SMALL_SAMPLES=(
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallExceptionTrace
     SmallOutOfMemory
     SmallScratchBuffer
     SmallFormatScope
@@ -170,6 +171,7 @@ SAMPLES=(
     Sorting
     SortingRoot
     Leaks
+    ExceptionTraceOff
     Keys
     Tensors
     TensorsAvx
@@ -197,7 +199,7 @@ SAMPLES=(
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
 # SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
 # needs a stack walk, which WebAssembly and UEFI don't have.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
 NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
@@ -818,6 +820,26 @@ run_all() {
         else
             echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse and Interop (exit code $status)"
             echo "$out" | tail -12 | sed 's/^/       /'
+            failures=$((failures + 1))
+        fi
+    fi
+
+    # A caught exception's StackTrace is the same kind of line: with its
+    # "trace" argument SmallExceptionTrace prints the first one, and the
+    # throw's method must be in it (not only the runtime's throw helpers).
+    if [[ " ${samples[*]} " == *" SmallExceptionTrace "* ]] && [ -n "$symbols" ]; then
+        symbols=${symbols/Guards/SmallExceptionTrace}
+        [[ "$why" != "no "*.map ]] || why=
+        [ -n "$why" ] || [ -e "$symbols" ] || why="no $symbols"
+        status=0
+        if [ -n "$why" ]; then
+            echo "skip SmallExceptionTrace trace names ThrowDeep ($why)"
+        elif out=$("${run[@]}" SmallExceptionTrace trace < /dev/null 2>&1) || status=$?; \
+            [ "$status" = 0 ] && [[ "$out" == *"_Program__ThrowDeep +0x"* ]]; then
+            echo "ok   SmallExceptionTrace trace names ThrowDeep"
+        else
+            echo "FAIL SmallExceptionTrace trace: no line naming ThrowDeep (exit code $status)"
+            echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
         fi
     fi

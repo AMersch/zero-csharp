@@ -285,7 +285,7 @@ test_payload_complete() {
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll THIRD-PARTY-NOTICES.txt \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
@@ -877,6 +877,18 @@ test_dotnet_target() {
     if ! same_output "$WORK/dotnettarget-dotnet.rest" "$WORK/dotnettarget-zero.rest" "$WORK/dotnettarget.diff"; then
         fail "$name" "on .NET it prints something else: $(cat "$WORK/dotnettarget.diff")"; return
     fi
+    # NativeAOT: lib/ makes no code at run time, so it publishes without a
+    # trim or AOT warning, and its fibers run.
+    if ! run_in "$dir" dotnettarget-aot publish -c Release -p:ZeroTarget=dotnet -p:PublishAot=true; then
+        fail "$name" "the NativeAOT publish failed"; return
+    fi
+    if grep -qE 'warning IL[0-9]+' "$LOG"; then fail "$name" "the NativeAOT publish has trim or AOT warnings: $(grep -oE 'warning IL[0-9]+[^[]*' "$LOG" | sort -u | head -3)"; return; fi
+    LOG=$WORK/dotnettarget-aot.txt
+    if ! (cd "$dir" && run_limited 60 "$LOG" "bin/Release/net11.0/$HOST_RID/publish/dotnettarget"); then fail "$name" "the NativeAOT program failed"; return; fi
+    tail -n +2 "$LOG" > "$WORK/dotnettarget-aot.rest"
+    if ! same_output "$WORK/dotnettarget-aot.rest" "$WORK/dotnettarget-zero.rest" "$WORK/dotnettarget-aot.diff"; then
+        fail "$name" "with NativeAOT it prints something else: $(cat "$WORK/dotnettarget-aot.diff")"; return
+    fi
     pass "$name"
 }
 
@@ -905,6 +917,17 @@ arena: 300
 EXPECTED
     if ! same_output "$LOG" "$WORK/dotnetnet.expected" "$WORK/dotnetnet.diff"; then
         fail "$name" "it prints something else: $(cat "$WORK/dotnetnet.diff")"; return
+    fi
+    # NativeAOT, with lib/ as the ZeroCSharp.Dotnet.Net assembly: no trim or
+    # AOT warning from it, and its fibers run.
+    if ! run_in "$dir" dotnetnet-aot publish -c Release -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net -p:PublishAot=true; then
+        fail "$name" "the NativeAOT publish failed"; return
+    fi
+    if grep -qE 'warning IL[0-9]+' "$LOG"; then fail "$name" "the NativeAOT publish has trim or AOT warnings: $(grep -oE 'warning IL[0-9]+[^[]*' "$LOG" | sort -u | head -3)"; return; fi
+    LOG=$WORK/dotnetnet-aot.txt
+    if ! (cd "$dir" && run_limited 60 "$LOG" "bin/Release/net11.0/$HOST_RID/publish/dotnetnet"); then fail "$name" "the NativeAOT program failed"; return; fi
+    if ! same_output "$LOG" "$WORK/dotnetnet.expected" "$WORK/dotnetnet-aot.diff"; then
+        fail "$name" "with NativeAOT it prints something else: $(cat "$WORK/dotnetnet-aot.diff")"; return
     fi
     # The default is lib/'s own: the same program doesn't build with it (no StreamWriter there).
     dir=$(fixture dotnetnet dotnetnet-zero)
@@ -1083,6 +1106,17 @@ test_dotnet_target_errors() {
         dir=$(fixture fs-with-libs dotnet-cslib)
         if run_in "$dir/CsLib" dotnet-cslib build -p:ZeroTarget=dotnet; then fail "$name" "a C# library built"; return; fi
         if ! grep -q "ZERO016" "$LOG" || ! grep -q "not C# libraries" "$LOG"; then fail "$name" "no ZERO016 for a C# library"; return; fi
+        # [ThreadStatic] fields the fibers of a thread can't share on .NET: a
+        # warning for each, none for the one that is carried.
+        dir=$(fixture threadstatic-warn)
+        if ! run_in "$dir" threadstatic-warn build -p:ZeroTarget=dotnet; then fail "$name" "the [ThreadStatic] program didn't build"; return; fi
+        if ! grep -q "ZERO024.*Hidden.t_secret.*declare 'Hidden' partial" "$LOG" || ! grep -q "ZERO024.*Hidden.t_point" "$LOG" \
+            || ! grep -q "ZERO024.*Cache.t_items.*generic" "$LOG" \
+            || ! grep -q "ZERO024.*Plain.t_x.*declare 'Plain' partial" "$LOG" \
+            || ! grep -q "ZERO024.*Guarded.t_guarded.*drop 'readonly'" "$LOG"; then
+            fail "$name" "no ZERO024 for each [ThreadStatic] field that isn't carried"; return
+        fi
+        if grep -q "ZERO024.*Carried" "$LOG"; then fail "$name" "ZERO024 for a [ThreadStatic] field that is carried"; return; fi
     fi
     dir=$(fixture dotnettarget dotnet-oldsdk)
     if run_in "$dir" dotnet-oldsdk build -p:ZeroTarget=dotnet -p:NETCoreSdkVersion=10.0.404; then fail "$name" "the build with the .NET SDK 10 succeeded"; return; fi
@@ -1862,6 +1896,96 @@ test_source_generator_package() {
     if ! run_in "$app" sourcegen-package build -v:n; then fail "$name" "dotnet build failed"; return; fi
     if ! grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
     if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# The same generator in an F# project: fsc runs no generators, so the SDK
+# writes a C# library that runs them (obj/zero-generators/) and the program
+# references it. Its classes (internal) are there for fsc and in the program,
+# for the host, the C64 and .NET; an input added later gets its class, and a
+# project without generators has no such library.
+test_fsharp_source_generator() {
+    local name="F# source generator" dir app program
+    can_build "$name" || return
+    dir=$(fixture sourcegen fssourcegen)
+    app=$dir/FsApp
+    program=$(exe "$app/bin/Debug/$TFM/FsApp")
+    if ! run_in "$app" fssourcegen build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if [ ! -f "$app/obj/zero-generators/FsApp.Generated.csproj" ]; then fail "$name" "no obj/zero-generators/FsApp.Generated.csproj"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    if ! run_in "$app" fssourcegen-unchanged build -v:n || ran_bflat; then fail "$name" "an unchanged project ran bflat again"; return; fi
+    sleep 1
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'Console.WriteLine(Day2Input.Sum)' >> "$app/Program.fs"
+    if ! run_in "$app" fssourcegen-added build -v:n; then fail "$name" "the build with a second input failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 30 "; then fail "$name" "with a second input it printed '$("$program")'"; return; fi
+    if c64_usable; then
+        if ! run_in "$app" fssourcegen-c64 build -p:ZeroTarget=c64; then fail "$name" "the build for the C64 failed"; return; fi
+        if [ "$(head -c 2 "$app/bin/Debug/$TFM/c64/FsApp.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then fail "$name" "no C64 program"; return; fi
+    fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$app" fssourcegen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/FsApp.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 30 " ]; then fail "$name" "on .NET it printed something else"; return; fi
+        # Both in one build (ZeroTargets): the library gets .NET's framework too.
+        rm -rf "$app/bin" "$app/obj/Debug"
+        sed -i.bak "s|<OutputType>Exe</OutputType>|<OutputType>Exe</OutputType><ZeroTargets>$HOST_RID;dotnet</ZeroTargets>|" "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+        if ! run_in "$app" fssourcegen-targets build; then fail "$name" "the build with ZeroTargets $HOST_RID;dotnet failed"; return; fi
+        if ! source_generator_prints "$(exe "$app/bin/Debug/$TFM/$HOST_RID/FsApp")" "12 50 30 "; then fail "$name" "with ZeroTargets the program printed something else"; return; fi
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/FsApp.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 30 " ]; then fail "$name" "with ZeroTargets .NET printed something else"; return; fi
+        sed -i.bak 's|<ZeroTargets>.*</ZeroTargets>||' "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+    fi
+    # Without the generator: the program's own values, and no library.
+    sleep 1
+    sed -i.bak -e '/InputGen/d' -e '/AdditionalFiles/d' "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+    printf '%s\n' '[<AutoOpen>]' 'module Inputs' 'module Day1Input =' '    let Sum = 1' '    let Numbers = [| 2 |]' 'module Day2Input =' '    let Sum = 3' > "$app/Inputs.fs"
+    sed -i.bak 's|<Compile Include="Program.fs" />|<Compile Include="Inputs.fs" /><Compile Include="Program.fs" />|' "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+    if ! run_in "$app" fssourcegen-dropped build -v:n; then fail "$name" "the build without the generator failed"; return; fi
+    if grep -q 'FsApp.Generated -> ' "$LOG"; then fail "$name" "the build without the generator still built FsApp.Generated"; return; fi
+    if ! source_generator_prints "$program" "1 4 3 "; then fail "$name" "without the generator it printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# An F# library with the generator, in a folder whose name MSBuild and XML
+# both treat specially: a program referencing the library gets its generated
+# library too (bflat needs it), dotnet pack puts that dll beside the
+# library's instead of naming it as a package, and a generator can come from
+# a package (PackageReference with OutputItemType="Analyzer").
+test_fsharp_source_generator_library() {
+    local name="F# source generator library" dir lib app program nupkg
+    can_build "$name" || return
+    dir=$(fixture sourcegen fssourcegen-lib)
+    lib="$dir/A&B's lib \$(x)"
+    app=$dir/LibApp
+    mkdir -p "$lib" "$app"
+    cp "$dir/FsApp/day1.txt" "$lib/"
+    sed -e 's|<OutputType>Exe</OutputType>|<OutputType>Library</OutputType><PackageId>ZeroTest.FsGenLib</PackageId><Version>1.0.0</Version>|' \
+        -e 's|Program.fs|Lib.fs|' "$dir/FsApp/FsApp.fsproj" > "$lib/FsLib.fsproj"
+    printf '%s\n' 'module FsLib' 'let numbers () = Day1Input.Numbers.ToArray()' > "$lib/Lib.fs"
+    sed -e 's|<Compile Include="Program.fs" />|<Compile Include="Program.fs" /><ProjectReference Include="../A\&amp;B'"'"'s lib %24(x)/FsLib.fsproj" />|' \
+        -e '/InputGen/d' -e '/AdditionalFiles/d' "$dir/FsApp/FsApp.fsproj" > "$app/LibApp.fsproj"
+    printf '%s\n' 'module Program' '[<EntryPoint>]' 'let main _ =' '    System.Console.WriteLine(Array.sum (FsLib.numbers ()))' '    0' > "$app/Program.fs"
+    program=$(exe "$app/bin/Debug/$TFM/LibApp")
+    if ! run_in "$app" fssourcegen-lib build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*FsLib.Generated.dll' "$LOG"; then fail "$name" "bflat didn't get FsLib.Generated.dll"; return; fi
+    if [ "$("$program" | tr -d '\r')" != 12 ]; then fail "$name" "printed '$("$program")'"; return; fi
+    if ! run_in "$lib" fssourcegen-lib-pack pack -o "$dir/feed"; then fail "$name" "the library didn't pack"; return; fi
+    nupkg=$dir/feed/ZeroTest.FsGenLib.1.0.0.nupkg
+    if ! zip_list "$nupkg" | grep -q "^lib/$TFM/FsLib.Generated.dll$"; then fail "$name" "the package has no lib/$TFM/FsLib.Generated.dll"; return; fi
+    if unzip -p "$nupkg" '*.nuspec' | grep -q 'Generated'; then fail "$name" "the package depends on FsLib.Generated"; return; fi
+    # The generator from a package instead of its project.
+    rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.inputgen"
+    if ! run_in "$dir/InputGen" fssourcegen-genpack pack -o "$dir/feed"; then fail "$name" "the generator didn't pack"; return; fi
+    rm -rf "$dir/InputGen"
+    add_source "$dir/nuget.config" generator "$dir/feed"
+    # Without OutputItemType="Analyzer" the package's generator can't run:
+    # ZERO026 says why the class is missing.
+    sed -i.bak 's|<ProjectReference .*InputGen.*/>|<PackageReference Include="ZeroTest.InputGen" Version="1.0.0" PrivateAssets="all" />|' "$lib/FsLib.fsproj" && rm -f "$lib/FsLib.fsproj.bak"
+    if run_in "$app" fssourcegen-lib-unmarked build; then fail "$name" "the generator's package without the mark built"; return; fi
+    if ! grep -q 'ZERO026: The package ZeroTest.InputGen has C# analyzers or source generators' "$LOG"; then fail "$name" "no ZERO026 for the unmarked package"; return; fi
+    sed -i.bak 's|PrivateAssets="all" />|PrivateAssets="all" OutputItemType="Analyzer" />|' "$lib/FsLib.fsproj" && rm -f "$lib/FsLib.fsproj.bak"
+    rm -f "$program"
+    if ! run_in "$app" fssourcegen-lib-package build -v:n; then fail "$name" "the build with the generator's package failed"; return; fi
+    if [ "$("$program" | tr -d '\r')" != 12 ]; then fail "$name" "with the generator's package it printed '$("$program")'"; return; fi
     pass "$name"
 }
 
@@ -3547,7 +3671,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
-    custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere json_context xml_serializer inherited_settings clean_and_rebuild
+    custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input

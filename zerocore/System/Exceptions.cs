@@ -135,30 +135,55 @@ namespace System
 
         private readonly string _paramName;
 
-        // For ThrowHelpers.Fail's exceptions, whose message names the
-        // parameter: read from the message only if ParamName is asked for,
+        // Without a name given, the one its message names: zerocore's own
+        // checks (ThrowHelpers.Fail) put it only there. Read only when asked,
         // so a program that never asks doesn't carry the reading (2.4 KB on
         // the C64).
-        internal const string InMessage = "\0in the message";
+        public virtual string ParamName => _paramName ?? NameInMessage(Message);
 
-        public virtual string ParamName => (object)_paramName == (object)InMessage ? NameInMessage(Message) : _paramName;
+        // Names read from messages, each made once where nothing frees it:
+        // the exception can outlive the scope ParamName is read in, and a
+        // program that reads it in a loop mustn't grow. zerocore's messages
+        // name a few dozen parameters at most.
+        private static readonly string[] s_namesRead = new string[32];
 
         // The x of the " (Parameter 'x')" .NET's messages end their first
-        // line with; null without one. Made where nothing frees it (the
-        // exception can outlive the scope ParamName is read in), each read
-        // a few bytes more.
+        // line with; null without one.
         private static string NameInMessage(string message)
         {
             const string Mark = " (Parameter '";
-            int start = message.IndexOf(Mark, StringComparison.Ordinal);
+            int start = message == null ? -1 : message.IndexOf(Mark, StringComparison.Ordinal);
             if (start < 0)
                 return null;
             start += Mark.Length;
             int end = message.IndexOf("')", start, StringComparison.Ordinal);
             if (end < 0)
                 return null;
+            int length = end - start;
+            string[] seen = s_namesRead;
+            for (int i = 0; i < seen.Length; i++)
+            {
+                string known = seen[i];
+                if (known == null)
+                {
+                    using (System.Runtime.ObjectAllocator.Lasting())
+                        known = message.Substring(start, length);
+                    seen[i] = known;
+                    return known;
+                }
+                if (known.Length == length && SameAt(message, start, known))
+                    return known;
+            }
             using (System.Runtime.ObjectAllocator.Lasting())
-                return message.Substring(start, end - start);
+                return message.Substring(start, length); // past 32 names: made each time
+        }
+
+        private static bool SameAt(string text, int start, string part)
+        {
+            for (int i = 0; i < part.Length; i++)
+                if (text[start + i] != part[i])
+                    return false;
+            return true;
         }
 
         public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
@@ -175,7 +200,8 @@ namespace System
         public ArgumentNullException() : base("Value cannot be null.") { }
         public ArgumentNullException(string paramName) : base("Value cannot be null.", paramName) { }
         public ArgumentNullException(string paramName, string message) : base(message, paramName) { }
-        internal ArgumentNullException(string fullMessage, string paramName, bool _) : base(fullMessage, paramName, false) { }
+        // For Catch's Fail: the message only, its name read from it if asked.
+        internal ArgumentNullException(string message, bool _) : base(message) { }
 
         public static void ThrowIfNull(object argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
         {
@@ -226,7 +252,8 @@ namespace System
         public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }
         public ArgumentOutOfRangeException(string paramName) : base("Specified argument was out of the range of valid values.", paramName) { }
         public ArgumentOutOfRangeException(string paramName, string message) : base(message, paramName) { }
-        internal ArgumentOutOfRangeException(string fullMessage, string paramName, bool _) : base(fullMessage, paramName, false) { }
+        // For Catch's Fail: the message only, its name read from it if asked.
+        internal ArgumentOutOfRangeException(string message, bool _) : base(message) { }
 
         // .NET's message with the value that was out of range on a line of its own.
         public ArgumentOutOfRangeException(string paramName, object actualValue, string message)

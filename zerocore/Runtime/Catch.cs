@@ -271,9 +271,9 @@ namespace System.Runtime
                 case RuntimeFailure.DivideByZero: exception = new DivideByZeroException(line); break;
                 case RuntimeFailure.ArrayTypeMismatch: exception = new ArrayTypeMismatchException(line); break;
                 case RuntimeFailure.InvalidCast: exception = new InvalidCastException(line); break;
-                case RuntimeFailure.ArgumentOutOfRange: exception = new ArgumentOutOfRangeException(line, ArgumentException.InMessage, false); break;
-                case RuntimeFailure.ArgumentNull: exception = new ArgumentNullException(line, ArgumentException.InMessage, false); break;
-                default: exception = new ArgumentException(line, ArgumentException.InMessage, false); break;
+                case RuntimeFailure.ArgumentOutOfRange: exception = new ArgumentOutOfRangeException(line, false); break;
+                case RuntimeFailure.ArgumentNull: exception = new ArgumentNullException(line, false); break;
+                default: exception = new ArgumentException(line); break;
             }
             throw exception;
         }

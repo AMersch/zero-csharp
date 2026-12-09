@@ -5,7 +5,8 @@ open System.Runtime.CompilerServices
 #if TABLE_SPAN
 [<MethodImpl(MethodImplOptions.NoInlining)>]
 let at i = Tables.Data.[i]
-#elif TABLE_FILE
+#else
+#if TABLE_FILE
 [<MethodImpl(MethodImplOptions.NoInlining)>]
 let at i = Data.table.[i]
 #else
@@ -30,6 +31,7 @@ let table = [|
 
 [<MethodImpl(MethodImplOptions.NoInlining)>]
 let at i = table.[i]
+#endif
 #endif
 
 #if TABLE_EFFECT

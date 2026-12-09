@@ -16,6 +16,10 @@ public ref struct Holder
     public Span<int> Items;
 }
 
+// The check knows the mark by its name (zerocore's is internal).
+[AttributeUsage(AttributeTargets.Method)]
+sealed class StorageViewAttribute : Attribute;
+
 public static class Cases
 {
     // The bug of the first version of PR #436: the span of a List's array
@@ -122,5 +126,49 @@ public static class Cases
         int k;
         unsafe { k = s_anything(); } // SAFETY: a test case; never run.
         return k + items[0];
+    }
+
+    // A using's Dispose runs in a finally, after the try's body: it may be
+    // caller code that grows the list.
+    public static int ReadAfterUsing<TDisposable>(List<int> list, TDisposable d) where TDisposable : IDisposable
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        using (d)
+        {
+        }
+        return items[0];
+    }
+
+    // The span waits on the stack while the hook runs.
+    public static int StackAcrossHook(List<int> list)
+    {
+        unsafe { return Use(CollectionsMarshal.AsSpan(list), s_anything()); } // SAFETY: a test case; never run.
+    }
+
+    static int Use(Span<int> items, int k) => items[0] + k;
+
+    // A marked member may hand out a view, but not one caller code has
+    // made stale before it returns.
+    [StorageView]
+    public static bool OutThenKey<TKey>(List<int> list, TKey key, out Span<int> items) where TKey : IKey
+    {
+        items = CollectionsMarshal.AsSpan(list);
+        key.Key(1);
+        return true;
+    }
+
+    [StorageView]
+    public static Span<int> ReturnedAfterKey<TKey>(List<int> list, TKey key) where TKey : IKey
+    {
+        Span<int> items = CollectionsMarshal.AsSpan(list);
+        key.Key(1);
+        return items;
+    }
+
+    [StorageView]
+    public static bool OutFine(List<int> list, out Span<int> items)
+    {
+        items = CollectionsMarshal.AsSpan(list);
+        return true;
     }
 }

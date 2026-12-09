@@ -32,13 +32,34 @@ sealed class State
 {
     public Value[] Locals;
     public List<Value> Stack;
+    // A view this member has set through a ref or out parameter.
+    public Value Out = Value.Plain;
 
-    public State Copy() => new() { Locals = (Value[])Locals.Clone(), Stack = new List<Value>(Stack) };
+    public State Copy() => new() { Locals = (Value[])Locals.Clone(), Stack = new List<Value>(Stack), Out = Out };
+
+    // Caller code may change the collection: every view held now is stale.
+    public void MakeStale(string sink)
+    {
+        for (int l = 0; l < Locals.Length; l++)
+            if (Locals[l].IsView && !Locals[l].Stale)
+                Locals[l] = Locals[l] with { Stale = true, Sink = sink };
+        for (int k = 0; k < Stack.Count; k++)
+            if (Stack[k].IsView && !Stack[k].Stale)
+                Stack[k] = Stack[k] with { Stale = true, Sink = sink };
+        if (Out.IsView && !Out.Stale)
+            Out = Out with { Stale = true, Sink = sink };
+    }
 
     // Joins other into this; whether this changed.
     public bool Join(State other, bool locals = true, bool stack = true)
     {
         bool changed = false;
+        if (locals)
+        {
+            Value o = Value.Join(Out, other.Out);
+            changed = o != Out;
+            Out = o;
+        }
         if (locals)
             for (int l = 0; l < Locals.Length; l++)
             {
@@ -147,6 +168,26 @@ sealed class Analysis
                 work.Push(t);
         }
 
+        // A leave out of a try runs its finally first, and the finally's
+        // endfinally goes on to where the leave was going.
+        var finallies = block.ExceptionRegions.Where(r => r.Kind == ExceptionRegionKind.Finally).ToArray();
+        static bool InTry(ExceptionRegion r, int offset) => offset >= r.TryOffset && offset < r.TryOffset + r.TryLength;
+        var leaveTargets = new Dictionary<int, HashSet<int>>(); // finally handler offset -> leave targets
+        foreach (Instruction leave in _il)
+            if (leave.Op is 0xDD or 0xDE)
+                foreach (ExceptionRegion r in finallies)
+                    if (InTry(r, leave.Offset) && !InTry(r, leave.Operand))
+                        (leaveTargets.TryGetValue(r.HandlerOffset, out var set) ? set : leaveTargets[r.HandlerOffset] = new HashSet<int>()).Add(leave.Operand);
+
+        void Leave(int from, int target, State state)
+        {
+            ExceptionRegion? inner = null;
+            foreach (ExceptionRegion r in finallies)
+                if (InTry(r, from) && !InTry(r, target) && (inner is null || r.TryLength < inner.Value.TryLength))
+                    inner = r;
+            Flow(inner?.HandlerOffset ?? target, state, keepStack: false);
+        }
+
         while (work.Count > 0)
         {
             int n = work.Pop();
@@ -171,7 +212,18 @@ sealed class Analysis
             if (i.Op is (>= 0x2B and <= 0x44))
                 Flow(i.Operand, state);
             else if (i.Op is 0xDD or 0xDE)
-                Flow(i.Operand, state, keepStack: false);
+                Leave(i.Offset, i.Operand, state);
+            else if (i.Op == 0xDC)
+            {
+                ExceptionRegion? handler = null;
+                foreach (ExceptionRegion r in finallies)
+                    if (i.Offset >= r.HandlerOffset && i.Offset < r.HandlerOffset + r.HandlerLength
+                        && (handler is null || r.HandlerLength < handler.Value.HandlerLength))
+                        handler = r;
+                if (handler is { } h && leaveTargets.TryGetValue(h.HandlerOffset, out var targets))
+                    foreach (int t in targets)
+                        Leave(h.HandlerOffset, t, state);
+            }
             else if (i.Op == 0x45)
                 foreach (int t in i.Targets)
                     Flow(t, state);
@@ -223,7 +275,11 @@ sealed class Analysis
                     Value v = Pop(s);
                     if (v.IsView && !_markedView)
                         Report($"{v.Origin} returned by a member not marked [StorageView]");
+                    else if (v.IsView && v.Stale)
+                        Report($"{v.Origin} returned after {v.Sink}");
                 }
+                if (s.Out.IsView && s.Out.Stale)
+                    Report($"{s.Out.Origin} set through a ref or out, then {s.Out.Sink} ran before the return");
                 fallsThrough = false;
                 return;
             }
@@ -326,6 +382,10 @@ sealed class Analysis
             {
                 if (!_markedView)
                     Report($"{v.Origin} set through a ref or out by a member not marked [StorageView]");
+                else if (v.Stale)
+                    Report($"{v.Origin} set through a ref or out after {v.Sink}");
+                else
+                    s.Out = v;
             }
             else
                 Report($"{v.Origin} kept through a pointer or ref");
@@ -378,16 +438,8 @@ sealed class Analysis
                 Report($"{v.Origin} kept in a new {calleeName.Split("::")[0]}");
         }
 
-        // Caller code may change the collection: every view held now is stale.
         if (sink is not null)
-        {
-            for (int l = 0; l < s.Locals.Length; l++)
-                if (s.Locals[l].IsView && !s.Locals[l].Stale)
-                    s.Locals[l] = s.Locals[l] with { Stale = true, Sink = sink };
-            for (int k = 0; k < s.Stack.Count; k++)
-                if (s.Stack[k].IsView && !s.Stack[k].Stale)
-                    s.Stack[k] = s.Stack[k] with { Stale = true, Sink = sink };
-        }
+            s.MakeStale(sink);
 
         bool source = IsViewSource(callee);
         var fresh = new Value(Kind.View, Origin: calleeName);
@@ -426,9 +478,7 @@ sealed class Analysis
                 Report(v.Stale ? $"{v.Origin} read after {v.Sink}" : $"{v.Origin} passed into {sink}");
         }
         if (sink is not null)
-            for (int l = 0; l < s.Locals.Length; l++)
-                if (s.Locals[l].IsView && !s.Locals[l].Stale)
-                    s.Locals[l] = s.Locals[l] with { Stale = true, Sink = sink };
+            s.MakeStale(sink);
         if (returns)
             s.Stack.Add(Value.Plain);
     }

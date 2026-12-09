@@ -20,7 +20,7 @@ ArenaStackItems`1::Run: ArenaList`1::AsSpan passed into SeqParallel::Run, which 
 ArenaPriorityQueue`3::Enqueue: ArenaList`1::AsSpan read after IComparer`1::Compare on a type parameter # fine: stale at worst; a comparer that changes the queue it is comparing for gets a wrong order, as on .NET
 ArenaPriorityQueue`3::TryDequeue: ArenaList`1::AsSpan read after IComparer`1::Compare on a type parameter # fine: stale at worst, as Enqueue
 OrderSource`3::Sort: ArenaList`1::AsSpan passed into ISortLevel`1::Prepare, which may run caller code (ISortLevel`1::Prepare on a type parameter) # fine: the items are a copy Sort just made, which no key selector can reach until Sort stores it at the end
-OrderSource`3::Sort: ArenaList`1::AsSpan passed into Sorting::HeapSort, which may run caller code (Sorting::HeapSort) # fine: the positions list is Sort's own, made just before, which no comparer can reach
+TopSource`3::Sort: ArenaList`1::AsSpan passed into ISortLevel`1::Prepare, which may run caller code (ISortLevel`1::Prepare on a type parameter) # fine: as OrderSource's, the items are a copy Sort just made
 RefList`1::Sort: ArenaList`1::AsSpan passed into Sorting::HeapSort, which may run caller code (Sorting::HeapSort) # fine: stale at worst; a comparer that adds to the list it sorts gets a wrong order, as on .NET
 Seq::AsParallel: Query`2::TryGetSpan kept in a new SpanItems`1 # fine: a SpanSource's span is the caller's own span, not a collection's storage
 System.IO.MemoryStream::WriteTo: MemoryStream::AsSpan passed into Stream::Write, which may run caller code (Stream::Write, overridable) # fine: stale at worst; a MemoryStream that grows copies to a new array and leaves the old one, so ms.WriteTo(ms) reads the bytes as they were, as .NET's _buffer does

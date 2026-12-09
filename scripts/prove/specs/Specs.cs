@@ -6,19 +6,31 @@
 // is the clever one. Prove.Assume(c) limits the inputs.
 
 using System;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Buffers.Text;
 using System.Numerics;
 
 [AttributeUsage(AttributeTargets.Method)]
 sealed class ProveAttribute : Attribute;
 
 // The check must find a counterexample: these test the check itself.
+// With a reason, the counterexample must be for that reason ("calls
+// FailFast"), not another.
 [AttributeUsage(AttributeTargets.Method)]
-sealed class ProveFailsAttribute : Attribute;
+sealed class ProveFailsAttribute(string reason = null) : Attribute
+{
+    public string Reason { get; } = reason;
+}
 
 static class Prove
 {
     // A precondition: the proof covers only inputs where c holds.
     public static void Assume(bool c) { }
+
+    // A bound on a span's length, which a loop over it needs to unroll. The
+    // result says "proved for spans up to max items": nothing longer is.
+    public static void UpTo(int length, int max) { }
 }
 
 static class Specs
@@ -141,6 +153,98 @@ static class Specs
     [ProveFails] static bool WrongPopCount(uint v) => BitOperations.PopCount(v) == RefPopCount(v & 0x7FFFFFFF, 32);
     // Debug.Assert without a message passes null for it.
     [ProveFails] static bool AssertWithoutMessage(uint v) { System.Diagnostics.Debug.Assert(v != 7); return true; }
+
+    // ---- System.Buffers.Binary.BinaryPrimitives: spans of any length
+
+    static int BigEndian32(ReadOnlySpan<byte> s) => s[0] << 24 | s[1] << 16 | s[2] << 8 | s[3];
+
+    // Reads exactly the four bytes, for every span that has them: no read
+    // outside the span (Load is an unchecked Unsafe.ReadUnaligned).
+    [Prove]
+    static bool ReadInt32BigEndian(ReadOnlySpan<byte> s)
+    {
+        Prove.Assume(s.Length >= 4);
+        return BinaryPrimitives.ReadInt32BigEndian(s) == BigEndian32(s);
+    }
+
+    [Prove]
+    static bool TryReadInt32BigEndian(ReadOnlySpan<byte> s)
+    {
+        bool ok = BinaryPrimitives.TryReadInt32BigEndian(s, out int v);
+        return ok == (s.Length >= 4) && (ok ? v == BigEndian32(s) : v == 0);
+    }
+
+    [Prove]
+    static bool ReadUInt16LittleEndian(ReadOnlySpan<byte> s)
+    {
+        Prove.Assume(s.Length >= 2);
+        return BinaryPrimitives.ReadUInt16LittleEndian(s) == (s[0] | s[1] << 8);
+    }
+
+    // Too short: it must stop the program (FailFast), not read past the end.
+    // Only zerocore's code runs here, so only its own check can fail it.
+    [ProveFails("calls FailFast")]
+    static bool ReadInt32BigEndianTooShort(ReadOnlySpan<byte> s)
+    {
+        Prove.Assume(s.Length < 4);
+        _ = BinaryPrimitives.ReadInt32BigEndian(s);
+        return true;
+    }
+
+    // A planted mistake: big-endian isn't little-endian (the counterexample
+    // shows the bytes, so the check sees the span's contents).
+    [ProveFails]
+    static bool BigEndianIsLittle(ReadOnlySpan<byte> s)
+    {
+        Prove.Assume(s.Length >= 4);
+        return BinaryPrimitives.ReadInt32BigEndian(s) == BinaryPrimitives.ReadInt32LittleEndian(s);
+    }
+
+    // A planted mistake: reading one byte past the end must be caught.
+    [ProveFails]
+    static bool ReadsPastTheEnd(ReadOnlySpan<byte> s)
+    {
+        Prove.Assume(s.Length >= 1);
+        return System.Runtime.CompilerServices.Unsafe.Add(ref System.Runtime.InteropServices.MemoryMarshal.GetReference(s), s.Length) != 0 || true;
+    }
+
+    // ---- System.Buffers.Text.Base64: loops over the input, so bounded
+    //
+    // Every read and write is checked, including Base64Core.Get's unchecked
+    // Unsafe.Add, whose comment says "the callers keep index below
+    // span.Length". The output span may be any length, the input any bytes.
+
+    [Prove]
+    static bool DecodeStaysInside(ReadOnlySpan<byte> text, Span<byte> data, bool final)
+    {
+        Prove.UpTo(text.Length, 9);
+        Base64.DecodeFromUtf8(text, data, out int consumed, out int written, final);
+        return consumed >= 0 && consumed <= text.Length && written >= 0 && written <= data.Length;
+    }
+
+    [Prove]
+    static bool EncodeStaysInside(ReadOnlySpan<byte> data, Span<byte> text, bool final)
+    {
+        Prove.UpTo(data.Length, 7);
+        Base64.EncodeToUtf8(data, text, out int consumed, out int written, final);
+        return consumed >= 0 && consumed <= data.Length && written >= 0 && written <= text.Length;
+    }
+
+    // Decoding what was encoded gives the bytes back.
+    [Prove]
+    static bool RoundTrip(ReadOnlySpan<byte> data, Span<byte> text, Span<byte> back)
+    {
+        Prove.UpTo(data.Length, 4);
+        Prove.Assume(text.Length >= 8 && back.Length >= 4);
+        if (Base64.EncodeToUtf8(data, text, out _, out int written) != OperationStatus.Done)
+            return false;
+        if (Base64.DecodeFromUtf8(text.Slice(0, written), back, out _, out int n) != OperationStatus.Done || n != data.Length)
+            return false;
+        for (int i = 0; i < data.Length; i++)
+            if (back[i] != data[i])
+                return false;
+        return true;
+    }
 
     // ---- System.Math
 

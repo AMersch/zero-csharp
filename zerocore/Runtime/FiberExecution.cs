@@ -32,7 +32,14 @@ namespace System.Runtime
         internal static Hooks s_hooks;
 
         // Called by every Fiber.Spawn.
-        internal static void Install(Hooks hooks) => s_hooks = hooks;
+        internal static void Install(Hooks hooks)
+        {
+            // Hooks are made by a static constructor; Lasting() keeps the
+            // store outside any object scope for scripts/static-stores.
+            if (s_hooks == null)
+                using (ObjectAllocator.Lasting())
+                    s_hooks = hooks;
+        }
 
         // Only called when Current gave a slot, so there are hooks.
         internal static void Wait() => s_hooks.Wait();
@@ -85,11 +92,6 @@ namespace System.Runtime
             return hooks.Current();
         }
 
-#if !WASM
-        private static int s_lastThread;
-        [ThreadStatic] private static nint t_thread;
-#endif
-
         // Odd so the marker cannot be mistaken for a fiber's aligned slot.
         internal static nint ThreadOwner()
         {
@@ -98,11 +100,22 @@ namespace System.Runtime
 #elif WASM
             return 1;
 #else
-            nint thread = t_thread;
+            nint thread = ThreadNumber.t_thread;
             if (thread == 0)
-                t_thread = thread = ((nint)Interlocked.Increment(ref s_lastThread) << 1) | 1;
+                ThreadNumber.t_thread = thread = ((nint)Interlocked.Increment(ref ThreadNumber.s_last) << 1) | 1;
             return thread;
 #endif
         }
     }
+
+#if !WASM
+    // In a class of its own: in FiberExecution, next to s_hooks, it made
+    // ILC's Windows arm64 debug info fail ("Failed to load type
+    // TypeManagerSlot"), as lib/Tasks.cs's Lambdas notes for a similar case.
+    internal static class ThreadNumber
+    {
+        internal static int s_last;
+        [ThreadStatic] internal static nint t_thread;
+    }
+#endif
 }

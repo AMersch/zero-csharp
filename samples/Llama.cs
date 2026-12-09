@@ -84,6 +84,11 @@ public static class Program
             Console.WriteLine("The model or the tokenizer is malformed.");
             return 1;
         }
+        if (!RejectsBadHeaders(arena))
+        {
+            Console.WriteLine("Llama.Create took a model whose header doesn't fit it.");
+            return 1;
+        }
         if (steps < 1 || steps > llama.SeqLen)
             steps = llama.SeqLen;
 
@@ -129,6 +134,37 @@ public static class Program
         Console.WriteLine();
         // docs:end
         return 0;
+    }
+
+    // A model of one of everything, 12 floats after its 7-int header, is
+    // taken; with any size negative, or too large for the file, it isn't.
+    static bool RejectsBadHeaders(Arena arena)
+    {
+        Span<int> model = stackalloc int[7 + 12];
+        ReadOnlySpan<int> bad = new int[] { 2, -1, 1, -5, 5, int.MinValue, 6, -100, 2, 1 << 30, 0, 1 << 30, 1, 2 };
+        if (!Create(model, -1, 0, arena))
+            return false;
+        for (int i = 0; i < bad.Length; i += 2)
+            if (Create(model, bad[i], bad[i + 1], arena))
+                return false;
+        return true;
+    }
+
+    static bool Create(Span<int> model, int field, int value, Arena arena)
+    {
+        for (int i = 0; i < model.Length; i++)
+            model[i] = i < 7 ? 1 : 0;
+        if (field >= 0)
+            model[field] = value;
+        unsafe
+        {
+            // SAFETY: model lives on this frame until Create returns.
+            fixed (int* m = model)
+            {
+                var bytes = new ReadOnlySpan<byte>(m, model.Length * sizeof(int));
+                return Llama.Create(bytes, Stories260K.Tokenizer, arena).IsCreated;
+            }
+        }
     }
 
     // docs:turns

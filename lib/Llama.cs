@@ -82,33 +82,54 @@ public struct Llama
                 l.VocabSize = Math.Abs(header[5]);
                 l.SeqLen = header[6];
                 bool shared = header[5] > 0;
-                if (l.Dim <= 0 || l.Heads <= 0 || l.KvHeads <= 0 || l.Dim % l.Heads != 0 || l.Heads % l.KvHeads != 0)
+                if (l.Dim <= 0 || l.HiddenDim <= 0 || l.Layers <= 0 || l.Heads <= 0 || l.KvHeads <= 0
+                    || l.VocabSize <= 0 || l.SeqLen <= 0
+                    || l.Dim % l.Heads != 0 || l.Heads % l.KvHeads != 0)
                     return default;
                 l._headSize = l.Dim / l.Heads;
                 l._kvDim = l.Dim * l.KvHeads / l.Heads;
                 l._kvMul = l.Heads / l.KvHeads;
 
-                // The weights, in the file's order.
+                // The weights, in the file's order. Each part is a product of
+                // header sizes, checked against what is left of the file before
+                // it is taken (by division, so a product can't overflow).
                 long dim = l.Dim, hidden = l.HiddenDim, layers = l.Layers, kv = l._kvDim, vocab = l.VocabSize;
+                long left = (model.Length - 28) / sizeof(float);
+                bool fits = true;
                 float* p = (float*)(m + 28);
-                float* Take(ref float* at, long count) { float* start = at; at += count; return start; }
-                l._embedding = Take(ref p, vocab * dim);
-                l._rmsAttention = Take(ref p, layers * dim);
-                l._wq = Take(ref p, layers * dim * dim);
-                l._wk = Take(ref p, layers * dim * kv);
-                l._wv = Take(ref p, layers * dim * kv);
-                l._wo = Take(ref p, layers * dim * dim);
-                l._rmsFfn = Take(ref p, layers * dim);
-                l._w1 = Take(ref p, layers * hidden * dim);
-                l._w2 = Take(ref p, layers * dim * hidden);
-                l._w3 = Take(ref p, layers * hidden * dim);
-                l._rmsFinal = Take(ref p, dim);
-                Take(ref p, (long)l.SeqLen * l._headSize); // two old RoPE tables, unused
-                l._classifier = shared ? l._embedding : Take(ref p, vocab * dim);
-                if ((byte*)p - m > model.Length)
+                static float* Take(ref float* at, ref long left, ref bool fits, long a, long b, long c = 1)
+                {
+                    if (a > left / b / c)
+                    {
+                        fits = false;
+                        return null;
+                    }
+                    float* start = at;
+                    at += a * b * c;
+                    left -= a * b * c;
+                    return start;
+                }
+                l._embedding = Take(ref p, ref left, ref fits, vocab, dim);
+                l._rmsAttention = Take(ref p, ref left, ref fits, layers, dim);
+                l._wq = Take(ref p, ref left, ref fits, layers, dim, dim);
+                l._wk = Take(ref p, ref left, ref fits, layers, dim, kv);
+                l._wv = Take(ref p, ref left, ref fits, layers, dim, kv);
+                l._wo = Take(ref p, ref left, ref fits, layers, dim, dim);
+                l._rmsFfn = Take(ref p, ref left, ref fits, layers, dim);
+                l._w1 = Take(ref p, ref left, ref fits, layers, hidden, dim);
+                l._w2 = Take(ref p, ref left, ref fits, layers, dim, hidden);
+                l._w3 = Take(ref p, ref left, ref fits, layers, hidden, dim);
+                l._rmsFinal = Take(ref p, ref left, ref fits, dim, 1);
+                Take(ref p, ref left, ref fits, l.SeqLen, l._headSize); // two old RoPE tables, unused
+                l._classifier = shared ? l._embedding : Take(ref p, ref left, ref fits, vocab, dim);
+                if (!fits)
                     return default;
                 if (maxPositions > 0 && maxPositions < l.SeqLen)
                     l.SeqLen = maxPositions;
+                // The caches' sizes are ints: a header can ask for more.
+                if ((long)l.Layers * l.SeqLen * l._kvDim > int.MaxValue
+                    || (long)l.Heads * l.SeqLen > int.MaxValue)
+                    return default;
 
                 // Run state.
                 l._x = arena.AllocArray<float>(l.Dim);

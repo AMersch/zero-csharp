@@ -1,5 +1,6 @@
 namespace System.Runtime
 {
+    using System.Runtime.InteropServices;
     using System.Threading;
 
     // lib/Fibers.cs installs these hooks when a program first spawns a
@@ -35,6 +36,32 @@ namespace System.Runtime
 
         // Only called when Current gave a slot, so there are hooks.
         internal static void Wait() => s_hooks.Wait();
+
+        // A microcontroller's interrupt mask belongs to each fiber: Fiber's
+        // switches hold interrupts off and put the stack's own mask back
+        // after, so a fiber that yields inside a static constructor (which
+        // holds them off: Startup.cs) doesn't keep them off for the others.
+        // Before the program's first C# handler: nothing to hold (see
+        // arm/bare-metal.c's zero_cctor_begin). Elsewhere: nothing.
+#if WASM && INTERRUPTS
+        [DllImport("*"), SuppressGCTransition]
+        private static extern uint zero_cctor_begin();
+
+        [DllImport("*"), SuppressGCTransition]
+        private static extern void zero_cctor_end(uint saved);
+
+        // The mask the last switch to a fiber found, which a new fiber
+        // starts with (only core 0 runs fibers).
+        private static uint s_switchMask;
+
+        internal static uint HoldInterrupts() => s_switchMask = zero_cctor_begin();
+        internal static void ReleaseInterrupts(uint saved) => zero_cctor_end(saved);
+        internal static void StartInterrupts() => zero_cctor_end(s_switchMask);
+#else
+        internal static uint HoldInterrupts() => 0;
+        internal static void ReleaseInterrupts(uint saved) { }
+        internal static void StartInterrupts() { }
+#endif
 
         internal static bool InInterrupt()
         {

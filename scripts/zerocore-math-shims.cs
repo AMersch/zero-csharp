@@ -66,6 +66,7 @@ namespace Internal.Runtime.CompilerHelpers
     {
         Overflow,
         Argument,
+        ArgumentOutOfRange,
     }
 
     internal static class ThrowHelpers
@@ -74,6 +75,7 @@ namespace Internal.Runtime.CompilerHelpers
         internal static void Fail(RuntimeFailure failure, string line) => throw failure switch
         {
             RuntimeFailure.Overflow => new System.OverflowException(line),
+            RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
             _ => new System.ArgumentException(line),
         };
 

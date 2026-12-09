@@ -179,6 +179,18 @@ static class Program
         }
     }
 
+    // The same exception type and parameter name as .NET's.
+    static void SameThrow(string name, Action zero, Action net)
+    {
+        static string Outcome(Action action)
+        {
+            try { action(); return "no exception"; }
+            catch (Exception e) { return e.GetType().Name + " " + (e as ArgumentException)?.ParamName; }
+        }
+        string z = Outcome(zero), n = Outcome(net);
+        Record(name, z == n ? 0 : 1, $"zero: {z} | .NET: {n}", 0);
+    }
+
     static void CheckAuditEdges()
     {
         Throws<OverflowException>("Math.Abs(int.MinValue)", () => Z.Math.Abs(int.MinValue));
@@ -195,9 +207,12 @@ static class Program
         Record("Math.Clamp NaN bound", Z.Math.Clamp(1f, float.NaN, 2f) == 1f ? 0 : 1, "", 0);
 
         var m = new Z.Matrix3x2(1, 2, 3, 4, 5, 6);
-        Throws<ArgumentOutOfRangeException>("Matrix3x2 invalid column get", () => _ = m[1, -1], "column");
-        Throws<ArgumentOutOfRangeException>("Matrix3x2 invalid column set", () => m[1, -1] = 9, "column");
-        Throws<ArgumentOutOfRangeException>("Matrix3x2 invalid row get", () => _ = m[int.MinValue, 0], "row");
+        var nm = new N.Matrix3x2(1, 2, 3, 4, 5, 6);
+        foreach (var (row, column) in new[] { (1, -1), (1, 2), (-1, 0), (3, 0), (int.MinValue, 0), (3, 5) })
+        {
+            SameThrow($"Matrix3x2[{row}, {column}] get", () => _ = m[row, column], () => _ = nm[row, column]);
+            SameThrow($"Matrix3x2[{row}, {column}] set", () => m[row, column] = 9, () => nm[row, column] = 9);
+        }
         Record("Matrix3x2 valid get and set", m[0, 1] == 2 && (m[2, 1] = 7) == m.M32 ? 0 : 1, "", 0);
 
         static bool NegZero(float f) => BitConverter.SingleToInt32Bits(f) == int.MinValue;

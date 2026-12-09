@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 namespace System.Numerics
 {
     // A 2D transform (rotation, scale, skew and translation) with .NET's
@@ -61,12 +62,11 @@ namespace System.Numerics
             }
         }
 
+        // .NET's ArgumentOutOfRangeException, without a parameter name.
         private static int GetElementIndex(int row, int column)
         {
-            if ((uint)row >= 3)
-                throw new ArgumentOutOfRangeException(nameof(row));
-            if ((uint)column >= 2)
-                throw new ArgumentOutOfRangeException(nameof(column));
+            if ((uint)row >= 3 || (uint)column >= 2)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values.");
             return row * 2 + column;
         }
 

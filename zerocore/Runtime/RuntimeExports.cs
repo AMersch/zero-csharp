@@ -148,10 +148,11 @@ namespace System.Runtime
             if (type == boxType)
                 return;
 
-            // NativeAOT also accepts an exact match of underlying integral
-            // kinds (Boolean through UIntPtr), not just of sizes.
+            // As NativeAOT: an enum and its underlying integer (or two enums
+            // with the same one) match, by element kind, SByte through
+            // UIntPtr; sizes alone don't (int and uint differ).
             uint kind = type->ElementTypeKind;
-            if (kind >= 2 && kind <= 13 && kind == boxType->ElementTypeKind
+            if (kind >= 4 && kind <= 13 && kind == boxType->ElementTypeKind
                 && !type->IsParameterized && !boxType->IsParameterized)
                 return;
 

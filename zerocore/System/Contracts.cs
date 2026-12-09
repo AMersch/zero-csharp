@@ -13,6 +13,11 @@ namespace System.Diagnostics.Contracts
     // the calls, arguments included, so contracts cost a program nothing. C#
     // and F# both honour it. The prover's build of a program defines it.
     //
+    // lib/ and zerocore are compiled once, without CONTRACTS_FULL, so a
+    // contract inside them never runs, not even in a program's Debug build:
+    // there it only adds proofs. Keep lib/'s guards; a Requires doesn't
+    // replace one, or the program would no longer stop on that mistake.
+    //
     // At run time, with CONTRACTS_FULL defined:
     //   Requires, Assert, Assume  check the condition and end the program
     //                             like Debug.Assert when it is false

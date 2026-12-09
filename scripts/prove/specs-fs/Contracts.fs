@@ -1,4 +1,5 @@
-// The contracts of specs/Contracts.cs, in F#: the same chain, the same
+// The contracts of specs/Contracts.cs, in F#, compiled against zerocore as
+// F# programs are (check.sh): the same chain, the same
 // results. Contract's calls are [Conditional("CONTRACTS_FULL")], which F#
 // honours too, also through the inline helpers of Helpers.fs: built
 // without the symbol, they are gone.
@@ -71,3 +72,14 @@ let priceOf (rates: int[]) (input: int) =
 [<ProveFails("breaks the Requires of Rates::price")>]
 let priceAnyTable (rates: int[]) (input: int) =
     if input = 5 then price rates input else -1
+
+// A call into zerocore is proved too: its Math.Clamp is read and run.
+let clamped (input: int) =
+    ensures (result<int> () >= 30 && result<int> () <= 50)
+    rateFor (System.Math.Clamp(input, 3, 5))
+
+// Clamped to the wrong range: 6 reaches rateFor.
+[<ProveFails("breaks the Requires of Rates::rateFor")>]
+let clampedWrong (input: int) =
+    ensures (result<int> () >= 30)
+    rateFor (System.Math.Clamp(input, 3, 6))

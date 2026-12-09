@@ -6,7 +6,8 @@
 # because fallbacks live under #if WASM, LLP64 and the rest. The host build
 # is proved with 32- and 64-bit native ints, the others with their own.
 #
-# The F# specs (specs-fs/) are built once, against .NET, as "fsharp".
+# The F# specs (specs-fs/) are built once, against the host zerocore, as
+# F# programs are (fsharp/build-core.sh), and checked as "fsharp".
 #
 # Usage:  scripts/prove/check.sh [spec]   (one spec by name, or all)
 # Env:    PROVE_VARIANTS  only these builds ("host c64 fsharp"; default all)
@@ -59,16 +60,35 @@ c64 WASM%3BC64%3BMOS6502 32
 arm WASM%3BINTERRUPTS%3BNO_MODULE_INITIALIZERS 32
 cx16 WASM%3BMOS6502%3BNO_MODULE_INITIALIZERS 32
 VARIANTS
-# The F# specs, against .NET (no zerocore inside): once, as "fsharp".
+# The F# specs, against zerocore (the host build) as F# programs compile:
+# fsharp/build-core.sh's first steps, zerocore as System.Runtime.dll, its
+# shim and the small FSharp.Core. Once, as "fsharp".
 if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "${1:-}" ] || grep -qw -- "$1" "$here"/specs-fs/*.fs; }; then
-    mkdir "$work/fs"
-    cp "$here"/specs-fs/*.fs "$here"/specs-fs/*.fsproj "$work/fs/"
-    dotnet build "$work/fs/Specs.fsproj" -c Release -o "$work/fs/out" -v quiet -nologo > "$work/fs.log" 2>&1 \
-        || { cat "$work/fs.log"; exit 2; }
-    echo "== F#"
+    fs=$work/fsharp
+    repo=$(cd "$here/../.." && pwd)
+    sdk=$(dotnet --list-sdks | awk '{v = $1; d = $2} END {gsub(/[][]/, "", d); print d "/" v}')
+    dotnet build "$here/specs/Specs.csproj" -o "$fs/core" -v quiet -nologo \
+        "-p:DefineConstants=DEBUG%3BTRACE%3BCONTRACTS_FULL" > "$work/fs.log" 2>&1 || { cat "$work/fs.log"; exit 2; }
+    cp "$fs/core/System.Private.CoreLib.dll" "$fs/System.Runtime.dll"
+    {
+        dotnet "$sdk/Roslyn/bincore/csc.dll" -nologo -noconfig -nostdlib -deterministic -optimize+ \
+            -t:library -r:"$fs/System.Runtime.dll" -out:"$fs/System.Runtime.Extensions.dll" "$repo"/fsharp/shim/*.cs
+        core=$repo/fsharp/core
+        fsc="dotnet $sdk/FSharp/fsc.dll --nologo --noframework --targetprofile:netcore --reflectionfree --optimize+
+            --deterministic+ --metadataversion:v4.0.30319 --nowarn:75,3370 --target:library
+            -r:$fs/System.Runtime.dll -r:$fs/System.Runtime.Extensions.dll"
+        $fsc --compiling-fslib --out:"$fs/FSharp.Core.dll" \
+            "$core/prelude.fs" "$core/attrs.fs" "$core/core.fs" "$core/ops.fs" "$core/local.fs" \
+            "$core/event.fs" "$core/seqcore.fs" "$core/seq.fs" "$core/collections.fs" "$core/map.fs" \
+            "$core/set.fs" "$core/string.fs" "$core/option.fs" "$core/lazy.fs" "$core/nativeptr.fs" "$core/printf.fs"
+        $fsc --define:CONTRACTS_FULL -r:"$fs/FSharp.Core.dll" --out:"$fs/Helpers.dll" "$here/specs-fs/Helpers.fs"
+        $fsc --define:CONTRACTS_FULL -r:"$fs/FSharp.Core.dll" -r:"$fs/Helpers.dll" --out:"$fs/Specs.dll" \
+            "$here/specs-fs/Contracts.fs"
+    } > "$work/fs.log" 2>&1 || { cat "$work/fs.log"; exit 2; }
+    echo "== F# (zerocore for host)"
     ran=$((ran + 1))
-    PROVE_ONLY=${1:-} PROVE_WIDTHS=64 dotnet "$work/out/Prove.dll" "$z3" \
-        "$work/fs/out/Helpers.dll" "$work/fs/out/Specs.dll" || status=1
+    PROVE_ONLY=${1:-} PROVE_WIDTHS=32,64 dotnet "$work/out/Prove.dll" "$z3" \
+        "$fs/System.Runtime.dll" "$fs/FSharp.Core.dll" "$fs/Helpers.dll" "$fs/Specs.dll" || status=1
 fi
 # Leave zerocore's editor build as it was.
 dotnet build "$here/specs/Specs.csproj" -v quiet -nologo > /dev/null 2>&1 || true

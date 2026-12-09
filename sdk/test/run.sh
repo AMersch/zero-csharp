@@ -143,6 +143,18 @@ zip_list() {
     if command -v unzip > /dev/null; then unzip -Z1 "$1"
     else powershell.exe -NoProfile -Command "Add-Type -A System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead('$(native_path "$1")').Entries.FullName" | tr -d '\r'; fi
 }
+# zip_cat <zip> <entry>: prints an entry (a pattern such as '*.nuspec' takes
+# the first that matches); zip_extract <zip> <dir>: unpacks it, overwriting.
+# Without unzip (Windows runner images from 2026-12 on), PowerShell 7's
+# ZipFile: Windows PowerShell's Expand-Archive refuses a .nupkg's extension.
+zip_cat() {
+    if command -v unzip > /dev/null; then unzip -p "$1" "$2"
+    else pwsh -NoProfile -Command "Add-Type -A System.IO.Compression.FileSystem; \$z = [IO.Compression.ZipFile]::OpenRead('$(native_path "$1")'); \$e = \$z.Entries | Where-Object { \$_.FullName -like '$2' } | Select-Object -First 1; if (\$e) { (New-Object IO.StreamReader(\$e.Open())).ReadToEnd() }; \$z.Dispose()" | tr -d '\r'; fi
+}
+zip_extract() {
+    if command -v unzip > /dev/null; then unzip -qo "$1" -d "$2"
+    else pwsh -NoProfile -Command "[IO.Compression.ZipFile]::ExtractToDirectory('$(native_path "$1")', '$(native_path "$2")', \$true)"; fi
+}
 zip_dir() {
     if command -v zip > /dev/null; then (cd "$1" && zip -qr "$2" .)
     else powershell.exe -NoProfile -Command "Add-Type -A System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory('$(native_path "$1")', '$(native_path "$2")')"; fi
@@ -372,7 +384,7 @@ test_host_packages() {
         if ! grep -q " tools/bflat/bflat$x\$" <<< "$listing"; then fail "host packages" "$rid: no tools/bflat/bflat$x"; return; fi
         if ! grep -q " tools/bflat/bin/lld$x\$" <<< "$listing"; then fail "host packages" "$rid: no tools/bflat/bin/lld$x"; return; fi
         # The AGPL package must point to its exact source.
-        if ! unzip -p "$pkg" "ZeroCSharp.Bflat.$rid.nuspec" | grep -qE 'commit="[0-9a-f]{40}"'; then
+        if ! zip_cat "$pkg" "ZeroCSharp.Bflat.$rid.nuspec" | grep -qE 'commit="[0-9a-f]{40}"'; then
             fail "host packages" "$rid: the nuspec doesn't name the fork's commit"; return
         fi
     done
@@ -1971,7 +1983,7 @@ test_fsharp_source_generator_library() {
     if ! run_in "$lib" fssourcegen-lib-pack pack -o "$dir/feed"; then fail "$name" "the library didn't pack"; return; fi
     nupkg=$dir/feed/ZeroTest.FsGenLib.1.0.0.nupkg
     if ! zip_list "$nupkg" | grep -q "^lib/$TFM/FsLib.Generated.dll$"; then fail "$name" "the package has no lib/$TFM/FsLib.Generated.dll"; return; fi
-    if unzip -p "$nupkg" '*.nuspec' | grep -q 'Generated'; then fail "$name" "the package depends on FsLib.Generated"; return; fi
+    if zip_cat "$nupkg" '*.nuspec' | grep -q 'Generated'; then fail "$name" "the package depends on FsLib.Generated"; return; fi
     # The generator from a package instead of its project.
     rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.inputgen"
     if ! run_in "$dir/InputGen" fssourcegen-genpack pack -o "$dir/feed"; then fail "$name" "the generator didn't pack"; return; fi
@@ -2198,7 +2210,7 @@ test_zero_targets_library() {
     if ! grep -qx "lib/$TFM/Lib.dll" <<< "$files" || ! grep -qx "lib/net11.0/Lib.dll" <<< "$files"; then
         fail "$name" "the package hasn't lib/$TFM/Lib.dll and lib/net11.0/Lib.dll: $(tr '\n' ' ' <<< "$files")"; return
     fi
-    if ! grep -q 'id="ZeroCSharp.Dotnet"' <<< "$(unzip -p "$pkg" ZeroTest.Greeting.nuspec)"; then fail "$name" "the package doesn't depend on ZeroCSharp.Dotnet for .NET"; return; fi
+    if ! grep -q 'id="ZeroCSharp.Dotnet"' <<< "$(zip_cat "$pkg" ZeroTest.Greeting.nuspec)"; then fail "$name" "the package doesn't depend on ZeroCSharp.Dotnet for .NET"; return; fi
     # Installed: in a zero program, and in a .NET program without the zero SDK.
     mkdir -p "$dir/PkgZero" "$dir/PkgPlain"
     echo 'printfn "%s" (Greeting.hello "package")' | tee "$dir/PkgZero/Program.fs" > "$dir/PkgPlain/Program.fs"
@@ -3846,7 +3858,7 @@ test_newer_sdk_library() {
     for v in 99.0.0 "$VERSION" 0.3.0-preview1; do
         src=$WORK/newersdk-src/$v
         mkdir -p "$src" "$WORK/newersdk-feeds/$v"
-        (cd "$src" && unzip -qo "$WORK/newersdk-feed/ZeroTest.Geometry.1.0.0.nupkg")
+        zip_extract "$WORK/newersdk-feed/ZeroTest.Geometry.1.0.0.nupkg" "$src"
         if [ ! -f "$src/build/ZeroTest.Geometry.props" ]; then fail "$name" "the package has no build/ZeroTest.Geometry.props"; return; fi
         # NuGet imports buildTransitive/'s copy when there is one: change both.
         for f in "$src/build/ZeroTest.Geometry.props" "$src/buildTransitive/ZeroTest.Geometry.props"; do

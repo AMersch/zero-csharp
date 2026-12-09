@@ -110,6 +110,7 @@ SMALL_SAMPLES=(
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallExceptionTrace
     SmallOutOfMemory
     SmallScratchBuffer
     SmallFormatScope
@@ -189,6 +190,7 @@ ALL_SAMPLES=(
     Sorting
     SortingRoot
     Leaks
+    ExceptionTraceOff
     Keys
     Tensors
     TensorsAvx
@@ -216,7 +218,7 @@ ALL_SAMPLES=(
 # which jumps back up the stack, which it can't do either. Https needs sockets. Leaks needs
 # the stack walk WebAssembly doesn't have. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -630,6 +632,8 @@ bflat_flags() {
     case "$1" in
         # The smallest program: no trace when it fails (Environment.FailFast).
         Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
+        # SmallExceptionTrace with tracing off: no buffer, StackTrace null.
+        ExceptionTraceOff) echo --feature Zero.Diagnostics.CrashTrace=false ;;
         # Sorting without the ideograph orders (zerocore's Switches).
         SortingRoot) echo --feature Zero.Globalization.IdeographOrders=false ;;
         # Zero mode has no runtime CPU detection, so SIMD extensions must be part of
@@ -715,8 +719,9 @@ link_map() {
 }
 
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
-# TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
-# again, built with other flags.
+# TensorsAvx, QueriesAvx and ExceptionTraceOff are samples/Tensors.cs,
+# samples/Queries.cs and samples/SmallExceptionTrace.cs again, built with
+# other flags.
 # Llama compiles its model and tokenizer in as byte literals, generated from
 # models/ into bin/gen/Stories260K.cs (scripts/llama-model-cs.sh).
 sample_sources() {
@@ -726,6 +731,10 @@ sample_sources() {
     fi
     if [ "$1" = QueriesAvx ]; then
         echo samples/Queries.cs
+        return
+    fi
+    if [ "$1" = ExceptionTraceOff ]; then
+        echo samples/SmallExceptionTrace.cs
         return
     fi
     echo "samples/$1.cs"
@@ -2420,6 +2429,10 @@ case "$TARGET" in
         # The XmlSerializer generator, for lib/'s XmlSerializer.
         echo "[dotnet] sdk/ZeroCSharp.Xml -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.Xml -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The code that carries [ThreadStatic] fields between fibers' threads
+        # on ZeroTarget=dotnet (dotnet/ZeroCompat/Fibers.cs).
+        echo "[dotnet] sdk/ZeroCSharp.ThreadStatics -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.ThreadStatics -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         rm -f "$PAYLOAD_DIR/analyzers/"*.pdb "$PAYLOAD_DIR/analyzers/"*.deps.json
         # UEFI: efi/'s objects for each architecture, and libm as one library.
         for arch in x64 arm64; do

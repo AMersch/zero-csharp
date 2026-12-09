@@ -111,10 +111,11 @@ if [ -n "$BCL" ]; then
         exit 1
     fi
 else
-    # lib/'s [JsonSerializable] and XmlSerializer generators, which
+    # lib/'s [JsonSerializable] and XmlSerializer generators, and the one
+    # that carries [ThreadStatic] fields between fibers' threads, which
     # dotnet/Faithful loads (the samples are built without their references,
     # so they must be built first).
-    for generator in ZeroCSharp.Json ZeroCSharp.Xml; do
+    for generator in ZeroCSharp.Json ZeroCSharp.Xml ZeroCSharp.ThreadStatics; do
         echo "[dotnet] $generator"
         if ! dotnet build -v q -c Release "sdk/$generator" > "$OUT/$generator.build.txt" 2>&1; then
             grep -E " error " "$OUT/$generator.build.txt" | sort -u | head -20
@@ -127,6 +128,7 @@ build_one() {
     local name=$1 extra=
     [ "$name" = TensorsAvx ] && extra="-p:SampleFile=Tensors"
     [ "$name" = QueriesAvx ] && extra="-p:SampleFile=Queries"
+    [ "$name" = ExceptionTraceOff ] && extra="-p:SampleFile=SmallExceptionTrace"
     dotnet build -v q -c Release "$PROJECT" -p:Sample="$name" $extra \
         -p:BuildProjectReferences=false > "$OUT/$name.build.txt" 2>&1 && echo ok > "$OUT/$name.built" || rm -f "$OUT/$name.built"
 }
@@ -167,7 +169,7 @@ judge() {
         return 1
     elif [ "$status" != 0 ]; then
         echo "FAIL $name: exit code $status"
-        { echo "$out" | grep -E '^ *(failed:|FAIL )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
+        { echo "$out" | grep -E '^ *(failed:|FAIL:? )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
         [ "$status" -ge 100 ] && return 3
         return 1
     elif [[ "$TIMED$HEAP_MEASURED" == *" $name "* ]]; then echo "ok   $name (exit code only)"; return 0

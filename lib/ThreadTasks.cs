@@ -126,7 +126,7 @@ namespace System.Threading.Tasks
 // with a byte into the done pipe, which Fiber.Run polls (Fiber.IoWaiter).
 // One list per worker keeps every list single-taker, so the lock-free
 // lists need no more than a compare-and-swap.
-sealed class WorkerThreads : Fiber.IoWaiter
+sealed partial class WorkerThreads : Fiber.IoWaiter
 {
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);

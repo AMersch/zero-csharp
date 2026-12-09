@@ -1436,8 +1436,16 @@ sealed class Proof(World world, int nativeWidth)
                 return;
             }
             case ILOpCode.Ret:
-                rets.Add(new(st.Path, stack.Count > 0 ? Pop() : null, st.Mem));
+            {
+                Val result = stack.Count > 0 ? Pop() : null;
+                // The frame's own locals and arguments end here: a ref or
+                // span into them would dangle in the caller.
+                int into = result?.Ref?.Mem ?? result?.Span?.Mem ?? -1;
+                if (into >= 0 && (Array.IndexOf(f.ArgRegion, into) >= 0 || Array.IndexOf(f.LocalRegion, into) >= 0))
+                    throw new Unsupported("returning a ref into its own local or argument");
+                rets.Add(new(st.Path, result, st.Mem));
                 return;
+            }
             case ILOpCode.Throw:
                 Oblige(st, Cond.False, "throws", method, pc);
                 return;

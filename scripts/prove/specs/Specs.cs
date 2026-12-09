@@ -216,11 +216,12 @@ static class Specs
     [Prove]
     static bool TryWriteInt32BigEndian(Span<byte> s, int v)
     {
-        byte first = s.Length > 0 ? s[0] : (byte)0;
+        byte b0 = s.Length > 0 ? s[0] : (byte)0, b1 = s.Length > 1 ? s[1] : (byte)0, b2 = s.Length > 2 ? s[2] : (byte)0;
         bool ok = BinaryPrimitives.TryWriteInt32BigEndian(s, v);
         if (ok != (s.Length >= 4))
             return false;
-        return ok ? BigEndian32(s) == v : s.Length == 0 || s[0] == first;
+        return ok ? BigEndian32(s) == v
+            : (s.Length < 1 || s[0] == b0) && (s.Length < 2 || s[1] == b1) && (s.Length < 3 || s[2] == b2);
     }
 
     [ProveFails("calls FailFast")]

@@ -1899,6 +1899,12 @@ public partial struct Arena
             block->Size -= left;
             state->Capacity -= left;
             state->Ptr = cut;
+            // The block isn't full, so the next one isn't a step up: it gets
+            // the last one's size, and growth starts again from there.
+            // Otherwise a loop that saves, allocates outside the scope and
+            // restores (the mark keeps the grown size) takes one step of the
+            // Fibonacci growth a pass: a terabyte of blocks after 40 passes.
+            state->PrevNormal = 0;
         }
     }
 

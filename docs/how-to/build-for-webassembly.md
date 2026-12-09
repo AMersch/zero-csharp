@@ -87,6 +87,12 @@ test instead of the site.
   `lib/Kernels.cs` call simd128 kernels in `wasm/simd.c` instead, which `build.sh` compiles with
   `-msimd128` and links into every module. Every current engine runs simd128 (Chrome 91,
   Firefox 89, Safari 16.4, Node 16.4, wasmtime).
+- **Fixed counts unroll.** LLVM optimizes the code here, and it unrolls a loop whose count it
+  knows when the program is built. It knows the length of an `[InlineArray(5)]` struct, but not of
+  an array, even one made with `new Body[5]`. In an n-body simulation over five bodies, the
+  `InlineArray` version runs about 20% faster in wasmtime (1.9 s against 2.4 s; Rust's takes
+  1.75 s). `build.sh` gives LLVM a larger unroll budget than `-O2`'s for this, which grows the
+  modules by about 2% in all.
 - **One thread.** zerocore's WebAssembly build is its single-threaded 32-bit build.
 - **Clocks.** `lib/Clock.cs` and the samples call `clock_gettime` with Linux's clock numbers, 0 for
   the wall clock and 1 for the monotonic one. In WASI's C library a clock ID is a pointer, so

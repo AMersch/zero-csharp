@@ -289,6 +289,22 @@ ZeroImageEnd:
     add     x0, x0, :lo12:_end
     ret
 
+// For Runtime/Faults.cs: ZeroManagedCode(start, end) stores the bounds of
+// the compiled C# code, the __managedcode section, whose ends the linker
+// names (each program or library its own).
+    .hidden __start___managedcode
+    .hidden __stop___managedcode
+    .global ZeroManagedCode
+    .type ZeroManagedCode, %function
+ZeroManagedCode:
+    adrp    x9, __start___managedcode
+    add     x9, x9, :lo12:__start___managedcode
+    str     x9, [x0]
+    adrp    x9, __stop___managedcode
+    add     x9, x9, :lo12:__stop___managedcode
+    str     x9, [x1]
+    ret
+
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:
 // the system's trusted roots one at a time. Linux and Android keep them in
 // files, which X509Chain reads itself, so here there are none: null.

@@ -691,6 +691,20 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+int raise(int signal)
+{
+    (void)signal;
+    return -1;
+}
+
 int usleep(u32 microseconds)
 {
     dos_sleep((microseconds + 999) / 1000);

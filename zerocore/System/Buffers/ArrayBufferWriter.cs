@@ -52,7 +52,11 @@ namespace System.Buffers
         }
 
         /// <summary>What has been written.</summary>
-        public ReadOnlySpan<T> WrittenSpan => new ReadOnlySpan<T>(_buffer, 0, _index);
+        public ReadOnlySpan<T> WrittenSpan
+        {
+            [System.Runtime.CompilerServices.StorageView]
+            get => new ReadOnlySpan<T>(_buffer, 0, _index);
+        }
 
         /// <summary>What has been written.</summary>
         public ReadOnlyMemory<T> WrittenMemory => new ReadOnlyMemory<T>(_buffer, 0, _index);
@@ -91,6 +95,7 @@ namespace System.Buffers
             return new Memory<T>(_buffer, _index, _buffer.Length - _index, true);
         }
 
+        [System.Runtime.CompilerServices.StorageView]
         public Span<T> GetSpan(int sizeHint = 0)
         {
             CheckAndResizeBuffer(sizeHint);

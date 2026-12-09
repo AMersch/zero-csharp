@@ -292,6 +292,20 @@ ZeroImageEnd:
     lea     rax, [rip + _end]
     ret
 
+// For Runtime/Faults.cs: ZeroManagedCode(start, end) stores the bounds of
+// the compiled C# code, the __managedcode section, whose ends the linker
+// names (each program or library its own).
+    .hidden __start___managedcode
+    .hidden __stop___managedcode
+    .global ZeroManagedCode
+    .type ZeroManagedCode, @function
+ZeroManagedCode:
+    lea     rax, [rip + __start___managedcode]
+    mov     [rdi], rax
+    lea     rax, [rip + __stop___managedcode]
+    mov     [rsi], rax
+    ret
+
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:
 // the system's trusted roots one at a time. Linux keeps them in a PEM bundle,
 // which X509Chain reads itself, so here there are none: null.

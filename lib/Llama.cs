@@ -79,6 +79,10 @@ public struct Llama
                 l.Layers = header[2];
                 l.Heads = header[3];
                 l.KvHeads = header[4];
+                // The vocabulary's sign says whether the classifier is shared;
+                // MinValue has no size to go with it.
+                if (header[5] == int.MinValue)
+                    return default;
                 l.VocabSize = Math.Abs(header[5]);
                 l.SeqLen = header[6];
                 bool shared = header[5] > 0;

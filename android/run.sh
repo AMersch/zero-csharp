@@ -41,7 +41,10 @@ if [ "${ANDROID_RUN:-}" = container ]; then
     fi
     tty=()
     [ -t 0 ] && tty=(-t)
-    exec docker run --rm -i ${tty[@]+"${tty[@]}"} --platform linux/arm64 --user "$(id -u):$(id -g)" \
+    # --init: the program is a child of docker's init, as on a phone, not
+    # process 1, which the kernel doesn't hand a signal it would end it with
+    # (a SIGSEGV sent with kill or raise is dropped).
+    exec docker run --rm -i --init ${tty[@]+"${tty[@]}"} --platform linux/arm64 --user "$(id -u):$(id -g)" \
         -v "$PWD/android/sysroot/system:/system:ro" -v "$PWD/android/sysroot/linkerconfig:/linkerconfig:ro" \
         -v "$PWD/bin/android:/zero:ro" -v "$caller:/work" -w /work \
         ubuntu:24.04 "${run[@]}" "$@"

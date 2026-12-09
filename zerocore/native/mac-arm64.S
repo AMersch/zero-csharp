@@ -279,6 +279,21 @@ _ZeroImageEnd:
     add     x0, x0, "segment$end$__TEXT"@PAGEOFF
     ret
 
+// For Runtime/Faults.cs: ZeroManagedCode(start, end) stores the bounds of
+// the compiled C# code, the __TEXT,__managedcode section, whose ends Mach-O
+// linkers name section$start$... and section$end$... (each program or
+// library its own).
+    .globl _ZeroManagedCode
+    .p2align 2
+_ZeroManagedCode:
+    adrp    x9, "section$start$__TEXT$__managedcode"@PAGE
+    add     x9, x9, "section$start$__TEXT$__managedcode"@PAGEOFF
+    str     x9, [x0]
+    adrp    x9, "section$end$__TEXT$__managedcode"@PAGE
+    add     x9, x9, "section$end$__TEXT$__managedcode"@PAGEOFF
+    str     x9, [x1]
+    ret
+
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:
 // the system's trusted roots one at a time. X509Chain reads macOS's
 // /etc/ssl/cert.pem itself, so here there are none: null.

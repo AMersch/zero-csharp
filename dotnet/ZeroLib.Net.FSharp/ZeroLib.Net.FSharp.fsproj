@@ -21,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../ZeroLib.FSharp/Attributes.fs" />
+    <Compile Include="../../fsharp/core/span.fs" />
     <Compile Include="AutoOpen.fs" />
   </ItemGroup>
   <!-- Packed as ZeroCSharp.Dotnet.Net (sdk/pack.sh): with ZeroLib.Net.dll from the C# project

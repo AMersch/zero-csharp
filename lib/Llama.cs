@@ -86,9 +86,11 @@ public struct Llama
                 l.VocabSize = Math.Abs(header[5]);
                 l.SeqLen = header[6];
                 bool shared = header[5] > 0;
+                // RoPE turns pairs of values, so a head's size is even; the
+                // tokenizer's byte fallback uses ids 3 to 258.
                 if (l.Dim <= 0 || l.HiddenDim <= 0 || l.Layers <= 0 || l.Heads <= 0 || l.KvHeads <= 0
-                    || l.VocabSize <= 0 || l.SeqLen <= 0
-                    || l.Dim % l.Heads != 0 || l.Heads % l.KvHeads != 0)
+                    || l.VocabSize < 259 || l.SeqLen <= 0
+                    || l.Dim % l.Heads != 0 || l.Heads % l.KvHeads != 0 || l.Dim / l.Heads % 2 != 0)
                     return default;
                 l._headSize = l.Dim / l.Heads;
                 l._kvDim = l._headSize * l.KvHeads; // at most Dim, so no overflow
@@ -167,7 +169,7 @@ public struct Llama
             // SAFETY: t holds length bytes (Create's caller), and every read is
             // checked against that length first.
             int vocab = VocabSize;
-            _pieces = (byte**)arena.Alloc((nuint)(vocab * sizeof(byte*)));
+            _pieces = (byte**)arena.AllocArray<nint>(vocab);
             _pieceLengths = arena.AllocArray<int>(vocab);
             _scores = arena.AllocArray<float>(vocab);
             _rawBytes = arena.AllocArray<byte>(256);
@@ -184,6 +186,10 @@ public struct Llama
                 _table[i] = -1;
 
             _maxPieceLength = *(int*)t;
+            // _merge joins two pieces: none may be longer than this (and
+            // 2 * _maxPieceLength + 2 must fit an int).
+            if (_maxPieceLength < 0 || _maxPieceLength > length / 2)
+                return false;
             int at = 4;
             for (int id = 0; id < vocab; id++)
             {
@@ -192,7 +198,7 @@ public struct Llama
                 _scores[id] = *(float*)(t + at);
                 int n = *(int*)(t + at + 4);
                 at += 8;
-                if (n < 0 || at + n > length)
+                if (n < 0 || n > _maxPieceLength || n > length - at)
                     return false;
                 _pieces[id] = t + at;
                 _pieceLengths[id] = n;

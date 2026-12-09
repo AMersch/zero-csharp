@@ -136,12 +136,14 @@ public static class Program
         return 0;
     }
 
-    // A model of one of everything, 12 floats after its 7-int header, is
-    // taken; with any size negative, or too large for the file, it isn't.
+    // The smallest model Create takes: Dim 2 (RoPE turns pairs), a 259-token
+    // vocabulary (the byte fallback's ids), every other size 1, so 548
+    // floats after its 7-int header. With any size wrong, or too large for
+    // the file, or a tokenizer whose pieces don't fit, it isn't taken.
     // In an arena of its own, so the story's arena is left as it was.
     static bool RejectsBadHeaders()
     {
-        Arena arena = Arena.Create(4096, "llama-headers");
+        Arena arena = Arena.Create(16 * 1024, "llama-headers");
         bool rejected = RejectsBadHeaders(arena);
         unsafe { arena.Destroy(); } // SAFETY: nothing made in it is kept.
         return rejected;
@@ -149,26 +151,48 @@ public static class Program
 
     static bool RejectsBadHeaders(Arena arena)
     {
-        Span<int> model = stackalloc int[7 + 12];
-        ReadOnlySpan<int> bad = new int[] { 2, -1, 1, -5, 5, int.MinValue, 6, -100, 2, 1 << 30, 0, 1 << 30, 1, 2 };
-        if (!Create(model, -1, 0, arena))
+        Span<int> model = stackalloc int[7 + 548];
+        // Pairs of header field and value: negative sizes, MinValue, sizes
+        // too large for the file, an odd Dim, an odd head size (Dim 2 in two
+        // heads), a vocabulary without the byte fallback.
+        ReadOnlySpan<int> bad = new int[]
+        {
+            2, -1, 1, -5, 5, int.MinValue, 6, -100, 2, 1 << 30,
+            0, 1 << 30, 1, 2, 0, 1, 3, 2, 5, 258,
+        };
+        ReadOnlySpan<byte> tokenizer = Stories260K.Tokenizer;
+        if (!Create(model, -1, 0, tokenizer, arena))
             return false;
         for (int i = 0; i < bad.Length; i += 2)
-            if (Create(model, bad[i], bad[i + 1], arena))
+            if (Create(model, bad[i], bad[i + 1], tokenizer, arena))
                 return false;
-        // Dim, heads and kv heads of 65536: Dim * KvHeads overflows an int.
-        Create(model, -1, 0, arena);
-        model[0] = model[3] = model[4] = 65536;
-        return !Llama.Create(Bytes(model), Stories260K.Tokenizer, arena).IsCreated;
+        // A tokenizer of 259 pieces: the longest allowed, then each score and
+        // length, the first piece 4 bytes and the rest empty. It is taken;
+        // not with a first piece longer than the file, nor longer than the
+        // longest the tokenizer allows.
+        Span<int> pieces = stackalloc int[1 + 3 + 258 * 2];
+        pieces[0] = 4;
+        pieces[2] = 4;
+        if (!Create(model, -1, 0, Bytes(pieces), arena))
+            return false;
+        pieces[2] = 0x7FFFFFF8;
+        if (Create(model, -1, 0, Bytes(pieces), arena))
+            return false;
+        pieces[0] = 1;
+        pieces[2] = 4;
+        return !Create(model, -1, 0, Bytes(pieces), arena);
     }
 
-    static bool Create(Span<int> model, int field, int value, Arena arena)
+    static bool Create(Span<int> model, int field, int value, ReadOnlySpan<byte> tokenizer, Arena arena)
     {
-        for (int i = 0; i < model.Length; i++)
-            model[i] = i < 7 ? 1 : 0;
+        // Dim, hidden, layers, heads, kv heads, vocabulary, sequence.
+        model.Clear();
+        model[0] = 2;
+        model[1] = model[2] = model[3] = model[4] = model[6] = 1;
+        model[5] = 259;
         if (field >= 0)
             model[field] = value;
-        return Llama.Create(Bytes(model), Stories260K.Tokenizer, arena).IsCreated;
+        return Llama.Create(Bytes(model), tokenizer, arena).IsCreated;
     }
 
     static ReadOnlySpan<byte> Bytes(Span<int> model)

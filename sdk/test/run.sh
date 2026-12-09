@@ -1278,7 +1278,7 @@ test_allocation_report() {
             if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
         done
         # Both reach the heap through String.Concat: still two sites.
-        if ! awk '/^  [0-9]+ bytes in/ { if (a && b) both = 1; a = b = 0 }
+        if ! awk '/[0-9]+ bytes in [0-9]+ allocations/ { if (a && b) both = 1; a = b = 0 }
                   /_Program__ConcatFirst \+0x/ { a = 1 }
                   /_Program__ConcatSecond \+0x/ { b = 1 }
                   END { if (a && b) both = 1; exit both }' "$LOG"; then

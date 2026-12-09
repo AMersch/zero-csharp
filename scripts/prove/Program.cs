@@ -66,15 +66,23 @@
 //
 // Arrays of numbers are kept as spans are: a region of their own and a
 // length, an argument any length; ldelem and stelem are checked against it,
-// new T[n] against a negative n. An array is never null here.
+// new T[n] against a negative n.
+//
+// Null: an array or object argument may be null, so using one (a field,
+// its length, an element, a call on it) fails "... of null" unless the code
+// or a Requires rules it out (`o != null`, `o is null`); the path that
+// checked goes on knowing. A null array made a span is an empty one. In
+// an F# assembly, arguments of F# types and arrays aren't null (F# can't
+// make them so but with Unchecked.defaultof), but for [<AllowNullLiteral>]
+// classes. `this` is never null.
 //
 // Structs and classes (records too, C#'s and F#'s) whose fields hold
 // numbers, bools, chars, enums and structs of those: a struct's value is
 // its bytes as one bit-vector, an object is memory of its own with its
 // fields one after another (new runs its constructor there). An argument
-// of a class type, `this` included, is any object, never null; a field of
-// null fails. Instance methods are called when no override can stand in
-// for them (not virtual, or sealed). A counterexample shows each field,
+// of a class type is any object, or null (see Null above). Instance methods
+// are called when no override can stand in for them (not virtual, or
+// sealed). A counterexample shows each field,
 // and an enum by its name.
 //
 // What it doesn't do: floats, fields holding strings, arrays or other
@@ -245,6 +253,26 @@ sealed class Module
 
     public bool HasAttribute(MethodDefinitionHandle h, string attributeName)
         => Attribute(h, attributeName, out _);
+
+    // Whether any of these attributes is of the named type (by simple name).
+    public bool Has(CustomAttributeHandleCollection attributes, string attributeName)
+    {
+        foreach (var ca in attributes)
+        {
+            var a = R.GetCustomAttribute(ca);
+            EntityHandle type = a.Constructor.Kind == HandleKind.MemberReference
+                ? R.GetMemberReference((MemberReferenceHandle)a.Constructor).Parent
+                : R.GetMethodDefinition((MethodDefinitionHandle)a.Constructor).GetDeclaringType();
+            string n = TypeName(type);
+            if (n == attributeName || n.EndsWith("." + attributeName, StringComparison.Ordinal))
+                return true;
+        }
+        return false;
+    }
+
+    // An F# assembly: its own code can't make an array or an F# type null
+    // (but with Unchecked.defaultof).
+    public bool IsFSharp => Has(R.GetAssemblyDefinition().GetCustomAttributes(), "FSharpInterfaceDataVersionAttribute");
 
     // Whether the method has the attribute, and its first argument if that
     // is a string ([ProveFails("calls FailFast")]).
@@ -448,8 +476,11 @@ sealed record Callee(MethodRef Def, string Key, string[] TypeArgs, string[] Meth
 //
 // A span, a ref or a span held by address (the receiver of a span's own
 // member) has Width 0 and its parts in Span, Ref or Held.
-sealed record Val(string Smt, int Width, ulong? K, Cond Bool = null, SpanV Span = null, RefV Ref = null, HeldV Held = null)
+sealed record Val(string Smt, int Width, ulong? K, Cond Bool = null, SpanV Span = null, RefV Ref = null, HeldV Held = null, Cond Null = null)
 {
+    // An array or object reference: when it is null (Null; none: never).
+    // The null literal itself is a Val of its own, Smt "null".
+    public bool IsNullLiteral => Smt == "null" && Span is null && Ref is null;
     public override string ToString() => Smt;
 }
 
@@ -545,10 +576,27 @@ sealed class Smt
     // A span, string or ref that is one of two in different memory.
     public static readonly Val Mixed = new("mixed", 0, null);
 
+    public Cond FreshBool(string name)
+    {
+        Defs.Append($"(declare-const {name} Bool)\n");
+        return new(name, null);
+    }
+
+    // When a value is null: the literal always, an array or object when its
+    // Null says so, anything else never.
+    public static Cond NullOf(Val v) => v.IsNullLiteral ? Cond.True : v.Null ?? Cond.False;
+
     public Val Ite(Cond c, Val a, Val b)
     {
         if (c.K is bool k)
             return k ? a : b;
+        // null and an array or object: the other one, null when c says so.
+        if (a.IsNullLiteral != b.IsNullLiteral && (a.Span ?? (object)a.Ref ?? b.Span ?? (object)b.Ref) is not null)
+        {
+            Val other = a.IsNullLiteral ? b : a;
+            return other with { Null = Or(And(c, NullOf(a)), And(Not(c), NullOf(b))) };
+        }
+        Cond nul = a.Null is null && b.Null is null ? null : Or(And(c, NullOf(a)), And(Not(c), NullOf(b)));
         if (a.Smt == b.Smt && a.Span is null && a.Ref is null && a.Held is null && b.Held is null)
             return a;
         if (a.Span is not null || b.Span is not null)
@@ -558,13 +606,13 @@ sealed class Smt
             // through it is unsupported there, not here.
             if (a.Span is null || b.Span is null || a.Span.Mem != b.Span.Mem || a.Span.ElemBytes != b.Span.ElemBytes)
                 return Mixed;
-            return new("span", 0, null, Span: new(a.Span.Mem, Ite(c, a.Span.Start, b.Span.Start), Ite(c, a.Span.Length, b.Span.Length), a.Span.ElemBytes));
+            return new("span", 0, null, Span: new(a.Span.Mem, Ite(c, a.Span.Start, b.Span.Start), Ite(c, a.Span.Length, b.Span.Length), a.Span.ElemBytes), Null: nul);
         }
         if (a.Ref is not null || b.Ref is not null)
         {
             if (a.Ref is null || b.Ref is null || a.Ref.Mem != b.Ref.Mem)
                 return Mixed;
-            return new("ref", 0, null, Ref: new(a.Ref.Mem, Ite(c, a.Ref.Offset, b.Ref.Offset)));
+            return new("ref", 0, null, Ref: new(a.Ref.Mem, Ite(c, a.Ref.Offset, b.Ref.Offset)), Null: nul);
         }
         if (a.Held is not null || b.Held is not null)
             return a.Held == b.Held ? a : throw new Unsupported("addresses of different spans meet");
@@ -574,7 +622,9 @@ sealed class Smt
     }
 
     public Cond NonZero(Val v)
-        => v.Bool ?? (v.K is ulong k ? (k != 0 ? Cond.True : Cond.False) : Name($"(not (= {v.Smt} (_ bv0 {v.Width})))"));
+        => v.IsNullLiteral ? Cond.False
+        : v.Span is not null || v.Ref is not null ? Not(NullOf(v))  // brtrue on a reference: not null
+        : v.Bool ?? (v.K is ulong k ? (k != 0 ? Cond.True : Cond.False) : Name($"(not (= {v.Smt} (_ bv0 {v.Width})))"));
 
     public Val FromCond(Cond c)
         => c.K is bool k ? Const(k ? 1UL : 0, 32) with { Bool = c } : Name($"(ite {c.Smt} (_ bv1 32) (_ bv0 32))", 32) with { Bool = c };
@@ -751,24 +801,27 @@ sealed class Proof(World world, int nativeWidth)
             name = "in_" + name;
             if (slot.Kind == 'S')
             {
-                // Any length, any contents.
+                // Any length, any contents; an array may be null.
                 Val len = _s.Fresh(name + "_len", 32);
                 _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
                 Val size = _s.Binary("bvmul", _s.Resize(len, 64, false), Smt.Const((ulong)slot.ElemBytes, 64));
                 _regions.Add(new(name, size));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 _spanInputs.Add((name, slot.ElemBytes));
-                args[i] = new("span", 0, null, Span: new(_regions.Count - 1, Smt.Const(0, 64), len, slot.ElemBytes));
+                args[i] = new("span", 0, null, Span: new(_regions.Count - 1, Smt.Const(0, 64), len, slot.ElemBytes),
+                    Null: slot.Type == "array" && !m.IsFSharp ? NullInput(name) : null);
                 continue;
             }
             if (slot.Kind == 'r' && slot.Type is not null)
             {
-                // An object: any fields, never null, in memory of its own.
+                // An object: any fields, in memory of its own; null too, but
+                // `this` and F# code's own types.
                 Layout l = LayoutOf(slot.Type);
                 _regions.Add(new(name, Smt.Const((ulong)l.Size, 64)));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 _objectInputs.Add((name, l));
-                args[i] = new("object", 0, null, Ref: new(_regions.Count - 1, Smt.Const(0, 64)));
+                bool mayBeNull = !(instance && i == 0) && (!m.IsFSharp || AllowsNull(slot.Type));
+                args[i] = new("object", 0, null, Ref: new(_regions.Count - 1, Smt.Const(0, 64)), Null: mayBeNull ? NullInput(name) : null);
                 continue;
             }
             if (slot.Kind != 's')
@@ -896,8 +949,9 @@ sealed class Proof(World world, int nativeWidth)
     Val Zero(Slot l) => l.Kind switch
     {
         's' => Smt.Const(0, l.StackWidth),
-        'S' or 't' => new("span", 0, null, Span: new(EmptyRegion(), Smt.Const(0, 64), Smt.Const(0, 32), Math.Max(l.ElemBytes, 1))),
-        _ => new("null ref", 0, null, Ref: new(EmptyRegion(), Smt.Const(0, 64))),
+        'S' or 't' => new("span", 0, null, Span: new(EmptyRegion(), Smt.Const(0, 64), Smt.Const(0, 32), Math.Max(l.ElemBytes, 1)),
+            Null: l.Type == "array" ? Cond.True : null),
+        _ => new("null ref", 0, null, Ref: new(EmptyRegion(), Smt.Const(0, 64)), Null: l.Type is null ? null : Cond.True),
     };
 
     // default(Span<T>) and a null ref point into a region of no bytes.
@@ -1465,6 +1519,19 @@ sealed class Proof(World world, int nativeWidth)
         return new(type, Math.Max(size, isValue ? 1 : 0), isValue, fields);
     }
 
+    // An input that may be null: when it is, in_<name>_null.
+    readonly List<string> _nullInputs = new();
+    Cond NullInput(string name)
+    {
+        _nullInputs.Add(name);
+        return _s.FreshBool(name + "_null");
+    }
+
+    // An F# class marked [<AllowNullLiteral>] can be null in F# code too.
+    bool AllowsNull(string type)
+        => world.Types.TryGetValue(type, out var def) && def is var (dm, dh)
+           && dm.Has(dm.R.GetTypeDefinition(dh).GetCustomAttributes(), "AllowNullLiteralAttribute");
+
     // The field a ldfld, stfld or ldflda names: its layout and place.
     (Layout Of, int Offset, Slot Slot) Field(Module m, int token)
     {
@@ -1486,7 +1553,7 @@ sealed class Proof(World world, int nativeWidth)
             return new(0, 0, false, 't', 2);
         // A one-dimensional array of numbers: kept as a span is (never null).
         if (type.EndsWith("[]", StringComparison.Ordinal) && !type.EndsWith("[][]", StringComparison.Ordinal))
-            return new(0, 0, false, 'S', SizeOf(type[..^2]));
+            return new Slot(0, 0, false, 'S', SizeOf(type[..^2])) { Type = "array" };
         if (type.StartsWith("System.Span`1<", StringComparison.Ordinal) || type.StartsWith("System.ReadOnlySpan`1<", StringComparison.Ordinal))
             return new(0, 0, false, 'S', SizeOf(type[(type.IndexOf('<') + 1)..^1]));
         if (world.Enums.TryGetValue(type, out string underlying))
@@ -1622,9 +1689,37 @@ sealed class Proof(World world, int nativeWidth)
         Cond Cmp(string op)
         {
             Val b = Pop(), a = Pop();
+            // A reference against null: `x == null` (ceq) or `x != null`
+            // (cgt.un, bne.un).
+            if (a.IsNullLiteral || b.IsNullLiteral)
+            {
+                Cond isNull = _s.And(Smt.NullOf(a), Smt.NullOf(b));
+                return op switch
+                {
+                    "=" => isNull,
+                    "bvugt" or "bvult" => _s.Not(isNull),
+                    _ => throw new Unsupported("comparing a reference with null by " + op),
+                };
+            }
             if (a.Ref is not null && b.Ref is not null)
-                return a.Ref.Mem == b.Ref.Mem ? _s.Compare(op, a.Ref.Offset, b.Ref.Offset)
-                    : op == "=" ? Cond.False : throw new Unsupported("comparing refs into different memory");
+            {
+                // Two references: equal when both are null, or neither is and
+                // they point at the same place. (cgt.un/clt.un against a null
+                // one is `!=`.)
+                int empty = EmptyRegion();
+                Cond na = a.Ref.Mem == empty ? Cond.True : Smt.NullOf(a), nb = b.Ref.Mem == empty ? Cond.True : Smt.NullOf(b);
+                if (na.K == false && nb.K == false)
+                    return a.Ref.Mem == b.Ref.Mem ? _s.Compare(op, a.Ref.Offset, b.Ref.Offset)
+                        : op == "=" ? Cond.False : throw new Unsupported("comparing refs into different memory");
+                Cond same = a.Ref.Mem == b.Ref.Mem ? _s.Compare("=", a.Ref.Offset, b.Ref.Offset) : Cond.False;
+                Cond equal = _s.Or(_s.And(na, nb), _s.And(_s.And(_s.Not(na), _s.Not(nb)), same));
+                return op switch
+                {
+                    "=" => equal,
+                    "bvugt" or "bvult" when na.K == true || nb.K == true => _s.Not(equal),
+                    _ => throw new Unsupported("comparing references by " + op),
+                };
+            }
             (a, b) = Same(a, b);
             return _s.Compare(op, a, b);
         }
@@ -1669,6 +1764,21 @@ sealed class Proof(World world, int nativeWidth)
         }
 
         Slot TypeSlot(int token) => SlotOf(Subst(m.TypeName(MetadataTokens.EntityHandle(token)), f.TypeArgs));
+
+        // A use of an array or object that throws when it is null: that
+        // path fails; the rest go on knowing it isn't null. False when it is
+        // always null.
+        bool NotNull(Val v, string what)
+        {
+            Cond isNull = Smt.NullOf(v);
+            if (v.Ref is { } at && at.Mem == EmptyRegion())
+                isNull = Cond.True;
+            if (isNull.K == false)
+                return true;
+            Oblige(st, _s.Not(isNull), what + " of null", method, pc);
+            st.Path = _s.And(st.Path, _s.Not(isNull));
+            return isNull.K != true;
+        }
 
         // A call's arguments, popped: room for `this` first when skip is 1.
         Val[] PopArgs(Callee callee, string[] methodArgs, int skip)
@@ -1724,6 +1834,8 @@ sealed class Proof(World world, int nativeWidth)
         // int) is checked against its length, as .NET throws.
         RefV Element(Val index, Val array, string does)
         {
+            if (!NotNull(array, $"{does} an element"))
+                return null;
             SpanV a = array.Span ?? throw new Unsupported($"an element of something not an array");
             Val i = _s.Resize(index, 64, true);
             Oblige(st, _s.Compare("bvult", i, _s.Resize(a.Length, 64, false)), $"{does} an array out of range", method, pc);
@@ -1801,7 +1913,10 @@ sealed class Proof(World world, int nativeWidth)
             // Arrays: a region and a length, as spans are.
             case ILOpCode.Ldlen:
             {
-                SpanV a = Pop().Span ?? throw new Unsupported("ldlen of something not an array");
+                Val array = Pop();
+                if (!NotNull(array, "reads the length"))
+                    return;
+                SpanV a = array.Span ?? throw new Unsupported("ldlen of something not an array");
                 Push(_s.Resize(a.Length, nativeWidth, false));
                 Next(); return;
             }
@@ -1835,6 +1950,8 @@ sealed class Proof(World world, int nativeWidth)
                     _ => TypeSlot(r.ReadInt32()),
                 };
                 RefV at = Element(Pop(), Pop(), "reads");
+                if (at is null)
+                    return;
                 Push(code == ILOpCode.Ldelema ? new("ref", 0, null, Ref: at) : Load(st, at, e, f, pc));
                 Next(); return;
             }
@@ -1848,6 +1965,8 @@ sealed class Proof(World world, int nativeWidth)
                 };
                 Val v = Pop();
                 RefV at = Element(Pop(), Pop(), "writes");
+                if (at is null)
+                    return;
                 Store(st, at, v, bytes, f, pc);
                 Next(); return;
             }
@@ -2037,7 +2156,12 @@ sealed class Proof(World world, int nativeWidth)
                     throw new Unsupported("a virtual call to " + Short(key));
                 var cargs = PopArgs(callee, methodArgs, callee.HasThis ? 1 : 0);
                 if (callee.HasThis)
-                    cargs[0] = Pop().Ref is { } self ? new("this", 0, null, Ref: self) : throw new Unsupported("a call on something not an object");
+                {
+                    Val self = Pop();
+                    if (code == ILOpCode.Callvirt && !NotNull(self, "calls " + Short(key)[(Short(key).IndexOf("::") + 2)..]))
+                        return;
+                    cargs[0] = self.Ref is { } at ? new("this", 0, null, Ref: at) : throw new Unsupported("a call on something not an object");
+                }
                 if (!Invoke(callee, cargs, methodArgs, out Val result))
                     return;
                 string returns = Subst(callee.Sig.ReturnType, methodArgs);
@@ -2050,6 +2174,8 @@ sealed class Proof(World world, int nativeWidth)
                 var (l, offset, slot) = Field(m, r.ReadInt32());
                 Val v = code == ILOpCode.Stfld ? StoreTo(Pop(), slot) : null;
                 Val o = Pop();
+                if ((o.IsNullLiteral || o.Ref is not null) && !NotNull(o, "uses a field"))
+                    return;
                 if (o.Ref is not { } at)
                 {
                     // A struct's value: its field is some of its bits.
@@ -2058,11 +2184,6 @@ sealed class Proof(World world, int nativeWidth)
                     Val bits = _s.Name($"((_ extract {8 * offset + slot.Bits - 1} {8 * offset}) {o.Smt})", slot.Bits);
                     Push(_s.Resize(bits, slot.StackWidth, slot.Signed));
                     Next(); return;
-                }
-                if (at.Mem == EmptyRegion())
-                {
-                    Oblige(st, Cond.False, "uses a field of null", method, pc);
-                    return;
                 }
                 var field = new RefV(at.Mem, _s.Binary("bvadd", at.Offset, Smt.Const((ulong)offset, 64)));
                 if (code == ILOpCode.Ldflda)
@@ -2098,6 +2219,11 @@ sealed class Proof(World world, int nativeWidth)
 
     Val StoreTo(Val v, Slot slot, string type = null)
     {
+        // null kept in an array or object: memory of no bytes, null always.
+        if (v.IsNullLiteral && slot.Type is "array")
+            return new("null", 0, null, Span: new(EmptyRegion(), Smt.Const(0, 64), Smt.Const(0, 32), Math.Max(slot.ElemBytes, 1)), Null: Cond.True);
+        if (v.IsNullLiteral && slot.Kind == 'r' && slot.Type is not null)
+            return new("null", 0, null, Ref: new(EmptyRegion(), Smt.Const(0, 64)), Null: Cond.True);
         if (slot.Kind == 'S')
             return v.Span is not null || v == Smt.Mixed ? v : throw new Unsupported("a span from something else");
         if (slot.Kind == 'r')
@@ -2219,6 +2345,8 @@ sealed class Proof(World world, int nativeWidth)
             Val self = Pop();
             span = self.Held is HeldV h ? (h.IsArg ? st.Args[h.Index] : st.Locals[h.Index]).Span : self.Span;
         }
+        else if (args.Length == 1 && args[0].IsNullLiteral)
+            span = new(EmptyRegion(), Smt.Const(0, 64), Smt.Const(0, 32), elem);  // (Span<T>)(T[])null
         else
             span = args.Length == 1 ? args[0].Span : null;
         if (span is null)
@@ -2247,10 +2375,17 @@ sealed class Proof(World world, int nativeWidth)
                 stack.Add(new("span", 0, null, Span: new(span.Mem, ElemOffset(args[0]), args[1], elem)));
                 return true;
             }
-            case "op_Implicit" when callee.Sig.ParameterTypes[0].StartsWith("System.Span`1", StringComparison.Ordinal)
-                || callee.Sig.ParameterTypes[0].EndsWith("[]", StringComparison.Ordinal):
+            case "op_Implicit" when callee.Sig.ParameterTypes[0].StartsWith("System.Span`1", StringComparison.Ordinal):
                 stack.Add(args[0]);
                 return true;
+            case "op_Implicit" when callee.Sig.ParameterTypes[0].EndsWith("[]", StringComparison.Ordinal):
+            {
+                // A null array makes an empty span.
+                Cond isNull = Smt.NullOf(args[0]);
+                stack.Add(isNull.K == false ? args[0] with { Null = null } : new("span", 0, null,
+                    Span: new(span.Mem, span.Start, _s.Ite(isNull, Smt.Const(0, 32), span.Length), elem)));
+                return true;
+            }
         }
         throw new Unsupported("Span member " + name);
     }
@@ -2333,7 +2468,8 @@ sealed class Proof(World world, int nativeWidth)
         // Span arguments: their length and first bytes.
         string inputs = string.Join(" ", _inputs.Select(i => i.Name).Concat(_spanInputs.SelectMany(sp =>
             new[] { sp.Name + "_len" }.Concat(Enumerable.Range(0, 16).Select(k => $"({sp.Name}_mem (_ bv{k} 64))"))))
-            .Concat(_objectInputs.SelectMany(o => Enumerable.Range(0, o.Layout.Size).Select(k => $"({o.Name}_mem (_ bv{k} 64))"))));
+            .Concat(_objectInputs.SelectMany(o => Enumerable.Range(0, o.Layout.Size).Select(k => $"({o.Name}_mem (_ bv{k} 64))")))
+            .Concat(_nullInputs.Select(n => n + "_null")));
         for (int i = 0; i < _obligations.Count; i++)
         {
             var o = _obligations[i];
@@ -2400,6 +2536,9 @@ sealed class Proof(World world, int nativeWidth)
     {
         // ((v #x80000000) (w #x0000000000000001))
         var parts = new List<string>();
+        var nulls = _nullInputs.Where(n => model.Contains($"({n}_null true)", StringComparison.Ordinal)).ToHashSet();
+        foreach (string n in nulls)
+            parts.Add($"{n[3..]} = null");
         foreach (var (name, slot, bits) in _inputs)
         {
             int at = model.IndexOf("(" + name + " ", StringComparison.Ordinal);
@@ -2414,6 +2553,8 @@ sealed class Proof(World world, int nativeWidth)
         }
         foreach (var (name, layout) in _objectInputs)
         {
+            if (nulls.Contains(name))
+                continue;
             BigInteger v = 0;
             for (int k = layout.Size - 1; k >= 0; k--)
             {
@@ -2424,6 +2565,8 @@ sealed class Proof(World world, int nativeWidth)
         }
         foreach (var (name, elem) in _spanInputs)
         {
+            if (nulls.Contains(name))
+                continue;
             var len = System.Text.RegularExpressions.Regex.Match(model, $@"\({name}_len #x([0-9a-f]+)\)");
             if (!len.Success) continue;
             int n = Convert.ToInt32(len.Groups[1].Value, 16);

@@ -46,12 +46,14 @@ static class Pricing
     [ProveFails("breaks its Ensures")]
     static int Discount(Order o)
     {
+        Contract.Requires(o != null);
         Contract.Ensures(Contract.Result<int>() <= 25);
         return RawDiscount(o);
     }
 
     static int DiscountCapped(Order o)
     {
+        Contract.Requires(o != null);
         Contract.Ensures(Contract.Result<int>() >= 0 && Contract.Result<int>() <= 25);
         return Math.Min(RawDiscount(o), 25);
     }
@@ -64,9 +66,26 @@ static class Pricing
     [Prove]
     static bool WithKeepsTheRest(Order o)
     {
+        Prove.Assume(o != null);
         Order plain = o with { Coupon = false };
         return plain.Total == o.Total && plain.Tier == o.Tier && !plain.Coupon;
     }
+
+    // An order looked up somewhere may be missing (null): DiscountCapped
+    // needs one, so passing it on unchecked fails at the call...
+    [ProveFails("breaks the Requires of Pricing::DiscountCapped: o != null")]
+    static int DiscountOfLookedUp(Order o) => DiscountCapped(o);
+
+    // ...and checking it first is proved.
+    static int DiscountOfLookedUpChecked(Order o)
+    {
+        Contract.Ensures(Contract.Result<int>() >= 0 && Contract.Result<int>() <= 25);
+        return o is null ? 0 : DiscountCapped(o);
+    }
+
+    // Without any contract, the null is found where it is used.
+    [ProveFails("calls get_Tier of null")]
+    static int RawDiscountOfAny(Order o) => RawDiscount(o);
 
     // "Every parcel has a fee": the rules leave out exactly 1000 grams.
     [ProveFails("breaks its Ensures")]
@@ -96,7 +115,7 @@ sealed class AccountV1
     [ProveFails("breaks the Requires of AccountV1::Withdraw: amount <= Balance + Limit")]
     public static void PayRent(AccountV1 a, int rent)
     {
-        Contract.Requires(rent > 0 && a.Limit >= 0 && a.Balance >= -a.Limit);
+        Contract.Requires(rent > 0 && a != null && a.Limit >= 0 && a.Balance >= -a.Limit);
         if (rent <= a.Balance)
             a.Withdraw(rent);
     }
@@ -108,6 +127,7 @@ static class Bank
     static void PayRent(Account a, int rent)
     {
         Contract.Requires(rent > 0);
+        Contract.Requires(a != null);
         Contract.Requires(a.Limit >= 0 && a.Balance >= -a.Limit);
         Contract.Ensures(a.Balance >= -a.Limit);
         if (rent <= a.Balance)
@@ -118,7 +138,7 @@ static class Bank
     [ProveFails("breaks the Requires of Account::Withdraw")]
     static void Overdraw(Account a)
     {
-        Contract.Requires(a.Limit >= 0 && a.Balance >= -a.Limit && a.Balance < 1000);
+        Contract.Requires(a != null && a.Limit >= 0 && a.Balance >= -a.Limit && a.Balance < 1000);
         a.Withdraw(a.Balance + a.Limit + 1);
     }
 
@@ -127,9 +147,18 @@ static class Bank
     [Prove]
     static bool LimitStays(Account a, int amount)
     {
-        Prove.Assume(amount > 0 && a.Limit >= 0 && a.Balance >= -a.Limit && amount <= a.Balance && a.Balance < 1_000_000);
+        Prove.Assume(a != null && amount > 0 && a.Limit >= 0 && a.Balance >= -a.Limit && amount <= a.Balance && a.Balance < 1_000_000);
         int limit = a.Limit;
         a.Withdraw(amount);
         return a.Limit == limit && a.Balance >= 0;
     }
+}
+
+// A null check on a record goes through its == and != operators, which
+// compare (object)left == right first: null against null is equal.
+static class NullChecks
+{
+    [Prove] static bool RecordNe(Order o) => o != null ? o.Total == o.Total : true;
+    [Prove] static bool RecordIsNot(Order o) => o is not null ? o.Total == o.Total : true;
+    [Prove] static bool RecordNeResult(Order o) { Prove.Assume(o == null); return !(o != null); }
 }

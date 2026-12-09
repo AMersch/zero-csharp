@@ -94,18 +94,18 @@ static class Table
     // rates holds levels 0..5; only 3..5 are priced.
     static int Price(int[] rates, int level)
     {
-        Contract.Requires(rates.Length == 6);
+        Contract.Requires(rates != null && rates.Length == 6);
         Contract.Requires(level >= 3 && level <= 5);
         return rates[level];
     }
 
     static int PriceOf(int[] rates, int input)
     {
-        Contract.Requires(rates.Length == 6);
+        Contract.Requires(rates != null && rates.Length == 6);
         return input >= 3 && input <= 5 ? Price(rates, input) : -1;
     }
 
-    // Any table: rates[5] may not be there.
+    // Any table: null, or rates[5] not there.
     [ProveFails("breaks the Requires of Table::Price")]
     static int PriceAnyTable(int[] rates, int input)
         => input == 5 ? Price(rates, input) : -1;

@@ -104,7 +104,10 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
         // (a timeout or a z3 that didn't run doesn't count). With a reason,
         // every problem found must be for that reason (or one of "a|b"):
         // another failure beside it is a failure of its own.
-        bool ok = mustFail ? proof.Refuted && (reason is null || result.Split("\n       ").All(p => reason.Split('|').Any(p.Contains)))
+        // No question may go unanswered either: "z3 says unknown" beside the
+        // expected failure isn't a counterexample.
+        bool ok = mustFail ? proof.Refuted && !result.Contains("z3 says unknown")
+                && (reason is null || result.Split("\n       ").All(p => reason.Split('|').Any(p.Contains)))
             : result.StartsWith("proved");
         if (mustFail)
             result = ok ? "fails, as it must: " + result : "should fail but " + result;
@@ -616,10 +619,11 @@ sealed class Proof(World world, int nativeWidth)
                 Val len = _s.Fresh(name + "_len", 32);
                 _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
                 Val size = _s.Binary("bvmul", _s.Resize(len, 64, false), Smt.Const((ulong)slot.ElemBytes, 64));
-                // On a 32-bit target no object is 2 GB or more: a bigger span
-                // would have two indexes at one address, which can't happen.
+                // On a 32-bit target a span (over native memory too) fits in
+                // the address space: a bigger one would have two indexes at
+                // one address, which can't happen.
                 if (nativeWidth < 64)
-                    _s.Defs.Append($"(assert (bvult {size.Smt} (_ bv{1UL << (nativeWidth - 1)} 64)))\n");
+                    _s.Defs.Append($"(assert (bvult {size.Smt} (_ bv{1UL << nativeWidth} 64)))\n");
                 _regions.Add(new(name, size));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 _spanInputs.Add((name, slot.ElemBytes));

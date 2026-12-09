@@ -241,6 +241,14 @@ static class Specs
         return true;
     }
 
+    // A span over native memory can be 2 GB or more on a 32-bit target...
+    [ProveFails("returns false")]
+    static bool SpansReach2GB(Span<int> s) => s.Length < (1 << 29);
+
+    // ...but never past the address space.
+    [Prove]
+    static bool SpanFitsTheAddressSpace(Span<int> s) => sizeof(nint) == 8 || s.Length < (1 << 30);
+
     // Two indexes of one span are two addresses, on 32-bit targets too: no
     // span is so big that its offsets wrap around.
     [Prove]

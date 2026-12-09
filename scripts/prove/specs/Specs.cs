@@ -241,14 +241,13 @@ static class Specs
         return true;
     }
 
-    // A slice's start wraps like other ref arithmetic: on a 32-bit target,
-    // 2^30 ints into a span is 2^32 bytes, the same address.
+    // Two indexes of one span are two addresses, on 32-bit targets too: no
+    // span is so big that its offsets wrap around.
     [Prove]
-    static bool SliceWrapsOn32Bit(Span<int> s)
+    static bool IndexesDontAlias(Span<int> s, int i, int j)
     {
-        Prove.Assume(s.Length > 1 << 30);
-        bool same = Unsafe.AreSame(ref s.Slice(1 << 30)[0], ref s[0]);
-        return same == (sizeof(nint) == 4);
+        Prove.Assume(i >= 0 && i < j && j < s.Length);
+        return !Unsafe.AreSame(ref s[i], ref s[j]);
     }
 
     // default(Span<T>) set through the local's address (ldloca, initobj).
@@ -271,7 +270,7 @@ static class Specs
 
     // A planted mistake: big-endian isn't little-endian (the counterexample
     // shows the bytes, so the check sees the span's contents).
-    [ProveFails]
+    [ProveFails("returns false")]
     static bool BigEndianIsLittle(ReadOnlySpan<byte> s)
     {
         Prove.Assume(s.Length >= 4);
@@ -279,7 +278,7 @@ static class Specs
     }
 
     // A planted mistake: reading one byte past the end must be caught.
-    [ProveFails]
+    [ProveFails("reads outside its memory")]
     static bool ReadsPastTheEnd(ReadOnlySpan<byte> s)
     {
         Prove.Assume(s.Length >= 1);

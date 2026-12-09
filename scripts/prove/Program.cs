@@ -101,10 +101,8 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
             result = "skipped: " + e.Message;
         }
         // A [ProveFails] spec checks the check: Z3 must find its counterexample
-        // (a timeout or a z3 that didn't run doesn't count).
-        // With a reason, it must fail for that reason ("calls FailFast") and
-        // nothing else (reading past the end too).
-        // Every problem found must be for that reason (or one of "a|b"):
+        // (a timeout or a z3 that didn't run doesn't count). With a reason,
+        // every problem found must be for that reason (or one of "a|b"):
         // another failure beside it is a failure of its own.
         bool ok = mustFail ? proof.Refuted && (reason is null || result.Split("\n       ").All(p => reason.Split('|').Any(p.Contains)))
             : result.StartsWith("proved");
@@ -226,8 +224,6 @@ sealed class World
     readonly HashSet<string> _ambiguous = new();
     public readonly List<Module> Modules;
 
-    // Static fields some method stores to (stsfld), by module and token: the
-    // others hold their default value, zero, all along.
     // Static fields some method may write, by name ("Type::field"): a store
     // from another assembly names the field through a MemberReference.
     public readonly HashSet<string> StoredStatics = new();
@@ -620,6 +616,10 @@ sealed class Proof(World world, int nativeWidth)
                 Val len = _s.Fresh(name + "_len", 32);
                 _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
                 Val size = _s.Binary("bvmul", _s.Resize(len, 64, false), Smt.Const((ulong)slot.ElemBytes, 64));
+                // On a 32-bit target no object is 2 GB or more: a bigger span
+                // would have two indexes at one address, which can't happen.
+                if (nativeWidth < 64)
+                    _s.Defs.Append($"(assert (bvult {size.Smt} (_ bv{1UL << (nativeWidth - 1)} 64)))\n");
                 _regions.Add(new(name, size));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 _spanInputs.Add((name, slot.ElemBytes));
@@ -713,6 +713,9 @@ sealed class Proof(World world, int nativeWidth)
             int n = visits[pc] = visits.GetValueOrDefault(pc) + 1;
             // A loop bounded by a symbolic value (a span's length under an
             // Assume) unrolls on paths Z3 can rule out: ask now and then.
+            // At every instruction, not only at loops' heads: a loop of a
+            // few rounds never reaches 16 there, and without the pruning
+            // Base64's RoundTrip grows past what Z3 answers.
             if (n % 16 == 0 && !Feasible(st.Path))
                 continue;
             if (n > Limit)
@@ -1000,6 +1003,8 @@ sealed class Proof(World world, int nativeWidth)
     Val Load(State st, RefV at, Slot slot, Frame f, int pc)
     {
         int bytes = slot.Bits / 8;
+        if (slot.Kind != 's' || bytes <= 0)
+            throw new Unsupported("reading something not a number through a ref");
         Oblige(st, InBounds(at, bytes), "reads outside its memory", f.Method, pc);
         Val raw = LoadMem(st.Mem, at, bytes);
         return _s.Resize(raw, slot.StackWidth, slot.Signed);
@@ -1007,6 +1012,8 @@ sealed class Proof(World world, int nativeWidth)
 
     void Store(State st, RefV at, Val v, int bytes, Frame f, int pc)
     {
+        if (bytes <= 0 || v.Span is not null || v.Ref is not null)
+            throw new Unsupported("writing something not a number through a ref");
         Oblige(st, InBounds(at, bytes), "writes outside its memory", f.Method, pc);
         st.Mem = StoreMem(st.Mem, at.Mem, at.Offset, v, bytes);
     }
@@ -1016,16 +1023,29 @@ sealed class Proof(World world, int nativeWidth)
     {
         if (path.K is bool k)
             return k;
+        // A minute at most: no answer only keeps the path.
+        int seconds = Math.Min(60, int.TryParse(Environment.GetEnvironmentVariable("PROVE_TIMEOUT"), out int t) ? t : 60);
         string tmp = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".smt2");
-        File.WriteAllText(tmp, $"(set-option :timeout 60000)\n{_s.Defs}(assert {path.Smt})\n(check-sat-using (then simplify ackermannize_bv bit-blast sat))\n");
-        var psi = new ProcessStartInfo(_z3, [tmp]) { RedirectStandardOutput = true, RedirectStandardError = true };
-        using var p = Process.Start(psi)!;
-        var errors = p.StandardError.ReadToEndAsync();
-        string answer = p.StandardOutput.ReadToEnd().Trim();
-        p.WaitForExit();
-        _ = errors.Result;
-        File.Delete(tmp);
-        return answer != "unsat";
+        try
+        {
+            File.WriteAllText(tmp, $"(set-option :timeout {seconds * 1000})\n{_s.Defs}(assert {path.Smt})\n(check-sat-using (then simplify ackermannize_bv bit-blast sat))\n");
+            var psi = new ProcessStartInfo(_z3, [tmp]) { RedirectStandardOutput = true, RedirectStandardError = true };
+            using var p = Process.Start(psi)!;
+            var errors = p.StandardError.ReadToEndAsync();
+            string answer = p.StandardOutput.ReadToEnd().Trim();
+            p.WaitForExit();
+            _ = errors.Result;
+            return answer != "unsat";
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+        {
+            // No answer: the path stays, and the loop limit still ends it.
+            return true;
+        }
+        finally
+        {
+            File.Delete(tmp);
+        }
     }
 
     Val MergeVal(Cond c, Val a, Val b)
@@ -1215,7 +1235,7 @@ sealed class Proof(World world, int nativeWidth)
                 return new("held span", 0, null, Held: new(isArg, i));
             int region = (isArg ? f.ArgRegion : f.LocalRegion)[i];
             if (region < 0)
-                throw new Unsupported("the address of a " + slot.Kind);
+                throw new Unsupported("the address of a " + (slot.Kind switch { 'r' => "ref or object", 't' => "string", _ => slot.Why ?? "local of this type" }));
             return new("ref", 0, null, Ref: new(region, Smt.Const(0, 64)));
         }
 
@@ -1846,12 +1866,13 @@ sealed class Proof(World world, int nativeWidth)
             if (!len.Success) continue;
             int n = Convert.ToInt32(len.Groups[1].Value, 16);
             var bytes = new List<string>();
-            for (int k = 0; k < Math.Min(n * elem, 16); k++)
+            long total = (long)n * elem;
+            for (int k = 0; k < Math.Min(total, 16); k++)
             {
                 var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem \(_ bv{k} 64\)\) #x([0-9a-f]+)\)");
                 bytes.Add(b.Success ? b.Groups[1].Value.ToUpperInvariant() : "??");
             }
-            parts.Add($"{name[3..]} = {n} items [{string.Join(" ", bytes)}{(n * elem > 16 ? " ..." : "")}]");
+            parts.Add($"{name[3..]} = {n} items [{string.Join(" ", bytes)}{(total > 16 ? " ..." : "")}]");
         }
         return parts.Count == 0 ? model.Trim() : string.Join(", ", parts);
     }

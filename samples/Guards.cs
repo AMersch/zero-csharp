@@ -70,6 +70,7 @@ public static class Program
             Console.WriteLine("  min-of-none          a query Min with no items");
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
+            Console.WriteLine("  abs-min-value        Math.Abs of int.MinValue, which has no positive twin");
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
             Console.WriteLine("  distinct-full        a Distinct whose arena runs out of memory");
             Console.WriteLine("  order-full           an OrderBy whose arena runs out of memory");
@@ -182,6 +183,7 @@ public static class Program
             case "array-as-ilist": Console.WriteLine(Boxed(new string[1]) is IList<object>); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
+            case "abs-min-value": Math.Abs(Opaque(int.MinValue)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
             case "distinct-full": Seq.Range(0, Opaque(100_000)).Distinct(Arena.Create(256, maxCapacity: 256)).Count(); break;
             // Sum reads the items, so the query sorts (a Count would take the range's count).

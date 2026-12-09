@@ -149,4 +149,12 @@ ok   string.CopyTo names a count past the end as .NET does
 ok   string.ToCharArray compares a negative start as uint, as .NET does
 ok   a throw inside string.Join comes back, and Join still works
 ok   an empty ToCharArray is the shared empty array
+ok   Contract.ForAll/Exists over nothing: true and false
+ok   Contract.ForAll/Exists answer over ranges and collections
+ok   Contract.ForAll/Exists stop at the first answer
+ok   Contract.Exists disposes the enumerator it stopped early
+ok   Contract.ForAll checks a reversed range before a null predicate, as .NET does
+ok   Contract.Exists names a null predicate
+ok   Contract.ForAll checks the collection first
+ok   Contract.Exists over a collection names a null predicate
 All checks passed.

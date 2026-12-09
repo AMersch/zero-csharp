@@ -384,7 +384,8 @@ public partial struct Arena
     // access happens again with it.
     // On Windows, win/runtime.c's sigaction hands the fault to the next
     // handler in line when this one returns: nothing to do.
-    [UnmanagedCallersOnly]
+    // A signal handler: it may run in the middle of malloc, or of a lock's holder.
+    [UnmanagedCallersOnly, NoAlloc, NoLock]
     static unsafe void OnFault(int signal, byte* information, void* context)
     {
         unsafe

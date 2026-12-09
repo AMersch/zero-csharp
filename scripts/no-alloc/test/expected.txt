@@ -1,0 +1,6 @@
+Cases::Boxes: allocates: box System.Int32
+Cases::CallsDelegate: allocates: calls Func`1::Invoke, a delegate, code the check can't see
+Cases::MakesArrayInHelper: allocates: Cases::Helper: new System.Int32[]
+Cases::MakesObject: allocates: new Object
+Cases::OnLine: allocates: new Object
+Cases::TakesLock: may wait: Monitor::Enter

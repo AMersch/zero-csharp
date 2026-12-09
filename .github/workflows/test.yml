@@ -758,6 +758,7 @@ jobs:
         run: |
           scripts/llama-model-cs.sh bin/gen/Stories260K.cs
           dotnet build BflatTest.slnx -v q
+          dotnet build BflatTest.slnx -v q -p:ZeroTestHooks=true
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.

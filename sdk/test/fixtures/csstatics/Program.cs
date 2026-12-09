@@ -78,8 +78,19 @@ static class Caches
     public static int Pair()
     {
         s_pair = (new string[1], 1); // warns
-        return s_pair.Count;
+        s_pair.Count = 2;
+        return s_pair.Count + s_holder.Size() + s_holder.Length;
     }
+
+    // Through the address too, but only reading: a readonly member, a getter.
+    static Holder s_holder = new Holder(new string[3]);
+}
+
+struct Holder(string[] items)
+{
+    string[] _items = items;
+    public readonly int Size() => _items.Length;
+    public int Length => _items.Length;
 }
 
 // A generic type's statics: the stores name them through MemberRefs.

@@ -1242,6 +1242,7 @@ public class ZeroFSharpNative : Task
         var stores = new List<int[]>();    // method, field, IL offset
         var callers = new Dictionary<int, List<int[]>>();    // callee -> (caller, IL offset, the opcode before the call)
         var lasting = new bool[methods + 1];
+        HashSet<int> readOnly = null;    // what has [IsReadOnly], when an ldsflda first needs it
         for (int m = 1; m <= methods; m++)
         {
             int rva = Cell(MethodDef, m, 0);
@@ -1277,7 +1278,7 @@ public class ZeroFSharpNative : Task
                     // ldsflda of a field a static constructor doesn't own alone,
                     // written through (Interlocked.CompareExchange, a struct's
                     // field, a ref passed on).
-                    else if (op == 0x7F && (Cell(Field, field, 0) & 0x20) == 0 && WritesThrough(ops, n))
+                    else if (op == 0x7F && (Cell(Field, field, 0) & 0x20) == 0 && WritesThrough(ops, n, ref readOnly))
                         stores.Add(new[] { m, field, offset });
                 }
                 if (op == 0x28 || op == 0x6F)
@@ -1510,21 +1511,64 @@ public class ZeroFSharpNative : Task
         return found;
     }
 
-    // After an ldsflda: does something within a few instructions write
-    // through the address, or pass it to a call (which may)? As
-    // scripts/static-stores does.
-    private static bool WritesThrough(List<int[]> ops, int at)
+    // After an ldsflda: does something within a few instructions write a
+    // reference through the address, or pass it to a call that may? As
+    // scripts/static-stores does, but a field that holds no reference (a
+    // count beside an array), a getter and a readonly member are reads.
+    private bool WritesThrough(List<int[]> ops, int at, ref HashSet<int> readOnly)
     {
         for (int n = at + 1; n < ops.Count && n <= at + 8; n++)
             switch (ops[n][1])
             {
-                case 0x7D: case 0x81: case 0x51: case 0xDF:    // stfld, stobj, stind.ref, stind.i
-                case 0x28: case 0x6F: case 0xFE15:             // call, callvirt, initobj
+                case 0x7D:                                     // stfld
+                    return StoredFieldHoldsReference(ops[n][2]);
+                case 0x81: case 0x51: case 0xDF:               // stobj, stind.ref, stind.i
+                case 0xFE15:                                   // initobj
                     return true;
+                case 0x28: case 0x6F:                          // call, callvirt
+                {
+                    int token = ops[n][2], table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+                    if (table == MethodSpec) { int coded = Cell(MethodSpec, row, 0); table = MethodDefOrRef[coded % 2]; row = coded >> 1; }
+                    string name = Str(Cell(table == MethodDef ? MethodDef : MemberRef, row, table == MethodDef ? 3 : 1));
+                    if (name.StartsWith("get_")) return false;
+                    if (table == MethodDef)
+                    {
+                        if (readOnly == null) readOnly = AttributeParents("IsReadOnlyAttribute");
+                        if (IsMarked(row, readOnly) || readOnly.Contains(_methodOwner[row] << 5 | 3)) return false;
+                    }
+                    return true;
+                }
                 case 0x7B: case 0x7C: case 0x71:               // ldfld, ldflda, ldobj: a read
                     return false;
             }
         return false;
+    }
+
+    // Whether the field an stfld names holds a reference: this assembly's
+    // field, or a MemberRef's (a generic type's field typed by its
+    // argument, as ValueTuple's Item2, is the argument's type).
+    private bool StoredFieldHoldsReference(int token)
+    {
+        int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+        if (table == Field) return HoldsReference(row);
+        if (table != MemberRef) return true;
+        CompressedLength(_blobs + Cell(MemberRef, row, 2), out int p);
+        p++;    // FIELD
+        while (_pe[p] == 0x1F || _pe[p] == 0x20) { p++; CompressedInt(ref p); }
+        if (_pe[p] != 0x13) return TypeHoldsReference(ref p, 0);
+        p++;
+        int index = CompressedInt(ref p);
+        int parent = Cell(MemberRef, row, 0);
+        if (MemberRefParent[parent % 8] != TypeSpec) return true;
+        int q = _blobs + Cell(TypeSpec, parent >> 3, 0);
+        CompressedLength(q, out q);
+        if (_pe[q] != 0x15) return true;
+        q += 2;
+        CompressedInt(ref q);    // the generic type
+        int count = CompressedInt(ref q);
+        if (index >= count) return true;
+        for (int k = 0; k < index; k++) SkipType(ref q);
+        return TypeHoldsReference(ref q, 0);
     }
 
     // A SerString at p (null for 0xFF), and where the next value starts.

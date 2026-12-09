@@ -54,9 +54,12 @@ for dll in "$bin"/libs/*.dll; do
 done
 # zerocore as the desktops build it, and as the microcontrollers do (-d
 # INTERRUPTS, bin/arm, from ./build.sh --il), where the handlers run.
+[ -f "$bin/System.Private.CoreLib.dll" ] && [ -f "$bin/BflatLib.dll" ] \
+    || { echo "no zerocore and lib/ in $bin: run ./build.sh first" >&2; exit 2; }
+[ -f "$bin/arm/System.Private.CoreLib.dll" ] \
+    || { echo "no $bin/arm/System.Private.CoreLib.dll, where the handlers run: run ./build.sh --il first" >&2; exit 2; }
 status=0
 for core in "$bin/System.Private.CoreLib.dll" "$bin/arm/System.Private.CoreLib.dll"; do
-    [ -f "$core" ] || continue
     echo "== $core"
     dotnet "$work/out/NoAlloc.dll" "$here/allowed.txt" \
         "$core" "$bin/BflatLib.dll" ${libs[@]+"${libs[@]}"} || status=$?

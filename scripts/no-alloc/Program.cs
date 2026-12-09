@@ -16,13 +16,25 @@
 //   allocates      newobj of a class, newarr, box, zerocore's allocators
 //                  (RuntimeExports.RhpNew*, NewArray), malloc, calloc,
 //                  realloc, free
-//   waits          Monitor, Lock, SemaphoreSlim, Thread.Sleep, Join, ...
-//   can't be seen  a delegate, a function pointer the check can't resolve,
-//                  an interface or overridable member, a type parameter's
-//                  member: code that might do either (both reports)
+//   waits          Monitor, Lock, SemaphoreSlim, Thread.Sleep, Join, ...;
+//                  lib's lock internals (LockOwner, MonitorTable); a spin
+//                  lock (a loop back to Interlocked.CompareExchange(ref x,
+//                  _, 0)); a fiber switch; the C library's and Windows'
+//                  waits (pthread_mutex_lock, usleep, WaitForSingleObject...)
+//   can't be seen  a delegate, a function pointer the check can't resolve
+//                  (Catch.Run's included), an interface or overridable
+//                  member, a type parameter's member, a call the check
+//                  can't find: code that might do either (both reports)
 //
-// Not counted: a throw's path (`throw new X()`, a call that never returns):
-// a throw from a handler ends the program anyway.
+// A static constructor runs where its type is first used: a static field
+// read or written, a static method called, an object made. Those count as
+// calls to it, as ILC may not have run it at build time.
+//
+// A throw's path (`throw new X()`, a call that never returns) is not
+// checked for allocations: an exception that leaves a handler ends the
+// program, and the only way to catch it, Catch.Run, calls a delegate,
+// which is reported. It is checked for waits: a program that
+// should end would hang instead.
 //
 // Usage: dotnet run -- <allowed.txt> <assembly.dll> ...
 // Exit code 1 if something is reported or allowed.txt has a line that no
@@ -93,7 +105,15 @@ sealed class NoAlloc
 {
     readonly World _world;
     // Per method: the first direct reason of each kind, and its callees.
-    readonly Dictionary<MethodRef, (string Alloc, string Wait, string Unseen, List<MethodRef> Callees)> _direct = new();
+    readonly Dictionary<MethodRef, Direct> _direct = new();
+
+    // What a method does itself, and what it calls; on a throw's path, only
+    // for waits.
+    sealed class Direct
+    {
+        public string Alloc, Wait, Unseen, ThrowUnseen;
+        public List<MethodRef> Callees = new(), ThrowCallees = new();
+    }
     // Per method and kind: why (a direct reason, or the callee that does it).
     readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocates = new(), _waits = new();
 
@@ -105,6 +125,18 @@ sealed class NoAlloc
         "SemaphoreSlim::Wait", "SemaphoreSlim::WaitAsync",
         "Thread::Sleep", "Thread::Join", "WaitHandle::WaitOne", "ManualResetEventSlim::Wait",
         "SpinWait::SpinUntil", "Task::Wait", "Task`1::get_Result",
+        "LockOwner::Enter", "LockOwner::WaitATurn", "MonitorTable::Enter",
+    };
+    // Native functions that block (by import name).
+    static readonly HashSet<string> NativeWaits = new(StringComparer.Ordinal)
+    {
+        "pthread_mutex_lock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_join",
+        "pthread_rwlock_rdlock", "pthread_rwlock_wrlock", "sem_wait", "sem_timedwait",
+        "usleep", "nanosleep", "sleep", "poll", "ppoll", "select", "epoll_wait", "kevent", "futex",
+        "Sleep", "SleepEx", "WaitForSingleObject", "WaitForSingleObjectEx", "WaitForMultipleObjects",
+        "EnterCriticalSection", "AcquireSRWLockExclusive", "AcquireSRWLockShared",
+        "SleepConditionVariableSRW", "SleepConditionVariableCS", "WaitOnAddress",
+        "ZeroFiberSwitch",
     };
 
     public NoAlloc(World world) => _world = world;
@@ -114,8 +146,8 @@ sealed class NoAlloc
         foreach (Module m in _world.Modules)
             foreach (MethodDefinitionHandle h in m.Reader.MethodDefinitions)
                 _direct[new MethodRef(m, h)] = Scan(m, h);
-        Close(_allocates, d => d.Alloc ?? d.Unseen);
-        Close(_waits, d => d.Wait ?? d.Unseen);
+        Close(_allocates, d => d.Alloc ?? d.Unseen, throws: false);
+        Close(_waits, d => d.Wait ?? d.Unseen ?? d.ThrowUnseen, throws: true);
 
         var found = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var (root, (noAlloc, noLock)) in Roots())
@@ -130,7 +162,7 @@ sealed class NoAlloc
     }
 
     // A fixed point: a method does it if it does directly, or a callee does.
-    void Close(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, Func<(string Alloc, string Wait, string Unseen, List<MethodRef> Callees), string> direct)
+    void Close(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, Func<Direct, string> direct, bool throws)
     {
         foreach (var (m, d) in _direct)
             if (direct(d) is { } why)
@@ -142,7 +174,7 @@ sealed class NoAlloc
             {
                 if (does.ContainsKey(m))
                     continue;
-                foreach (MethodRef callee in d.Callees)
+                foreach (MethodRef callee in throws ? d.Callees.Concat(d.ThrowCallees) : d.Callees)
                     if (does.ContainsKey(callee))
                     {
                         does[m] = (null, callee);
@@ -174,13 +206,16 @@ sealed class NoAlloc
     // Board.StartTicks.
     Dictionary<MethodRef, (bool NoAlloc, bool NoLock)> Roots()
     {
-        var roots = new Dictionary<MethodRef, (bool, bool)>();
+        var roots = new Dictionary<MethodRef, (bool NoAlloc, bool NoLock)>();
+        // A handler marked with one attribute is still checked for both.
+        void Add(MethodRef root, bool noAlloc, bool noLock)
+            => roots[root] = roots.TryGetValue(root, out var had) ? (had.NoAlloc | noAlloc, had.NoLock | noLock) : (noAlloc, noLock);
         foreach (Module m in _world.Modules)
             foreach (MethodDefinitionHandle h in m.Reader.MethodDefinitions)
             {
                 bool noAlloc = m.HasAttribute(h, "NoAllocAttribute"), noLock = m.HasAttribute(h, "NoLockAttribute");
                 if (noAlloc || noLock)
-                    roots[new MethodRef(m, h)] = (noAlloc, noLock);
+                    Add(new MethodRef(m, h), noAlloc, noLock);
                 Instruction[] il = m.Body(h);
                 if (il is null)
                     continue;
@@ -194,7 +229,7 @@ sealed class NoAlloc
                     for (int k = n + 1; k < il.Length && k <= n + 4; k++)
                         if (il[k].Op is 0x28 or 0x6F && m.ResolveCallee(il[k].Token).Name is "Interrupts::Attach" or "Board::StartTicks")
                         {
-                            roots[new MethodRef(m, (MethodDefinitionHandle)target)] = (true, true);
+                            Add(new MethodRef(m, (MethodDefinitionHandle)target), true, true);
                             break;
                         }
                 }
@@ -202,25 +237,28 @@ sealed class NoAlloc
         return roots;
     }
 
-    (string Alloc, string Wait, string Unseen, List<MethodRef> Callees) Scan(Module m, MethodDefinitionHandle h)
+    Direct Scan(Module m, MethodDefinitionHandle h)
     {
-        string alloc = null, wait = null, unseen = null;
-        var callees = new List<MethodRef>();
+        var d = new Direct();
         Instruction[] il = m.Body(h);
+        MethodDefinition method = m.Reader.GetMethodDefinition(h);
         if (il is null)
         {
-            // A P/Invoke: malloc and its kind allocate.
-            MethodDefinition method = m.Reader.GetMethodDefinition(h);
+            // A P/Invoke: malloc and its kind allocate; the waits wait.
             if ((method.Attributes & MethodAttributes.PinvokeImpl) != 0)
             {
                 string entry = m.Reader.GetString(method.GetImport().Name);
                 if (entry.Length == 0)
                     entry = m.Reader.GetString(method.Name);
                 if (Allocators.Contains(entry))
-                    alloc = entry;
+                    d.Alloc = entry;
+                if (NativeWaits.Contains(entry))
+                    d.Wait = entry;
             }
-            return (alloc, wait, unseen, callees);
+            return d;
         }
+        bool isCctor = m.Reader.GetString(method.Name) == ".cctor";
+        TypeDefinitionHandle own = method.GetDeclaringType();
         for (int n = 0; n < il.Length; n++)
         {
             Instruction i = il[n];
@@ -228,35 +266,60 @@ sealed class NoAlloc
             switch (i.Op)
             {
                 case 0x8D: // newarr
-                    alloc ??= $"new {m.TypeName(MetadataTokens.EntityHandle(i.Token))}[]";
+                    if (!throws)
+                        d.Alloc ??= $"new {m.TypeName(MetadataTokens.EntityHandle(i.Token))}[]";
                     continue;
                 case 0x8C: // box
-                    alloc ??= $"box {m.TypeName(MetadataTokens.EntityHandle(i.Token))}";
+                    if (!throws)
+                        d.Alloc ??= $"box {m.TypeName(MetadataTokens.EntityHandle(i.Token))}";
                     continue;
                 case 0x29: // calli
                 {
                     Callee hook = m.HookCallee(il, n);
                     if (hook is null)
-                        unseen ??= "calls a function pointer, code the check can't see";
+                        d.Unseen ??= "calls a function pointer, code the check can't see";
                     else
-                        callees.AddRange(hook.Targets);
+                        d.Callees.AddRange(hook.Targets);
                     continue;
                 }
+                case 0x7E or 0x7F or 0x80: // ldsfld, ldsflda, stsfld
+                    if (StaticConstructor(m, MetadataTokens.EntityHandle(i.Token)) is { } fieldCctor && !(isCctor && fieldCctor.Module == m && OwnType(fieldCctor, own)))
+                        d.Callees.Add(fieldCctor);
+                    continue;
                 case 0x28 or 0x6F or 0x73: // call, callvirt, newobj
                     break;
                 default:
                     continue;
             }
             Callee callee = m.ResolveCallee(i.Token);
-            if (throws || (callee.Targets.Count > 0 && callee.Targets.All(t => t.Module.NeverReturns(t.Handle))))
-                continue; // a throw's path
-            if (i.Op == 0x73 && !IsValueType(m, callee))
-                alloc ??= $"new {callee.Name.Split("::")[0]}";
+            bool throwPath = throws || (callee.Targets.Count > 0 && callee.Targets.All(t => t.Module.NeverReturns(t.Handle)));
+            List<MethodRef> callees = throwPath ? d.ThrowCallees : d.Callees;
             string name = callee.Name;
-            if (name.StartsWith("RuntimeExports::RhpNew", StringComparison.Ordinal) || name.StartsWith("RuntimeExports::NewArray", StringComparison.Ordinal))
-                alloc ??= name;
             if (Waits.Contains(name))
-                wait ??= name;
+                d.Wait ??= name;
+            if (i.Op is 0x28 or 0x6F && IsSpinLock(m, il, n, name))
+                d.Wait ??= $"spins on a lock ({m.MethodName(h)} loops back to {name})";
+            if (!throwPath)
+            {
+                if (i.Op == 0x73 && !IsValueType(m, callee))
+                    d.Alloc ??= $"new {name.Split("::")[0]}";
+            }
+            // zerocore's allocator entries allocate, and that is all they
+            // are counted for: not followed into the allocator a program
+            // set, which a throw's path may use.
+            if (name.StartsWith("RuntimeExports::RhpNew", StringComparison.Ordinal) || name.StartsWith("RuntimeExports::NewArray", StringComparison.Ordinal))
+            {
+                if (!throwPath)
+                    d.Alloc ??= name;
+                continue;
+            }
+            // A static method or a new object: its type's static constructor.
+            if (i.Op != 0x6F)
+                foreach (MethodRef t in callee.Targets)
+                    if ((i.Op == 0x73 || (t.Module.Reader.GetMethodDefinition(t.Handle).Attributes & MethodAttributes.Static) != 0)
+                        && Cctor(t.Module, t.Module.Reader.GetMethodDefinition(t.Handle).GetDeclaringType()) is { } cctor
+                        && !(isCctor && cctor.Module == m && OwnType(cctor, own)))
+                        callees.Add(cctor);
             int constrained = n > 0 && il[n - 1].Op == 0xFE16 ? il[n - 1].Token : 0;
             if (m.DirectReason(i.Op, callee, constrained) is { } why)
             {
@@ -266,13 +329,49 @@ sealed class NoAlloc
                 List<MethodRef> implementations = constrained != 0 && m.IsGenericParameter(constrained) ? Implementations(callee) : null;
                 if (implementations is { Count: > 0 })
                     callees.AddRange(implementations);
+                else if (throwPath)
+                    d.ThrowUnseen ??= "calls " + why + ", code the check can't see";
                 else
-                    unseen ??= "calls " + why + ", code the check can't see";
+                    d.Unseen ??= "calls " + why + ", code the check can't see";
                 continue;
             }
             callees.AddRange(callee.Targets);
         }
-        return (alloc, wait, unseen, callees);
+        return d;
+    }
+
+    static bool OwnType(MethodRef cctor, TypeDefinitionHandle own)
+        => cctor.Module.Reader.GetMethodDefinition(cctor.Handle).GetDeclaringType() == own;
+
+    // A spin lock: Interlocked.CompareExchange(ref x, _, 0) with a branch
+    // back to before it within the next few instructions.
+    static bool IsSpinLock(Module m, Instruction[] il, int n, string name)
+    {
+        if (name != "Interlocked::CompareExchange" || n == 0 || !(il[n - 1].Op == 0x16 || (il[n - 1].Op == 0x6A && n > 1 && il[n - 2].Op == 0x16)))
+            return false; // the comparand isn't 0 (ldc.i4.0, or ldc.i4.0 conv.i8)
+        for (int k = n + 1; k < il.Length && k <= n + 6; k++)
+            if (il[k].Op is (>= 0x2B and <= 0x44) && il[k].Operand <= il[n].Offset)
+                return true;
+        return false;
+    }
+
+    // The static constructor a static field's use may run.
+    MethodRef? StaticConstructor(Module m, EntityHandle field)
+    {
+        MetadataReader r = m.Reader;
+        if (field.Kind == HandleKind.FieldDefinition)
+            return Cctor(m, r.GetFieldDefinition((FieldDefinitionHandle)field).GetDeclaringType());
+        if (field.Kind == HandleKind.MemberReference && _world.Type(m.TypeName(r.GetMemberReference((MemberReferenceHandle)field).Parent)) is var (tm, th))
+            return Cctor(tm, th);
+        return null;
+    }
+
+    static MethodRef? Cctor(Module m, TypeDefinitionHandle type)
+    {
+        foreach (MethodDefinitionHandle mh in m.Reader.GetTypeDefinition(type).GetMethods())
+            if (m.Reader.GetString(m.Reader.GetMethodDefinition(mh).Name) == ".cctor")
+                return new MethodRef(m, mh);
+        return null;
     }
 
     readonly Dictionary<string, List<MethodRef>> _implementations = new(StringComparer.Ordinal);

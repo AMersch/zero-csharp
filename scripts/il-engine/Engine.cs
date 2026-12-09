@@ -420,6 +420,8 @@ sealed partial class Module
     {
         if (constrainedToken != 0 && IsGenericParameter(constrainedToken))
             return callee.Name + " on a type parameter";
+        if (callee.Targets.Count == 0)
+            return callee.Name + ", which the check can't find";
         foreach (MethodRef target in callee.Targets)
         {
             MetadataReader r = target.Module.Reader;

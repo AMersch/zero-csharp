@@ -22,7 +22,7 @@ struct Pair
 
 public static class Cases
 {
-    static object s_gate = new object();
+    static object s_gate; // (no initializer: no static constructor of Cases)
     static int s_count;
 
     [NoAlloc] public static object MakesObject() => new object();
@@ -57,4 +57,57 @@ public static class Cases
 
     [System.Runtime.InteropServices.UnmanagedCallersOnly]
     static void OnLine() => s_gate = new object();
+
+    // Attached, and marked with only one of the two: still checked for both.
+    public static void AttachMarked()
+    {
+        unsafe { Interrupts.Attach(Line.First, &OnMarked); } // SAFETY: a test case; never run.
+    }
+
+    [System.Runtime.InteropServices.UnmanagedCallersOnly, NoAlloc]
+    static void OnMarked() { lock (s_gate) s_count++; }
+
+    // Catch.Run calls a delegate: what it runs can't be seen.
+    [NoAlloc] public static bool CatchesThrow() => Catch.Run(Throws) is null;
+
+    static void Throws() => throw new InvalidOperationException();
+
+    // A static constructor runs at the first use of its type.
+    [NoAlloc] public static int ReadsTable() => Table.Entries.Length;
+
+    // A throw's path may allocate, but not wait: the program would hang
+    // instead of ending.
+    [NoLock] public static void FailsLocked(int x)
+    {
+        if (x < 0)
+            FailLocked();
+    }
+
+    static void FailLocked()
+    {
+        lock (s_gate)
+            s_count++;
+        throw new InvalidOperationException();
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc")]
+    static safe extern int usleep(uint microseconds);
+
+    [NoLock] public static int Sleeps() => usleep(10);
+
+    static int s_spin;
+
+    [NoLock] public static void Spins()
+    {
+        while (Interlocked.CompareExchange(ref s_spin, 1, 0) != 0)
+        {
+        }
+        Volatile.Write(ref s_spin, 0);
+    }
+}
+
+static class Table
+{
+    public static readonly int[] Entries = MakeEntries();
+    static int[] MakeEntries() => new int[64];
 }

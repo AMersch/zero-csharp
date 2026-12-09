@@ -635,7 +635,12 @@ public static class Program
             && !double.IsNegative(Math.Max(Opaque(0.0), Opaque(-0.0))) && !double.IsNegative(Math.Max(Opaque(-0.0), Opaque(0.0)))
             // A constant -0 too: RyuJIT on x64 got Min(+0, -0.0) wrong when Min was [Intrinsic].
             && double.IsNegative(Math.Min(Opaque(0.0), -0.0)) && double.IsNegative(Math.Min(-0.0, Opaque(0.0)))
-            && !double.IsNegative(Math.Max(Opaque(-0.0), 0.0)) && !double.IsNegative(Math.Max(0.0, Opaque(-0.0))));
+            && !double.IsNegative(Math.Max(Opaque(-0.0), 0.0)) && !double.IsNegative(Math.Max(0.0, Opaque(-0.0)))
+            && !double.IsNegative(Math.Max(Opaque(0.0), -0.0)) && !double.IsNegative(Math.Max(-0.0, Opaque(0.0)))
+            // Math's float overloads, which forward to MathF.
+            && float.IsNegative(Math.Min(Opaque(0f), -0f)) && float.IsNegative(Math.Min(-0f, Opaque(0f)))
+            && !float.IsNegative(Math.Max(Opaque(0f), -0f)) && !float.IsNegative(Math.Max(-0f, Opaque(0f)))
+            && float.IsNaN(Math.Min(Opaque(0f) / Opaque(0f), 1f)) && float.IsNaN(Math.Max(1f, Opaque(0f) / Opaque(0f))));
         Check("Clamp", Math.Clamp(Opaque(15), 0, 10) == 10 && Math.Clamp(Opaque(-5), 0, 10) == 0 && Math.Clamp(Opaque(0.5), 0, 1) == 0.5);
         Check("Floor, Ceiling", Math.Floor(Opaque(-1.5)) == -2 && Math.Ceiling(Opaque(-1.5)) == -1 && Math.Floor(Opaque(2.9)) == 2);
         Check("Truncate", Math.Truncate(Opaque(-1.9)) == -1 && Math.Truncate(Opaque(1.9)) == 1);
@@ -654,7 +659,8 @@ public static class Program
             float.IsNegative(MathF.Min(Opaque(0f), Opaque(-0f))) && float.IsNegative(MathF.Min(Opaque(-0f), Opaque(0f)))
             && !float.IsNegative(MathF.Max(Opaque(0f), Opaque(-0f))) && !float.IsNegative(MathF.Max(Opaque(-0f), Opaque(0f)))
             && float.IsNegative(MathF.Min(Opaque(0f), -0f)) && float.IsNegative(MathF.Min(-0f, Opaque(0f)))
-            && !float.IsNegative(MathF.Max(Opaque(-0f), 0f)) && !float.IsNegative(MathF.Max(0f, Opaque(-0f))));
+            && !float.IsNegative(MathF.Max(Opaque(-0f), 0f)) && !float.IsNegative(MathF.Max(0f, Opaque(-0f)))
+            && !float.IsNegative(MathF.Max(Opaque(0f), -0f)) && !float.IsNegative(MathF.Max(-0f, Opaque(0f))));
         Check("Pow, Exp, Log", MathF.Pow(Opaque(3f), 2) == 9 && Near(MathF.Log(MathF.Exp(Opaque(2f))), 2));
         Check("Sin, Cos, Tanh", Near(MathF.Sin(Opaque(0f)), 0) && Near(MathF.Cos(Opaque(0f)), 1) && Near(MathF.Tanh(Opaque(0f)), 0));
         Section("MathF");

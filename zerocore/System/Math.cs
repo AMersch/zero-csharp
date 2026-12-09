@@ -198,7 +198,13 @@ namespace System
         public static float Abs(float value) => MathF.Abs(value);
         public static short Abs(short value) => (short)(value < 0 ? -value : value);
         public static sbyte Abs(sbyte value) => (sbyte)(value < 0 ? -value : value);
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static float Min(float a, float b) => MathF.Min(a, b);
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static float Max(float a, float b) => MathF.Max(a, b);
         public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;
         public static uint Clamp(uint value, uint min, uint max) => value < min ? min : value > max ? max : value;

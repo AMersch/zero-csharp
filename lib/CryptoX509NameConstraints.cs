@@ -721,6 +721,7 @@ internal static class NameConstraints
     // A growing byte buffer for the canonical form.
     struct Bytes
     {
+        [ScopeSafe("a local buffer of one Canonical or ToUtf8 call (CryptoX509NameConstraints.cs: `Bytes result = new Bytes(...)`), passed by ref and gone when it returns", nameof(Reserve))]
         byte[] _data;
         int _length;
 

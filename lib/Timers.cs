@@ -343,6 +343,7 @@ namespace System.Timers
         bool _disposed;
         ElapsedEventHandler[] _handlers;
         int _handlerCount;
+        [ScopeSafe("made on the timer's own fiber, which is work the program started and must end inside the scope that started it", nameof(Fire))]
         ElapsedEventArgs _args;
 
         /// <summary>A timer with an interval of 100 ms, stopped.</summary>

@@ -247,6 +247,17 @@ namespace System.Runtime.CompilerServices
         public InlineArrayAttribute(int length) { }
     }
 
+    // A field that the methods named may fill after construction (a static:
+    // outside the static constructor) without ObjectAllocator.Lasting() or
+    // the owner's home allocator, because what they store can't outlive the
+    // scope it was made in: why says why. scripts/static-stores checks every
+    // other store, and that each method named still stores to the field.
+    [AttributeUsage(AttributeTargets.Field)]
+    internal sealed class ScopeSafeAttribute : Attribute
+    {
+        public ScopeSafeAttribute(string why, params string[] methods) { }
+    }
+
     public sealed class FixedBufferAttribute : Attribute
     {
         public FixedBufferAttribute(Type elementType, int length) { }

@@ -2759,6 +2759,7 @@ public ref struct SelectSource<T, TResult, TSource> : ISeqSource<TResult> where 
 {
     TSource _source;
     readonly Func<T, TResult> _selector;
+    [ScopeSafe("the program's selector's result for the current item, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
     TResult _current;
 
     internal SelectSource(TSource source, Func<T, TResult> selector)
@@ -2807,6 +2808,7 @@ public ref struct SelectSource<T, TResult, TState, TSource> : ISeqSource<TResult
     TSource _source;
     readonly TState _state;
     readonly Func<TState, T, TResult> _selector;
+    [ScopeSafe("the program's selector's result for the current item, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
     TResult _current;
 
     internal SelectSource(TSource source, TState state, Func<TState, T, TResult> selector)
@@ -2903,6 +2905,7 @@ public ref struct SelectStructSource<T, TResult, TSelector, TSource> : ISeqSourc
 {
     TSource _source;
     TSelector _selector; // not readonly, as in WhereStructSource
+    [ScopeSafe("the program's selector's result for the current item, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
     TResult _current;
 
     internal SelectStructSource(TSource source, TSelector selector)
@@ -3434,6 +3437,7 @@ public ref struct JoinSource<T, TSource, TInner, TInnerSource, TKey, TResult> : 
     T _item;
     ArenaList<TInner> _matches;
     int _match;
+    [ScopeSafe("the program's result selector's value for the current pair, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
     TResult _current;
 
     internal JoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, TInner, TResult> result)
@@ -3508,6 +3512,7 @@ public ref struct GroupJoinSource<T, TSource, TInner, TInnerSource, TKey, TResul
     readonly Func<T, ReadOnlyArenaList<TInner>, TResult> _result;
     ArenaLookup<TKey, TInner> _lookup; // made by the first MoveNext of each run
     bool _started;
+    [ScopeSafe("the program's result selector's value for the current pair, kept by the enumerator that the enumeration made and uses", nameof(MoveNext))]
     TResult _current;
 
     internal GroupJoinSource(TSource outer, TInnerSource inner, Arena arena, Func<T, TKey> outerKey, Func<TInner, TKey> innerKey, Func<T, ReadOnlyArenaList<TInner>, TResult> result)

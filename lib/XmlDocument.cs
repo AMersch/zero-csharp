@@ -4269,11 +4269,14 @@ namespace System.Xml
         private int _changeCount; //recording the total number that the dom tree has been changed ( insertion and deletion )
         // the member vars below are saved for further reconstruction
         private readonly string? _name;         //only one of 2 string groups will be initialized depends on which constructor is called.
+        [ScopeSafe("the string kept is the name table's own entry, which lives as long as the name table (whose growth is listed under NameTable::Grow)", nameof(ConcurrencyCheck))]
         private string? _localName;
+        [ScopeSafe("the string kept is the name table's own entry, which lives as long as the name table (whose growth is listed under NameTable::Grow)", nameof(ConcurrencyCheck))]
         private string? _namespaceURI;
         private readonly XmlNode _rootNode;
         // the member vars below are saved for future reconstruction
         private int _curInd;       // -1 means the starting point for a new search round
+        [ScopeSafe("a cursor to a node that already exists in the document (GetNthMatchingNode/GetNextNode find nodes, they don't make them)", "Item")]
         private XmlNode _curElem;      // if sets to rootNode, means the starting point for a new search round
         private bool _empty;        // whether the list is empty
         private bool _atomized;     //whether the localname and namespaceuri are atomized
@@ -4526,6 +4529,7 @@ namespace System.Xml
     internal sealed class XmlElementListEnumerator : IEnumerator
     {
         private readonly XmlElementList _list;
+        [ScopeSafe("a cursor to a node that already exists in the document (GetNthMatchingNode/GetNextNode find nodes, they don't make them)", nameof(MoveNext))]
         private XmlNode? _curElem;
         private int _changeCount; //save the total number that the dom tree has been changed ( insertion and deletion ) when this enumerator is created
 
@@ -4630,6 +4634,7 @@ namespace System.Xml
         private readonly string _prefix;
         private readonly string _localName;
         private readonly string _ns;
+        [ScopeSafe("the string kept is the name table's own entry, which lives as long as the name table (whose growth is listed under NameTable::Grow)", nameof(Name))]
         private string? _name;
         private readonly int _hashCode;
         internal XmlDocument ownerDoc;
@@ -5959,6 +5964,7 @@ namespace System.Xml
     internal sealed class XmlLoader
     {
         private XmlDocument? _doc;
+        [ScopeSafe("an XmlLoader lives for one Load or InnerXml call (XmlDocument.cs: `new XmlLoader()`), and so does its inner reader", nameof(ParsePartialContent))]
         private XmlReader? _reader;
         private bool _preserveWhitespace;
 

@@ -14,7 +14,7 @@
 //   static constructor      stsfld   fine: runs outside every scope
 //   Lasting() in the method stsfld   fine
 //   ldnull / ldstr          stsfld   fine: nothing allocated
-//   anything else           stsfld   reported, unless allowed.txt says why
+//   anything else           stsfld   reported, unless [ScopeSafe] says why
 //
 // Also reported: C# lambda caches (<>c.<>9__*) and method group caches
 // (<>O.<0>__*): a lambda that captures nothing, or a static method turned
@@ -24,7 +24,17 @@
 //
 // The check reads IL, and doesn't follow values: it can't tell that a value
 // came from a static constructor, or from memory that lives for good. Those
-// cases go in allowed.txt, one line each, with the reason after " # ".
+// cases are marked on the field, with the reason and the methods whose
+// stores it covers:
+//
+//   [ScopeSafe("the program's own writer, passed in", nameof(SetError))]
+//   static TextWriter s_error;
+//
+// A store from any other method is still reported, and so is a method named
+// that no longer stores to the field (renamed, or the store moved). The
+// attribute is internal, once in zerocore and once in lib/ (lib/ScopeSafe.cs),
+// matched by name. allowed.txt keeps known bugs, one line each, with the
+// reason after " # ".
 //
 // Fields.cs does the same for instance fields filled after their object was
 // made (allowed-fields.txt).
@@ -65,7 +75,46 @@ foreach (Module m in modules)
     m.CheckFields(types, foundFields, seenFields);
 }
 
+// [ScopeSafe("why", methods)] on a field: the stores of the methods named
+// are fine, for the reason the source gives next to the field.
+var scopeSafe = new Dictionary<string, (string Why, string[] Methods)>(StringComparer.Ordinal);
 int failures = 0;
+foreach (Module m in modules)
+    foreach (var (field, why, methods) in m.ScopeSafeFields())
+    {
+        if (string.IsNullOrWhiteSpace(why) || methods.Length == 0)
+        {
+            Console.WriteLine($"[ScopeSafe] on {field} needs a reason and the methods that store to it");
+            failures++;
+        }
+        scopeSafe[field] = (why, methods);
+    }
+var scopeSafeUsed = new HashSet<string>(StringComparer.Ordinal);
+bool IsScopeSafe(string store)
+{
+    // "Type::Method -> Type::field"; a property's setter counts as the property.
+    int arrow = store.IndexOf(" -> ", StringComparison.Ordinal);
+    if (arrow < 0 || !scopeSafe.TryGetValue(store[(arrow + 4)..], out var safe))
+        return false;
+    string where = store[..arrow];
+    string method = where[(where.LastIndexOf("::", StringComparison.Ordinal) + 2)..];
+    string named = safe.Methods.FirstOrDefault(n => n == method || "set_" + n == method || "get_" + n == method);
+    if (named is null)
+        return false;
+    scopeSafeUsed.Add(store[(arrow + 4)..] + " " + named);
+    return true;
+}
+found.RemoveWhere(IsScopeSafe);
+foreach (string store in foundFields.Keys.Where(IsScopeSafe).ToList())
+    foundFields.Remove(store);
+foreach (var (field, safe) in scopeSafe)
+    foreach (string method in safe.Methods)
+        if (!scopeSafeUsed.Contains(field + " " + method))
+        {
+            Console.WriteLine($"[ScopeSafe] on {field} names {method}, which no longer stores to it");
+            failures++;
+        }
+
 foreach (string store in found)
 {
     if (allowed.ContainsKey(store))
@@ -113,6 +162,7 @@ if (fieldFailures > 0)
 if (failures + fieldFailures > 0)
     return 1;
 Console.WriteLine($"ok: no static filled on first use outside Lasting(), but the {found.Count} allowed.txt explains");
+Console.WriteLine($"ok: {scopeSafeUsed.Count} stores of {scopeSafe.Count} fields marked [ScopeSafe]");
 Console.WriteLine($"ok: no field filled after construction outside its owner's home, but the {foundFields.Count} allowed-fields.txt explains");
 return 0;
 
@@ -138,6 +188,39 @@ static Dictionary<string, string> ReadAllowed(string path)
 
 sealed partial class Module
 {
+    // Every field marked [ScopeSafe(why, methods)]: "Type::field", why, methods.
+    public IEnumerable<(string Field, string Why, string[] Methods)> ScopeSafeFields()
+    {
+        foreach (TypeDefinitionHandle th in Reader.TypeDefinitions)
+            foreach (FieldDefinitionHandle fh in Reader.GetTypeDefinition(th).GetFields())
+            {
+                FieldDefinition f = Reader.GetFieldDefinition(fh);
+                foreach (CustomAttributeHandle ah in f.GetCustomAttributes())
+                {
+                    CustomAttribute a = Reader.GetCustomAttribute(ah);
+                    // lib/'s own, or zerocore's (seen from lib's System.Runtime.CompilerServices).
+                    string attribute = a.Constructor.Kind switch
+                    {
+                        HandleKind.MethodDefinition => Reader.GetString(Reader.GetTypeDefinition(
+                            Reader.GetMethodDefinition((MethodDefinitionHandle)a.Constructor).GetDeclaringType()).Name),
+                        HandleKind.MemberReference when Reader.GetMemberReference((MemberReferenceHandle)a.Constructor).Parent is
+                            { Kind: HandleKind.TypeReference } parent => Reader.GetString(Reader.GetTypeReference((TypeReferenceHandle)parent).Name),
+                        _ => null,
+                    };
+                    if (attribute != "ScopeSafeAttribute")
+                        continue;
+                    BlobReader blob = Reader.GetBlobReader(a.Value);
+                    blob.ReadUInt16(); // prolog
+                    string why = blob.ReadSerializedString();
+                    int count = blob.ReadInt32();
+                    var methods = new string[count < 0 ? 0 : count];
+                    for (int k = 0; k < methods.Length; k++)
+                        methods[k] = blob.ReadSerializedString();
+                    yield return (FullName(th) + "::" + Reader.GetString(f.Name), why, methods);
+                }
+            }
+    }
+
     public readonly MetadataReader Reader;
     readonly PEReader _pe;
     readonly Dictionary<TypeDefinitionHandle, bool> _holdsReferences = new();

@@ -35,7 +35,10 @@ let test () =
     let readNumbers = Span.castReadOnly<byte, uint32> readBytes
     check "read-only cast" (readNumbers.Length = 2 && readNumbers[1] = numbers[1])
     check "empty cast" ((Span.cast<byte, uint32> Span<byte>.Empty).IsEmpty)
-    check "empty stackalloc" ((Span.stackalloc<int> 0).IsEmpty)
+    // A let of its own: F# 10 would leave "empty stackalloc" on the stack
+    // under the localloc, which is invalid IL.
+    let empty = Span.stackalloc<int> 0
+    check "empty stackalloc" empty.IsEmpty
 
 #if ZERO_DOTNET
     let negative =

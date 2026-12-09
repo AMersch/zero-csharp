@@ -14,6 +14,9 @@ module ZeroSpanHelpers =
 
         /// Allocate a span on the caller's stack. Do not return it or let it
         /// outlive the caller; use only for small, bounded allocations.
+        /// Bind it with a let of its own, not inside another call's
+        /// arguments: F# 10 leaves the earlier arguments on the stack under
+        /// the localloc, which is invalid IL (F# 11 does not).
         [<NoDynamicInvocation>]
         let inline stackalloc<'T when 'T : unmanaged> (count: int) : Span<'T> =
             if count < 0 then raise (ArgumentOutOfRangeException("count"))

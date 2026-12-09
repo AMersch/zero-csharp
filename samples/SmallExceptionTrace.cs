@@ -14,6 +14,7 @@
 using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace SmallExceptionTraceSample;
 
@@ -174,6 +175,26 @@ public static class Program
             && ValidTrace(turns[0].Caught) && ValidTrace(turns[1].Caught);
     }
 
+    // lib/ and the C library on every native target answer to this name.
+    [DllImport("libc")]
+    static extern unsafe int* __errno_location();
+
+    // A caught throw goes on, so the walk mustn't change errno, which the
+    // code that threw may have set for its caller (Android's walker probes
+    // memory with a system call per frame).
+    static bool ErrnoKept()
+    {
+#if ZERO_DOTNET
+        return true;
+#else
+        unsafe { *__errno_location() = 1234; }
+        Failure e = new Failure(11);
+        Exception caught = Catch.Run(ref e,
+            static (ref Failure inner) => ThrowDeep(inner, 2));
+        unsafe { return caught == e && *__errno_location() == 1234; }
+#endif
+    }
+
     static bool ThreadTraces()
     {
         Turn[] turns = [new Turn(), new Turn()];
@@ -188,6 +209,11 @@ public static class Program
 
     public static int Main(string[] args)
     {
+        Console.WriteLine(TraceEnabled ? "tracing on" : "tracing off");
+        // First, so the program's first throw (and first Catch.Run) is on a
+        // fiber's small stack: the walker's first call must not need more.
+        Check("each fiber captures its own trace",
+            !TraceSupported || FiberTraces());
         Check("no trace before throwing", s_beforeRun.StackTrace == null);
         Check("a trace buffer only with tracing on", BufferOnlyWhenOn());
         Failure failure = s_beforeRun;
@@ -220,21 +246,18 @@ public static class Program
             throw Catch.Run(ref e,
                 static (ref Failure inner) => ThrowDeep(inner, 1));
         });
-#if ZERO_DOTNET
-        // .NET's explicit throw e resets its trace; only throw; preserves it.
-        Check("throwing again keeps the first trace", caught == failure);
-#else
-        Check("throwing again keeps the first trace",
-            caught == failure && caught.StackTrace == first);
-#endif
+        // As .NET's throw e: the trace is the new throw's, not the first.
+        string again = caught.StackTrace;
+        Check("throwing again records the new throw", caught == failure
+            && (TraceSupported ? again != null && again != first
+                : again == null));
 
         Exception nullThrown = Catch.Run(static () => throw null);
         Check("throw null records a trace",
             nullThrown is NullReferenceException
             && (nullThrown.StackTrace != null) == TraceSupported);
         Check("deep traces are bounded", !TraceSupported || DeepTrace());
-        Check("each fiber captures its own trace",
-            !TraceSupported || FiberTraces());
+        Check("a caught throw keeps errno", !TraceSupported || ErrnoKept());
         Check("native threads capture independently",
             !TraceSupported || IntPtr.Size != 8 || ThreadTraces());
         return s_failed;

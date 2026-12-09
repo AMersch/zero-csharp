@@ -1,3 +1,5 @@
+tracing on
+PASS each fiber captures its own trace
 PASS no trace before throwing
 PASS a trace buffer only with tracing on
 PASS capture does not allocate
@@ -5,8 +7,8 @@ PASS the throw's trace and subclass fields
 PASS repeated reads keep the trace
 PASS trace survives the throw's object scope
 PASS an arena exception owns its trace
-PASS throwing again keeps the first trace
+PASS throwing again records the new throw
 PASS throw null records a trace
 PASS deep traces are bounded
-PASS each fiber captures its own trace
+PASS a caught throw keeps errno
 PASS native threads capture independently

@@ -40,14 +40,38 @@ namespace System.Runtime
         // an exception without the extra space its runtime allocation needs.
         internal static void Initialize(Exception exception) => *Buffer(exception) = 0;
 
-        internal static void Capture(Exception exception)
+        // The buffer's first word: 0 before any throw, -1 while a throw
+        // writes it, else a generation (bumped by each capture) times 256
+        // plus the count of offsets + 1. A reader copies the offsets and
+        // checks the word didn't change meanwhile, so it never shows half of
+        // one throw's trace and half of another's.
+        private const nint Writing = -1;
+
+        // Called once at startup: glibc's backtrace loads libgcc_s and
+        // allocates on its first call, which a first throw on a fiber's small
+        // stack, or with memory gone, mustn't have to do.
+        internal static void Prepare()
         {
 #if !WASM
-            nuint* buffer = Buffer(exception);
-            // 0: never thrown, -1: being captured, count + 1: complete.
-            // The preallocated out-of-memory exception can be shared by threads.
-            if (Interlocked.CompareExchange(ref *(nint*)buffer, -1, 0) != 0)
-                return;
+            if (OperatingSystem.IsLinux())
+            {
+                void* frame;
+                Platform.ZeroBacktrace(&frame, 1);
+            }
+#endif
+        }
+
+        // firstOnly: keep a trace already there (the shared out-of-memory
+        // exception, which threads can throw at once).
+        internal static void Capture(Exception exception, bool firstOnly)
+        {
+#if !WASM
+            nint* state = (nint*)Buffer(exception);
+            nint old = Volatile.Read(ref *state);
+            if (old == Writing || (firstOnly && old != 0)
+                || Interlocked.CompareExchange(ref *state, Writing, old) != old)
+                return; // another thread is recording a throw of it
+            nuint* buffer = (nuint*)state;
             void** frames = stackalloc void*[Max];
             int count = Platform.ZeroBacktrace(frames, Max);
             byte* start = Platform.ZeroImageStart();
@@ -59,23 +83,37 @@ namespace System.Runtime
                 if (address >= start && address < end)
                     buffer[++found] = (nuint)(address - start);
             }
-            Volatile.Write(ref *(nint*)buffer, found + 1);
+            Volatile.Write(ref *state, (((old >> 8) + 1) << 8) | (nint)(found + 1));
 #endif
         }
 
         internal static string Format(Exception exception)
         {
-            nuint* buffer = Buffer(exception);
-            nint state = Volatile.Read(ref *(nint*)buffer);
-            if (state <= 1)
-                return null;
+            nint* state = (nint*)Buffer(exception);
+            nuint* buffer = (nuint*)state;
+            nuint* offsets = stackalloc nuint[Max];
+            int count;
+            while (true)
+            {
+                nint seen = Volatile.Read(ref *state);
+                if (seen == Writing)
+                    continue; // a throw on another thread, a few frames long
+                count = (int)(seen & 255) - 1;
+                if (count <= 0)
+                    return null;
+                for (int i = 0; i < count; i++)
+                    offsets[i] = buffer[i + 1];
+                Interlocked.MemoryBarrier();
+                if (Volatile.Read(ref *state) == seen)
+                    break;
+            }
             char* line = stackalloc char[2 + Max * 20];
             int length = 0;
             line[length++] = 'a';
             line[length++] = 't';
-            for (int i = 1; i < state; i++)
+            for (int i = 0; i < count; i++)
             {
-                ulong offset = buffer[i];
+                ulong offset = offsets[i];
                 line[length++] = ' ';
                 line[length++] = '+';
                 line[length++] = '0';

@@ -84,8 +84,8 @@ and output, and the TLS cases. In short:
 - **Caught stack traces have names.** .NET's `Exception.StackTrace` names methods and source
   lines when available. With crash tracing enabled, zero mode records up to 32 image offsets
   in the exception and formats them as `at +0x...`; with it off, or without a walker, it is null.
-  Zero mode keeps the first trace even for an explicit `throw error`; .NET resets it for that
-  form and preserves it only for `throw;`.
+  As for .NET's `throw error`, each throw records its own trace (zero mode has no `throw;`,
+  which keeps the old one); only the shared out-of-memory exception keeps its first.
 - **`Catch.Run` catches more.** .NET turns a null dereference into a NullReferenceException,
   which comes back; in zero mode it ends the program.
 - **`Arena.GuardPages` stays off.** Its fault handler would take page faults from .NET's runtime,

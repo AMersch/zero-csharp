@@ -68,7 +68,7 @@ match copy "no-such-file" "copy.tmp" with
 ## Keep where the throw came from
 
 With crash tracing on (SDK Debug builds, or `StackTraceSupport=true`),
-`Exception.StackTrace` records where a caught exception was first thrown.
+`Exception.StackTrace` records where a caught exception was last thrown.
 Log it along with the message when a program reports an error and goes on.
 On Linux, macOS, Windows, iOS and Android it is the same image-offset line
 as a crash trace:
@@ -78,26 +78,34 @@ at +0x1487c +0x14b60 +0x2a0c +0x2002c
 ```
 
 The trace holds at most 32 return addresses, innermost first, including the
-throw helpers. The buffer is allocated with the exception, in its arena or
-on the heap, not in the throw's scratch memory. Capturing makes no managed
-or arena allocation; Linux's system unwinder may allocate when first loaded.
-Each read of `StackTrace` makes a string in the current object allocator.
-The shared out-of-memory exception keeps the first throw's trace too, even
-when subsequent throws come from another thread.
+throw helpers. Each throw records its own, as .NET's `throw error;` does:
+throwing an exception again, from somewhere else, replaces its trace. (C#'s
+`throw;`, which keeps it on .NET, needs a running catch block, and zero mode
+has none: `Catch.Run` returns the exception, and throwing that passes the
+failure on.) The one exception every out-of-memory throw shares keeps its
+first trace, as other threads can throw it at the same time.
+
+The buffer is allocated with the exception, in its arena or on the heap,
+not in the throw's scratch memory. Capturing makes no managed or arena
+allocation and leaves `errno` (Windows: the last error) as it was. Each read
+of `StackTrace` makes a string in the current object allocator.
 
 Before a throw, with tracing off, or on a target without a walker,
 `StackTrace` is null. A Release build leaves out capture and its buffer
 unless tracing is explicitly enabled. `SmallExceptionTrace` checks both
 modes, nested throws, object scopes, fibers and native threads.
 
+What tracing costs, where it is on: every exception is 264 bytes bigger (on
+64-bit targets); every `new` of an object at least an exception's size
+checks whether it is one; each throw walks the stack, some microseconds on
+Linux (where startup also loads the unwinder once, so a first throw on a
+fiber's small stack doesn't). A Release build without
+`StackTraceSupport=true` has none of this.
+
 Unlike .NET's `"   at Method in file:line"` strings, these offsets need the
 build's map to name them. Save the log and use
 `dotnet build -t:ZeroNameTrace -p:ZeroTrace=log.txt`; see
 [Debug a program](debug-a-program.html#when-a-program-stops).
-Zero mode keeps the first trace when the same exception is thrown again.
-On .NET, `throw;` preserves the trace, but an explicit `throw error;`
-replaces it. Zero mode has no running C# catch blocks, so use `Catch.Run`
-and throw its returned exception to pass a failure on.
 
 ## Nothing runs on the way back
 

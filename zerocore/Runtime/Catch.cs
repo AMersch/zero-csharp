@@ -207,7 +207,13 @@ namespace System.Runtime
                 return;
             frame->Exception = exception as Exception ?? new NullReferenceException();
             if (ExceptionTrace.Supported)
-                ExceptionTrace.Capture(frame->Exception);
+            {
+                // Each throw records where it was, as .NET's `throw e`, but
+                // the shared out-of-memory exception keeps its first.
+                Exception thrown = frame->Exception;
+                ExceptionTrace.Capture(thrown,
+                    Unsafe.As<Exception, nint>(ref thrown) == s_outOfMemoryException);
+            }
             // Before the jump, while the frames it leaves are still there:
             // an arena in a stackalloc'd buffer keeps its busy word in them.
             if (sizeof(nuint) == 8)
@@ -222,8 +228,9 @@ namespace System.Runtime
 
         // The one OutOfMemoryException every out-of-memory throws, made by
         // the first Run: making one when memory has run out could fail too.
-        // Threads can share it; with crash tracing on, only the first throw
-        // records a trace, without allocating while memory has run out.
+        // Threads can share it; with crash tracing on, only its first throw
+        // records a trace (ExceptionTrace.Capture), so another thread's
+        // throw doesn't replace it while it's being read.
         // Its address: an object reference would be the class's first GC
         // static, whose access code cost a C64 some 300 bytes.
         private static nint s_outOfMemoryException;

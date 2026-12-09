@@ -733,17 +733,32 @@ typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 // fault_filter runs first, so it leaves that thread's faults alone.
 // Otherwise each such fault would be a FailFast that prints a trace, walks
 // the stack again, faults again, and never ends.
+// A thread-local slot says so; without one (TlsAlloc failed) the walking
+// thread's id does, as long as one thread walks at a time.
 static u32 backtrace_key;
 static int backtrace_key_state; // 0: new, 1: creating, 2: ready, 3: unavailable
+static volatile u32 backtrace_thread;
 IMPORT u32 GetCurrentThreadId(void);
 IMPORT u32 GetCurrentProcessId(void);
+
+// TlsGetValue sets the last error, which the faulting code may still read.
+static int in_backtrace(void)
+{
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2) {
+        u32 error = GetLastError();
+        int inside = TlsGetValue(backtrace_key) != 0;
+        SetLastError(error);
+        return inside;
+    }
+    u32 thread = backtrace_thread;
+    return thread && thread == GetCurrentThreadId();
+}
 
 static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
-    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2
-        && TlsGetValue(backtrace_key))
+    if (in_backtrace())
         return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
@@ -1948,6 +1963,8 @@ int ZeroBacktrace(void **frames, int max)
 {
     if (max <= 0)
         return 0;
+    // A caught throw goes on afterwards: the last error is left as it was.
+    u32 error = GetLastError();
     int expected = 0;
     if (__atomic_compare_exchange_n(&backtrace_key_state, &expected, 1, 0,
                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
@@ -1957,22 +1974,34 @@ int ZeroBacktrace(void **frames, int max)
             backtrace_key == 0xFFFFFFFF ? 3 : 2, __ATOMIC_RELEASE);
     }
     while (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 1) { }
-    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) != 2
-        || TlsGetValue(backtrace_key) || !TlsSetValue(backtrace_key, (void *)1))
+    int keyed = __atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2;
+    // Not again inside a walk (a fault in it that ends in a FailFast).
+    if (keyed ? TlsGetValue(backtrace_key) || !TlsSetValue(backtrace_key, (void *)1)
+              : backtrace_thread == GetCurrentThreadId())
+    {
+        SetLastError(error);
         return 0;
+    }
+    if (!keyed)
+        backtrace_thread = GetCurrentThreadId();
     int count = 0;
     // Unlike FailFast, a caught throw must go on even if an unwind table
-    // leads our x64 walker to an unreadable address. ARM64 uses the system's
-    // guarded RtlCaptureStackBackTrace instead.
+    // leads our x64 walker to an unreadable address: an access violation
+    // ends the walk. Anything else (a stack overflow) goes on as it would.
+    // ARM64 uses the system's guarded RtlCaptureStackBackTrace instead.
 #if defined(__x86_64__)
     __try {
         count = walk_stack(frames, max);
     }
-    __except (1) { }
+    __except (__exception_code() == 0xC0000005u) { }
 #else
     count = walk_stack(frames, max);
 #endif
-    TlsSetValue(backtrace_key, 0);
+    if (keyed)
+        TlsSetValue(backtrace_key, 0);
+    else
+        backtrace_thread = 0;
+    SetLastError(error);
     return count;
 }
 

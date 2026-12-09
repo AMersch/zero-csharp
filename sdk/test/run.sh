@@ -4056,7 +4056,7 @@ test_fsharp_tables() {
     if grep -q 'ZERO024' "$LOG"; then fail "$name" "a folded literal warned"; return; fi
     for config in Release; do
         if ! run_in "$dir" "fstables-$config" build -c "$config" -p:TableEffect=true; then fail "$name" "$config build failed"; return; fi
-        if ! grep -q 'Program.fs(12,.*warning ZERO024: Program.table.*256 elements.*file of its own.*C# ReadOnlySpan<T> literal property' "$LOG"; then
+        if ! grep -q 'Program.fs(13,.*warning ZERO024: Program.table.*256 elements.*file of its own.*C# ReadOnlySpan<T> literal property' "$LOG"; then
             fail "$name" "no named ZERO024 with source line and fix ($config)"; return
         fi
         if grep -q 'ZERO017' "$LOG"; then fail "$name" "ZERO017 without [Comptime]"; return; fi

@@ -780,7 +780,11 @@ sealed class Proof(World world, int nativeWidth)
             case ILOpCode.Newobj:
             {
                 var (def, key) = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
-                if (!key.Contains("Exception::.ctor"))
+                // Only an exception thrown at once: that path fails whatever its
+                // constructor does. Constructors aren't run, so any other
+                // object (or exception kept for later) isn't modeled.
+                var peek = r;
+                if (!key.Contains("Exception::.ctor") || peek.RemainingBytes == 0 || peek.ReadByte() != (byte)ILOpCode.Throw)
                     throw new Unsupported("new " + Short(key));
                 int argc = ArgCount(key);
                 for (int i = 0; i < argc; i++) Pop();

@@ -24,6 +24,9 @@ Usage: Guards <case>, where the case is one of:
   copyout-after-close  CopyOut on an object scope's variable after `using` closed it
   throw                a throw, inside a try with a matching catch
   throw-null           throw null
+  fault-null           a null dereference after a Catch.Run, outside it
+  fault-divide         an integer division by zero after a Catch.Run, outside it
+  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)
   throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run
   throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run
   threads-list         one List added to from every thread of a Parallel.For (DebugChecks)
@@ -32,6 +35,7 @@ Usage: Guards <case>, where the case is one of:
   threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)
   union-no-case        a switch on a union that holds none of its cases
   debug-assert         a Debug.Assert whose condition is false
+  contract-requires    a Contract.Requires whose condition is false
   debug-fail           a Debug.Fail
   range-too-long       an array range that ends past the array
   array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)
@@ -47,6 +51,8 @@ Usage: Guards <case>, where the case is one of:
   order-full           an OrderBy whose arena runs out of memory
   join-full            a Join whose arena runs out of memory for its lookup
   order-after-reset    an ordered query read after its arena was reset (DebugChecks)
+  top-after-end        OrderBy(...).Take(n)'s Current read after its last item
+  top-after-reset      OrderBy(...).Take(n) read after its arena was reset (DebugChecks)
   list-changed         a List changed while a query over it runs
   set-changed          a HashSet changed while a query over it runs
   set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere

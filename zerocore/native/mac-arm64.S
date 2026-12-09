@@ -225,17 +225,10 @@ _ZeroSystem:
     mov     w0, #3
     ret
 
-// For Environment.FailFast's trace: ZeroBacktrace(frames, max) fills frames
-// with the return addresses of the calls the thread is in, innermost first,
-// and returns how many (libSystem's backtrace, which follows the frame
-// records every arm64 function keeps). ZeroImageStart and ZeroImageEnd bound
-// this program's code (or a library's: ___dso_handle is the image's own
-// header), so the trace prints offsets into it and leaves out dyld's frames.
-    .globl _ZeroBacktrace
-    .p2align 2
-_ZeroBacktrace:
-    b       _backtrace
-
+// For Environment.FailFast's trace (ZeroBacktrace is mac/runtime.c's):
+// ZeroImageStart and ZeroImageEnd bound this program's code (or a library's:
+// ___dso_handle is the image's own header), so the trace prints offsets into
+// it and leaves out dyld's frames.
     .globl _ZeroImageStart
     .p2align 2
 _ZeroImageStart:

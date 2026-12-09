@@ -145,3 +145,42 @@ long readlink(const char *path, char *buffer, unsigned long size)
     return (long)n;
 }
 
+
+// Environment.FailFast's trace, and a caught exception's: ZeroBacktrace(frames,
+// max) fills frames with the return addresses of the calls the thread is in,
+// innermost first, and returns how many. Every arm64 function on Apple's
+// systems keeps a frame record, two words: the caller's record, then the
+// return address; each is higher on the stack than the one before, and the
+// first frame of a thread or fiber (ZeroFiberInit) has none (0). libSystem's
+// backtrace walks them too, but stops outside the thread's own stack, which
+// a fiber's isn't: on the iOS simulator a fiber's trace came out empty. So a
+// record must be 16-byte aligned, at most 1 MB above the one before, and
+// readable, which vm_read_overwrite answers with an error instead of a fault.
+typedef unsigned int mach_port_t;
+extern mach_port_t mach_task_self_;
+int vm_read_overwrite(mach_port_t task, unsigned long address, unsigned long size,
+                      unsigned long data, unsigned long *copied);
+
+int ZeroBacktrace(void **frames, int max)
+{
+    void **record = __builtin_frame_address(0);
+    int count = 0;
+    while (record && count < max) {
+        void *copy[2];
+        unsigned long copied = 0;
+        if (((unsigned long)record & 15) != 0
+            || vm_read_overwrite(mach_task_self_, (unsigned long)record, 16,
+                                 (unsigned long)copy, &copied) != 0
+            || copied != 16)
+            break;
+        void **outer = copy[0];
+        void *address = copy[1];
+        if (!address)
+            break;
+        frames[count++] = address;
+        if (outer <= record || (char *)outer - (char *)record > (1 << 20))
+            break;
+        record = outer;
+    }
+    return count;
+}

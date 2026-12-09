@@ -764,6 +764,14 @@ int sigaction(int signal, const void *action, void *previous)
     return 0;
 }
 
+// zerocore/Runtime/SignalChain.cs, which lib/ArenaGuard.cs doesn't call
+// here (fault_filter passes each fault on by itself). raise is the UCRT's.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
 // When a DLL unloads (win/library.c): the filter above, if it was added,
 // would otherwise stay in the process's list, and the next access violation
 // anywhere in the process would call into the freed DLL.

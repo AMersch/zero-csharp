@@ -2363,7 +2363,7 @@ case "$TARGET" in
         # lib/'s own types (the default: dotnet/Faithful). With .NET's own
         # (ZeroDotnetTypes=Net) lib/ comes from the ZeroCSharp.Dotnet.Net
         # package, and a C# program compiles only compat-net/'s startup.
-        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs "$PAYLOAD_DIR/dotnet/compat/"
+        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
         cp dotnet/Sample/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the

@@ -51,7 +51,9 @@
 // the thread, ThrowHelpers.Fail ends the program with "NullReferenceException"
 // and the trace, instead of a signal and nothing else.
 //
-// Only a fault the processor made is taken: not a SIGSEGV sent with kill.
+// Only a fault the processor made is taken: not a SIGSEGV sent with kill
+// (except on macOS, which reports it as a fault at address 0), nor one Linux
+// reports for a noncanonical address (a wild pointer on x64).
 //
 // A native library (NativeLib=Shared) takes its handler away when it unloads
 // (ZeroShutdownLibrary), so that the process doesn't call into freed code
@@ -490,10 +492,13 @@ namespace System.Runtime
         // Whether the fault was this code's, and the thread made to throw.
         private static bool Take(int signal, byte* information, byte* context)
         {
-            // Only a fault the processor made (si_code, at 8, above 0): a
-            // signal sent with kill has a process number where the address
-            // would be.
-            if (*(int*)(information + 8) <= 0)
+            // Only a fault the processor made: a signal sent with kill has a
+            // process number where the address would be. Nor SI_KERNEL
+            // (si_code 128) on Linux: an access through a noncanonical
+            // address (a wild pointer) on x64 reports it, with address 0.
+            int layout = Layout();
+            if (SignalChain.Sent(information, layout)
+                || (layout != SignalChain.MacOS && *(int*)(information + 8) == 0x80))
                 return false;
             bool x64 = X86Base.IsSupported;
             bool mac = s_system == OperatingSystem.MacOS;
@@ -544,20 +549,14 @@ namespace System.Runtime
             return true;
         }
 
-        // To the handler there was before. The system's own (SIG_DFL, 0) or
-        // none (SIG_IGN, 1): put back and return, so the instruction faults
-        // again with it, and the program ends as it would have.
+        // To the handler there was before (SignalChain): the system's own
+        // ends the program as it would have.
         private static void PassOn(int signal, byte* information, byte* context)
-        {
-            byte* previous = PreviousOf(signal);
-            void* handler = *(void**)(previous + s_handlerOffset);
-            if ((nuint)handler <= 1)
-                sigaction(signal, previous, null);
-            else if ((*(int*)(previous + s_flagsOffset) & s_infoFlag) != 0)
-                ((delegate* unmanaged<int, byte*, byte*, void>)handler)(signal, information, context);
-            else
-                ((delegate* unmanaged<int, void>)handler)(signal);
-        }
+            => SignalChain.PassOn(signal, information, context, PreviousOf(signal), Layout());
+
+        private static int Layout()
+            => s_system == OperatingSystem.MacOS ? SignalChain.MacOS
+             : s_system == OperatingSystem.Android ? SignalChain.Bionic : SignalChain.Glibc;
 #endif
     }
 #endif

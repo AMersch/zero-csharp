@@ -13,6 +13,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace GuardsSample;
 
@@ -50,6 +51,7 @@ public static class Program
             Console.WriteLine("  throw-null           throw null");
             Console.WriteLine("  fault-null           a null dereference after a Catch.Run, outside it");
             Console.WriteLine("  fault-divide         an integer division by zero after a Catch.Run, outside it");
+            Console.WriteLine("  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
             Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
             Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
@@ -162,6 +164,7 @@ public static class Program
             case "throw-null": ThrowNull(); break;
             case "fault-null": FaultNull(); break;
             case "fault-divide": FaultDivide(Opaque(0)); break;
+            case "signal-sent": SignalSent(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
             case "throw-in-parallel-for": ThrowInParallelFor(); break;
             case "threads-list": ThreadsList(); break;
@@ -617,6 +620,20 @@ public static class Program
         Catch.Run(static () => { });
         s_faultSink = 7 / zero;
     }
+
+    // A SIGSEGV sent, not made by the processor, after a Catch.Run set its
+    // handler: it still ends the program, as without one, instead of being
+    // lost.
+    static void SignalSent()
+    {
+        Catch.Run(static () => { });
+        Console.WriteLine("Sending SIGSEGV");
+        raise(11);
+        Console.WriteLine("The signal was lost");
+    }
+
+    [DllImport("*")]
+    static safe extern int raise(int signal);
 
     // A type whose static constructor throws.
     static class Settings

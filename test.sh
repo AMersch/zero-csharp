@@ -699,6 +699,15 @@ run_all() {
         if [[ "$name" == fault-* ]] && [ "$target" = uefi ]; then
             continue
         fi
+        # The signal- cases need signals: Linux, macOS, Android. And a real
+        # kernel's: x64 Linux emulated on arm64 (Rosetta in Docker) drops a
+        # signal a handler sends itself while that signal is blocked.
+        if [[ "$name" == signal-* ]]; then
+            case "$target" in
+                wasm|page|dos|uefi|pico2|r4|riscv|win|win-arm64) continue ;;
+                native) [ "$BFLAT_ARCH" = "$HOST_ARCH" ] || continue ;;
+            esac
+        fi
         # The pages- cases need Arena.GuardPages, which is there only where
         # the system can protect pages (lib/ArenaGuard.cs); elsewhere the
         # mistakes they make go unnoticed, as they do without it.

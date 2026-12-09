@@ -31,6 +31,7 @@
 // fills in, so a program that never sets it links none of this.
 
 using System;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -320,9 +321,7 @@ public partial struct Arena
 
     static int s_busSignal;      // SIGBUS's number here
     static int s_addressOffset;  // where siginfo_t keeps the address
-    static int s_handlerOffset;  // where struct sigaction keeps the handler
-    static int s_flagsOffset;    // and its flags
-    static int s_infoFlag;       // SA_SIGINFO
+    static int s_layout;         // SignalChain's name for these structures' layout
     static bool s_passedOn;      // Windows: win/runtime.c passes every fault on itself
 
     const int SegmentationFault = 11;
@@ -348,9 +347,7 @@ public partial struct Arena
                 *(int*)(action + 12) = 0x40 | 1;
                 s_busSignal = 10;
                 s_addressOffset = 24;
-                s_handlerOffset = 0;
-                s_flagsOffset = 12;
-                s_infoFlag = 0x40;
+                s_layout = SignalChain.MacOS;
             }
             else if (system == SystemKind.Android)
             {
@@ -359,9 +356,7 @@ public partial struct Arena
                 *(void**)(action + 8) = handler;
                 s_busSignal = 7;
                 s_addressOffset = 16;
-                s_handlerOffset = 8;
-                s_flagsOffset = 0;
-                s_infoFlag = 4;
+                s_layout = SignalChain.Bionic;
             }
             else
             {
@@ -373,9 +368,7 @@ public partial struct Arena
                 *(int*)(action + 136) = 4 | 0x08000000;
                 s_busSignal = 7;
                 s_addressOffset = 16;
-                s_handlerOffset = 0;
-                s_flagsOffset = 136;
-                s_infoFlag = 4;
+                s_layout = SignalChain.Glibc;
             }
             sigaction(SegmentationFault, action, s_previousActions);
             sigaction(s_busSignal, action, s_previousActions + ActionRoom);
@@ -384,10 +377,11 @@ public partial struct Arena
 
     // The signal handler. Ends the program with a message if the address is
     // in pages an arena freed; otherwise passes the fault on to the handler
-    // that was there before. A Catch.Run's (zerocore/Runtime/Faults.cs) makes
-    // a null dereference a throw, and the program goes on, so this handler
-    // stays: it calls that one. Only the system's own (SIG_DFL), or none
-    // (SIG_IGN), is put back instead, and the access happens again with it.
+    // that was there before (SignalChain, as the system would). A Catch.Run's
+    // (zerocore/Runtime/Faults.cs) makes a null dereference a throw, and the
+    // program goes on, so this handler stays: it calls that one. Only the
+    // system's own (SIG_DFL), or none (SIG_IGN), is put back instead, and the
+    // access happens again with it.
     // On Windows, win/runtime.c's sigaction hands the fault to the next
     // handler in line when this one returns: nothing to do.
     [UnmanagedCallersOnly]
@@ -408,13 +402,7 @@ public partial struct Arena
             if (s_passedOn)
                 return;
             byte* previous = s_previousActions + (signal == SegmentationFault ? 0 : ActionRoom);
-            void* before = *(void**)(previous + s_handlerOffset);
-            if ((nuint)before <= 1)
-                sigaction(signal, previous, null);
-            else if ((*(int*)(previous + s_flagsOffset) & s_infoFlag) != 0)
-                ((delegate* unmanaged<int, byte*, void*, void>)before)(signal, information, context);
-            else
-                ((delegate* unmanaged<int, void>)before)(signal);
+            SignalChain.PassOn(signal, information, context, previous, s_layout);
         }
     }
 

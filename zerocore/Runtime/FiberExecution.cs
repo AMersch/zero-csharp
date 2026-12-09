@@ -32,14 +32,10 @@ namespace System.Runtime
         internal static Hooks s_hooks;
 
         // Called by every Fiber.Spawn.
-        internal static void Install(Hooks hooks)
-        {
-            // Hooks are made by a static constructor; Lasting() keeps the
-            // store outside any object scope for scripts/static-stores.
-            if (s_hooks == null)
-                using (ObjectAllocator.Lasting())
-                    s_hooks = hooks;
-        }
+        // The hooks are lib's static readonly instance, made by its static
+        // constructor (scripts/static-stores/allowed.txt says so; Lasting()
+        // here would cost 300 bytes on the C64 for nothing).
+        internal static void Install(Hooks hooks) => s_hooks = hooks;
 
         // Only called when Current gave a slot, so there are hooks.
         internal static void Wait() => s_hooks.Wait();

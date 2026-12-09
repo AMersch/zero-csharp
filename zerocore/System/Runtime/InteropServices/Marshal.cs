@@ -29,7 +29,10 @@ namespace System.Runtime.InteropServices
 #if LLP64
             if (OperatingSystem.IsWindows())
             {
-                WindowsNative.LocalFree(hglobal);
+                // .NET throws the error LocalFree gave; a block it refuses
+                // didn't come from LocalAlloc, a mistake that stops the program.
+                if (WindowsNative.LocalFree(hglobal) != 0)
+                    Environment.FailFast("Marshal.FreeHGlobal: LocalFree refused the block (not from AllocHGlobal?)");
                 return;
             }
 #endif

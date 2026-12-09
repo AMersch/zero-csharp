@@ -214,31 +214,42 @@ public static class Program
         unsafe
         {
             nint block = Marshal.ReAllocHGlobal(0, 16);
-            if (LocalFree(block) != 0)
-                throw new InvalidOperationException("LocalFree rejected a Marshal block");
+            WindowsCheck("LocalFree takes a ReAllocHGlobal block", LocalFree(block) == 0);
 
             block = LocalAlloc(0, 16);
-            if (block == 0)
-                throw new InvalidOperationException("LocalAlloc failed");
-            Marshal.WriteByte(block, 15, 42);
-            block = Marshal.ReAllocHGlobal(block, 64);
-            if (Marshal.ReadByte(block, 15) != 42)
-                throw new InvalidOperationException("ReAllocHGlobal lost native data");
-            Marshal.FreeHGlobal(block);
+            WindowsCheck("LocalAlloc", block != 0);
+            if (block != 0)
+            {
+                Marshal.WriteByte(block, 15, 42);
+                block = Marshal.ReAllocHGlobal(block, 64);
+                WindowsCheck("ReAllocHGlobal keeps a LocalAlloc block's data", Marshal.ReadByte(block, 15) == 42);
+                Marshal.FreeHGlobal(block);
+            }
 
             CoTaskMemFree(Marshal.StringToCoTaskMemUTF8("héllo"));
             CoTaskMemFree(Marshal.AllocCoTaskMem(16));
             Guid id = Guid.Empty;
             nint text;
-            if (StringFromCLSID(&id, &text) != 0 || text == 0)
-                throw new InvalidOperationException("StringFromCLSID failed");
-            Marshal.FreeCoTaskMem(text);
+            bool made = StringFromCLSID(&id, &text) == 0 && text != 0;
+            WindowsCheck("StringFromCLSID", made);
+            if (made)
+                Marshal.FreeCoTaskMem(text);
 
             Marshal.FreeHGlobal(1);
             Marshal.FreeCoTaskMem(1);
-            if (Marshal.PtrToStringUTF8(1) != null)
-                throw new InvalidOperationException("Marshal read a Win32 atom");
+            WindowsCheck("PtrToStringUTF8 of a Win32 atom", Marshal.PtrToStringUTF8(1) == null);
         }
+    }
+
+    // A check only Windows runs: a failure is a FAIL line, but it isn't
+    // counted, so every target prints the same section totals.
+    static void WindowsCheck(string name, bool ok)
+    {
+        if (ok)
+            return;
+        s_failures++;
+        s_sectionFailures++;
+        Console.WriteLine($"  FAIL (Windows): {name}");
     }
 
 #if ZERO_DOTNET

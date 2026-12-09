@@ -2116,9 +2116,10 @@ public struct ArenaListSource<T> : ISeqSource<T> where T : unmanaged
     public unsafe bool TryGetSpan(out ReadOnlySpan<T> span)
     {
         int left = Seq.Left(_list.Count, _index);
-        // SAFETY: the span is read at once by the operator that asked for
-        // it (Sum, Min or Max), which runs no code of the caller's, so
-        // nothing can add to the list or reset its arena meanwhile.
+        // SAFETY: callers of this unsafe member keep TryGetSpan's rules: they
+        // read the span at once (Sum, Min, Max, Average, the parallel Min/Max
+        // terminals) and run no code of the caller's, so nothing can add to
+        // the list or reset its arena meanwhile.
         unsafe { span = _list.AsSpan().Slice(_list.Count - left, left); }
         return true;
     }

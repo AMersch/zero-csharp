@@ -127,7 +127,8 @@ public struct ArenaQueue<T> where T : unmanaged
     {
         if (_header == null)
             return default;
-        // SAFETY: a live header; read at once by AsParallel's Run.
+        // SAFETY: a live header; callers of this unsafe member (AsParallel's
+        // Run, ArenaQueueSource.TryGetSpan) keep its rules.
         unsafe { return _header->Items.AsSpan().Slice(_header->Head); }
     }
 

@@ -127,6 +127,149 @@
     </ProjectReference>
   </ItemGroup>
 
+  <!--
+    Source generators for F#. The F# compiler runs no generators, so an F#
+    project's generators run in a C# zero library the SDK writes for it, in
+    obj/zero-generators/. Generators are what C# would load: ProjectReference
+    or PackageReference with OutputItemType="Analyzer" (for a package, the
+    mark says that it holds a generator; F# can't tell), and Analyzer items.
+    The library has them, the project's AdditionalFiles and RootNamespace,
+    and no code of its own but InternalsVisibleTo for the project. The F#
+    project references it like any C# library, so the generated types are
+    there when fsc compiles, and in every target's program; a project using
+    the F# library gets it too, as it gets the library's own references.
+    The library builds before the F# code, so its generators see only their
+    input files, never the F# types: generators that start from C# code (the
+    JSON and XML serializers') have nothing to work on.
+  -->
+  <PropertyGroup Condition="'$(ZeroLanguage)' == 'FSharp'">
+    <_ZeroFSharpGeneratorsDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'zero-generators'))</_ZeroFSharpGeneratorsDir>
+    <ZeroFSharpGeneratorsProject>$(_ZeroFSharpGeneratorsDir)$(MSBuildProjectName).Generated.csproj</ZeroFSharpGeneratorsProject>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp'">
+    <_ZeroFSharpGenerator Include="@(ProjectReference->WithMetadataValue('OutputItemType', 'Analyzer'))" />
+    <_ZeroFSharpGeneratorPackage Include="@(PackageReference->WithMetadataValue('OutputItemType', 'Analyzer'))" />
+    <_ZeroFSharpGeneratorDll Include="@(Analyzer)" />
+    <ProjectReference Remove="@(_ZeroFSharpGenerator)" />
+    <PackageReference Remove="@(_ZeroFSharpGeneratorPackage)" />
+    <Analyzer Remove="@(_ZeroFSharpGeneratorDll)" />
+    <!-- dotnet pack (_IsPacking) leaves it out of the package's
+         dependencies: ZeroPackFSharpGenerators packs its dll instead. -->
+    <ProjectReference Include="$(ZeroFSharpGeneratorsProject)" Condition="'@(_ZeroFSharpGenerator)@(_ZeroFSharpGeneratorPackage)@(_ZeroFSharpGeneratorDll)' != ''">
+      <PrivateAssets Condition="'$(_IsPacking)' == 'true'">all</PrivateAssets>
+    </ProjectReference>
+  </ItemGroup>
+  <!-- Before restore walks the references, so the library is restored with
+       the project, and before a build resolves them. (A restore that runs no
+       targets, static graph restore or an editor's, finds no library before
+       the first build has written it.) -->
+  <Target Name="ZeroFSharpGeneratorsProject" BeforeTargets="_GenerateRestoreProjectPathWalk;ResolveProjectReferences;ZeroCheckProjectReferences"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '@(_ZeroFSharpGenerator)@(_ZeroFSharpGeneratorPackage)@(_ZeroFSharpGeneratorDll)' != ''">
+    <PropertyGroup>
+      <!-- The project's frameworks: .NET's too when it builds for .NET as
+           well, through ZeroTargets or its own TargetFrameworks. -->
+      <_ZeroFSharpGeneratorsTfms>$(_ZeroProjectFrameworks)</_ZeroFSharpGeneratorsTfms>
+      <_ZeroFSharpGeneratorsTfms Condition="'$(_ZeroTargetsDotnet)' == 'true'">$(ZeroFramework);$(ZeroDotnetFramework)</_ZeroFSharpGeneratorsTfms>
+      <_ZeroFSharpGeneratorsTfms Condition="'$(_ZeroFSharpGeneratorsTfms)' == '$(ZeroFramework);'">$(ZeroFramework);net11.0</_ZeroFSharpGeneratorsTfms>
+    </PropertyGroup>
+    <!-- What goes into the file: as XML, and escaped so that the library's
+         MSBuild reads the text that is here (WriteLinesToFile unescapes once,
+         so an escape here is doubled). -->
+    <ItemGroup>
+      <_ZeroFSharpGeneratorValue Include="Sdk" Kind="Sdk" Value="$(MSBuildThisFileDirectory)" />
+      <_ZeroFSharpGeneratorValue Include="AssemblyName;RootNamespace;ZeroDotnetTypes;ZeroDotnetFramework" Kind="Property" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'AssemblyName'" Value="$(AssemblyName)" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'RootNamespace'" Value="$(RootNamespace)" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'ZeroDotnetTypes'" Value="$(ZeroDotnetTypes)" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Identity)' == 'ZeroDotnetFramework'" Value="$(ZeroDotnetFramework)" />
+      <_ZeroFSharpGeneratorValue Remove="@(_ZeroFSharpGeneratorValue)" Condition="'%(Kind)' == 'Property' and '%(Value)' == ''" />
+      <_ZeroFSharpGeneratorValue Include="@(_ZeroFSharpGenerator->'%(FullPath)')" Kind="ProjectReference" />
+      <_ZeroFSharpGeneratorValue Include="@(_ZeroFSharpGeneratorDll->'%(FullPath)')" Kind="Analyzer" />
+      <_ZeroFSharpGeneratorValue Include="@(AdditionalFiles->'%(FullPath)')" Kind="AdditionalFiles" />
+      <_ZeroFSharpGeneratorValue Include="@(_ZeroFSharpGeneratorPackage)" Kind="PackageReference" />
+      <_ZeroFSharpGeneratorValue Condition="'%(Kind)' != 'Sdk' and '%(Kind)' != 'Property'" Value="%(Identity)" />
+      <_ZeroFSharpGeneratorValue>
+        <Xml>$([System.String]::Copy('%(_ZeroFSharpGeneratorValue.Value)').Replace('%25', '%2525').Replace('%3B', '%253B').Replace('%24', '%2524').Replace('%40', '%2540').Replace('%2A', '%252A').Replace('%3F', '%253F').Replace('&amp;', '&amp;amp;').Replace('&lt;', '&amp;lt;').Replace('&gt;', '&amp;gt;').Replace('&quot;', '&amp;quot;'))</Xml>
+        <XmlVersion>$([System.String]::Copy('%(_ZeroFSharpGeneratorValue.Version)').Replace('&amp;', '&amp;amp;').Replace('&lt;', '&amp;lt;').Replace('&quot;', '&amp;quot;'))</XmlVersion>
+        <XmlPrivateAssets>$([System.String]::Copy('%(_ZeroFSharpGeneratorValue.PrivateAssets)').Replace('&amp;', '&amp;amp;').Replace('&lt;', '&amp;lt;').Replace('&quot;', '&amp;quot;'))</XmlPrivateAssets>
+      </_ZeroFSharpGeneratorValue>
+    </ItemGroup>
+    <PropertyGroup>
+      <_ZeroFSharpGeneratorsSdk>@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'Sdk')->'%(Xml)')</_ZeroFSharpGeneratorsSdk>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroFSharpGeneratorLine Include="&lt;!-- Written by ZeroCSharp.Sdk: the source generators of the F# project two folders up, which the F# compiler can't run. Each build writes it again. --&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Project&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Import Project=&quot;$(_ZeroFSharpGeneratorsSdk)Sdk.props&quot; /&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;PropertyGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;OutputType&gt;Library&lt;/OutputType&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;EnableDefaultItems&gt;false&lt;/EnableDefaultItems&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;IsPackable&gt;false&lt;/IsPackable&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;ZeroFSharpGenerators&gt;true&lt;/ZeroFSharpGenerators&gt;" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'Property')->'&lt;%(Identity)&gt;%(Xml)&lt;/%(Identity)&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="&lt;AssemblyName&gt;%24(AssemblyName).Generated&lt;/AssemblyName&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;TargetFrameworks&gt;$([MSBuild]::Escape('$(_ZeroFSharpGeneratorsTfms)'))&lt;/TargetFrameworks&gt;" Condition="'$(_ZeroFSharpGeneratorsTfms)' != ''" />
+      <_ZeroFSharpGeneratorLine Include="&lt;/PropertyGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;ItemGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'ProjectReference')->'&lt;ProjectReference Include=&quot;%(Xml)&quot; OutputItemType=&quot;Analyzer&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'PackageReference')->'&lt;PackageReference Include=&quot;%(Xml)&quot; Version=&quot;%(XmlVersion)&quot; PrivateAssets=&quot;%(XmlPrivateAssets)&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'Analyzer')->'&lt;Analyzer Include=&quot;%(Xml)&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="@(_ZeroFSharpGeneratorValue->WithMetadataValue('Kind', 'AdditionalFiles')->'&lt;AdditionalFiles Include=&quot;%(Xml)&quot; /&gt;')" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Compile Include=&quot;InternalsVisibleTo.cs&quot; /&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;/ItemGroup&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;Import Project=&quot;$(_ZeroFSharpGeneratorsSdk)Sdk.targets&quot; /&gt;" />
+      <_ZeroFSharpGeneratorLine Include="&lt;/Project&gt;" />
+    </ItemGroup>
+    <!-- Generated classes are mostly internal: the F# project may use them. -->
+    <WriteLinesToFile File="$(_ZeroFSharpGeneratorsDir)InternalsVisibleTo.cs" Overwrite="true" WriteOnlyWhenDifferent="true"
+                      Lines="[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(&quot;$(AssemblyName)&quot;)]" />
+    <WriteLinesToFile File="$(ZeroFSharpGeneratorsProject)" Lines="@(_ZeroFSharpGeneratorLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <!-- ZERO026: a package of the project's own with C# analyzers or source
+       generators (analyzers/dotnet/cs/, the restore's assets file says),
+       which in an F# project would do nothing without the mark. -->
+  <Target Name="ZeroFSharpUnmarkedGenerators" AfterTargets="ResolvePackageAssets"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '@(PackageReference)' != '' and Exists('$(ProjectAssetsFile)')">
+    <PropertyGroup>
+      <_ZeroAssetsText>$([System.IO.File]::ReadAllText('$(ProjectAssetsFile)'))</_ZeroAssetsText>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroUnmarkedGenerator Include="@(PackageReference)" Condition="'%(PackageReference.IsImplicitlyDefined)' != 'true' and $([System.Text.RegularExpressions.Regex]::IsMatch('$(_ZeroAssetsText)', '(?i)&quot;$([System.Text.RegularExpressions.Regex]::Escape(%(PackageReference.Identity)))/[^&quot;]+&quot;:\s*\{[^{}]*&quot;files&quot;:\s*\[[^\]]*&quot;analyzers/dotnet/(roslyn[^/&quot;]*/)?cs/'))" />
+    </ItemGroup>
+    <Warning Code="ZERO026" Condition="'@(_ZeroUnmarkedGenerator)' != ''"
+             Text="The package %(_ZeroUnmarkedGenerator.Identity) has C# analyzers or source generators, which the F# compiler doesn't run. If it has a generator this project needs, add OutputItemType=&quot;Analyzer&quot; to its PackageReference: the SDK then runs it in a C# library for the project." />
+    <PropertyGroup>
+      <_ZeroAssetsText />
+    </PropertyGroup>
+  </Target>
+  <!-- dotnet pack of an F# library: the generated library's dll goes in
+       lib/<framework>/ beside the library's, which references it. -->
+  <Target Name="ZeroPackFSharpGenerators" BeforeTargets="_GetPackageFiles"
+          DependsOnTargets="ZeroFSharpGeneratorsProject;_ZeroFSharpGeneratorsTfmItems;_ZeroPackFSharpGeneratorsDll"
+          Condition="'$(ZeroLanguage)' == 'FSharp' and '$(OutputType)' == 'Library' and '@(_ZeroFSharpGenerator)@(_ZeroFSharpGeneratorPackage)@(_ZeroFSharpGeneratorDll)' != ''" />
+  <Target Name="_ZeroFSharpGeneratorsTfmItems">
+    <ItemGroup>
+      <_ZeroFSharpGeneratorsTfm Include="$(_ZeroFSharpGeneratorsTfms)" />
+      <_ZeroFSharpGeneratorsTfm Include="$(ZeroFramework)" Condition="'$(_ZeroFSharpGeneratorsTfms)' == ''" />
+    </ItemGroup>
+  </Target>
+  <!-- Once per framework, so each dll goes under its framework's name,
+       wherever the library's output folder is. With one framework, the
+       library is asked as the build made it, with no TargetFramework. -->
+  <Target Name="_ZeroPackFSharpGeneratorsDll" Outputs="%(_ZeroFSharpGeneratorsTfm.Identity)">
+    <PropertyGroup>
+      <_ZeroFSharpGeneratorsTfmNow>%(_ZeroFSharpGeneratorsTfm.Identity)</_ZeroFSharpGeneratorsTfmNow>
+      <_ZeroFSharpGeneratorsTfmProperty Condition="'$(_ZeroFSharpGeneratorsTfms)' != ''">TargetFramework=$(_ZeroFSharpGeneratorsTfmNow)</_ZeroFSharpGeneratorsTfmProperty>
+    </PropertyGroup>
+    <MSBuild Projects="$(ZeroFSharpGeneratorsProject)" Targets="GetTargetPath" Properties="$(_ZeroFSharpGeneratorsTfmProperty)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ZeroFSharpGeneratorsDllNow" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(_ZeroFSharpGeneratorsDllNow)" Pack="true" PackagePath="lib/$(_ZeroFSharpGeneratorsTfmNow)/" />
+      <_ZeroFSharpGeneratorsDllNow Remove="@(_ZeroFSharpGeneratorsDllNow)" />
+    </ItemGroup>
+  </Target>
+
   <!-- Like dotnet build -r <rid>: a chosen target's program goes in a folder
        named after it, so programs for several targets sit side by side; the
        default build's goes in the output folder itself. Here, after the project

@@ -133,6 +133,17 @@ foreach (int n in Day1Input.Numbers)
 Console.WriteLine(squares);
 ```
 
+<div class="fs-alt"></div>
+
+<!-- sample: sdk/test/fixtures/sourcegen/FsApp/Program.fs use-fs -->
+```fsharp no-check reason="Day1Input is generated: the SDK test builds and runs it"
+Console.WriteLine(Day1Input.Sum)
+let mutable squares = 0
+for n in Day1Input.Numbers do
+    squares <- squares + n * n
+Console.WriteLine(squares)
+```
+
 ```text
 12
 50
@@ -196,13 +207,51 @@ The program then has a `PackageReference` where the `ProjectReference` was:
 <PackageReference Include="Acme.InputGen" Version="1.0.0" PrivateAssets="all" />
 ```
 
+## In an F# project
+
+The F# compiler runs no generators. An `.fsproj` takes the same `ProjectReference` and
+`AdditionalFiles` as above, and the SDK runs its generators in a C# library it writes for the
+project, `obj/zero-generators/<Project>.Generated.csproj`. That library has no code of its own;
+the F# project references it like any other C# library:
+
+```text
+day1.txt --> FsApp.Generated (C#, written by the SDK)
+               runs InputGen: Day1Input
+                      |
+                      v  referenced
+Program.fs ------> F# compiler --> FsApp
+```
+
+The generated classes may be `internal`, as `Day1Input` is: the library lets the F# project see
+them. A `ReadOnlySpan<T>` property such as `Numbers` reads in a `for ... in` loop.
+
+A program that uses an F# library with generators gets the library's generated library with it,
+and `dotnet pack` puts its dll in the package beside the library's.
+
+A generator from a NuGet package needs one more word in F#. A C# project finds generators in its
+packages by itself; an F# project can't tell a package with a generator from one with only C#
+analyzers, so its `PackageReference` says so, the way a project reference does:
+
+```xml
+<PackageReference Include="Acme.InputGen" Version="1.0.0" PrivateAssets="all"
+                  OutputItemType="Analyzer" />
+```
+
+Without it the build warns, `ZERO026`, for each package of the project's own that has C#
+analyzers or generators. The library is written by the first restore or build: an editor that
+restores a fresh clone on its own may show the generated names as missing until then.
+
+The library is built before the F# code, so a generator there sees only its input files, never
+the F# types. Generators that start from C# code have nothing to work on in an F# project: the
+JSON serializer's generator reads `[JsonSerializable]` contexts, the XML serializer's
+`new XmlSerializer(typeof(T))` calls. F# programs use
+[Thoth.Json](write-fsharp.html#read-and-write-json-with-thoth.json) for JSON.
+
 ## What to watch out for
 
 - **The code a generator writes is zero-mode code.** It is compiled with zerocore and `lib/`, not
   with .NET's library. A generator made for .NET programs usually writes code that needs types zero
   mode doesn't have; the build then fails at the first compile and names them.
-- **F# has no source generators.** They are a feature of the C# compiler, and an `.fsproj` runs
-  none.
 - **The compiler keeps a generator loaded.** After changing a generator's code, an editor or a
   build server may still run the old one: `dotnet build-server shutdown`, or restart the editor.
 - **Keep the output small on small targets.** A `ReadOnlySpan<int>` of constants, as above, is data

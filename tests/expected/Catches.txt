@@ -27,6 +27,10 @@ ok   new string with a negative count throws ArgumentOutOfRangeException
 ok   Index with a negative value throws ArgumentOutOfRangeException
 ok   Interlocked.Exchange of a plain struct throws NotSupportedException
 ok   and so does CompareExchange of a struct holding a reference
+ok   and Exchange of a Nullable of one
+ok   and CompareExchange of a Nullable of one
+ok   Interlocked.And of a float throws NotSupportedException
+ok   Interlocked on a short across 8-byte words throws DataMisalignedException
 ok   Convert.FromHexString(null) throws ArgumentNullException
 ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)

@@ -145,6 +145,72 @@ namespace System.Threading
         public static int Decrement(ref int location) => Add(ref location, -1);
         public static long Decrement(ref long location) => Add(ref location, -1);
 
+        public static uint Add(ref uint location, uint value) => (uint)Add(ref Unsafe.As<uint, int>(ref location), (int)value);
+        public static ulong Add(ref ulong location, ulong value) => (ulong)Add(ref Unsafe.As<ulong, long>(ref location), (long)value);
+        public static uint Increment(ref uint location) => Add(ref location, 1u);
+        public static ulong Increment(ref ulong location) => Add(ref location, 1ul);
+        public static uint Decrement(ref uint location) => Add(ref location, uint.MaxValue);
+        public static ulong Decrement(ref ulong location) => Add(ref location, ulong.MaxValue);
+
+        /// <summary>Reads a 64-bit variable in one piece, also on 32-bit targets.</summary>
+        public static long Read(ref long location) => CompareExchange(ref location, 0, 0);
+        public static ulong Read(ref ulong location) => CompareExchange(ref location, 0ul, 0ul);
+
+        /// <summary>Stores the variable AND <paramref name="value"/>. Returns what the variable held.</summary>
+        public static int And(ref int location, int value)
+        {
+            int old = Volatile.Read(ref location);
+            while (true)
+            {
+                int seen = CompareExchange(ref location, old & value, old);
+                if (seen == old)
+                    return old;
+                old = seen;
+            }
+        }
+
+        public static long And(ref long location, long value)
+        {
+            long old = Read(ref location);
+            while (true)
+            {
+                long seen = CompareExchange(ref location, old & value, old);
+                if (seen == old)
+                    return old;
+                old = seen;
+            }
+        }
+
+        /// <summary>Stores the variable OR <paramref name="value"/>. Returns what the variable held.</summary>
+        public static int Or(ref int location, int value)
+        {
+            int old = Volatile.Read(ref location);
+            while (true)
+            {
+                int seen = CompareExchange(ref location, old | value, old);
+                if (seen == old)
+                    return old;
+                old = seen;
+            }
+        }
+
+        public static long Or(ref long location, long value)
+        {
+            long old = Read(ref location);
+            while (true)
+            {
+                long seen = CompareExchange(ref location, old | value, old);
+                if (seen == old)
+                    return old;
+                old = seen;
+            }
+        }
+
+        public static uint And(ref uint location, uint value) => (uint)And(ref Unsafe.As<uint, int>(ref location), (int)value);
+        public static ulong And(ref ulong location, ulong value) => (ulong)And(ref Unsafe.As<ulong, long>(ref location), (long)value);
+        public static uint Or(ref uint location, uint value) => (uint)Or(ref Unsafe.As<uint, int>(ref location), (int)value);
+        public static ulong Or(ref ulong location, ulong value) => (ulong)Or(ref Unsafe.As<ulong, long>(ref location), (long)value);
+
         // Pointer-sized variables: the 32- or 64-bit operation, whichever fits.
         public static nint CompareExchange(ref nint location, nint value, nint comparand)
             => sizeof(nint) == 8
@@ -221,11 +287,14 @@ namespace System.Threading
             => (ushort)SmallCompareExchange(Unsafe.AsPointer(ref location), 0xFFFFu, value, 0, exchange: true);
 
         // Returns what the variable held; stores value if it held comparand,
-        // or always for an exchange. A 16-bit variable is 2-aligned, so it
-        // never spans two words.
+        // or always for an exchange. Every path ends in a CompareExchange of
+        // the word, a mismatch too (writing the word back as it was), so each
+        // call is a full fence, as the int overload is.
         private static uint SmallCompareExchange(void* address, uint mask, uint value, uint comparand, bool exchange)
         {
             int shift = (int)((nuint)address & 3) * 8;
+            if (shift == 24 && mask > 0xFFu)
+                return StraddlingCompareExchange(address, value, comparand, exchange);
             // SAFETY: the aligned word around a variable of 1 or 2 bytes is
             // memory of the same object or stack frame; only the variable's
             // bits change.
@@ -234,9 +303,37 @@ namespace System.Threading
             {
                 int old = Volatile.Read(ref word);
                 uint current = ((uint)old >> shift) & mask;
-                if (!exchange && current != comparand)
+                int replaced = !exchange && current != comparand
+                    ? old
+                    : (int)(((uint)old & ~(mask << shift)) | ((value & mask) << shift));
+                if (CompareExchange(ref word, replaced, old) == old)
                     return current;
-                int replaced = (int)(((uint)old & ~(mask << shift)) | ((value & mask) << shift));
+            }
+        }
+
+        // A 16-bit variable 3 bytes past a word's start (a field of a packed
+        // or explicitly laid-out struct) spans two words: one CompareExchange
+        // of the aligned 8 bytes holding both changes it, as atomic as the
+        // rest and without a lock an interrupt could find taken. At 7 past an
+        // 8-byte boundary no such doubleword holds it, and no atomic
+        // operation here can change it: DataMisalignedException, as .NET
+        // gives where its hardware can't either.
+        private static uint StraddlingCompareExchange(void* address, uint value, uint comparand, bool exchange)
+        {
+            if (((nuint)address & 7) == 7)
+                throw new DataMisalignedException();
+            int shift = (int)((nuint)address & 7) * 8;
+            // SAFETY: the two 4-byte words that each hold one of the
+            // variable's bytes, memory of the same object or stack frame;
+            // only the variable's bits change.
+            ref long word = ref *(long*)((nuint)address & ~(nuint)7);
+            while (true)
+            {
+                long old = Volatile.Read(ref word);
+                uint current = (uint)((ulong)old >> shift) & 0xFFFFu;
+                long replaced = !exchange && current != comparand
+                    ? old
+                    : (long)(((ulong)old & ~(0xFFFFUL << shift)) | ((ulong)(value & 0xFFFFu) << shift));
                 if (CompareExchange(ref word, replaced, old) == old)
                     return current;
             }
@@ -263,7 +360,10 @@ namespace System.Threading
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
-                if (default(T) != null)
+                // A struct holding references, or a Nullable of one: default
+                // is null for the Nullable, but it is bigger than a pointer
+                // (both tests fold when the method is compiled).
+                if (default(T) != null || sizeof(T) != sizeof(nint))
                     throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
                 nint was = CompareExchange(ref Unsafe.As<T, nint>(ref location), Unsafe.As<T, nint>(ref value), Unsafe.As<T, nint>(ref comparand));
                 return Unsafe.As<nint, T>(ref was);
@@ -300,7 +400,10 @@ namespace System.Threading
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
-                if (default(T) != null)
+                // A struct holding references, or a Nullable of one: default
+                // is null for the Nullable, but it is bigger than a pointer
+                // (both tests fold when the method is compiled).
+                if (default(T) != null || sizeof(T) != sizeof(nint))
                     throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
                 nint was = Exchange(ref Unsafe.As<T, nint>(ref location), Unsafe.As<T, nint>(ref value));
                 return Unsafe.As<nint, T>(ref was);
@@ -331,6 +434,61 @@ namespace System.Threading
                 }
             }
             throw new NotSupportedException("The specified type must be a reference type, a primitive type, or an enum type.");
+        }
+
+        /// <summary>For an integer primitive type or an enum, as in .NET 10 and later; another type throws NotSupportedException.</summary>
+        public static T And<T>(ref T location, T value) where T : struct => AndOr(ref location, value, or: false);
+        public static T Or<T>(ref T location, T value) where T : struct => AndOr(ref location, value, or: true);
+
+        private static T AndOr<T>(ref T location, T value, bool or) where T : struct
+        {
+            // bool, char and the integer types, and enums: .NET's
+            // EETypeElementType 2 (Boolean) to 13 (UIntPtr); 14 and 15 are
+            // float and double.
+            uint kind = Internal.Runtime.MethodTable.Of<T>()->ElementTypeKind;
+            if (kind < 2 || kind > 13)
+                throw new NotSupportedException("The specified type must be an integer primitive type or an enum type.");
+            switch (sizeof(T))
+            {
+                case 1:
+                {
+                    ref byte variable = ref Unsafe.As<T, byte>(ref location);
+                    byte bits = Unsafe.As<T, byte>(ref value);
+                    byte old = Volatile.Read(ref variable);
+                    while (true)
+                    {
+                        byte seen = CompareExchange(ref variable, (byte)(or ? old | bits : old & bits), old);
+                        if (seen == old)
+                            return Unsafe.As<byte, T>(ref old);
+                        old = seen;
+                    }
+                }
+                case 2:
+                {
+                    ref ushort variable = ref Unsafe.As<T, ushort>(ref location);
+                    ushort bits = Unsafe.As<T, ushort>(ref value);
+                    ushort old = Volatile.Read(ref variable);
+                    while (true)
+                    {
+                        ushort seen = CompareExchange(ref variable, (ushort)(or ? old | bits : old & bits), old);
+                        if (seen == old)
+                            return Unsafe.As<ushort, T>(ref old);
+                        old = seen;
+                    }
+                }
+                case 4:
+                {
+                    int bits = Unsafe.As<T, int>(ref value);
+                    int was = or ? Or(ref Unsafe.As<T, int>(ref location), bits) : And(ref Unsafe.As<T, int>(ref location), bits);
+                    return Unsafe.As<int, T>(ref was);
+                }
+                default:
+                {
+                    long bits = Unsafe.As<T, long>(ref value);
+                    long was = or ? Or(ref Unsafe.As<T, long>(ref location), bits) : And(ref Unsafe.As<T, long>(ref location), bits);
+                    return Unsafe.As<long, T>(ref was);
+                }
+            }
         }
 
         /// <summary>

@@ -303,6 +303,24 @@ public static class Program
         Check(e is NotSupportedException, "Interlocked.Exchange of a plain struct throws NotSupportedException");
         e = Catch.Run(static () => { (string, int) p = default; Interlocked.CompareExchange(ref p, ("a", 1), p); });
         Check(e is NotSupportedException, "and so does CompareExchange of a struct holding a reference");
+        e = Catch.Run(static () => { (string, int)? n = default; Interlocked.Exchange(ref n, ("a", 1)); });
+        Check(e is NotSupportedException, "and Exchange of a Nullable of one");
+        e = Catch.Run(static () => { (string, int)? n = default; Interlocked.CompareExchange(ref n, ("a", 1), null); });
+        Check(e is NotSupportedException, "and CompareExchange of a Nullable of one");
+        e = Catch.Run(static () => { float f = 1; Interlocked.And(ref f, 2f); });
+        Check(e is NotSupportedException, "Interlocked.And of a float throws NotSupportedException");
+        // A short at 7 past an 8-byte boundary: no CompareExchange here can
+        // reach both its bytes at once.
+        e = Catch.Run(static () =>
+        {
+            unsafe
+            {
+                long* words = stackalloc long[2];
+                // SAFETY: bytes 7 and 8 of the two longs above.
+                Interlocked.Exchange(ref *(short*)((byte*)words + 7), 1);
+            }
+        });
+        Check(e is DataMisalignedException, "Interlocked on a short across 8-byte words throws DataMisalignedException");
 
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });

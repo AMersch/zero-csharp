@@ -1,0 +1,30 @@
+# Views of a collection's storage that scripts/exclusivity reports but that
+# are fine, one per line: the report, then " # " and why. check.sh fails on
+# a report not listed here, and on a line here that no longer matches one.
+#
+# An ArenaList never frees its buffer when it grows: it extends it in place,
+# or copies the items to a new one and leaves the old one where it is, until
+# the arena is reset (which is unsafe). So a view of an ArenaList, ArenaQueue,
+# ArenaStack or ScratchList held across caller code can at worst show the
+# items as they were. Lines saying "stale at worst" rely on that; a view of a
+# List's storage (CollectionsMarshal.AsSpan) has no such floor: growing frees it.
+#
+# Three kinds of reason, as in scripts/static-stores/allowed-fields.txt:
+#   bug: <what goes wrong>, fix pending   remove the line with the fix
+#   fine: <why>                           why the view can't go wrong here
+
+ListItems`1::Run: CollectionsMarshal::AsSpan passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # bug: a lambda that grows the list frees the array the other chunks are still reading; the size check after the run comes too late, fix pending
+ArenaListItems`1::Run: ArenaList`1::AsSpan passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # fine: stale at worst; an item a lambda adds meanwhile isn't read, as on .NET
+ArenaQueueItems`1::Run: ArenaQueue`1::ItemsNow passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # fine: stale at worst, as ArenaListItems
+ArenaStackItems`1::Run: ArenaList`1::AsSpan passed into SeqParallel::Run, which may run caller code (SeqParallel::Run) # fine: stale at worst, as ArenaListItems
+ArenaPriorityQueue`3::Enqueue: ArenaList`1::AsSpan read after IComparer`1::Compare on a type parameter # fine: stale at worst; a comparer that changes the queue it is comparing for gets a wrong order, as on .NET
+ArenaPriorityQueue`3::TryDequeue: ArenaList`1::AsSpan read after IComparer`1::Compare on a type parameter # fine: stale at worst, as Enqueue
+OrderSource`3::Sort: ArenaList`1::AsSpan passed into ISortLevel`1::Prepare, which may run caller code (ISortLevel`1::Prepare on a type parameter) # fine: the items are a copy Sort just made, which no key selector can reach until Sort stores it at the end
+OrderSource`3::Sort: ArenaList`1::AsSpan passed into Sorting::HeapSort, which may run caller code (Sorting::HeapSort) # fine: the positions list is Sort's own, made just before, which no comparer can reach
+RefList`1::Sort: ArenaList`1::AsSpan passed into Sorting::HeapSort, which may run caller code (Sorting::HeapSort) # fine: stale at worst; a comparer that adds to the list it sorts gets a wrong order, as on .NET
+Seq::AsParallel: Query`2::TryGetSpan kept in a new SpanItems`1 # fine: a SpanSource's span is the caller's own span, not a collection's storage
+System.IO.MemoryStream::WriteTo: MemoryStream::AsSpan passed into Stream::Write, which may run caller code (Stream::Write, overridable) # fine: stale at worst; a MemoryStream that grows copies to a new array and leaves the old one, so ms.WriteTo(ms) reads the bytes as they were, as .NET's _buffer does
+System.Text.Json.JsonSerializer::Serialize: ArrayBufferWriter`1::get_WrittenSpan passed into Encoding::GetString, which may run caller code (Encoding::GetString) # fine: the writer is Serialize's own local, which no caller code can reach
+System.Text.Json.JsonSerializer::Serialize: ArrayBufferWriter`1::get_WrittenSpan passed into Stream::Write, which may run caller code (Stream::Write, overridable) # fine: the writer is Serialize's own local, which the stream can't reach
+System.Text.Json.Nodes.JsonNode::ToJsonString: ArrayBufferWriter`1::get_WrittenSpan passed into Encoding::GetString, which may run caller code (Encoding::GetString) # fine: the writer is ToJsonString's own local
+System.Text.Json.Nodes.JsonNode::ToString: ArrayBufferWriter`1::get_WrittenSpan passed into Encoding::GetString, which may run caller code (Encoding::GetString) # fine: the writer is ToString's own local

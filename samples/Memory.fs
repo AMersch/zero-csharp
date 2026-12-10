@@ -332,6 +332,41 @@ for _ in 1 .. 1000 do
 check "frames" (frameTotal = 20000 && scoped.Used = usedOutside)
 check "kept past every scope" (NativePtr.read longLived = 42)
 
+// docs:copy-out
+// An immutable value makes a new version on every change and leaves the
+// old one behind, which nothing frees. Two arenas take turns: changes go
+// into the live one; when it has grown enough, the value is copied into
+// the other one, and the live one is emptied, old versions and all.
+type Board = { Cards: int list; Moves: int }
+
+let mutable live = Arena.Create(4096un, "live")
+let mutable spare = Arena.Create(4096un, "spare")
+let mutable board = { Cards = []; Moves = 0 }
+
+[<Safety "only the copy is kept past the Reset">]
+let compact () =
+    board <-
+        use _ = spare.AllocateObjectsHere()
+        live.CopyOut board
+    live.Reset()
+    let emptied = live
+    live <- spare
+    spare <- emptied
+
+[<Safety "compact copies the board out before each Reset">]
+let play (card: int) =
+    board <-
+        use _ = live.AllocateObjectsHere()
+        { Cards = card :: List.truncate 49 board.Cards
+          Moves = board.Moves + 1 }
+    if live.Used > 16384un then compact ()
+
+for i in 1 .. 20000 do
+    play (i % 7)
+// docs:end
+check "copied out" (board.Moves = 20000 && List.length board.Cards = 50)
+check "two arenas stay small" (live.Used + spare.Used < 40000un)
+
 // docs:lasting
 // A cache a module fills the first time it's needed. That first time may
 // be inside an object scope, whose arena frees what it made; Lasting()

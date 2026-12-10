@@ -1188,6 +1188,124 @@ before the scope may grow inside it.
 A scope applies only to the thread that opens it, so each thread of a [parallel loop](../how-to/run-in-parallel.html)
 can send its objects to an arena of its own.
 
+### Keeping a value while its arena is emptied
+
+An arena frees everything in it at once, which suits data that dies together. A value that changes
+for as long as the program runs doesn't: an immutable one (an F# record updated with `with`, a list
+with an item added in front, a model in an Elmish-style update loop) makes a new version on every
+change and leaves the old one behind. Nothing frees the old versions, so its arena grows with every
+change, and it can't be reset while the newest version still lives in it.
+
+`Arena.CopyOut` copies a value, and every object it reaches in that arena, to wherever objects are
+going now, so the arena can then be emptied. Two arenas taking turns keep such a value bounded:
+changes go into the live one, and when it has grown enough, the value moves to the other one and the
+live one is reset, old versions and all.
+
+```text
+live arena (before)                spare arena (after CopyOut)
+[v1][v2][list][v3][old] ... [v9]   [v9][list]
+                                        |
+static data, other arenas: shared  -> ["title"]  (not copied)
+
+live.Reset(): v1..v9 freed at once; the two arenas swap roles
+```
+
+<!-- sample: samples/ArenaCopies.cs copy-out-move -->
+```csharp
+// The value copied out of `from` into `to`, then `from` emptied,
+// old versions and all.
+static T Move<T>(ref Arena from, ref Arena to, T value) where T : class
+{
+    Arena.ObjectScope objects;
+    // SAFETY: what is made here is the copy, which is kept; `to`
+    // isn't emptied while the caller keeps it.
+    unsafe { objects = to.AllocateObjectsHere(); }
+    T copy;
+    using (objects)
+        copy = from.CopyOut(value);
+    // SAFETY: nothing from `from` is used after the copy.
+    unsafe { from.Reset(); }
+    return copy;
+}
+```
+
+<!-- sample: samples/ArenaCopies.cs copy-out-loop -->
+```csharp
+// Every change makes a new board in the live arena, s_first.
+// Past the limit, the board moves to s_second, and the two
+// swap: the copy's arena is the live one now.
+using (Into(s_first))
+    board = board.Add(i % 7);
+if (s_first.Used > Limit)
+{
+    board = Move(ref s_first, ref s_second, board);
+    (s_first, s_second) = (s_second, s_first);
+    moves++;
+}
+```
+
+<div class="fs-alt"></div>
+
+<!-- sample: samples/Memory.fs copy-out -->
+```fsharp no-check reason="a zero program: the SDK tests build and run it"
+// An immutable value makes a new version on every change and leaves the
+// old one behind, which nothing frees. Two arenas take turns: changes go
+// into the live one; when it has grown enough, the value is copied into
+// the other one, and the live one is emptied, old versions and all.
+type Board = { Cards: int list; Moves: int }
+
+let mutable live = Arena.Create(4096un, "live")
+let mutable spare = Arena.Create(4096un, "spare")
+let mutable board = { Cards = []; Moves = 0 }
+
+[<Safety "only the copy is kept past the Reset">]
+let compact () =
+    board <-
+        use _ = spare.AllocateObjectsHere()
+        live.CopyOut board
+    live.Reset()
+    let emptied = live
+    live <- spare
+    spare <- emptied
+
+[<Safety "compact copies the board out before each Reset">]
+let play (card: int) =
+    board <-
+        use _ = live.AllocateObjectsHere()
+        { Cards = card :: List.truncate 49 board.Cards
+          Moves = board.Moves + 1 }
+    if live.Used > 16384un then compact ()
+
+for i in 1 .. 20000 do
+    play (i % 7)
+```
+
+In the sample, 20,000 changes to a board of 50 cards with ten boards of undo stay under twice the
+64 KB limit, where one arena would hold every board ever made.
+
+CopyOut needs no code for your types: the compiler writes down, for every type, where its references
+are (the map .NET's collector uses), and CopyOut follows it. It copies objects, arrays, strings,
+closures and boxed values. An object reached twice is copied once, so shared structure stays shared
+(ten undo boards that share most of their cards copy as one set of cards), and cycles are fine.
+.NET's collections (`List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `BitArray`) are
+copied too, and the copies grow in the arena they were copied to.
+
+What it doesn't do:
+
+- **Objects outside the arena are shared, not copied.** String literals, static data, objects in
+  other arenas or on the heap outlive the arena anyway. But one that points back into the arena
+  still points there after the copy, so make the value's objects in the arena, root included. A
+  root made outside that reaches the arena's objects stops the program.
+- **Only references are followed.** A pointer into the arena's memory (a field of pointer type, or
+  lib's `ArenaList`, `Dict` and the like, which keep their items there) is copied as a number and is
+  stale once the arena is reset; `Arena.DebugChecks` catches a later use. Use .NET's collections in
+  values you copy out.
+- **Objects must go elsewhere.** Calling it while `AllocateObjectsHere` sends objects into the same
+  arena stops the program.
+
+On .NET (`ZeroTarget=dotnet`) objects aren't in arenas and the collector frees old versions, so
+`CopyOut` returns the value itself and the same code runs there.
+
 ## Running out of memory
 
 By default, out of memory is a value you check: null from an allocation, false from `Add`. Where the

@@ -12,7 +12,7 @@
 namespace System.Collections.Generic
 {
     /// <summary>A set of distinct items, by hash.</summary>
-    public class HashSet<T> : ISet<T>, IReadOnlySet<T>
+    public class HashSet<T> : ISet<T>, IReadOnlySet<T>, IHasCollectionHome
     {
         private const int StartOfFreeList = -3;
         private const int ShrinkThreshold = 3;
@@ -24,7 +24,29 @@ namespace System.Collections.Generic
             public T Value;
         }
 
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.Copied(nint arena)
+        {
+            _home = _home.MovedFrom(arena);
+            if (_buckets == null)
+                return;
+            // The same buckets, refilled from hashes taken again (as
+            // Dictionary's).
+            new Span<int>(_buckets).Clear();
+            Entry[] entries = _entries;
+            for (int i = 0; i < _count; i++)
+            {
+                if (entries[i].Next >= -1)
+                {
+                    uint hashCode = entries[i].Value == null ? 0 : (uint)_comparer.GetHashCode(entries[i].Value);
+                    entries[i].HashCode = hashCode;
+                    ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                    entries[i].Next = bucket - 1;
+                    bucket = i + 1;
+                }
+            }
+        }
         private int[] _buckets;
         private Entry[] _entries;
         private int _count;

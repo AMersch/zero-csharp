@@ -1,0 +1,15 @@
+Long list: 10000 nodes, sum 50005000, all in the new arena: True
+Shared stays shared: True
+Cycle kept: True, True
+Literal shared: True, heap object shared: True
+String made in the arena copied: True, "made 42"
+int[]: 3,1,4,1,5
+Structs with references: True
+Boxed long and double: 1234567890123, 3.25; string: text 9; null: True
+List: 102 items, [a, b, x99]; dictionary: 120 keys, w7 = 7, more99 = 99
+Copies grow where they are: True
+Identity keys: 50 of 50 found after the copy, null kept: True, no duplicate: True
+Closure: 105
+Model: 50 cards, sum 148, 10 boards of undo, undo sum 147
+Memory stayed bounded: True
+Not in the arena: same object True; null: True

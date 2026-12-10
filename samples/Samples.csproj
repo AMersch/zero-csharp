@@ -25,6 +25,7 @@
     <!-- The [JsonSerializable] and XmlSerializer generators, as the SDK and build.sh run them. -->
     <ProjectReference Include="../sdk/ZeroCSharp.Json/ZeroCSharp.Json.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../sdk/ZeroCSharp.Xml/ZeroCSharp.Xml.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../sdk/ZeroCSharp.Shapes/ZeroCSharp.Shapes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <!-- Without the generated model, Llama isn't checked: say so. -->
   <Target Name="WarnNoLlamaModel" BeforeTargets="CoreCompile" Condition="!Exists('../bin/gen/Stories260K.cs')">

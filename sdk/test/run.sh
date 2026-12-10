@@ -332,7 +332,7 @@ test_payload_complete() {
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
@@ -3265,6 +3265,60 @@ test_fsharp_collections() {
     pass "$name"
 }
 
+# Shapes (lib/Shapes.cs) in a C# SDK project: the SDK carries the [Shape]
+# generator (sdk/ZeroCSharp.Shapes) and runs it. SPIKE (branch type-shapes-spike).
+test_csharp_shapes() {
+    local name="C# shapes" dir exe
+    can_build "$name" || return
+    dir=$(fixture csshapes)
+    if ! run_in "$dir" csshapes build; then fail "$name" "dotnet build failed"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/csshapes")
+    "$exe" > "$WORK/csshapes.out" 2>&1
+    if ! same_output "$WORK/csshapes.out" "$dir/expected.txt" "$WORK/csshapes.diff"; then
+        fail "$name" "printed: $(head -c 300 "$WORK/csshapes.diff")"; return
+    fi
+    pass "$name"
+}
+
+# Shapes (lib/Shapes.cs) from F#: hand-written shapes of a record, a union
+# and a list, through lib's struct visitors, which zero mode resolves only if
+# fsc calls them constrained (no generic virtual methods); both ways fsc
+# optimizes, then on the C64. SPIKE (branch type-shapes-spike).
+test_fsharp_shapes() {
+    local name="F# shapes" dir exe opt prg
+    can_build "$name" || return
+    dir=$(fixture fsshapes)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsshapes build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsshapes")
+        "$exe" > "$WORK/fsshapes.out" 2>&1
+        if ! same_output "$WORK/fsshapes.out" "$dir/expected.txt" "$WORK/fsshapes.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 300 "$WORK/fsshapes.diff")"; return
+        fi
+    done
+    if ! c64_usable; then pass "$name (native only: this host doesn't build for the C64)"; return; fi
+    if ! run_in "$dir" fsshapes-c64 build -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+    prg=$dir/bin/Debug/$TFM/c64/fsshapes.prg
+    echo "     (C64: $(wc -c < "$prg" | tr -d ' ') bytes)"
+    if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null' 2> /dev/null; then
+        echo "     (no VICE: built, not run)"
+        pass "$name"
+        return
+    fi
+    mkdir -p bin/c64
+    cp "$prg" bin/c64/FsShapes.prg
+    cp "$prg.elf" bin/c64/FsShapes.prg.elf
+    LOG=$WORK/fsshapes-c64.log
+    if ! c64/run.sh FsShapes > "$WORK/fsshapes-c64.out" 2> "$LOG"; then
+        fail "$name" "the C64 program failed: $(tr '\n' ' ' < "$WORK/fsshapes-c64.out")"; return
+    fi
+    if ! same_output "$WORK/fsshapes-c64.out" "$dir/expected.txt" "$WORK/fsshapes.diff"; then
+        fail "$name" "printed on the C64: $(cat "$WORK/fsshapes.diff")"; return
+    fi
+    pass "$name"
+}
+
 # Thoth.Json (fsharp/thoth/): decoders, encoders, codecs and their error
 # messages, against .NET's output with the Thoth.Json packages; both ways fsc
 # optimizes.
@@ -3921,7 +3975,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles 
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

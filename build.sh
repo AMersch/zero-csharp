@@ -119,6 +119,7 @@ SMALL_SAMPLES=(
     SmallConsoleError
     SmallLayouts
     SmallUnaligned
+    SmallTypeShapes
 )
 ALL_SAMPLES=(
     Tiny
@@ -1125,12 +1126,13 @@ zero_bitcode() {
 }
 
 # The source generators of the SDK (sdk/ZeroCSharp.Json, for [JsonSerializable]
-# contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`), which
+# contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`;
+# sdk/ZeroCSharp.Shapes, for [Shape(typeof(T))]), which
 # bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
 # host before the build, for the samples that need them, and writes what they
 # generate to bin/gen/<sample>.g.cs (sample_sources).
 needs_generators() {
-    grep -q '\[JsonSerializable\|new XmlSerializer(' "$1"
+    grep -q '\[JsonSerializable\|new XmlSerializer(\|\[Shape(' "$1"
 }
 
 generate_sources() {
@@ -2547,6 +2549,9 @@ case "$TARGET" in
         # The XmlSerializer generator, for lib/'s XmlSerializer.
         echo "[dotnet] sdk/ZeroCSharp.Xml -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.Xml -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The [Shape] generator, for lib/Shapes.cs.
+        echo "[dotnet] sdk/ZeroCSharp.Shapes -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Shapes -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         # The code that carries [ThreadStatic] fields between fibers' threads
         # on ZeroTarget=dotnet (dotnet/ZeroCompat/Fibers.cs).
         echo "[dotnet] sdk/ZeroCSharp.ThreadStatics -> $PAYLOAD_DIR/analyzers"

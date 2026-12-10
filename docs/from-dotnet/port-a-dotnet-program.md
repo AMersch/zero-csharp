@@ -130,8 +130,8 @@ It builds the moved code as zero mode does, and each error is one thing to chang
 
 | Error | Change |
 |---|---|
-| A .NET type or member that isn't there | The zero version from [Coming from .NET](what-to-use-instead.html#what-to-use-instead), or a C function through `[DllImport]` |
-| CS9360, CS9362 and the other memory safety errors at a call or a pointer use | `unsafe { }` around the line, with a `// SAFETY:` comment ([What no longer compiles](what-to-use-instead.html#what-no-longer-compiles)) |
+| A .NET type or member that isn't there | The zero version from [What to use instead](what-to-use-instead.html), or a C function through `[DllImport]` |
+| CS9360, CS9362 and the other memory safety errors at a call or a pointer use | `unsafe { }` around the line, with a `// SAFETY:` comment ([Errors from classic unsafe code](../concepts/safety-rules.html#errors-from-classic-unsafe-code)) |
 | CS9389, an `extern` (`[DllImport]`) that doesn't say whether it is safe | `safe extern` on the declaration when calling it can't break memory safety, `unsafe extern` when it can; a block at the call doesn't fix the declaration |
 | ZERO007, a call that is unsafe in F# | The same, with `[<Safety "why">]` |
 
@@ -217,8 +217,8 @@ are what show them:
   component's: a component that keeps per-thread state and runs on fibers sees it differently in
   the program and in its native check.
 
-[What compiles but behaves differently](what-to-use-instead.html#what-compiles-but-behaves-differently)
+[Things that compile but behave differently](what-to-use-instead.html#things-that-compile-but-behave-differently)
 has the whole list.
 
-See also: [Coming from .NET](what-to-use-instead.html),
+See also: [Your first port](first-port.html), [What to use instead](what-to-use-instead.html),
 [Build for .NET](../how-to/platforms/build-for-dotnet.html), and [Create a reusable library](../how-to/libraries/create-a-library.html).

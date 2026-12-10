@@ -12,6 +12,12 @@ using System;
 /// target's own zerocore; a library's against every target's.
 /// Interrupt handlers (Interrupts.Attach, Board.StartTicks, Pin.OnChange)
 /// are checked as if marked with this and [NoLock].
+/// A failed bounds or null check isn't counted. In an interrupt handler,
+/// and in zerocore's and Arena.GuardPages' fault handlers (SIGSEGV, SIGBUS,
+/// SIGFPE; Windows' access violations), it ends the program without making
+/// its exception. Anywhere else, a program's own signal handler or a method
+/// called outside any handler, it makes the exception as usual, and the
+/// check doesn't say so: keep a signal handler's checks from failing.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class NoAllocAttribute : Attribute { }

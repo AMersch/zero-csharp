@@ -3171,10 +3171,7 @@ test_fsharp_shapes() {
             fail "$name" "printed (Optimize=$opt): $(head -c 300 "$WORK/fsshapes.diff")"; return
         fi
     done
-    case "$HOST_RID" in
-        linux-x64|win-x64|osx-arm64) ;;
-        *) pass "$name"; return ;;
-    esac
+    if ! c64_usable; then pass "$name (native only: this host doesn't build for the C64)"; return; fi
     if ! run_in "$dir" fsshapes-c64 build -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
     prg=$dir/bin/Debug/$TFM/c64/fsshapes.prg
     echo "     (C64: $(wc -c < "$prg" | tr -d ' ') bytes)"

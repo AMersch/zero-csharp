@@ -40,7 +40,7 @@ namespace ZeroCSharp.Shapes
         public void Initialize(IncrementalGeneratorInitializationContext context)
         {
             IncrementalValuesProvider<Output?> outputs = context.SyntaxProvider.ForAttributeWithMetadataName(
-                "ShapeAttribute",
+                "TypeShapes.ShapeAttribute",
                 static (node, _) => node is ClassDeclarationSyntax,
                 static (ctx, _) => Generate(ctx));
             context.RegisterSourceOutput(outputs.Collect(), static (spc, all) =>
@@ -137,7 +137,7 @@ namespace ZeroCSharp.Shapes
             public string Write()
             {
                 foreach (AttributeData attribute in _owner.GetAttributes())
-                    if (attribute.AttributeClass?.ToDisplayString() == "ShapeAttribute"
+                    if (attribute.AttributeClass?.ToDisplayString() == "TypeShapes.ShapeAttribute"
                         && attribute.ConstructorArguments.Length == 1 && attribute.ConstructorArguments[0].Value is ITypeSymbol root)
                         Witness(root, root.ToDisplayString());
 
@@ -186,19 +186,19 @@ namespace ZeroCSharp.Shapes
             {
                 switch (type.SpecialType)
                 {
-                    case SpecialType.System_Int32: return "global::Shapes.Int32Shape";
-                    case SpecialType.System_Int64: return "global::Shapes.Int64Shape";
-                    case SpecialType.System_Boolean: return "global::Shapes.BooleanShape";
-                    case SpecialType.System_Double: return "global::Shapes.DoubleShape";
-                    case SpecialType.System_Char: return "global::Shapes.CharShape";
-                    case SpecialType.System_String: return "global::Shapes.StringShape";
-                    case SpecialType.System_SByte: return "global::Shapes.SByteShape";
-                    case SpecialType.System_Byte: return "global::Shapes.ByteShape";
-                    case SpecialType.System_Int16: return "global::Shapes.Int16Shape";
-                    case SpecialType.System_UInt16: return "global::Shapes.UInt16Shape";
-                    case SpecialType.System_UInt32: return "global::Shapes.UInt32Shape";
-                    case SpecialType.System_UInt64: return "global::Shapes.UInt64Shape";
-                    case SpecialType.System_Single: return "global::Shapes.SingleShape";
+                    case SpecialType.System_Int32: return "global::TypeShapes.Shapes.Int32Shape";
+                    case SpecialType.System_Int64: return "global::TypeShapes.Shapes.Int64Shape";
+                    case SpecialType.System_Boolean: return "global::TypeShapes.Shapes.BooleanShape";
+                    case SpecialType.System_Double: return "global::TypeShapes.Shapes.DoubleShape";
+                    case SpecialType.System_Char: return "global::TypeShapes.Shapes.CharShape";
+                    case SpecialType.System_String: return "global::TypeShapes.Shapes.StringShape";
+                    case SpecialType.System_SByte: return "global::TypeShapes.Shapes.SByteShape";
+                    case SpecialType.System_Byte: return "global::TypeShapes.Shapes.ByteShape";
+                    case SpecialType.System_Int16: return "global::TypeShapes.Shapes.Int16Shape";
+                    case SpecialType.System_UInt16: return "global::TypeShapes.Shapes.UInt16Shape";
+                    case SpecialType.System_UInt32: return "global::TypeShapes.Shapes.UInt32Shape";
+                    case SpecialType.System_UInt64: return "global::TypeShapes.Shapes.UInt64Shape";
+                    case SpecialType.System_Single: return "global::TypeShapes.Shapes.SingleShape";
                 }
                 if (_witnesses.TryGetValue(type, out string? known))
                     return known;
@@ -323,9 +323,9 @@ namespace ZeroCSharp.Shapes
                 string name = _witnesses[type];
                 string own = name.Substring(name.LastIndexOf('.') + 1);
                 string full = Full(type);
-                Line(text, depth, $"{Modifier(type)} readonly struct {own}({full} value) : global::IShape");
+                Line(text, depth, $"{Modifier(type)} readonly struct {own}({full} value) : global::TypeShapes.IShape");
                 Line(text, depth, "{");
-                Line(text, depth + 1, "public void Accept<V>(ref V visitor) where V : global::IShapeVisitor");
+                Line(text, depth + 1, "public void Accept<V>(ref V visitor) where V : global::TypeShapes.IShapeVisitor");
                 Line(text, depth + 1, "{");
                 int body = depth + 2;
                 ITypeSymbol? inner = Inner(type);

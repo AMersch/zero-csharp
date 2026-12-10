@@ -1,6 +1,7 @@
 // Shapes (lib/Shapes.cs) in an SDK project: the SDK runs the [Shape]
 // generator (sdk/ZeroCSharp.Shapes) for C#.
 using System.Collections.Generic;
+using TypeShapes;
 
 namespace CsShapes;
 

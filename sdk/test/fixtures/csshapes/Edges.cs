@@ -2,6 +2,8 @@
 // of #483): each of these once made it write code that didn't compile, or
 // crashed it.
 
+using TypeShapes;
+
 // A type in the global namespace.
 public class GlobalThing
 {
@@ -68,9 +70,9 @@ namespace CsShapes.Edges
         {
             Shape.Line(new Outer<int>.Shapes.Holder(new Holder()));
             // Equal doubles hash alike: 0.0 and -0.0, and NaNs whatever their payload.
-            bool zeros = Shape.Hash(new global::Shapes.DoubleShape(0.0)) == Shape.Hash(new global::Shapes.DoubleShape(-0.0));
-            bool nans = Shape.Hash(new global::Shapes.DoubleShape(double.NaN))
-                == Shape.Hash(new global::Shapes.DoubleShape(System.BitConverter.Int64BitsToDouble(0x7FF8000000000001)));
+            bool zeros = Shape.Hash(new global::TypeShapes.Shapes.DoubleShape(0.0)) == Shape.Hash(new global::TypeShapes.Shapes.DoubleShape(-0.0));
+            bool nans = Shape.Hash(new global::TypeShapes.Shapes.DoubleShape(double.NaN))
+                == Shape.Hash(new global::TypeShapes.Shapes.DoubleShape(System.BitConverter.Int64BitsToDouble(0x7FF8000000000001)));
             Out.Line(zeros && nans ? "doubles hash ok" : "doubles hash wrong");
         }
     }

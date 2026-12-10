@@ -2,6 +2,7 @@
 // union and an F# list, printed and hashed by lib's visitors. SPIKE: no
 // generator sees F# types, so these are what a tool would have to write.
 open System
+open TypeShapes
 
 type Point = { X: int; Y: int }
 

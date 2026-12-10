@@ -28,9 +28,15 @@
 // The shapes of the program's own types, and of the arrays, lists and
 // nullable values it uses, come from a generator (sdk/ZeroCSharp.Shapes) or
 // are written by hand; the ones below are for the primitive types.
+//
+// Everything is in the TypeShapes namespace: Shape and Shapes are names a
+// program uses for its own types, and lib/ is referenced by every package
+// built with it, plain .NET projects included.
 
 using System;
 using System.Runtime.CompilerServices;
+
+namespace TypeShapes;
 
 /// <summary>
 /// Asks the generator (sdk/ZeroCSharp.Shapes) for the shape of a type, and of

@@ -1,6 +1,6 @@
 ---
 title: Text and data formats
-index: 3
+index: 0
 ---
 
 # Text and data formats

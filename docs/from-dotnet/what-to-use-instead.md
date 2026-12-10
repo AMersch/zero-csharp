@@ -41,10 +41,10 @@ compiles.
 | The garbage collector | None: `new` is never freed; arenas and object scopes where it matters | [Memory without a GC](../concepts/memory.html) |
 | `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same; or `ArenaList<T>`, `Dict`, `RefList<T>` in an arena | [Choose a collection](../how-to/memory/choose-a-collection.html) |
 | `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
-| `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/choose-a-collection.html#a-linked-list-you-can-remove-from) |
+| `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
 | LINQ (`System.Linq`) | `AsQuery()`, then LINQ's names (`lib/Seq.cs`) | [Query data](../how-to/memory/query-data.html) |
 | `GC.GetTotalAllocatedBytes` | The same: bytes allocated outside arenas | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
-| A memory profiler | `ZeroAllocationReport` | [Find where scopes belong](../concepts/memory.html#find-where-scopes-belong) |
+| A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
 | `Lazy<T>` | The same | [Behaves differently](#things-that-compile-but-behave-differently) |
 | A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Interrupt handlers](../how-to/platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts) |

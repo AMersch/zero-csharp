@@ -1028,9 +1028,11 @@ F# has no trap of this kind. fsc keeps a lambda that captures nothing in a stati
 </div>
 
 Async work is the other thing that can outlive a scope without your code keeping a reference. An async
-method that awaits, a `Task.Delay`, a `Task.Run`: each is an object made in the scope, and the library
-keeps it on a queue until it runs. If the scope ends first, the queue points at freed memory, and the
-program goes wrong later, far from the cause. So await what a scope starts before the scope ends:
+method that awaits, a `Task.Delay`, a `Task.Run`, a `Task.RunOnThread` call, an async file read or
+write: each is an object made in the scope, and the library keeps it on a queue until it runs or
+finishes, while a call on another thread, or a read into an arena's buffer, may still be using that
+memory. If the scope ends first, the queue points at freed memory, and the program goes wrong later,
+far from the cause. So await what a scope starts before the scope ends:
 
 ```text
  scope opens ── Task.Delay(1000) made in the arena, put on the timer list
@@ -1043,7 +1045,7 @@ thread's queues too, and stop the program naming what is still waiting:
 
 ```text
 Arena "frame":
-Arena.Restore: a Task.Delay made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.
+Arena.Restore: a Task.Delay made inside an object scope hasn't finished, and its memory is about to be freed. Await it before the scope ends.
 ```
 
 ### Caches filled on first use

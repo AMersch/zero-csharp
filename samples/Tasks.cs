@@ -18,8 +18,10 @@
 // TaskCompletionSource on another thread (where there are threads), as
 // `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
 // and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
-// pending as the object scope that made it ends (Arena.DebugChecks): each
-// must end the program with a message. `Tasks forwarded` awaits faults
+// pending as the object scope that made it ends (Arena.DebugChecks), as
+// `Tasks thread-call-in-scope` does a Task.RunOnThread call and `Tasks
+// file-in-scope` an async file read (where there are threads): each must
+// end the program with a message. `Tasks forwarded` awaits faults
 // that Task.Run and WaitAsync passed on: nothing may be reported. test.sh
 // checks them.
 // Build: ./build.sh Tasks
@@ -609,6 +611,32 @@ public static class Program
         }
     }
 
+    // The same with a call on another thread, or a file read there: the
+    // worker would run the freed lambda, the I/O thread read into a freed
+    // buffer, and Fiber.Run then complete a freed task.
+    static void ThreadWorkInScope(bool file)
+    {
+        // Its own file to read: the program's path can be gone (a rebuild
+        // replaced it), and then the read fails before it starts. test.sh
+        // removes it after.
+        if (file)
+            File.WriteAllBytes("TASKSY.TMP", new byte[64 * 1024]);
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(4096, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            // (The lambda captures a local: one that captures nothing would
+            // be cached in a static field, which the check finds first.)
+            int milliseconds = 200;
+            if (file)
+                _ = File.ReadAllBytesAsync("TASKSY.TMP");
+            else
+                _ = System.Threading.Tasks.Task.RunOnThread(() => Spin(milliseconds));
+        }
+    }
+
     static async Task<int> Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "hog")
@@ -649,6 +677,11 @@ public static class Program
         if (args.Length > 0 && args[0] == "delay-in-scope")
         {
             DelayInScope();
+            return 0;
+        }
+        if (args.Length > 0 && args[0] is "thread-call-in-scope" or "file-in-scope")
+        {
+            ThreadWorkInScope(args[0] == "file-in-scope");
             return 0;
         }
         if (args.Length > 0 && args[0] == "full")

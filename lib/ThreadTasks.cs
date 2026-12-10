@@ -145,6 +145,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     struct Job
     {
         public Job* Next;
+        public Job* OutNext, OutPrev; // the calling thread's list of jobs out (Arena's checks): its alone
         public Worker* Worker;
 #if ZERO_DOTNET
         nint _work; // real .NET: a GC handle, since the GC neither sees a reference in calloc'd memory nor updates it when the object moves
@@ -186,6 +187,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
 #endif
     int _out;
     bool _waiting;
+    Job* _outFirst;                     // the jobs out, for Arena's checks
 
     WorkerThreads(Shared* shared, Worker** workers)
     {
@@ -304,6 +306,11 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
                 Environment.FailFast("Task.RunOnThread: out of memory");
             job->Worker = chosen;
             job->Work = work;
+            job->OutNext = _outFirst;
+            if (_outFirst != null)
+                _outFirst->OutPrev = job;
+            _outFirst = job;
+            Arena.QueuedWork.s_threadCalls = &CallsInto;
             chosen->Busy++;
             Push(ref chosen->Queued, job);
             byte wake = 1;
@@ -342,6 +349,12 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
                 Job* job = done;
                 done = job->Next;
                 IThreadWork work = job->Work;
+                if (job->OutPrev != null)
+                    job->OutPrev->OutNext = job->OutNext;
+                else
+                    _outFirst = job->OutNext;
+                if (job->OutNext != null)
+                    job->OutNext->OutPrev = job->OutPrev;
                 job->Worker->Busy--;
                 job->Work = null!;
                 free(job);
@@ -351,6 +364,24 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
         }
         if (_out > 0 && !_waiting)
             Wait();
+    }
+
+    // Arena.QueuedWork.s_threadCalls: a call of this thread's, not finished,
+    // whose task (made by RunOnThread, so in the same object scope as the
+    // lambda it runs) is in [start, end), memory about to be freed.
+    static string CallsInto(byte* start, byte* end)
+    {
+        WorkerThreads? pool = t_pool;
+        if (pool == null)
+            return null;
+        unsafe
+        {
+            // SAFETY: the list is this thread's; a job on it isn't freed yet.
+            for (Job* job = pool._outFirst; job != null; job = job->OutNext)
+                if (System.Runtime.CompilerServices.AsyncMethods.Inside(job->Work, start, end))
+                    return "a Task.RunOnThread call";
+        }
+        return null;
     }
 
     // A worker thread: waits for jobs and runs them, for the program's life.

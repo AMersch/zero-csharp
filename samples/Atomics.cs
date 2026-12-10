@@ -109,9 +109,15 @@ public static class Program
         // spans two words; the bytes around it stay as they were. The
         // microcontrollers (32-bit Arm and RISC-V) throw
         // DataMisalignedException instead: no 64-bit exclusive to do it with.
+        // (.NET has no RiscV32, and doesn't run on them.)
         Exception straddleError = Catch.Run(static () => s_straddles = Straddles());
-        Check("a short across two words", RuntimeInformation.ProcessArchitecture
-            is Architecture.Arm or Architecture.RiscV32
+        bool noDoubleword =
+#if ZERO_DOTNET
+            false;
+#else
+            RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.RiscV32;
+#endif
+        Check("a short across two words", noDoubleword
             ? straddleError is DataMisalignedException
             : straddleError == null && s_straddles);
         Section("8- and 16-bit variables");

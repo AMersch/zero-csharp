@@ -19,3 +19,6 @@ index: 3
   `XDocument`, as in .NET.
 - [Turn objects into XML and back](serialize-xml.html): `XmlSerializer`'s attributes, with
   the code written by a source generator at build time.
+- [Use cultures and sort text](use-cultures-and-sort-text.html): `CultureInfo` with about 80
+  built-in cultures, Turkish casing, sorting in a language's order, and number and date formats of
+  your own.

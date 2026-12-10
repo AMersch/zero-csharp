@@ -17,20 +17,30 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Memory and collections](memory/index.html)
 
+- [Run ordinary .NET code in an arena](memory/run-dotnet-code-in-an-arena.html): your `List<T>`, `Dictionary` and string code,
+  unchanged, inside an object scope that frees what it made; `Arena.CopyOut` to keep a result, and
+  caches filled on first use.
 - [Choose a collection](memory/choose-a-collection.html): .NET's `List<T>` and `Dictionary`, or the arena
-  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, keys for objects, and copying a
-  collection into another arena.
-- [Keep a string](memory/keep-a-string.html): copy a line or a scratch result into an arena that lives long
-  enough, and collect such strings in a list or map.
-- [Query data without allocating](memory/query-data.html): `Where`, `Select`, `Sum` and query syntax over
-  spans with `lib/Seq.cs`, as fast as a loop or on every processor, tuples instead of anonymous
-  types, and checking that a loop allocates nothing.
+  collections `ArenaList`, `Dict`, `RefList`, `StrDict` and `RefDict`, how they differ, keys for
+  objects, and copying a collection into another arena.
+- [Use scratch memory](memory/use-scratch-memory.html): `Arena.Scratch` for memory needed only while a call
+  runs, where .NET would use `ArrayPool` or a temporary `List<T>`: spans, lists, dictionaries and
+  text the compiler keeps from escaping.
+- [Keep a string](memory/keep-a-string.html): copy a line, a scratch result or a string from an object
+  scope into an arena that lives long enough, and collect such strings in a list or map.
+- [Remove items one by one](memory/remove-items-one-by-one.html): `Pool<T>` and `Handle<T>` for items that come and
+  go, handles that can't reach the wrong item, `ArenaLinkedList<T>`, and a road map example.
+- [Query data without allocating](memory/query-data.html): `Where`, `Select`, `Sum` and query syntax with
+  `lib/Seq.cs` in place of LINQ, as fast as a loop or on every processor, tuples instead of
+  anonymous types, and checking that a loop allocates nothing.
 - [Pass structs by reference](memory/pass-structs-by-ref.html): allocate a struct in an arena, pass it with
   `ref` and `in`, return a ref, and keep the ref from outliving a list's buffer or an arena scope.
 - [Free memory yourself](memory/free-memory-yourself.html): `NativeMemory.Alloc` and `Free` for a block with
-  its own lifetime, a struct that frees it with `using`, and what nothing checks.
-- [Catch arena mistakes](memory/catch-arena-mistakes.html): turn on `Arena.DebugChecks`, `GuardPages` and
-  `GuardOverruns`, name your arenas, and see what the library stops the program for.
+  its own lifetime, a struct that frees it with `using`, what differs from .NET and what nothing
+  checks.
+- [Catch arena mistakes](memory/catch-arena-mistakes.html): the checks Debug builds turn on (`Arena.DebugChecks`,
+  `GuardPages`, `GuardOverruns`), naming arenas, budgets, and the reports that find leaks and the
+  places that keep allocating.
 
 ## [Text and data formats](text/index.html)
 
@@ -48,6 +58,9 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   `XDocument`, as in .NET.
 - [Turn objects into XML and back](text/serialize-xml.html): `XmlSerializer`'s attributes, with
   the code written by a source generator at build time.
+- [Use cultures and sort text](text/use-cultures-and-sort-text.html): `CultureInfo` with about 80
+  built-in cultures, Turkish casing, sorting in a language's order, and number and date formats of
+  your own.
 
 ## [Files, processes and time](system/index.html)
 
@@ -150,3 +163,5 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
   need it, C# for the rest, picked at build time by a feature switch.
 - [Generate code at build time](libraries/generate-code-at-build-time.html): a source generator of your own
   that reads a file while the program builds and hands it over as constants, on every target.
+- [Build tables at compile time](libraries/build-tables-at-compile-time.html): lookup tables in the
+  program's data instead of built at startup, `[Comptime]` and ZERO017, and tables in F#.

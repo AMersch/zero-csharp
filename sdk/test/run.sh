@@ -312,7 +312,7 @@ test_payload_complete() {
     # start: a program's entry point; library: a native library's startup
     # (NativeLib=Shared); runtime: what both share.
     for f in ref/System.Private.CoreLib.dll ref/BflatLib.dll \
-             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc-summary.txt \
+             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc/{desktop,llp64,c64,arm}.txt \
              native/linux-x64/zerocore.o native/linux-x64/library.o \
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
@@ -3455,14 +3455,14 @@ test_statics_filled_on_first_use() {
 
 # ZERO027: an interrupt handler (Board.StartTicks here), or a method marked
 # [NoAlloc] or [NoLock], that allocates or may wait for a lock, directly or
-# through lib/ (the package's no-alloc-summary.txt), in programs for the
-# Pico 2 and in a library built for the host. Each fixture line
+# through lib/ (the package's no-alloc/*.txt), in programs for the Pico 2
+# and the host, and in a library built for the host. Each fixture line
 # marked "// warns" warns, and nothing else. Only the IL (ZeroBuildsNative=false): the check runs
 # after CoreCompile, and the pico2 link needs Docker on a Mac.
 test_handlers_that_allocate() {
     local name="handlers that allocate or wait" fixture file dir want got
     can_build "$name" || return
-    for fixture in cshandlers:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
+    for fixture in cshandlers:Program.cs cshandlershost:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
         file=${fixture#*:}
         dir=$(fixture "${fixture%%:*}")
         want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')

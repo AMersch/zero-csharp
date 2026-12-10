@@ -1007,8 +1007,10 @@ works in a zero project when its package has two things:
   some of which zero03's FSharp.Core doesn't have (`GetArray2D` and the other multidimensional
   array ones): it must skip those.
 
-With both, the project names the package in a `<PackageReference>` like any other, and the
-provided types work as they do on .NET.
+With both, the project names the package in a `<PackageReference>` like any other. This was
+checked with HtmlTypeProvider, whose provided types built and ran on macOS and Linux; the SDK's
+own tests don't build a type provider yet, so another provider may find something it needs that
+zero mode lacks.
 
 ## Build a native library
 

@@ -240,8 +240,11 @@ ZeroSystem:
 // thrower Faults.cs calls with memmove's x29), and this can run while the
 // program is failing, so no record is read before it is known readable:
 // process_vm_readv on our own process answers that with an error instead
-// of a fault (as android/runtime.c's walk does; a seccomp filter that
-// refuses it just ends the walk). Records lie close together on the stack,
+// of a fault (as android/runtime.c's walk does). Where a seccomp filter
+// refuses the call (any error but EFAULT), the walk goes on without it,
+// with only the checks below, as ZeroFrameWalk's: a trace that long rather
+// than one frame, at the risk of a fault in the rare stack a C function
+// left a wild x29 in. Records lie close together on the stack,
 // so one check covers every record in the same 4 KB page: a trace costs a
 // system call or two. A record must also be 16-byte aligned (so its two
 // words share a page) and at most 1 MB above the one before. Raw system
@@ -261,6 +264,7 @@ ZeroBacktrace:
     mov     x15, x29                // the caller's record
     mov     x13, #0                 // the process id, once needed
     mov     x14, #1                 // the page last found readable (none)
+    mov     w12, #0                 // 1: process_vm_readv refused, no checks
 1:  cmp     w16, w10
     b.ge    9f
     tst     x15, #15
@@ -268,6 +272,7 @@ ZeroBacktrace:
     and     x11, x15, #~0xFFF
     cmp     x11, x14
     b.eq    3f
+    cbnz    w12, 3f
     cbnz    x13, 2f
     mov     x8, #172                // getpid
     svc     #0
@@ -285,8 +290,13 @@ ZeroBacktrace:
     mov     x8, #270                // process_vm_readv
     svc     #0
     cmp     x0, #16
-    b.ne    9f
-    mov     x14, x11
+    b.eq    4f
+    cmn     x0, #14                 // -EFAULT: the record isn't readable
+    b.eq    9f
+    tbz     x0, #63, 9f             // a short read
+    mov     w12, #1                 // refused (EPERM, ENOSYS, ...)
+    b       3f
+4:  mov     x14, x11
 3:  ldp     x4, x5, [x15]           // the next record, the return address
     cbz     x5, 9f
     str     x5, [x9, w16, uxtw #3]

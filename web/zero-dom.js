@@ -21,76 +21,108 @@ const utf16 = new TextDecoder('utf-16le');
 export async function load(url, { log = console.log } = {}) {
   let memory, exports;
   const nodes = [null];      // handle -> node; 0 is "none"
+  const owners = [null];     // handle -> the element instance that made it
   const handleOf = new Map(); // node -> handle
-  const text = (p, n) => utf16.decode(new Uint16Array(memory.buffer, p, n));
   const free = [];            // handles given back, used again first
-  const handle = node => {
+  const text = (p, n) => utf16.decode(new Uint16Array(memory.buffer, p, n));
+
+  // Each connected element has an owner: { live, handles }. Every handle
+  // made for it (its host, its shadow root, the nodes it creates) is in
+  // handles, so disconnecting gives them all back, attached or not, and
+  // live turns false, which silences its listeners, even for events
+  // already waiting in the queue.
+  const handle = (node, owner) => {
     let h = handleOf.get(node);
     if (h === undefined) {
       if (free.length) nodes[h = free.pop()] = node;
       else h = nodes.push(node) - 1;
       handleOf.set(node, h);
+      owners[h] = owner;
+      owner.handles.push(h);
     }
     return h;
   };
-  // An element's nodes leave the table when it is disconnected (the module
-  // has dropped its instance by then), so pages that add and remove
-  // elements for long don't keep every node they ever had.
-  const release = node => {
-    const h = handleOf.get(node);
-    if (h === undefined) return;
-    handleOf.delete(node);
-    nodes[h] = null;
-    free.push(h);
+  const release = owner => {
+    owner.live = false;
+    for (const h of owner.handles) {
+      handleOf.delete(nodes[h]);
+      nodes[h] = owners[h] = null;
+      free.push(h);
+    }
+    owner.handles.length = 0;
   };
 
-  let busy = 0;
+  // Calls into the module, one at a time: a call made while it runs waits
+  // in the queue. The queue is drained in a loop, so a thousand elements
+  // added during one call don't take a thousand stack frames. The first
+  // error is thrown once the queue is empty.
+  let busy = false;
   const waiting = [];
   function enter(call) {
-    if (busy) return void waiting.push(call);
-    busy++;
-    try { return call(); }
-    finally {
-      busy--;
-      while (!busy && waiting.length) enter(waiting.shift());
+    waiting.push(call);
+    if (busy) return;
+    busy = true;
+    let failure;
+    try {
+      while (waiting.length) {
+        try { waiting.shift()(); }
+        catch (e) { failure ??= e; }
+      }
+    } finally {
+      busy = false;
     }
+    if (failure !== undefined) throw failure;
   }
+
+  // The module drops its instance and the element's handles go back.
+  const finish = (instance, owner) => {
+    owner.live = false;
+    if (instance >= 0) exports.zero_disconnected(instance);
+    release(owner);
+  };
 
   const dom = {
     define(tagP, tagN, kind) {
       const tag = text(tagP, tagN);
       customElements.define(tag, class extends HTMLElement {
         // zeroInstance: undefined when not connected, null while the
-        // connect waits in the queue, then the module's instance (< 0: it
-        // had no room). A queued connect runs only if the element is still
-        // in the page by then; one connect is queued at most.
+        // connect waits in the queue or runs, then the module's instance
+        // (< 0: it had no room). A queued connect runs only if the element
+        // is still in the page by then; one connect is queued at most.
         connectedCallback() {
           const root = this.shadowRoot ?? this.attachShadow({ mode: 'open' });
           if (this.zeroInstance !== undefined) return;
           this.zeroInstance = null;
           enter(() => {
             if (!this.isConnected) { this.zeroInstance = undefined; return; }
-            this.zeroInstance = exports.zero_connected(kind, handle(this), handle(root));
+            const owner = { live: true, handles: [] };
+            const instance = exports.zero_connected(kind, handle(this, owner), handle(root, owner));
+            if (!this.isConnected) {
+              // Removed while zero_connected ran (by a listener of an event
+              // it sent): disconnectedCallback saw null and left it to us.
+              this.zeroInstance = undefined;
+              root.replaceChildren();
+              finish(instance, owner);
+              return;
+            }
+            this.zeroInstance = instance;
+            this.zeroOwner = owner;
           });
         }
         disconnectedCallback() {
-          const instance = this.zeroInstance;
+          const instance = this.zeroInstance, owner = this.zeroOwner;
           if (instance === undefined || instance === null) return;
-          this.zeroInstance = undefined;
-          const root = this.shadowRoot;
-          const owned = [this, root, ...root.querySelectorAll('*')];
-          root.replaceChildren();
-          enter(() => {
-            if (instance >= 0) exports.zero_disconnected(instance);
-            owned.forEach(release);
-          });
+          this.zeroInstance = this.zeroOwner = undefined;
+          owner.live = false;
+          this.shadowRoot.replaceChildren();
+          enter(() => finish(instance, owner));
         }
       });
     },
     create(parent, tagP, tagN) {
       const node = document.createElement(text(tagP, tagN));
       nodes[parent].append(node);
-      return handle(node);
+      return handle(node, owners[parent]);
     },
     setText(h, p, n) { nodes[h].textContent = text(p, n); },
     setAttribute(h, np, nn, vp, vn) { nodes[h].setAttribute(text(np, nn), text(vp, vn)); },
@@ -102,7 +134,10 @@ export async function load(url, { log = console.log } = {}) {
       return value.length;
     },
     listen(h, typeP, typeN, callback) {
-      nodes[h].addEventListener(text(typeP, typeN), () => enter(() => exports.zero_event(callback)));
+      const owner = owners[h];
+      nodes[h].addEventListener(text(typeP, typeN), () => {
+        if (owner.live) enter(() => { if (owner.live) exports.zero_event(callback); });
+      });
     },
     dispatch(h, typeP, typeN, detail) {
       nodes[h].dispatchEvent(new CustomEvent(text(typeP, typeN), { detail, bubbles: true, composed: true }));

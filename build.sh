@@ -992,21 +992,26 @@ build_wasm() {
         echo "[wasm]  $name -> bin/wasm/$name.wasm"
         obj=bin/wasm/obj/$name
         # A module for a web page (web/zero-dom.js): its [UnmanagedCallersOnly]
-        # methods are compiled and exported for the page to call, and it is a
-        # WASI reactor (web/reactor.c), which stays loaded after Main returns.
+        # methods are compiled and exported for the page to call (ILC writes
+        # their names to exports.txt), and it is a WASI reactor
+        # (web/reactor.c), which stays loaded after Main returns.
         local web=() entries=() saved_refs=("${LIB_REFS[@]}")
         if [[ "$WEB_SAMPLES" == *" $name "* ]] || [ -d "web/$name" ]; then
-            entries=("--generateunmanagedentrypoints:$name")
+            entries=("--generateunmanagedentrypoints:$name" "--exportsfile:$obj/exports.txt" --export-unmanaged-entrypoints)
             web=(-mexec-model=reactor web/reactor.c)
-            local export
-            for export in $(grep -ho 'UnmanagedCallersOnly(EntryPoint = "[^"]*"' $(sample_sources "$name") | cut -d'"' -f2); do
-                web+=("-Wl,--export=$export")
-            done
         fi
         # shellcheck disable=SC2207
         LIB_REFS+=($(sample_refs "$name"))
         compile_bitcode "$name" "$obj" "$WASM_CORE" -O "${entries[@]}"
         LIB_REFS=("${saved_refs[@]}")
+        # The entry points the page calls, as ILC compiled them from the
+        # [UnmanagedCallersOnly(EntryPoint = ...)] attributes: one name a line.
+        if [ ${#entries[@]} -gt 0 ]; then
+            local export
+            while read -r export; do
+                [ -n "$export" ] && web+=("-Wl,--export=$export")
+            done < "$obj/exports.txt"
+        fi
 
         # A larger unroll budget than -O2's 150: the null check on every ref
         # into an array (#407) makes a loop look bigger than it is, so a loop

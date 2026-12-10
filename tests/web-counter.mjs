@@ -133,6 +133,46 @@ check('removed: its shadow root is emptied', a.shadowRoot.children.length === 0)
 document.body.append(a);
 check('put back: it starts again from start="5"', label(a) === '5');
 
+// A counter removed while the module is busy, with a click on its old
+// button queued behind it: the click must not reach the counter that took
+// its slot (the queue drops events of elements that are gone).
+const old = counter('100');
+let replacement;
+old.addEventListener('change', () => {
+  if (replacement) return;
+  const stale = button(old, 'increment');
+  old.remove();
+  replacement = counter('200');
+  stale.click();
+});
+button(old, 'increment').click();
+check('a click from a removed counter reaches no other counter', label(replacement) === '200');
+
+// Thousands of elements added during one call wait in the queue; draining
+// it must not take a stack frame each.
+let many = [];
+const busyHost = counter('0');
+busyHost.addEventListener('change', () => {
+  if (many.length) return;
+  for (let i = 0; i < 20000; i++) many.push(counter('1'));
+});
+let drained = true;
+try { button(busyHost, 'increment').click(); } catch { drained = false; }
+check('20,000 connects queued in one call drain without a stack overflow', drained && label(many[0]) === '1');
+many.forEach(e => e.remove());
+many = [];
+
+// An element removed while zero_connected runs (here when the module reads
+// its start attribute) is disconnected as soon as the call returns.
+const leaving = document.createElement('zero-counter');
+leaving.getAttribute = function (name) {
+  this.remove();
+  return HTMLElement.prototype.getAttribute.call(this, name);
+};
+document.body.append(leaving);
+check('removed during its connect: disconnected after it',
+  leaving.zeroInstance === undefined && leaving.shadowRoot.children.length === 0);
+
 // MaxCounters is 64: elements that come and go must give their slots back.
 let fresh = 0;
 for (let i = 0; i < 200; i++) {

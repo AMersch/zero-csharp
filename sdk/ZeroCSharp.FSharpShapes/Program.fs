@@ -43,9 +43,25 @@ let fullyQualified = FSharpDisplayContext.Empty
 let rec strip (t: FSharpType) =
     if t.IsAbbreviation then strip t.AbbreviatedType else t
 
+/// A name as F# source writes it: ``type`` for a keyword, ``a b`` for one
+/// that isn't an identifier, as it is otherwise (already-quoted names too).
 let escape (name: string) =
-    if name |> Seq.forall (fun c -> Char.IsLetterOrDigit c || c = '_') && not (Char.IsDigit name[0]) then name
-    else "``" + name + "``"
+    FSharp.Compiler.Syntax.PrettyNaming.NormalizeIdentifierBackticks name
+
+/// Whether code outside the assembly can't see the entity: it, or a module
+/// or type it is declared in, isn't public.
+let rec hidden (e: FSharpEntity) =
+    not e.Accessibility.IsPublic
+    || (match e.DeclaringEntity with
+        | Some outer -> hidden outer
+        | None -> false)
+
+/// Whether a type names a hidden entity anywhere (Tree list, when Tree is
+/// internal): its shape must be internal too, or F# refuses it (FS0410).
+let rec hiddenType (t: FSharpType) =
+    let t = strip t
+    (t.HasTypeDefinition && hidden t.TypeDefinition)
+    || (t.GenericArguments |> Seq.exists hiddenType)
 
 /// The type as F# source can name it, fully qualified. FCS's own Format
 /// writes an array as `Microsoft.FSharp.Core.[]<int>`, which F# can't read.
@@ -155,7 +171,7 @@ type Writer(errorAt: string -> unit) =
         else
             let binder = parts |> List.map snd |> String.concat ", "
             let binder = if t.IsStructTupleType then $"struct ({binder})" else binder
-            this.Add(name, key, false,
+            this.Add(name, key, hiddenType t,
                 [ $"let {binder} = value"
                   $"visitor.BeginSequence {items.Length}"
                   yield! parts |> List.map (fun (shape, v) -> $"visitor.Item({shape.Value v})")
@@ -170,7 +186,7 @@ type Writer(errorAt: string -> unit) =
             let itemName = "item"
             let some, none = if valueOption then "ValueSome", "ValueNone" else "Some", "None"
             // accept, not a cast to IShape: that call would be a generic virtual one.
-            this.Add(name, key, false,
+            this.Add(name, key, hiddenType item,
                 [ "match value with"
                   $"| {some} item -> accept ({inner itemName}, &visitor)"
                   $"| {none} -> visitor.Null()" ])
@@ -210,7 +226,7 @@ type Writer(errorAt: string -> unit) =
                 else
                     [ $"for i in 0 .. {count} - 1 do"
                       $"    visitor.Item({at})" ]
-            this.Add(name, key, false,
+            this.Add(name, key, hiddenType item,
                 nullable true
                     [ $"visitor.BeginSequence({count})"
                       yield! loop
@@ -218,7 +234,7 @@ type Writer(errorAt: string -> unit) =
 
     member private this.Declared(def: FSharpEntity) =
         this.Files.Add(Path.GetFullPath def.DeclarationLocation.FileName) |> ignore
-        not def.Accessibility.IsPublic
+        hidden def
 
     member private this.Enum(def: FSharpEntity, key) =
         let name = this.Fresh(def.DisplayName |> String.filter Char.IsLetterOrDigit)

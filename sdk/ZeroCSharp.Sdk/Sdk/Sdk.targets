@@ -276,14 +276,18 @@
     the F# compiler service before fsc does, writes the shapes of its
     [<Shape>] types to obj/.../zero-shapes/Shapes.g.fs, and says where that
     file goes: after the last file declaring a type it walks, so the files
-    after it can use the shapes. Only for projects with a file that mentions
-    [<Shape, and on every target, .NET included.
+    after it can use the shapes. Only for projects with a file whose
+    attributes name Shape, and on every target, .NET included.
   -->
   <Target Name="ZeroFSharpShapes" BeforeTargets="CoreCompile" DependsOnTargets="ResolveAssemblyReferences"
           Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroFSharpShapes)' != 'false'">
     <ItemGroup>
       <_ZeroShapeSource Include="@(CompileBefore);@(Compile);@(CompileAfter)" />
-      <_ZeroShapeMarked Include="@(_ZeroShapeSource)" Condition="$([System.IO.File]::ReadAllText('%(_ZeroShapeSource.FullPath)').Contains('[&lt;Shape'))" />
+      <!-- An attribute list naming Shape in any order, spacing or
+           qualification ([<Struct; Shape>], [< TypeShapes.Shape >]); a file
+           that only seems to costs a run that finds no [<Shape>] type. -->
+      <_ZeroShapeMarked Include="@(_ZeroShapeSource)"
+                        Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(_ZeroShapeSource.FullPath)')), '\[&lt;[^\]]*?\bShape(Attribute)?\b'))" />
     </ItemGroup>
     <PropertyGroup Condition="'@(_ZeroShapeMarked)' != ''">
       <_ZeroShapesDir>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'zero-shapes'))</_ZeroShapesDir>

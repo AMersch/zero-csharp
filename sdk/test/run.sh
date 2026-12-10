@@ -3357,6 +3357,14 @@ test_fsharp_generated_shapes() {
     if ! grep -q "error ZERO027: DrawingShape is generated after Types.fs" "$LOG"; then
         fail "$name" "no ZERO027 for a shape used before Shapes.g.fs: $(grep -m3 error "$LOG")"; return
     fi
+    # [<Shape>] spelled another way still runs the tool (the SDK only runs
+    # it for files whose attributes name Shape).
+    sed 's/\[<Shape>\]/[< TypeShapes.Shape >]/' "$WORK/fsshapesgen-Types.fs" > "$dir/Types.fs"
+    if ! run_in "$dir" fsshapesgen-spelled build; then
+        cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+        fail "$name" "[< TypeShapes.Shape >] didn't build: $(grep -m3 error "$LOG")"; return
+    fi
+    cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
     if [ "$HOST_OS" != Windows ] && has_dotnet_11; then
         if ! run_in "$dir" fsshapesgen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
         LOG=$WORK/fsshapesgen-dotnet.txt

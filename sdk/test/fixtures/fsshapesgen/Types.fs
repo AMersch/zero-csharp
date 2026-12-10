@@ -50,4 +50,10 @@ type Drawing = { Title: string; Layers: Layer list }
 
 module Inner =
     [<Shape>]
-    type internal Note = { Text: string; Done: bool }
+    type internal Note = { Text: string; Done: bool; ``type``: int }
+
+    // An internal type in a list: the list's shape is internal too.
+    [<Shape>]
+    type internal Tree =
+        | Leaf
+        | Branch of Tree list

@@ -16,7 +16,8 @@ let main _ =
 #if SMALL
     // The C64 (fsshapesgen.fsproj defines SMALL there): floats, 64-bit numbers
     // and the rest of Drawing don't fit in its memory together.
-    Shape.Line(NoteShape { Inner.Text = "buy"; Inner.Done = false })
+    Shape.Line(NoteShape { Inner.Text = "buy"; Inner.Done = false; Inner.``type`` = 1 })
+    Shape.Line(TreeShape(Inner.Branch [ Inner.Leaf; Inner.Branch [] ]))
     let same = Shape.Hash(SketchShape { sketch with Name = "lo" + "go" })
     let other = Shape.Hash(SketchShape { sketch with Figures = [] })
     let h = Shape.Hash(SketchShape sketch)
@@ -42,7 +43,8 @@ let main _ =
           Initial = 'x' }
     let drawing = { Title = "logo"; Layers = [ layer; { layer with Tint = None; Shade = enum 3; Size = ValueNone; Tags = null } ] }
     Shape.Line(DrawingShape drawing)
-    Shape.Line(NoteShape { Inner.Text = "buy"; Inner.Done = false })
+    Shape.Line(NoteShape { Inner.Text = "buy"; Inner.Done = false; Inner.``type`` = 1 })
+    Shape.Line(TreeShape(Inner.Branch [ Inner.Leaf; Inner.Branch [] ]))
     let same = Shape.Hash(DrawingShape { drawing with Title = "lo" + "go" })
     let other = Shape.Hash(DrawingShape { drawing with Layers = [ layer ] })
     let h = Shape.Hash(DrawingShape drawing)

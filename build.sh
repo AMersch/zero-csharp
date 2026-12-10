@@ -215,18 +215,19 @@ ALL_SAMPLES=(
     XmlDocuments
     XmlSerialization
     KanbanRules
+    FirstPort
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
+# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions with Catch.Run,
 # which jumps back up the stack, which it can't do either. Https needs sockets. Leaks needs
 # the stack walk WebAssembly doesn't have. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
 # Modules for web pages rather than WASI programs: see build_wasm. A program
 # in a folder of its own under web/ is one too.
 WEB_SAMPLES=" ZeroCounter "
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults FirstPort "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -398,7 +399,7 @@ CX16_SAMPLES=(
 # buses, second core, PIO, DMA and USB, and Power for sleeping with the
 # clocks stopped: Pico 2 only, and run only on the chip: test.sh leaves
 # them out), and PicoHardware (the examples of
-# docs/how-to/use-pico2-hardware.md, also only on the chip), and Oled (an
+# docs/how-to/platforms/use-pico2-hardware.md, also only on the chip), and Oled (an
 # SSD1306 screen on I2C, only on the chip). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
@@ -804,7 +805,7 @@ sample_sources() {
 }
 
 # A sample's own C and assembly, as an SDK project's ZeroNativeSource items
-# (docs/how-to/write-c-and-assembly.md): samples/native/<Sample>/, a file for
+# (docs/how-to/libraries/write-c-and-assembly.md): samples/native/<Sample>/, a file for
 # each processor, named *-6502.s (the C64 and the X16) or *-arm.S (the
 # Cortex-M boards), .c, .s or .S. The builds that compile one turn on the
 # sample's feature switch; the others run its C#.

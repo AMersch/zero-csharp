@@ -789,6 +789,40 @@ static int in_backtrace(void)
     return 0;
 }
 
+// The threads inside a fault filter (fault_filter, or zerocore's through
+// ZeroAddFaultFilter), one per slot, 0 in a free one: zerocore's
+// CatchFrames.Fail asks (ZeroInFaultHandler) and makes no exception there,
+// where its HeapAlloc could be in the middle of the one the fault stopped.
+// No thread-local slot: TlsGetValue is fine here, but making one isn't.
+// With every slot taken the thread isn't recorded, and Fail makes its
+// exception as it did before.
+#define HANDLER_SLOTS 64
+static volatile u32 handler_threads[HANDLER_SLOTS];
+
+static int enter_handler(void)
+{
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__sync_bool_compare_and_swap(&handler_threads[i], 0, thread))
+            return i;
+    return -1;
+}
+
+static void leave_handler(int slot)
+{
+    if (slot >= 0)
+        __atomic_store_n(&handler_threads[slot], 0, __ATOMIC_RELEASE);
+}
+
+int ZeroInFaultHandler(void)
+{
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__atomic_load_n(&handler_threads[i], __ATOMIC_ACQUIRE) == thread)
+            return 1;
+    return 0;
+}
+
 static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
@@ -798,7 +832,9 @@ static int fault_filter(void *pointers)
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
+        int slot = enter_handler();
         handler(11, information, 0);
+        leave_handler(slot);
     }
     return 0; // EXCEPTION_CONTINUE_SEARCH
 }
@@ -852,9 +888,20 @@ void ZeroManagedCode(void **start, void **end)
     *end = (void *)managed_code_last;
 }
 
+static int (*zerocore_filter)(void *pointers);
+
+static int zerocore_filter_call(void *pointers)
+{
+    int slot = enter_handler();
+    int result = zerocore_filter(pointers);
+    leave_handler(slot);
+    return result;
+}
+
 void *ZeroAddFaultFilter(int (*filter)(void *pointers))
 {
-    return AddVectoredExceptionHandler(1, filter);
+    zerocore_filter = filter;
+    return AddVectoredExceptionHandler(1, zerocore_filter_call);
 }
 
 void ZeroRemoveFaultFilter(void *filter)

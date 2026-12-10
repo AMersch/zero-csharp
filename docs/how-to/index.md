@@ -112,10 +112,18 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Errors and checks](errors/index.html)
 
-- [Recover from errors](errors/recover-from-errors.html): `Catch.Run` gets back what a `throw` threw, and
-  closes the files and sockets left open, instead of the program ending.
-- [Debug a program](errors/debug-a-program.html): breakpoints and variables in VS Code with CodeLLDB or on the
-  command line, unoptimized Debug builds, and strings and spans shown as text.
+- [Recover from errors](errors/recover-from-errors.html): `Catch.Run` where .NET has `try`/`catch`: it
+  gets back what a `throw` threw, and closes the files and sockets left open, instead of the
+  program ending.
+- [Catch null references and faults](errors/catch-null-references.html): a null dereference or a division
+  by zero comes back to `Catch.Run` as .NET's exception, and where it can't.
+- [Debug a program](errors/debug-a-program.html): breakpoints and variables in VS Code with CodeLLDB or on
+  the command line, the checks Debug builds turn on, crash traces, and profiling.
+- [Let the build check your code](errors/check-at-build-time.html): the SDK's warnings for a static filled
+  on first use (ZERO025), a handler that allocates or waits (ZERO027) and an arena shared between
+  threads (ZERO028).
+- [State and prove contracts](errors/prove-with-contracts.html): `System.Diagnostics.Contracts` as in .NET,
+  and the repository's Z3 prover, which looks for an input that breaks them.
 
 ## [Speed and math](speed/index.html)
 

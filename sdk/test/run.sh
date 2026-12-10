@@ -31,14 +31,19 @@ RELEASE_VERSION=$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sd
 if [ -n "${ZERO_NO_PACK:-}" ]; then
     VERSION=$(ls "$FEED"/ZeroCSharp.Sdk.*.nupkg 2>/dev/null | head -1 | sed 's|.*/ZeroCSharp\.Sdk\.\(.*\)\.nupkg$|\1|')
     [ -n "$VERSION" ] || { echo "ZERO_NO_PACK=1, but $FEED has no ZeroCSharp.Sdk package"; exit 1; }
-    # A feed of the release's version (a plain sdk/pack.sh) would put this
-    # branch's build in the cache in the release's place: CI's own only.
-    if [ "$VERSION" = "$RELEASE_VERSION" ] && [ -z "${GITHUB_ACTIONS:-}" ] && [ -z "${ZERO_RELEASE_VERSION_OK:-}" ]; then
-        echo "ZERO_NO_PACK=1 with a feed packed as the release's version, $VERSION: restoring it would replace"
-        echo "the release in this machine's NuGet cache. Pack with sdk/test/run.sh (or ZERO_SDK_VERSION=$VERSION-test.1"
-        echo "sdk/pack.sh); ZERO_RELEASE_VERSION_OK=1 if this machine's cache doesn't matter (a container)."
-        exit 1
-    fi
+    # A feed of any other version than a test-only one (a plain sdk/pack.sh,
+    # this release's or an older branch's) would put a branch's build in the
+    # cache in a release's place: CI's own feed only.
+    case "$VERSION" in
+        *-test.*) ;;
+        *)
+            if [ -z "${GITHUB_ACTIONS:-}" ] && [ -z "${ZERO_RELEASE_VERSION_OK:-}" ]; then
+                echo "ZERO_NO_PACK=1 with a feed packed as $VERSION, not a test-only version: restoring it would replace"
+                echo "release $VERSION in this machine's NuGet cache. Pack with sdk/test/run.sh (or ZERO_SDK_VERSION=$VERSION-test.1"
+                echo "sdk/pack.sh); ZERO_RELEASE_VERSION_OK=1 if this machine's cache doesn't matter (a container)."
+                exit 1
+            fi ;;
+    esac
 else
     VERSION=$RELEASE_VERSION-test.w$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)
     export ZERO_SDK_VERSION=$VERSION

@@ -1,21 +1,10 @@
 # Statics zerocore and lib/ fill outside a static constructor, without
-# ObjectAllocator.Lasting(), that are safe anyway. One per line:
-#   Type::Method -> Type::field # why it is safe
+# ObjectAllocator.Lasting(), that are safe anyway, or known bugs. One per line:
+#   Type::Method -> Type::field # why it is safe, or "bug: ..., fix pending"
 # scripts/static-stores/check.sh fails on a store not listed here, and on a
 # line here that no longer matches a store. See Program.cs.
+#
+# A store that is fine goes in the source instead, on the field:
+#   [ScopeSafe("why", nameof(Method))]
+# naming each method that may store to it (Program.cs).
 
-System.Runtime.CompilerServices.AsyncMethods::Dispatch -> System.Runtime.CompilerServices.AsyncMethods::t_readyHead # the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs
-System.Runtime.CompilerServices.AsyncMethods::Dispatch -> System.Runtime.CompilerServices.AsyncMethods::t_yieldedHead # the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs
-System.Runtime.CompilerServices.AsyncMethods::Dispatch -> System.Runtime.CompilerServices.AsyncMethods::t_yieldedTail # the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs
-System.Runtime.CompilerServices.AsyncMethods::Ready -> System.Runtime.CompilerServices.AsyncMethods::t_readyHead # the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs
-System.Runtime.CompilerServices.AsyncMethods::Ready -> System.Runtime.CompilerServices.AsyncMethods::t_readyTail # the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs
-System.Runtime.CompilerServices.AsyncMethods::Suspend -> System.Runtime.CompilerServices.AsyncMethods::t_yieldedHead # the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs
-System.Runtime.CompilerServices.AsyncMethods::Suspend -> System.Runtime.CompilerServices.AsyncMethods::t_yieldedTail # the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs
-System.Threading.Tasks.DelayTimer::Schedule -> System.Threading.Tasks.DelayTimer::t_first # this thread's list of pending Task.Delay timers: work the program started, which must finish inside the object scope that made it, as above; it empties as the timers fire
-System.Threading.Tasks.DelayTimer::Schedule -> System.Threading.Tasks.DelayTimer::t_last # this thread's list of pending Task.Delay timers: work the program started, which must finish inside the object scope that made it, as above; it empties as the timers fire
-System.Threading.Tasks.DelayTimer::Unlink -> System.Threading.Tasks.DelayTimer::t_first # this thread's list of pending Task.Delay timers: work the program started, which must finish inside the object scope that made it, as above; it empties as the timers fire
-System.Threading.Tasks.DelayTimer::Unlink -> System.Threading.Tasks.DelayTimer::t_last # this thread's list of pending Task.Delay timers: work the program started, which must finish inside the object scope that made it, as above; it empties as the timers fire
-System.Globalization.CultureInfo::set_DefaultThreadCurrentCulture -> System.Globalization.CultureInfo::s_defaultThread # the program's own culture object, passed in: the program decides where it lives, as with any value it stores
-System.Globalization.CultureInfo::set_DefaultThreadCurrentUICulture -> System.Globalization.CultureInfo::s_defaultThreadUI # the program's own culture object, passed in: the program decides where it lives, as with any value it stores
-System.Xml.Serialization.XmlSerializerRegistry::Add -> System.Xml.Serialization.XmlSerializerRegistry::s_first # XmlSerializer's generated code (sdk/ZeroCSharp.Xml) registers its serializers from a [ModuleInitializer], before Main, when no object scope can be open yet: what it registers lives as long as the program
-System.Console::SetError -> System.Console::s_error # the program's own writer, passed in: the program decides where it lives, as with any value it stores

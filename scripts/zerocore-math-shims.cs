@@ -56,3 +56,29 @@ namespace System
     {
     }
 }
+
+// Math.Abs and Math.Clamp throw through zerocore's ThrowHelpers: here, the
+// exception .NET throws, as with a Catch.Run around (see zerocore-shims.cs,
+// which harnesses that compile more of zerocore take instead of this file).
+namespace Internal.Runtime.CompilerHelpers
+{
+    internal enum RuntimeFailure
+    {
+        Overflow,
+        Argument,
+        ArgumentOutOfRange,
+    }
+
+    internal static class ThrowHelpers
+    {
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void Fail(RuntimeFailure failure, string line) => throw failure switch
+        {
+            RuntimeFailure.Overflow => new System.OverflowException(line),
+            RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
+            _ => new System.ArgumentException(line),
+        };
+
+        internal static void ThrowOverflowException() => Fail(RuntimeFailure.Overflow, "OverflowException");
+    }
+}

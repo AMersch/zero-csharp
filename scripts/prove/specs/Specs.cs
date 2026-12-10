@@ -216,11 +216,12 @@ static class Specs
     [Prove]
     static bool TryWriteInt32BigEndian(Span<byte> s, int v)
     {
-        byte first = s.Length > 0 ? s[0] : (byte)0;
+        byte b0 = s.Length > 0 ? s[0] : (byte)0, b1 = s.Length > 1 ? s[1] : (byte)0, b2 = s.Length > 2 ? s[2] : (byte)0;
         bool ok = BinaryPrimitives.TryWriteInt32BigEndian(s, v);
         if (ok != (s.Length >= 4))
             return false;
-        return ok ? BigEndian32(s) == v : s.Length == 0 || s[0] == first;
+        return ok ? BigEndian32(s) == v
+            : (s.Length < 1 || s[0] == b0) && (s.Length < 2 || s[1] == b1) && (s.Length < 3 || s[2] == b2);
     }
 
     [ProveFails("calls FailFast")]
@@ -240,14 +241,21 @@ static class Specs
         return true;
     }
 
-    // A slice's start wraps like other ref arithmetic: on a 32-bit target,
-    // 2^30 ints into a span is 2^32 bytes, the same address.
+    // A span over native memory can be 2 GB or more on a 32-bit target...
+    [ProveFails("returns false")]
+    static bool SpansReach2GB(Span<int> s) => s.Length < (1 << 29);
+
+    // ...but never past the address space.
     [Prove]
-    static bool SliceWrapsOn32Bit(Span<int> s)
+    static bool SpanFitsTheAddressSpace(Span<int> s) => sizeof(nint) == 8 || s.Length < (1 << 30);
+
+    // Two indexes of one span are two addresses, on 32-bit targets too: no
+    // span is so big that its offsets wrap around.
+    [Prove]
+    static bool IndexesDontAlias(Span<int> s, int i, int j)
     {
-        Prove.Assume(s.Length > 1 << 30);
-        bool same = Unsafe.AreSame(ref s.Slice(1 << 30)[0], ref s[0]);
-        return same == (sizeof(nint) == 4);
+        Prove.Assume(i >= 0 && i < j && j < s.Length);
+        return !Unsafe.AreSame(ref s[i], ref s[j]);
     }
 
     // default(Span<T>) set through the local's address (ldloca, initobj).
@@ -270,7 +278,7 @@ static class Specs
 
     // A planted mistake: big-endian isn't little-endian (the counterexample
     // shows the bytes, so the check sees the span's contents).
-    [ProveFails]
+    [ProveFails("returns false")]
     static bool BigEndianIsLittle(ReadOnlySpan<byte> s)
     {
         Prove.Assume(s.Length >= 4);
@@ -278,7 +286,7 @@ static class Specs
     }
 
     // A planted mistake: reading one byte past the end must be caught.
-    [ProveFails]
+    [ProveFails("reads outside its memory")]
     static bool ReadsPastTheEnd(ReadOnlySpan<byte> s)
     {
         Prove.Assume(s.Length >= 1);

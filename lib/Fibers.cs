@@ -215,6 +215,9 @@ public static partial class Fiber
         public void* Catch;         // its innermost Catch.Run, while switched out
         public void* Claims;        // its held DebugChecks claims (Arena.SwapClaims), while switched out
         public void* Format;        // its F# printf buffer, while switched out
+#if !ZERO_DOTNET
+        public nint ConstructorWait; // the static constructor this fiber is waiting for
+#endif
         public int Id;
         public bool Done;
         public bool Woken;          // by a channel, as opposed to closed
@@ -283,6 +286,47 @@ public static partial class Fiber
     // (WebAssembly has none).
     internal static delegate*<void> s_yield;
 
+#if !ZERO_DOTNET
+    static nint* ConstructorWaitSlot()
+    {
+        unsafe
+        {
+            Scheduler* scheduler = t_scheduler;
+            Record* current = scheduler == null ? null : scheduler->Current;
+            return current == null ? null : &current->ConstructorWait;
+        }
+    }
+
+    static void WaitForInitialization()
+    {
+        // A continuation waiting here mustn't monopolize the dispatcher.
+        unsafe { LeaveDispatcher(t_scheduler->Current); }
+        Yield();
+    }
+
+    // For a Lazy<T> or a static constructor that another fiber is still
+    // making: what zerocore asks (see FiberExecution).
+    sealed class InitializationHooks : System.Runtime.FiberExecution.Hooks
+    {
+        internal static readonly InitializationHooks Instance = new InitializationHooks();
+
+        internal override unsafe nint* Current() => ConstructorWaitSlot();
+        internal override void Wait() => WaitForInitialization();
+    }
+#endif
+
+    // A microcontroller's interrupt mask, kept by each stack across a switch
+    // (zerocore's FiberExecution); nothing elsewhere.
+#if ZERO_DOTNET
+    static uint HoldInterrupts() => 0;
+    static void ReleaseInterrupts(uint mask) { }
+    static void StartInterrupts() { }
+#else
+    static uint HoldInterrupts() => System.Runtime.FiberExecution.HoldInterrupts();
+    static void ReleaseInterrupts(uint mask) => System.Runtime.FiberExecution.ReleaseInterrupts(mask);
+    static void StartInterrupts() => System.Runtime.FiberExecution.StartInterrupts();
+#endif
+
     static void LeaveDispatcher(Record* current)
     {
         if (current != t_dispatcher)
@@ -331,6 +375,9 @@ public static partial class Fiber
         unsafe
         {
             s_yield = &Yield;
+#if !ZERO_DOTNET
+            System.Runtime.FiberExecution.Install(InitializationHooks.Instance);
+#endif
             // SAFETY: the memory holds the record and the state at its top and
             // the stack below them; it's freed only once the fiber has ended
             // and the scheduler is back on its own stack.
@@ -466,7 +513,13 @@ public static partial class Fiber
                 s->Current = f;
                 s->Switches++;
                 long turnStart = Watching ? Clock.Monotonic : 0;
+                // Each stack keeps its own interrupt mask on a
+                // microcontroller (FiberExecution.HoldInterrupts): a fiber
+                // that yields inside a static constructor, which holds them
+                // off, doesn't hold them off for the others.
+                uint mask = HoldInterrupts();
                 ZeroFiberSwitch(&s->MainStack, f->StackPointer);
+                ReleaseInterrupts(mask);
                 s->Current = null;
                 // The async dispatcher's turn holds many steps: Dispatch
                 // checks each instead.
@@ -1016,7 +1069,9 @@ public static partial class Fiber
     // The current fiber stops until something puts it back in the run queue.
     static void SwitchToScheduler(Scheduler* s, Record* current)
     {
+        uint mask = HoldInterrupts();
         unsafe { ZeroFiberSwitch(&current->StackPointer, s->MainStack); } // SAFETY: Run's stack is waiting in its switch
+        ReleaseInterrupts(mask);
     }
 
     // Blocks the current fiber until Wake. Called by Channel with the fiber
@@ -1121,6 +1176,8 @@ public static partial class Fiber
         {
             // SAFETY: Spawn's record, alive until Run frees it after this switch.
             Record* f = (Record*)record;
+            // Run held interrupts off for the switch: this fiber starts with Run's mask.
+            StartInterrupts();
             f->Run.Run(f);
             f->Done = true;
             f->Body = null;
@@ -1130,6 +1187,7 @@ public static partial class Fiber
             f->Run = null; // frees its GC handle, as Body = null did
             ZeroFiberEnd(s->MainStack); // and this returns: the fiber's thread ends
 #else
+            HoldInterrupts(); // Run puts its own mask back
             ZeroFiberSwitch(&f->StackPointer, s->MainStack);
 #endif
         }

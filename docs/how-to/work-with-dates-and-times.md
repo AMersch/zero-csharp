@@ -194,4 +194,4 @@ PC's, which usually keeps local time, so there `UtcNow` is really local time.
 - **No parsing yet.** `Parse`, `TryParse` and `ParseExact` come next.
 
 `scripts/datetime-check/check-datetime.sh` compares all of this with .NET's over millions of values,
-in six time zones.
+in nine time zones.

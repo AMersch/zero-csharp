@@ -46,6 +46,8 @@ public static class Program
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
             Console.WriteLine("  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)");
+            Console.WriteLine("  culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)");
+            Console.WriteLine("  ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
             Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
@@ -63,6 +65,8 @@ public static class Program
             Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
             Console.WriteLine("  contract-requires    a Contract.Requires whose condition is false");
+            Console.WriteLine("  contract-assert      a Contract.Assert whose condition is false");
+            Console.WriteLine("  contract-assume      a Contract.Assume whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
             Console.WriteLine("  range-too-long       an array range that ends past the array");
             Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
@@ -86,6 +90,7 @@ public static class Program
             Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
             Console.WriteLine("  null-string-query    a query over a null string");
             Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
+            Console.WriteLine("  list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it");
             Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
             Console.WriteLine("  bad-base64           Convert.FromBase64String on text that isn't Base64");
             Console.WriteLine("  string-builder-range a StringBuilder.Remove past the end");
@@ -163,6 +168,8 @@ public static class Program
             case "lambda-in-scope": LambdaInScope(); break;
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
             case "cache-in-scope": CacheInScope(); break;
+            case "culture-in-scope": CultureInScope(); break;
+            case "ui-culture-in-scope": UICultureInScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
             case "copyout-after-close": CopyOutAfterClose(); break;
@@ -180,6 +187,8 @@ public static class Program
             case "union-no-case": UnionNoCase(); break;
             case "debug-assert": DebugAssert(Opaque(0)); break;
             case "contract-requires": ContractRequires(Opaque(0)); break;
+            case "contract-assert": ContractAssert(Opaque(0)); break;
+            case "contract-assume": ContractAssume(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
             case "range-too-long": RangeTooLong(Opaque(10)); break;
             case "array-variance-cast": Console.WriteLine(Boxed(new IEnumerable<string>[1]) is IEnumerable<object>[]); break;
@@ -226,6 +235,24 @@ public static class Program
                 // One Add: the list stays in its array of 4, so nothing is freed
                 // under the chunk; the check after the run sees the new Count.
                 grown.AsQuery().AsParallel().Where(x => { if (x == 1) grown.Add(x); return true; }).Count();
+                break;
+            case "list-parallel-moved":
+                List<int> moved = new() { 1, Opaque(2), 3 };
+                int movedSum = 0;
+                // The first item moves the list to a bigger array; the run goes
+                // on reading the old one, which the list keeps until it ends
+                // (List.StartRead), so the sum is the items' own: 6. Freed, as
+                // it once was, it could read anything (macOS: MallocScribble=1).
+                moved.AsQuery().AsParallel().Where(x =>
+                {
+                    if (x == 1)
+                        for (int i = 0; i < 100; i++)
+                            moved.Add(0);
+                    movedSum += x;
+                    if (x == 3)
+                        Console.WriteLine($"seen {movedSum}");
+                    return true;
+                }).Count();
                 break;
             case "dict-parallel-changed":
                 Dictionary<int, int> squares = new() { [1] = 1, [Opaque(2)] = 4 };
@@ -587,6 +614,34 @@ public static class Program
             Opaque(new int[4].Length);
     }
 
+    static void CultureInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "culture");
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            System.Globalization.CultureInfo.CurrentCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            System.Globalization.CultureInfo.CurrentCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+        unsafe { frame.Reset(); }
+    }
+
+    static void UICultureInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "UI culture");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            System.Globalization.CultureInfo.CurrentUICulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+    }
+
     static void DestroyInScope()
     {
         Arena frame = Arena.Create(1024, "frame");
@@ -766,6 +821,20 @@ public static class Program
     static int ContractRequires(int count)
     {
         System.Diagnostics.Contracts.Contract.Requires(count > 0, "the queue is empty");
+        return count;
+    }
+
+    // Assert and Assume carry two [Conditional]s (DEBUG, CONTRACTS_FULL): a
+    // call stays when either is defined.
+    static int ContractAssert(int count)
+    {
+        System.Diagnostics.Contracts.Contract.Assert(count > 0, "the queue is empty");
+        return count;
+    }
+
+    static int ContractAssume(int count)
+    {
+        System.Diagnostics.Contracts.Contract.Assume(count > 0, "the queue is empty");
         return count;
     }
 

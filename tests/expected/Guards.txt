@@ -19,6 +19,8 @@ Usage: Guards <case>, where the case is one of:
   lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)
   lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)
   cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)
+  culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)
+  ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)
   scope-not-created    AllocateObjectsHere on an arena that was never created
   destroy-in-scope     an arena destroyed inside its own object scope
   copyout-after-close  CopyOut on an object scope's variable after `using` closed it
@@ -36,6 +38,8 @@ Usage: Guards <case>, where the case is one of:
   union-no-case        a switch on a union that holds none of its cases
   debug-assert         a Debug.Assert whose condition is false
   contract-requires    a Contract.Requires whose condition is false
+  contract-assert      a Contract.Assert whose condition is false
+  contract-assume      a Contract.Assume whose condition is false
   debug-fail           a Debug.Fail
   range-too-long       an array range that ends past the array
   array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)
@@ -59,6 +63,7 @@ Usage: Guards <case>, where the case is one of:
   set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere
   null-string-query    a query over a null string
   list-parallel-grown  a List grown by a lambda of AsParallel over it
+  list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it
   dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it
   bad-base64           Convert.FromBase64String on text that isn't Base64
   string-builder-range a StringBuilder.Remove past the end

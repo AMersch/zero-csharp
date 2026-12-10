@@ -17,6 +17,14 @@ ok   and the Span of a torn Memory whose range is past its array
 ok   and a range past an array's end
 ok   a CopyTo into a shorter span throws ArgumentException
 ok   a range of a null array throws ArgumentNullException
+ok   string index past the end throws IndexOutOfRangeException
+ok   string index before the start throws IndexOutOfRangeException
+ok   Substring start past the end throws ArgumentOutOfRangeException
+ok   a reversed string range throws ArgumentOutOfRangeException
+ok   new string with a range on a null array throws ArgumentNullException
+ok   new string with an array range past the end throws ArgumentOutOfRangeException
+ok   new string with a negative count throws ArgumentOutOfRangeException
+ok   Index with a negative value throws ArgumentOutOfRangeException
 ok   Convert.FromHexString(null) throws ArgumentNullException
 ok   and so does Convert.FromBase64String(null)
 ok   and Environment.GetEnvironmentVariable(null)
@@ -66,6 +74,9 @@ ok   and so does Math.Abs of int.MinValue, as on .NET
 ok   and of long, short and sbyte MinValue
 ok   while MinValue + 1 gives MaxValue
 ok   a cast to the wrong type throws InvalidCastException
+ok   unboxing uint as int throws InvalidCastException
+ok   unboxing long as an int enum throws InvalidCastException
+ok   unboxing an array as int throws InvalidCastException
 ok   and none of them changed what they would have
 ok   a closed StringWriter throws ObjectDisposedException
 ok   and keeps its text
@@ -152,4 +163,12 @@ ok   string.CopyTo names a count past the end as .NET does
 ok   string.ToCharArray compares a negative start as uint, as .NET does
 ok   a throw inside string.Join comes back, and Join still works
 ok   an empty ToCharArray is the shared empty array
+ok   Contract.ForAll/Exists over nothing: true and false
+ok   Contract.ForAll/Exists answer over ranges and collections
+ok   Contract.ForAll/Exists stop at the first answer
+ok   Contract.Exists disposes the enumerator it stopped early
+ok   Contract.ForAll checks a reversed range before a null predicate, as .NET does
+ok   Contract.Exists names a null predicate
+ok   Contract.ForAll checks the collection first
+ok   Contract.Exists over a collection names a null predicate
 All checks passed.

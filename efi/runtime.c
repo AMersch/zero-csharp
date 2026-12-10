@@ -860,6 +860,13 @@ int ZeroBacktrace(void **frames, int max)
     return 0;
 }
 
+// The leak report's walk: none either, so it lists nothing.
+int ZeroFrameWalk(void **frames, int max)
+{
+    (void)frames; (void)max;
+    return 0;
+}
+
 void *ZeroImageStart(void) { return 0; }
 
 // For zerocore's Runtime/Faults.cs: no fault handlers here (and memory at

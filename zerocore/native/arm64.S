@@ -238,6 +238,41 @@ ZeroSystem:
 ZeroBacktrace:
     b       backtrace
 
+// ZeroFrameWalk(frames, max), for the leak report (zerocore's LeakReport),
+// which walks the stack on every allocation it lists: the same, fast. Every
+// arm64 function C# and zerocore are compiled into keeps a frame record, two
+// words, the caller's record and the return address, so following them
+// costs a load a frame (glibc's backtrace reads .eh_frame: 1.7 us for 12
+// frames). Called from C#, whose records lead up to main; the walk stops at
+// a record that isn't 16-byte aligned, isn't above the one before, is more
+// than 1 MB above it, or holds no return address. Linux and Android.
+    .global ZeroFrameWalk
+    .type ZeroFrameWalk, %function
+ZeroFrameWalk:
+    mov     w3, #0                  // count
+    cmp     w1, #0
+    b.le    2f
+    str     x30, [x0]               // the caller's own place first
+    mov     w3, #1
+    mov     x2, x29                 // the caller's record
+1:  cmp     w3, w1
+    b.ge    2f
+    tst     x2, #15
+    b.ne    2f
+    ldp     x4, x5, [x2]            // the next record, the return address
+    cbz     x5, 2f
+    str     x5, [x0, w3, uxtw #3]
+    add     w3, w3, #1
+    cmp     x4, x2
+    b.ls    2f
+    sub     x6, x4, x2
+    cmp     x6, #0x100000
+    b.hi    2f
+    mov     x2, x4
+    b       1b
+2:  mov     w0, w3
+    ret
+
     .hidden __ehdr_start
     .global ZeroImageStart
     .type ZeroImageStart, %function

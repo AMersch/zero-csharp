@@ -9,6 +9,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Contracts;
 using System.IO;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
@@ -280,6 +281,23 @@ public static class Program
         e = Catch.Run(static () => { Numbers[0] = NoNumbers()[0..1].Length; });
         Check(e is ArgumentNullException, "a range of a null array throws ArgumentNullException");
 
+        e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(3)]; });
+        Check(e is IndexOutOfRangeException, "string index past the end throws IndexOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(-1)]; });
+        Check(e is IndexOutOfRangeException, "string index before the start throws IndexOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = "abc".Substring(Opaque(4)).Length; });
+        Check(e is ArgumentOutOfRangeException, "Substring start past the end throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = "abc"[Opaque(2)..1].Length; });
+        Check(e is ArgumentOutOfRangeException, "a reversed string range throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = new string((char[])null, 0, 0).Length; });
+        Check(e is ArgumentNullException, "new string with a range on a null array throws ArgumentNullException");
+        e = Catch.Run(static () => { Numbers[0] = new string(new[] { 'a' }, Opaque(1), 1).Length; });
+        Check(e is ArgumentOutOfRangeException, "new string with an array range past the end throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = new string('a', Opaque(-1)).Length; });
+        Check(e is ArgumentOutOfRangeException, "new string with a negative count throws ArgumentOutOfRangeException");
+        e = Catch.Run(static () => { Numbers[0] = new Index(Opaque(-1)).Value; });
+        Check(e is ArgumentOutOfRangeException, "Index with a negative value throws ArgumentOutOfRangeException");
+
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });
         Check(e is ArgumentNullException, "Convert.FromHexString(null) throws ArgumentNullException");
@@ -417,6 +435,12 @@ public static class Program
             "while MinValue + 1 gives MaxValue");
         e = Catch.Run(static () => Words[0] = (string)Boxed(1));
         Check(e is InvalidCastException, "a cast to the wrong type throws InvalidCastException");
+        e = Catch.Run(static () => { Numbers[0] = (int)Boxed(1u); });
+        Check(e is InvalidCastException, "unboxing uint as int throws InvalidCastException");
+        e = Catch.Run(static () => { Numbers[0] = (int)(DayOfWeek)Boxed(1L); });
+        Check(e is InvalidCastException, "unboxing long as an int enum throws InvalidCastException");
+        e = Catch.Run(static () => { Numbers[0] = (int)Boxed(new int[1]); });
+        Check(e is InvalidCastException, "unboxing an array as int throws InvalidCastException");
         Check(Numbers[0] == 1 && Numbers[1] == 2 && Words[0] == "a", "and none of them changed what they would have");
 
         // A closed StringWriter refuses writes, as .NET's, and keeps its text.
@@ -1064,6 +1088,39 @@ public static class Program
         Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
             "an empty ToCharArray is the shared empty array");
 
+        // Contract.ForAll and Exists: results, stopping at the first answer,
+        // and the argument checks in .NET's order (a reversed range before a
+        // null predicate).
+        int asked = 0;
+        Check(Contract.ForAll(0, 0, _ => false) && !Contract.Exists(0, 0, _ => true)
+            && Contract.ForAll(Numbers, _ => false) == false && Contract.ForAll(NoItems(), _ => false)
+            && !Contract.Exists(NoItems(), _ => true),
+            "Contract.ForAll/Exists over nothing: true and false");
+        Check(Contract.ForAll(1, 4, i => i > 0) && !Contract.ForAll(1, 4, i => i != 2)
+            && Contract.Exists(1, 4, i => i == 3) && !Contract.Exists(1, 4, i => i == 4)
+            && Contract.ForAll(Numbers, n => n < 4) && Contract.Exists(Numbers, n => n == 2),
+            "Contract.ForAll/Exists answer over ranges and collections");
+        Check(!Contract.ForAll(0, 10, i => { asked++; return i < 2; }) && asked == 3
+            && Contract.Exists(0, 10, i => { asked++; return i == 1; }) && asked == 5,
+            "Contract.ForAll/Exists stop at the first answer");
+        s_partsLeft = false;
+        Check(Contract.Exists(Counted(), n => n == 1) && s_partsLeft,
+            "Contract.Exists disposes the enumerator it stopped early");
+        e = Catch.Run(() => Contract.ForAll(5, 1, null));
+        Check(e is ArgumentException and not ArgumentNullException
+            && e.Message == "fromInclusive must be less than or equal to toExclusive.",
+            "Contract.ForAll checks a reversed range before a null predicate, as .NET does");
+        e = Catch.Run(() => Contract.Exists(1, 1, null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'predicate')",
+            "Contract.Exists names a null predicate");
+        e = Catch.Run(() => Contract.ForAll<int>(null, null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'collection')",
+            "Contract.ForAll checks the collection first");
+        e = Catch.Run(() => Contract.Exists(Numbers, null));
+        Check(e is ArgumentNullException
+            && e.Message == "Value cannot be null. (Parameter 'predicate')",
+            "Contract.Exists over a collection names a null predicate");
+
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;
     }
@@ -1076,6 +1133,22 @@ public static class Program
         for (int i = 0; i < 100; i++)
             yield return "part";
         throw new IOException("enumerator failed");
+    }
+
+    static bool s_partsLeft;
+
+    // 0, 1, 2; notes when the caller leaves it (Dispose runs the finally).
+    static IEnumerable<int> Counted()
+    {
+        try
+        {
+            for (int i = 0; i < 3; i++)
+                yield return i;
+        }
+        finally
+        {
+            s_partsLeft = true;
+        }
     }
 
     static IEnumerable<string> ShortParts()

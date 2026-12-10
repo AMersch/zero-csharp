@@ -713,7 +713,9 @@ namespace System.Text.Json.Serialization.Metadata
     {
         private readonly JsonSerializerOptions _options;
         private readonly bool _insensitive;
+        [ScopeSafe("a JsonReadState lives for one Deserialize call, which makes it", nameof(Grow))]
         private string[] _names = new string[8];
+        [ScopeSafe("a JsonReadState lives for one Deserialize call, which makes it", nameof(Grow))]
         private int[] _indexes = new int[8];
         private int _depth;
 
@@ -807,7 +809,9 @@ namespace System.Text.Json.Serialization.Metadata
             return false;
         }
 
+        [ScopeSafe("a JsonReadState lives for one Deserialize call, which makes it", nameof(Defer))]
         private int[] _lateMembers;
+        [ScopeSafe("a JsonReadState lives for one Deserialize call, which makes it", nameof(Defer))]
         private int[] _lateStarts;
         private int _lateCount;
 

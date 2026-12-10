@@ -14,6 +14,17 @@ namespace System.Runtime
     }
 }
 
+// zerocore's [ScopeSafe] (System/Attributes.cs), read only by
+// scripts/static-stores; nothing reads it under .NET.
+namespace System.Runtime.CompilerServices
+{
+    [AttributeUsage(AttributeTargets.Field)]
+    internal sealed class ScopeSafeAttribute : Attribute
+    {
+        public ScopeSafeAttribute(string why, params string[] methods) { }
+    }
+}
+
 // zerocore's mark for structs whose Equals(object) keeps nothing
 // (System/Object.cs); nothing reads it under .NET.
 namespace System
@@ -66,8 +77,11 @@ namespace Internal.Runtime.CompilerHelpers
         {
             RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
             RuntimeFailure.ArgumentNull => new System.ArgumentNullException(null, line),
+            RuntimeFailure.Overflow => new System.OverflowException(line),
             _ => new System.ArgumentException(line),
         };
+
+        internal static void ThrowOverflowException() => Fail(RuntimeFailure.Overflow, "OverflowException");
     }
 }
 

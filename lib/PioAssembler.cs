@@ -91,6 +91,7 @@ namespace Rp2350
 
         int _sideSetCount, _origin = -1, _wrapTarget = -1, _wrap = -1;
         bool _sideSetOptional, _sideSetPindirs;
+        [ScopeSafe("the assembler is made for one Assemble call and Run belongs to that call; the code goes into the PioProgram it returns", nameof(Run))]
         ushort[]? _code;
 
         internal PioAssembler(string source) => _source = source;

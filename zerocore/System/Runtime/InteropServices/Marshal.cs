@@ -10,16 +10,39 @@ namespace System.Runtime.InteropServices
     // Other targets use NativeMemory for both.
     public static unsafe class Marshal
     {
-        // Running out is as for NativeMemory.Alloc.
-        public static nint AllocHGlobal(int cb) => AllocHGlobal((nint)cb);
+        // Running out is as for NativeMemory.Alloc. The methods that hand
+        // out blocks aren't inlined, and list them with the leak report at a
+        // fixed depth (Windows' LocalAlloc and COM blocks too): so its place
+        // for a block is where the program called them. Inlined as before
+        // on the -d WASM targets, which have no report.
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
+        public static nint AllocHGlobal(int cb) => HGlobal((nint)cb, 1);
 
-        public static nint AllocHGlobal(nint cb)
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
+        public static nint AllocHGlobal(nint cb) => HGlobal(cb, 1);
+
+        // AllocHGlobal's. above: for the leak report, the calls between the
+        // program and this (the public method's 1); this adds its own and
+        // those to the report's Add.
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
+        private static nint HGlobal(nint cb, int above)
         {
 #if LLP64
             if (OperatingSystem.IsWindows())
-                return CheckAllocation(WindowsNative.LocalAlloc(0, (nuint)cb)); // LMEM_FIXED
+            {
+                nint block = CheckAllocation(WindowsNative.LocalAlloc(0, (nuint)cb)); // LMEM_FIXED
+                if (LeakReport.Enabled)
+                    NativeMemory.Listed((void*)block, (nuint)cb, 2 + above); // Listed, this
+                return block;
+            }
 #endif
-            return (nint)NativeMemory.Alloc((nuint)cb);
+            return (nint)NativeMemory.AllocFor((nuint)cb, 3 + above); // Listed, AllocFor, this
         }
 
         public static void FreeHGlobal(nint hglobal)
@@ -29,6 +52,8 @@ namespace System.Runtime.InteropServices
 #if LLP64
             if (OperatingSystem.IsWindows())
             {
+                if (LeakReport.Enabled)
+                    LeakReport.Remove((void*)hglobal);
                 // .NET throws the error LocalFree gave; a block it refuses
                 // didn't come from LocalAlloc, a mistake that stops the program.
                 if (WindowsNative.LocalFree(hglobal) != 0)
@@ -39,27 +64,48 @@ namespace System.Runtime.InteropServices
             NativeMemory.Free((void*)hglobal);
         }
 
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint ReAllocHGlobal(nint pv, nint cb)
         {
 #if LLP64
             if (OperatingSystem.IsWindows())
             {
                 const uint LMEM_MOVEABLE = 2; // Allow a fixed block to move.
-                return pv == 0 ? AllocHGlobal(cb) :
-                    CheckAllocation(WindowsNative.LocalReAlloc(pv, (nuint)cb, LMEM_MOVEABLE));
+                if (pv == 0)
+                    return HGlobal(cb, 1);
+                nint moved = CheckAllocation(WindowsNative.LocalReAlloc(pv, (nuint)cb, LMEM_MOVEABLE));
+                if (LeakReport.Enabled)
+                    LeakReport.Move((void*)pv, (void*)moved, (nuint)cb);
+                return moved;
             }
 #endif
-            return (nint)NativeMemory.Realloc((void*)pv, (nuint)cb);
+            return (nint)NativeMemory.ReallocFor((void*)pv, (nuint)cb);
         }
 
         // As in .NET, zero-extend the 32-bit size.
-        public static nint AllocCoTaskMem(int cb)
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
+        public static nint AllocCoTaskMem(int cb) => CoTaskMem((nuint)(uint)cb, 1);
+
+        // AllocCoTaskMem's and StringToCoTaskMemUTF8's; above as HGlobal's.
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
+        private static nint CoTaskMem(nuint size, int above)
         {
 #if LLP64
             if (OperatingSystem.IsWindows())
-                return CheckAllocation(WindowsNative.CoTaskMemAlloc((nuint)(uint)cb));
+            {
+                nint block = CheckAllocation(WindowsNative.CoTaskMemAlloc(size));
+                if (LeakReport.Enabled)
+                    NativeMemory.Listed((void*)block, size, 2 + above); // Listed, this
+                return block;
+            }
 #endif
-            return (nint)NativeMemory.Alloc((nuint)(uint)cb);
+            return (nint)NativeMemory.AllocFor(size, 3 + above); // Listed, AllocFor, this
         }
 
         public static void FreeCoTaskMem(nint ptr)
@@ -69,6 +115,8 @@ namespace System.Runtime.InteropServices
 #if LLP64
             if (OperatingSystem.IsWindows())
             {
+                if (LeakReport.Enabled)
+                    LeakReport.Remove((void*)ptr);
                 WindowsNative.CoTaskMemFree(ptr);
                 return;
             }
@@ -82,13 +130,29 @@ namespace System.Runtime.InteropServices
         static bool IsNullOrWin32Atom(nint ptr) =>
             ptr == 0 || (OperatingSystem.IsWindows() && (nuint)ptr < 0x10000);
 
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint ReAllocCoTaskMem(nint pv, int cb)
         {
 #if LLP64
             if (OperatingSystem.IsWindows())
             {
                 nint result = WindowsNative.CoTaskMemRealloc(pv, (nuint)(uint)cb);
-                return cb == 0 ? result : CheckAllocation(result);
+                if (cb != 0)
+                    CheckAllocation(result);
+                if (LeakReport.Enabled)
+                {
+                    // For the leak report: freed (a size of 0), new (from
+                    // null: Listed and this, as in CoTaskMem), or moved.
+                    if (cb == 0 && pv != 0)
+                        LeakReport.Remove((void*)pv);
+                    else if (pv == 0 && result != 0)
+                        NativeMemory.Listed((void*)result, (nuint)(uint)cb, 2);
+                    else if (result != 0)
+                        LeakReport.Move((void*)pv, (void*)result, (nuint)(uint)cb);
+                }
+                return result;
             }
 #endif
             // Match CoTaskMemRealloc's free when shrinking an existing block to 0.
@@ -97,7 +161,7 @@ namespace System.Runtime.InteropServices
                 NativeMemory.Free((void*)pv);
                 return 0;
             }
-            return (nint)NativeMemory.Realloc((void*)pv, (nuint)(uint)cb);
+            return (nint)NativeMemory.ReallocFor((void*)pv, (nuint)(uint)cb);
         }
 
 #if LLP64
@@ -228,12 +292,17 @@ namespace System.Runtime.InteropServices
         }
 
         // A zero-terminated UTF-8 copy, for FreeCoTaskMem. Null gives 0.
+        // CoTaskMem directly, as AllocCoTaskMem does: the leak report's place
+        // for the block is then the program's call to this.
+#if !WASM
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#endif
         public static nint StringToCoTaskMemUTF8(string? s)
         {
             if (s == null)
                 return 0;
             int count = Text.Encoding.UTF8.GetByteCount(s);
-            byte* block = (byte*)AllocCoTaskMem(count + 1);
+            byte* block = (byte*)CoTaskMem((nuint)(uint)(count + 1), 1);
             fixed (char* chars = s)
                 Text.Encoding.UTF8.GetBytes(chars, s.Length, block, count);
             block[count] = 0;

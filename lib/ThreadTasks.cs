@@ -88,7 +88,9 @@ namespace System.Threading.Tasks
     // call runs as a Catch.Run, on whichever thread runs it.
     sealed class ThreadCall<TResult>(Func<TResult> function) : Task<TResult>, IThreadWork
     {
+        [ScopeSafe("the result of the function the program passed to RunOnThread, kept only until the awaiting caller takes it as the task's result", nameof(Run))]
         TResult _value = default!;
+        [ScopeSafe("Catch.Run makes the exception on the worker thread, which never sets an object allocator, so it is calloc'd and never freed; with no worker pool, Run runs inside the RunOnThread call that made the task, so it lands in the same scope as the task", nameof(Run))]
         Exception? _thrown;
 
         public void Run() => _thrown = Catch.Run(function, out _value);
@@ -106,6 +108,7 @@ namespace System.Threading.Tasks
 
     sealed class ThreadAction(Action action) : Task, IThreadWork
     {
+        [ScopeSafe("Catch.Run makes the exception on the worker thread, which never sets an object allocator, so it is calloc'd and never freed; with no worker pool, Run runs inside the RunOnThread call that made the task, so it lands in the same scope as the task", nameof(Run))]
         Exception? _thrown;
 
         public void Run() => _thrown = Catch.Run(action);
@@ -126,7 +129,7 @@ namespace System.Threading.Tasks
 // with a byte into the done pipe, which Fiber.Run polls (Fiber.IoWaiter).
 // One list per worker keeps every list single-taker, so the lock-free
 // lists need no more than a compare-and-swap.
-sealed class WorkerThreads : Fiber.IoWaiter
+sealed partial class WorkerThreads : Fiber.IoWaiter
 {
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);

@@ -1,3 +1,4 @@
+Cases::DictRefAfterLambda: CollectionsMarshal::GetValueRefOrAddDefault written through after Func`2::Invoke, a delegate
 Cases::KeptInField: CollectionsMarshal::AsSpan kept in field Items
 Cases::OutThenKey: CollectionsMarshal::AsSpan set through a ref or out, then IKey::Key on a type parameter ran before the return
 Cases::PassedIntoLambda: CollectionsMarshal::AsSpan passed into Cases::SumWith, which may run caller code (Cases::SumWith)

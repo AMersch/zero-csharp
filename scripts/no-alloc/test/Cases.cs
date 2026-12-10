@@ -84,6 +84,34 @@ public static class Cases
     }
     static void Spin() { while (true) s_count++; }
 
+    // Bad: the block ends in a throw, but the call before it may loop
+    // forever, so the allocation runs on the way to the loop.
+    [NoAlloc] public static void AllocatesBeforeLoopThenThrow(int x)
+    {
+        var a = new int[x];
+        if (x > 1)
+            s_count = a.Length;
+        Spin();
+        throw new InvalidOperationException();
+    }
+
+    // Bad: the blocks before the try only lead to a throw the method
+    // catches, and then it goes on.
+    [NoAlloc] public static int AllocatesBeforeCaughtThrow(int x)
+    {
+        s_gate = new object();
+        if (x > 1)
+            s_count = x;
+        try
+        {
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+            return 1;
+        }
+    }
+
     // Bad: the method catches its own throw and goes on.
     [NoAlloc] public static int AllocatesInCatchingTry(int x)
     {
@@ -91,6 +119,20 @@ public static class Cases
         {
             if (x > 0)
                 s_gate = new object();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+            return 1;
+        }
+    }
+
+    // Bad: the same in one block, the try's start being no block's.
+    [NoAlloc] public static int AllocatesJustBeforeCaughtThrow()
+    {
+        s_gate = new object();
+        try
+        {
             throw new InvalidOperationException();
         }
         catch (InvalidOperationException)

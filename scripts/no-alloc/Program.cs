@@ -278,6 +278,28 @@ sealed partial class NoAlloc
         return owner.TypeName(definition.BaseType) is not ("System.ValueType" or "System.Enum");
     }
 
+    // Whether a type is a struct or an enum, from its definition in any
+    // module; false when not found (not proven).
+    bool IsValueType(Module m, EntityHandle type)
+    {
+        if (type.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference))
+            return false;
+        string name = m.TypeName(type);
+        Module owner = m;
+        TypeDefinitionHandle handle;
+        if (type.Kind == HandleKind.TypeDefinition)
+            handle = (TypeDefinitionHandle)type;
+        else if (_world.Type(name) is var (tm, th))
+            (owner, handle) = (tm, th);
+        else
+            return false;
+        if (name is "System.ValueType" or "System.Enum")
+            return false;
+        TypeDefinition definition = owner.Reader.GetTypeDefinition(handle);
+        return (definition.Attributes & TypeAttributes.Interface) == 0 && !definition.BaseType.IsNil
+            && owner.TypeName(definition.BaseType) is "System.ValueType" or "System.Enum";
+    }
+
     // A fixed point: a method does it if it does directly, or a callee does.
     void Close(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, Func<Direct, string> direct, bool throws, Func<Direct, bool> takes = null)
     {
@@ -407,10 +429,11 @@ sealed partial class NoAlloc
                     // compare with null): the compiler folds the box away.
                     // Not `value is IFormattable f`, which keeps the box.
                     // unbox.any only to the boxed type or a value type: to
-                    // a class it is castclass and keeps the box (`(T)(object)x`
-                    // with T object).
+                    // a class, an interface, System.ValueType or System.Enum
+                    // it is castclass and keeps the box (`(T)(object)x` with
+                    // T object, `(IComparable)(object)x`).
                     bool Unboxes(Instruction unbox) => unbox.Op == 0xA5
-                        && (unbox.Token == i.Token || IsClass(m, MetadataTokens.EntityHandle(unbox.Token)) == false);
+                        && (unbox.Token == i.Token || IsValueType(m, MetadataTokens.EntityHandle(unbox.Token)));
                     if (n + 1 < il.Length && (Unboxes(il[n + 1])
                         || il[n + 1].Op == 0x75 && n + 2 < il.Length && (il[n + 2].Op is 0x2C or 0x2D or 0x39 or 0x3A
                             || Unboxes(il[n + 2])

@@ -27,10 +27,22 @@ struct ReadsList : ISeqPredicate<int>
 
 public sealed class Cases
 {
+    // A generic type's statics are named through member references.
+    static class Cache<T>
+    {
+        static ArenaList<int> s_list;
+
+        public static void ForAddsToGenericStatic()
+        {
+            Parallel.For(0, 100, 0, static (_, i) => s_list.Add(i));
+        }
+    }
+
     static Arena s_arena = Arena.Create(4096);
     static ArenaList<int> s_list = ArenaList<int>.Create(s_arena);
     [ThreadStatic] static ArenaList<int> t_list;
     ArenaList<int> _list;
+    Task _pending;
 
     // ---- RunOnThread: used again before the wait ----
 
@@ -138,6 +150,15 @@ public sealed class Cases
         lock (gate)
             list.Add(2);
         t.Wait();
+    }
+
+    public void PendingReplaced()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        _pending = Task.RunOnThread(() => { list.Add(1); });
+        _pending = Task.CompletedTask;
+        _pending.Wait(); // not the thread's task
+        list.Add(2);
     }
 
     // ---- RunOnThread: fine ----
@@ -344,7 +365,41 @@ public sealed class Cases
         });
     }
 
+    public static void ForCastsState()
+    {
+        var holder = new Holder { List = ArenaList<int>.Create(s_arena) };
+        Parallel.For(0, 100, (object)holder, static (s, i) => ((Holder)s).List.Add(i));
+    }
+
+    public static void ForArrayElement()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, new[] { list }, static (s, i) => s[0].Add(i));
+    }
+
     // ---- Parallel.For: fine ----
+
+    public static void ForSizeAsState()
+    {
+        Parallel.For(0, 100, (nuint)4096, static (size, i) =>
+        {
+            Arena own = Arena.Create(size);
+            own.Alloc(16);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
+
+    public static void ForReplacesState()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) =>
+        {
+            Arena own = Arena.Create(4096);
+            l = ArenaList<int>.Create(own);
+            l.Add(i);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
 
     public static void ForClonesIntoOwn()
     {

@@ -258,9 +258,32 @@ sealed class Capture
             MethodDefinition def = m.Reader.GetMethodDefinition(h);
             _instance = def.Attributes.HasFlag(System.Reflection.MethodAttributes.Static) is false;
             _ownType = m.FullName(def.GetDeclaringType());
+            _dataParams = DataParameters(m, def, _instance);
+        }
+
+        // Which arguments hold a number, a bool, a char or a string: a copy,
+        // never shared, even as a body's state (Parallel.For(0, n, size, ...)).
+        static bool[] DataParameters(Module m, MethodDefinition def, bool instance)
+        {
+            BlobReader blob = m.Reader.GetBlobReader(def.Signature);
+            SignatureHeader header = blob.ReadSignatureHeader();
+            if (header.IsGeneric)
+                blob.ReadCompressedInteger();
+            int count = blob.ReadCompressedInteger();
+            var data = new bool[count + (instance ? 1 : 0)];
+            SkipType(ref blob); // the return type
+            for (int p = 0; p < count; p++)
+            {
+                BlobReader peek = blob;
+                data[p + (instance ? 1 : 0)] = IsData(peek.ReadSignatureTypeCode());
+                SkipType(ref blob);
+            }
+            return data;
         }
 
         bool HandOffRun => _roots is null;
+        readonly bool[] _dataParams;
+        int _argBase; // arguments are kept in Locals from here: starg changes them
         public Dictionary<string, int> Offsets;
         public bool Statics;
         // A task kept in a field (an async method's state machine keeps its
@@ -270,9 +293,13 @@ sealed class Capture
 
         public void Go()
         {
+            _argBase = IlFlow.LocalCount(_m, _h);
+            var locals = Enumerable.Repeat(V.Plain, _argBase + _dataParams.Length).ToArray();
+            for (int k = 0; k < _dataParams.Length; k++)
+                locals[_argBase + k] = Arg(k);
             var start = new FlowState
             {
-                Locals = Enumerable.Repeat(V.Plain, IlFlow.LocalCount(_m, _h)).ToArray(),
+                Locals = locals,
                 Stack = new List<V>(),
                 Handed = new HashSet<Hand>(),
             };
@@ -300,11 +327,17 @@ sealed class Capture
 
         V Arg(int k)
         {
-            if (_roots is not null && _roots.TryGetValue(k, out string name))
+            if (_roots is not null && _roots.TryGetValue(k, out string name) && !(k < _dataParams.Length && _dataParams[k]))
                 return new V(VKind.Shared, Key: name);
             if (k == 0 && _instance)
                 return new V(VKind.Obj, Key: "this");
             return new V(VKind.Plain, Src: "arg:" + k);
+        }
+
+        V LoadArg(FlowState s, int k)
+        {
+            V v = _argBase + k < s.Locals.Length ? s.Locals[_argBase + k] : Arg(k);
+            return v.Kind == VKind.Plain ? new V(VKind.Plain, Src: "arg:" + k) : v;
         }
 
         V LoadLocal(FlowState s, int l)
@@ -342,10 +375,26 @@ sealed class Capture
             int op = i.Op;
             switch (op)
             {
-                case >= 0x02 and <= 0x05: Used(s, "arg:" + (op - 0x02)); s.Stack.Add(Arg(op - 0x02)); return true;     // ldarg.0-3
-                case 0x0E or 0xFE09: Used(s, "arg:" + i.Operand); s.Stack.Add(Arg(i.Operand)); return true;           // ldarg
-                case 0x0F or 0xFE0A: Used(s, "arg:" + i.Operand); s.Stack.Add(Arg(i.Operand)); return true;           // ldarga
-                case 0x10 or 0xFE0B: Pop(s); return true;                                                               // starg
+                case >= 0x02 and <= 0x05: Used(s, "arg:" + (op - 0x02)); s.Stack.Add(LoadArg(s, op - 0x02)); return true; // ldarg.0-3
+                case 0x0E or 0xFE09: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarg
+                case 0x0F or 0xFE0A: Used(s, "arg:" + i.Operand); s.Stack.Add(LoadArg(s, i.Operand)); return true;    // ldarga
+                case 0x10 or 0xFE0B:                                                                                    // starg
+                {
+                    V v = Pop(s);
+                    if (_argBase + i.Operand < s.Locals.Length)
+                        s.Locals[_argBase + i.Operand] = v with { Src = null };
+                    return true;
+                }
+                case 0x74 or 0x75 or 0xA5 or 0x79: return true;                                                         // castclass, isinst, unbox.any, unbox: the same object
+                case 0x9A or 0xA3 or 0x8F:                                                                              // ldelem.ref, ldelem, ldelema
+                {
+                    Pop(s);
+                    V array = Seen(s, Pop(s));
+                    // An element of a shared array is shared, unless it's data.
+                    bool data = op != 0x9A && _c.TypeIsData(_m, i.Token);
+                    s.Stack.Add(array.Kind == VKind.Shared && !data ? new V(VKind.Shared, Key: Path(array.Key, "[]")) : V.Plain);
+                    return true;
+                }
                 case >= 0x06 and <= 0x09: Used(s, "loc:" + (op - 0x06)); s.Stack.Add(LoadLocal(s, op - 0x06)); return true; // ldloc.0-3
                 case 0x11 or 0xFE0C: Used(s, "loc:" + i.Operand); s.Stack.Add(LoadLocal(s, i.Operand)); return true;  // ldloc
                 case 0x12 or 0xFE0D: Used(s, "loc:" + i.Operand); s.Stack.Add(new V(VKind.LocalAddress, Local: i.Operand)); return true; // ldloca
@@ -414,6 +463,8 @@ sealed class Capture
                         else
                             Lose(s, v);
                     }
+                    else if (HandOffRun && Seen(s, obj).Kind == VKind.Obj)
+                        _taskFields.Remove(Seen(s, obj).Key + "." + FieldName(i.Token)); // no longer that task
                     // A struct local with a shared value in a field is shared.
                     if (obj.Kind == VKind.LocalAddress && v.Kind == VKind.Shared && obj.Local < s.Locals.Length)
                         s.Locals[obj.Local] = v;
@@ -873,6 +924,19 @@ sealed class Capture
         return IsData(blob.ReadSignatureTypeCode());
     }
 
+    // Whether a type token names a number, bool, char or string (an array
+    // element's type).
+    public bool TypeIsData(Module m, int token)
+    {
+        EntityHandle handle = MetadataTokens.EntityHandle(token);
+        if (handle.Kind is not (HandleKind.TypeReference or HandleKind.TypeDefinition))
+            return false;
+        return m.TypeName(handle) is "System.Boolean" or "System.Char" or "System.SByte" or "System.Byte"
+            or "System.Int16" or "System.UInt16" or "System.Int32" or "System.UInt32" or "System.Int64"
+            or "System.UInt64" or "System.Single" or "System.Double" or "System.IntPtr" or "System.UIntPtr"
+            or "System.String";
+    }
+
     static bool IsData(SignatureTypeCode code) => code is SignatureTypeCode.Boolean or SignatureTypeCode.Char
         or SignatureTypeCode.SByte or SignatureTypeCode.Byte or SignatureTypeCode.Int16 or SignatureTypeCode.UInt16
         or SignatureTypeCode.Int32 or SignatureTypeCode.UInt32 or SignatureTypeCode.Int64 or SignatureTypeCode.UInt64
@@ -915,10 +979,10 @@ sealed class Capture
         if (_sharedStatics.TryGetValue((m, token), out string known))
             return known;
         string name = null;
-        EntityHandle handle = MetadataTokens.EntityHandle(token);
-        if (handle.Kind == HandleKind.FieldDefinition)
+        // A generic type's static is named through a member reference: its
+        // definition in this module, if it's there.
+        if (FieldOf(m, token) is { } f)
         {
-            FieldDefinition f = m.Reader.GetFieldDefinition((FieldDefinitionHandle)handle);
             bool threadStatic = false;
             foreach (CustomAttributeHandle ah in f.GetCustomAttributes())
             {

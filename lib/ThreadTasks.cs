@@ -372,7 +372,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     }
 
     // Arena.QueuedWork.s_threadCalls: a call of this thread's, not finished,
-    // whose task or delegate is in [start, end), memory about to be freed.
+    // whose task, delegate or the delegate's target is in [start, end), memory about to be freed.
     // (A lambda's closure is made with its delegate, so in the same scope.)
     static string CallsInto(byte* start, byte* end)
     {
@@ -386,7 +386,8 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
             {
                 IThreadWork work = job->Work;
                 if (System.Runtime.CompilerServices.AsyncMethods.Inside(work, start, end)
-                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee, start, end))
+                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee, start, end)
+                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee.Target, start, end))
                     return "a Task.RunOnThread call";
             }
         }

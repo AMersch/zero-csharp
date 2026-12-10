@@ -1614,7 +1614,7 @@ public partial struct Arena
                 if (work == null && start < end && QueuedWork.s_fileJobs != null)
                     work = QueuedWork.s_fileJobs(start, end);
                 if (work != null)
-                    Fail(state, name + ": " + work + " made inside an object scope hasn't finished, and its memory is about to be freed. Await it before the scope ends.");
+                    Fail(state, name + ": " + work + " hasn't finished, and memory it uses is about to be freed. Await it first.");
             }
         }
     }

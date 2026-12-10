@@ -19,7 +19,8 @@
 // `Tasks crossthread-fault` and `crossthread-tryfault` do with SetException
 // and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
 // pending as the object scope that made it ends (Arena.DebugChecks), as
-// `Tasks thread-call-in-scope` does a Task.RunOnThread call and `Tasks
+// `Tasks thread-call-in-scope` does a Task.RunOnThread call (and `Tasks
+// thread-target-in-scope` one on an object in the arena it resets) and `Tasks
 // file-in-scope` an async file operation (where there are threads): each must
 // end the program with a message. `Tasks forwarded` awaits faults
 // that Task.Run and WaitAsync passed on: nothing may be reported. test.sh
@@ -638,6 +639,28 @@ public static class Program
         }
     }
 
+    sealed class Spinner
+    {
+        internal int Milliseconds = 200;
+        internal int Run() => Spin(Milliseconds);
+    }
+
+    // A call on another thread whose delegate is made outside the arena but
+    // whose receiver is in it: resetting the arena would free the object
+    // the worker is using.
+    static void ThreadTargetInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(4096, "frame");
+        Spinner spinner;
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            spinner = new Spinner();
+        _ = System.Threading.Tasks.Task.RunOnThread(spinner.Run);
+        unsafe { frame.Reset(); } // SAFETY: the check under test stops it
+    }
+
     static async Task<int> Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "hog")
@@ -678,6 +701,11 @@ public static class Program
         if (args.Length > 0 && args[0] == "delay-in-scope")
         {
             DelayInScope();
+            return 0;
+        }
+        if (args.Length > 0 && args[0] == "thread-target-in-scope")
+        {
+            ThreadTargetInScope();
             return 0;
         }
         if (args.Length > 0 && args[0] is "thread-call-in-scope" or "file-in-scope")

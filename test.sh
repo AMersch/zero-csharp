@@ -1118,9 +1118,9 @@ run_all() {
     # method busy past Fiber.WatchdogMilliseconds must end the program with a
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope hasn't finished")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay hasn't finished")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread" "thread-call-in-scope|a Task.RunOnThread call made inside an object scope hasn't finished" "file-in-scope|an async file operation made inside an object scope hasn't finished") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread" "thread-call-in-scope|a Task.RunOnThread call hasn't finished" "thread-target-in-scope|a Task.RunOnThread call hasn't finished" "file-in-scope|an async file operation hasn't finished") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}

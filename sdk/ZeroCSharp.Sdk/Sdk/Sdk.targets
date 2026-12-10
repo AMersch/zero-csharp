@@ -1735,8 +1735,9 @@
     against all four at once, whatever its ZeroTarget: its code can end up in
     a program for any of them, and a program checks only its own code, not
     a library's; but a native library (NativeLib=Shared), built for one
-    target, against that target's. Not on .NET (ZeroTarget=dotnet): its
-    runtime isn't zerocore. Checked once per target: obj/ is shared, so the
+    target, against that target's. Not on .NET (_ZeroDotnet): its runtime
+    isn't zerocore. With ZeroTargets, in each target's own build, not the
+    one that starts them. Checked once per target: obj/ is shared, so the
     stamp is named for the target. ZeroHandlersCheck=false turns it off.
   -->
   <PropertyGroup>
@@ -1747,7 +1748,7 @@
     <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
   </PropertyGroup>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
-          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
+          Condition="'$(_ZeroDotnet)' != 'true' and '$(_ZeroBuildEachTarget)' != 'true' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
           Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries)" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />

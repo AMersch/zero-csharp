@@ -17,6 +17,9 @@
 #                        (the bflat packages name it; see build.sh --sdk-payload)
 #         ZERO_PAYLOAD_PREBUILT=1   use sdk/ZeroCSharp.Sdk/payload as it is (CI builds it
 #                        in another job, like sdk/trimmed/)
+#         ZERO_SDK_VERSION  pack as this version, not sdk/version.props's: sdk/test/run.sh
+#                        packs a test-only one, so its packages never take the place of a
+#                        release's in the machine's NuGet cache
 # Trimmed layouts are kept in sdk/trimmed/<rid> and redone only when a file
 # they copied, or the trimming script, changed (sdk/trim-host.sh).
 set -euo pipefail
@@ -24,7 +27,13 @@ cd "$(dirname "$0")/.."
 hosts=${ZERO_HOSTS:-linux-x64 linux-arm64 win-x64 osx-arm64}
 layouts=${ZERO_LAYOUTS:-../bflat/layouts}
 payload=sdk/ZeroCSharp.Sdk/payload
-version=$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)
+version=${ZERO_SDK_VERSION:-$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)}
+# Every package is packed as $version (the SDK's own version.props then says
+# so: ZeroCSharp.Sdk.csproj writes it).
+if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "Error: '$version' isn't a version (as 1.2.3 or 1.2.3-test.w4)." >&2
+    exit 1
+fi
 
 mkdir -p sdk/feed
 rm -f sdk/feed/ZeroCSharp.*.nupkg
@@ -40,10 +49,10 @@ for rid in $hosts; do
     trimmed=sdk/trimmed/$rid
     sdk/trim-host.sh "$rid" "$layouts" sdk/trimmed
     dotnet pack sdk/ZeroCSharp.Bflat/ZeroCSharp.Bflat.csproj -o sdk/feed -v:q -nologo \
-        -p:HostRid="$rid" -p:LayoutDir="$PWD/$trimmed" -p:BflatCommit="$bflat_commit"
+        -p:HostRid="$rid" -p:LayoutDir="$PWD/$trimmed" -p:BflatCommit="$bflat_commit" -p:ZeroSdkVersion="$version"
 done
 
-dotnet pack sdk/ZeroCSharp.Sdk/ZeroCSharp.Sdk.csproj -o sdk/feed -v:q -nologo
+dotnet pack sdk/ZeroCSharp.Sdk/ZeroCSharp.Sdk.csproj -o sdk/feed -v:q -nologo -p:ZeroSdkVersion="$version"
 
 # ZeroCSharp.Dotnet and ZeroCSharp.Dotnet.Net: lib/ built for .NET, which F#
 # projects on ZeroTarget=dotnet reference (dotnet/ZeroLib.FSharp and
@@ -51,8 +60,8 @@ dotnet pack sdk/ZeroCSharp.Sdk/ZeroCSharp.Sdk.csproj -o sdk/feed -v:q -nologo
 # net11.0, so they need the .NET SDK 11: without it they're left out (CI's
 # pack job checks they're there).
 if dotnet --list-sdks | grep -q '^11\.'; then
-    dotnet pack -c Release -v:q -nologo dotnet/ZeroLib.FSharp/ZeroLib.FSharp.fsproj -o sdk/feed
-    dotnet pack -c Release -v:q -nologo dotnet/ZeroLib.Net.FSharp/ZeroLib.Net.FSharp.fsproj -o sdk/feed
+    dotnet pack -c Release -v:q -nologo dotnet/ZeroLib.FSharp/ZeroLib.FSharp.fsproj -o sdk/feed -p:ZeroSdkVersion="$version"
+    dotnet pack -c Release -v:q -nologo dotnet/ZeroLib.Net.FSharp/ZeroLib.Net.FSharp.fsproj -o sdk/feed -p:ZeroSdkVersion="$version"
 else
     echo "Warning: no .NET SDK 11, so no ZeroCSharp.Dotnet(.Net): F# projects on ZeroTarget=dotnet won't restore from this feed." >&2
 fi
@@ -95,6 +104,6 @@ mkdir -p sdk/ZeroCSharp.Templates/obj/zerollama
 { cat sdk/ZeroCSharp.Templates/zerollama-header.txt; sed -n '/^using System;/,$p' samples/Llama.cs; } \
     > sdk/ZeroCSharp.Templates/obj/zerollama/Program.cs
 if [ -f sdk/ZeroCSharp.Templates/ZeroCSharp.Templates.csproj ]; then
-    dotnet pack sdk/ZeroCSharp.Templates/ZeroCSharp.Templates.csproj -o sdk/feed -v:q -nologo
+    dotnet pack sdk/ZeroCSharp.Templates/ZeroCSharp.Templates.csproj -o sdk/feed -v:q -nologo -p:ZeroSdkVersion="$version"
 fi
 ls -la sdk/feed

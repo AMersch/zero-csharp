@@ -1439,7 +1439,7 @@ EOF
 # traces. The baseline includes a list object, but not its freed backing arrays
 # or the arena's scoped array. Lasting() deliberately escapes that arena.
 test_allocation_report() {
-    local name="allocation report" dir exe map out base bytes count added mode status allocations frame
+    local name="allocation report" dir exe map out base bytes count added mode status allocations frame tables
     can_build "$name" || return
     dir=$(fixture allocationreport)
     exe=$(exe "$dir/bin/Release/$TFM/allocationreport")
@@ -1452,10 +1452,15 @@ test_allocation_report() {
     fi
     if ! run_in "$dir" allocationreport-on build -c Release -v:n -p:ZeroAllocationReport=true -p:StackTraceSupport=false -p:ZeroUnwindTables=false; then fail "$name" "opt-in build failed"; return; fi
     if [ ! -s "$map" ]; then fail "$name" "Release opt-in wrote no map"; return; fi
+    # The report walks the stack: through the unwind tables on x64, so they
+    # stay; through frame records on linux-arm64, so they go there.
+    tables=present
+    if [ "$HOST_RID" = linux-arm64 ]; then tables=absent; fi
     if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.AllocationReport=true' "$LOG" ||
        ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG" ||
-       grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then
-        fail "$name" "opt-in didn't preserve unwind tables independently of crash tracing"; return
+       { [ "$tables" = present ] && grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; } ||
+       { [ "$tables" = absent ] && ! grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; }; then
+        fail "$name" "opt-in didn't keep the unwind tables it needs (expected: $tables)"; return
     fi
     base=$("$exe" 0 2>&1 | tr -d '\r')
     bytes=$(sed -n 's/^never freed: \([0-9]*\) bytes in [0-9]* allocations$/\1/p' <<< "$base")

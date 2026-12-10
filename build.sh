@@ -694,10 +694,12 @@ fi
 
 # unwind_flags SAMPLE: a sample built without either diagnostic trace leaves out the
 # unwind tables too, 15 to 20% of a program: nothing else reads them
-# (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why).
+# (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why). On arm64 the traces
+# follow frame records instead (arm64.S's ZeroBacktrace), so every sample
+# leaves them out.
 unwind_flags() {
     local flags=" $(bflat_flags "$1" | tr '\n' ' ') "
-    if [ -z "${KEEP_SYMBOLS:-}" ] && [[ "$flags" == *" Zero.Diagnostics.CrashTrace=false "* ]] && [[ "$flags" != *" Zero.Diagnostics.AllocationReport=true "* ]]; then
+    if [ -z "${KEEP_SYMBOLS:-}" ] && { [ "$BFLAT_ARCH" = arm64 ] || { [[ "$flags" == *" Zero.Diagnostics.CrashTrace=false "* ]] && [[ "$flags" != *" Zero.Diagnostics.AllocationReport=true "* ]]; }; }; then
         echo --ldflags -T --ldflags sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld
     fi
 }

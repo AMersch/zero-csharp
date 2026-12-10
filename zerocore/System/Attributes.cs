@@ -394,6 +394,16 @@ namespace System.Runtime.InteropServices
 
     public sealed class SuppressGCTransitionAttribute : Attribute { }
 
+    // On WebAssembly, makes a [DllImport] an import of the module: the DLL's
+    // name becomes the import's module name and the entry point its name, to
+    // be filled in by whatever instantiates it (a page's JavaScript). Other
+    // targets ignore it, as .NET does.
+    [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+    public sealed class WasmImportLinkageAttribute : Attribute
+    {
+        public WasmImportLinkageAttribute() { }
+    }
+
     public enum StringMarshalling
     {
         Custom = 0,

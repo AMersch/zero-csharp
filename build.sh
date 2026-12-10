@@ -219,6 +219,9 @@ ALL_SAMPLES=(
 # which jumps back up the stack, which it can't do either. Https needs sockets. Leaks needs
 # the stack walk WebAssembly doesn't have. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
+# Modules for web pages rather than WASI programs: see build_wasm. A program
+# in a folder of its own under web/ is one too.
+WEB_SAMPLES=" ZeroCounter "
 NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
@@ -614,6 +617,19 @@ LIB=bin/BflatLib.dll
 NATIVE_FLAGS=(--no-reflection -i libc -i libm.so.6)
 
 check_sample() {
+    # Web samples build only as modules for a page (--wasm). A program in a
+    # folder of its own under web/ (see sample_sources, sample_refs) builds
+    # natively too, to be checked there first; only build_native and
+    # build_wasm know its references.
+    if [ "${TARGET:-}" = wasm ] && [[ "$WEB_SAMPLES" == *" $1 "* ]]; then
+        return 0
+    fi
+    if [ -d "web/$1" ]; then
+        case "${TARGET:-native}" in
+            native|wasm) return 0 ;;
+            *) echo "web/$1 builds only natively or with --wasm" >&2; return 1 ;;
+        esac
+    fi
     case " ${ALL_SAMPLES[*]} " in
         *" $1 "*) ;;
         *) echo "Unknown sample: $1 (known: ${ALL_SAMPLES[*]})" >&2; return 1 ;;
@@ -727,7 +743,24 @@ link_map() {
 # other flags.
 # Llama compiles its model and tokenizer in as byte literals, generated from
 # models/ into bin/gen/Stories260K.cs (scripts/llama-model-cs.sh).
+# A program's references beyond lib/: for one in web/<Name>/, the assemblies
+# its build put in bin/web/<Name>/ (F# it calls, with the FSharp.Core it was
+# compiled against, put there by the page's own build script).
+sample_refs() {
+    local ref
+    for ref in bin/web/"$1"/*.dll; do
+        [ -f "$ref" ] && echo "-r $ref"
+    done
+    return 0
+}
+
 sample_sources() {
+    # A web sample with a folder of its own (web/<Name>/): its C# files, and
+    # the assemblies in bin/web/<Name>/ (sample_refs).
+    if [ -d "web/$1" ]; then
+        echo web/"$1"/*.cs
+        return
+    fi
     if [ "$1" = TensorsAvx ]; then
         echo samples/Tensors.cs
         return
@@ -897,12 +930,12 @@ build_native() {
         echo "[bflat] $name -> bin/$name"
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
-            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name" --verbose 2>&1 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
-            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
                 "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
                 $(link_map "bin/$name") -o "bin/$name"
         fi
@@ -967,7 +1000,27 @@ build_wasm() {
     for name in "$@"; do
         echo "[wasm]  $name -> bin/wasm/$name.wasm"
         obj=bin/wasm/obj/$name
-        compile_bitcode "$name" "$obj" "$WASM_CORE"
+        # A module for a web page (web/zero-dom.js): its [UnmanagedCallersOnly]
+        # methods are compiled and exported for the page to call (ILC writes
+        # their names to exports.txt), and it is a WASI reactor
+        # (web/reactor.c), which stays loaded after Main returns.
+        local web=() entries=() saved_refs=("${LIB_REFS[@]}")
+        if [[ "$WEB_SAMPLES" == *" $name "* ]] || [ -d "web/$name" ]; then
+            entries=("--generateunmanagedentrypoints:$name" "--exportsfile:$obj/exports.txt" --export-unmanaged-entrypoints)
+            web=(-mexec-model=reactor web/reactor.c)
+        fi
+        # shellcheck disable=SC2207
+        LIB_REFS+=($(sample_refs "$name"))
+        compile_bitcode "$name" "$obj" "$WASM_CORE" -O "${entries[@]}"
+        LIB_REFS=("${saved_refs[@]}")
+        # The entry points the page calls, as ILC compiled them from the
+        # [UnmanagedCallersOnly(EntryPoint = ...)] attributes: one name a line.
+        if [ ${#entries[@]} -gt 0 ]; then
+            local export
+            while read -r export; do
+                [ -n "$export" ] && web+=("-Wl,--export=$export")
+            done < "$obj/exports.txt"
+        fi
 
         # A larger unroll budget than -O2's 150: the null check on every ref
         # into an array (#407) makes a loop look bigger than it is, so a loop
@@ -988,7 +1041,7 @@ build_wasm() {
         # --fatal-warnings: if wasm/runtime.c's signature for a function no longer
         # matches what NativeAOT-LLVM's code calls, wasm-ld only warns and links a
         # trap; this makes it a build error instead.
-        "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c -lm -o "bin/wasm/$name.wasm" \
+        "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c "${web[@]}" -lm -o "bin/wasm/$name.wasm" \
             -Wl,--no-stack-first -Wl,--global-base=1024 -Wl,-z,stack-size=1048576 \
             -Wl,--strip-all -Wl,--gc-sections -Wl,--fatal-warnings
     done

@@ -1245,8 +1245,29 @@ test_wasm() {
     run_all "WebAssembly" wasm check
     if command -v node > /dev/null; then
         run_all "WebAssembly in the docs site's browser page (under Node)" page check
+        test_web_component
     else
-        echo "(skipping the browser page: no node)"
+        echo "(skipping the browser page and web components: no node)"
+    fi
+}
+
+# <zero-counter>: a module for a page (WEB_SAMPLES in build.sh), not a
+# program, so it isn't in SAMPLES. tests/web-counter.mjs loads it through
+# web/zero-dom.js with a fake DOM and clicks its buttons.
+test_web_component() {
+    local out status=0
+    echo
+    echo "== WebAssembly web component (under Node)"
+    if ! ./build.sh --wasm ZeroCounter > /dev/null; then
+        echo "FAIL ZeroCounter: didn't build"; failures=$((failures + 1)); return
+    fi
+    out=$(node tests/web-counter.mjs bin/wasm/ZeroCounter.wasm 2>&1) || status=$?
+    if [ "$status" != 0 ] || [[ "$out" != *"All checks passed."* ]]; then
+        echo "FAIL ZeroCounter: exit code $status"
+        echo "$out" | grep -v '^ok' | tail -8 | sed 's/^/       /'
+        failures=$((failures + 1))
+    else
+        echo "ok   ZeroCounter (its own checks)"
     fi
 }
 

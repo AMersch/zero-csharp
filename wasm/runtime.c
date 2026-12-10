@@ -106,6 +106,19 @@ void *RhpReversePInvokeAndPushSparseVirtualUnwindFrame(void *frame, void *a, voi
 
 void RhpReversePInvokeReturnAndPopSparseVirtualUnwindFrame(void *frame) { (void)frame; }
 
+// The same, for an [UnmanagedCallersOnly] method the module exports (a web
+// page's module, web/zero-dom.js): the host calls it when Main has returned,
+// so the whole shadow stack is free. A call into the module while it is
+// running would get the same stack and overwrite the caller's frames; the
+// page's side queues such calls until the module returns.
+void *RhpReversePInvoke(int frame)
+{
+    (void)frame;
+    return shadow_stack;
+}
+
+void RhpReversePInvokeReturn(void *shadowStack) { (void)shadowStack; }
+
 // A method with a catch or fault block registers itself here, so the
 // exception dispatcher could find its handlers. `throw` never unwinds in zero
 // mode (it prints and aborts, in zerocore's RhpThrowEx), so nothing reads it.

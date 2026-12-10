@@ -88,7 +88,7 @@ def pages(only=()):
         yield from (Path(page).resolve() for page in only)
         return
     for section in SECTIONS:
-        yield from sorted((DOCS / section).glob('*.md'))
+        yield from sorted((DOCS / section).rglob('*.md'))
 
 
 def main():

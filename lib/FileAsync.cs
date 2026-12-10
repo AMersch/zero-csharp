@@ -269,10 +269,10 @@ sealed partial class FileThread : Fiber.IoWaiter
             for (Job* job = thread._outFirst; job != null; job = job->OutNext)
             {
                 if (System.Runtime.CompilerServices.AsyncMethods.Inside(job->Task, start, end))
-                    return "an async file read or write";
+                    return "an async file operation";
                 byte* buffer = (byte*)job->Buffer;
                 if (buffer != null && buffer < end && buffer + job->Length > start)
-                    return "an async file read or write";
+                    return "an async file operation";
             }
         }
         return null;

@@ -81,6 +81,7 @@ namespace System.Threading.Tasks
     {
         void Run();
         void Done();
+        Delegate Callee { get; } // what Run calls (Arena's checks)
     }
 
     // The worker writes only _value and _thrown; the task's own state is set
@@ -94,6 +95,8 @@ namespace System.Threading.Tasks
         Exception? _thrown;
 
         public void Run() => _thrown = Catch.Run(function, out _value);
+
+        public Delegate Callee => function;
 
         public void Done()
         {
@@ -112,6 +115,8 @@ namespace System.Threading.Tasks
         Exception? _thrown;
 
         public void Run() => _thrown = Catch.Run(action);
+
+        public Delegate Callee => action;
 
         public void Done()
         {
@@ -367,8 +372,8 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     }
 
     // Arena.QueuedWork.s_threadCalls: a call of this thread's, not finished,
-    // whose task (made by RunOnThread, so in the same object scope as the
-    // lambda it runs) is in [start, end), memory about to be freed.
+    // whose task or delegate is in [start, end), memory about to be freed.
+    // (A lambda's closure is made with its delegate, so in the same scope.)
     static string CallsInto(byte* start, byte* end)
     {
         WorkerThreads? pool = t_pool;
@@ -378,8 +383,12 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
         {
             // SAFETY: the list is this thread's; a job on it isn't freed yet.
             for (Job* job = pool._outFirst; job != null; job = job->OutNext)
-                if (System.Runtime.CompilerServices.AsyncMethods.Inside(job->Work, start, end))
+            {
+                IThreadWork work = job->Work;
+                if (System.Runtime.CompilerServices.AsyncMethods.Inside(work, start, end)
+                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee, start, end))
                     return "a Task.RunOnThread call";
+            }
         }
         return null;
     }

@@ -20,7 +20,7 @@
 // and TrySetException, and `Tasks delay-in-scope` leaves a Task.Delay
 // pending as the object scope that made it ends (Arena.DebugChecks), as
 // `Tasks thread-call-in-scope` does a Task.RunOnThread call and `Tasks
-// file-in-scope` an async file read (where there are threads): each must
+// file-in-scope` an async file operation (where there are threads): each must
 // end the program with a message. `Tasks forwarded` awaits faults
 // that Task.Run and WaitAsync passed on: nothing may be reported. test.sh
 // checks them.
@@ -618,9 +618,10 @@ public static class Program
     {
         // Its own file to read: the program's path can be gone (a rebuild
         // replaced it), and then the read fails before it starts. test.sh
-        // removes it after.
+        // removes it after; where it runs elsewhere (a device), Tasks' own
+        // run removes it, as it does after its FileStream checks.
         if (file)
-            File.WriteAllBytes("TASKSY.TMP", new byte[64 * 1024]);
+            File.WriteAllBytes("TASKSX.TMP", new byte[64 * 1024]);
         Arena.DebugChecks = true;
         Arena frame = Arena.Create(4096, "frame");
         Arena.ObjectScope objects;
@@ -631,7 +632,7 @@ public static class Program
             // be cached in a static field, which the check finds first.)
             int milliseconds = 200;
             if (file)
-                _ = File.ReadAllBytesAsync("TASKSY.TMP");
+                _ = File.ReadAllBytesAsync("TASKSX.TMP");
             else
                 _ = System.Threading.Tasks.Task.RunOnThread(() => Spin(milliseconds));
         }

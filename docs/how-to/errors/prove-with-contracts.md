@@ -176,8 +176,15 @@ by name.
 Each spec gets one line per native integer width it is proved for, 32 and 64 bits on the host:
 
 ```text
-ok   WriteInt32BigEndian (nint 64): proved [<ms> ms]
-FAIL <spec> (nint 32): <problem> at <method> IL_<offset> when <inputs> [<ms> ms]
+ok   WriteInt32BigEndian (nint 32): proved [458 ms]
+ok   WriteInt32BigEndian (nint 64): proved [41 ms]
+```
+
+Had the second spec above been marked `[Prove]` instead of `[ProveFails]`, its lines would name
+the failure and the inputs that cause it:
+
+```text
+FAIL WriteInt32BigEndianTooShort (nint 32): calls FailFast at System.Buffers.Binary.BinaryPrimitives::TooShort IL_0005 when v = 0 (0x0), s = 0 items [] [3426 ms]
 ```
 
 The problem is one of the list above in words ("returns false", "writes outside its memory",

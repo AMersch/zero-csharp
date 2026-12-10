@@ -236,7 +236,7 @@ runtime: use them on the same project built with `-p:ZeroTarget=dotnet`
 ([Build for .NET](../platforms/build-for-dotnet.html)), where the garbage collector, not arenas,
 manages the objects. For where the memory goes, rather than the time, `ZeroAllocationReport` lists
 the places that allocate the most and never free it
-([Find where scopes belong](../../concepts/memory.html#find-where-scopes-belong)).
+([Find where scopes belong](../memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap)).
 
 ## What to expect
 

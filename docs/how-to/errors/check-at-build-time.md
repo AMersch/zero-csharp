@@ -102,7 +102,7 @@ compiler caches in statics, which you can't move (`Arena.DebugChecks` finds thos
 runs). A store in a lambda, a local function, an `async` method, an F# closure or a `task { }`
 counts as the function it's written in. In F#, a module's `let mutable` and a type's
 `static let mutable` filled outside the module's or type's own initialization warn the same way.
-[Caches filled on first use](../../concepts/memory.html#caches-filled-on-first-use) explains the
+[Caches filled on first use](../memory/run-dotnet-code-in-an-arena.html#caches-filled-on-first-use) explains the
 memory side.
 
 ZERO025 is also an error code, for something unrelated: a `ZeroNativeSource` whose `Feature`

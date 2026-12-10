@@ -31,7 +31,7 @@ With zerocore, as `build.sh` builds it:
   numbers, dates, names and casing (Turkish i); others throw `CultureNotFoundException`. Formats of
   your own work, and `CurrentCulture` is per thread. Comparing and sorting with one of those
   cultures follows its language's order, as .NET does with ICU (see [Cultures](strings.html#cultures)
-  and [Sorting in a language's order](strings.html#sorting-in-a-languages-order)).
+  and [Sorting in a language's order](../how-to/text/use-cultures-and-sort-text.html#sorting-in-a-languages-order)).
 - **Dates and times**: `DateTime`, `DateTimeOffset`, `DateOnly`, `TimeOnly`, `TimeSpan`,
   `TimeZoneInfo`, `ISOWeek` and `Stopwatch`, with .NET's results, messages and formats; local time
   from the system's zone (see [Work with dates and times](../how-to/system/work-with-dates-and-times.html)).
@@ -47,10 +47,10 @@ With zerocore, as `build.sh` builds it:
 - **Threads**: [`Parallel.For`](../how-to/concurrency/run-in-parallel.html) runs a loop on every processor, with
   `Interlocked`, `Volatile` and [`lock`](../how-to/concurrency/run-in-parallel.html#lock-shared-data) (on any
   object, or a `System.Threading.Lock`) for shared state, and `[ThreadStatic]` fields for per-thread
-  state. [`Task.RunOnThread`](../how-to/concurrency/use-fibers.html#run-a-blocking-call-on-another-thread) runs a
+  state. [`Task.RunOnThread`](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread) runs a
   blocking call on another thread. There is no `Thread` class.
 - **`async` and `await`**, with `Task`, `ValueTask`, `CancellationToken` and `TimeProvider`, on
-  [fibers](../how-to/concurrency/use-fibers.html#use-async-and-await) rather than a thread pool. Sockets and files
+  [fibers](../how-to/concurrency/use-async-and-await.html) rather than a thread pool. Sockets and files
   have their async methods. A throw in an async method faults its task, and awaiting a faulted or
   canceled task throws, which ends the program unless a
   [`Catch.Run`](../how-to/errors/recover-from-errors.html#async-code) is waiting for it.
@@ -555,62 +555,8 @@ Check("GetOffsetAndLength", middle.GetOffsetAndLength(5) == (1, 3));
 
 ### NativeMemory
 
-`NativeMemory.Alloc`, `AllocZeroed` and `Free` work as in .NET, on the target's `calloc` and `free`,
-so they work on every target, the C64 included (where one block can't be larger than 65,520 bytes).
-It is the one way to free memory by hand, for code shared with .NET that already does: a buffer
-handed to C, or one whose size is known only when the program runs. In new code, prefer an
-[arena](memory.html), which frees many blocks at once and catches mistakes with `Arena.DebugChecks`.
-
-<!-- sample: samples/Core.cs native-memory -->
-```csharp
-// The attributes are for .NET's analyzers; zero mode ignores them.
-[SupportedOSPlatform("linux"), SupportedOSPlatform("windows")]
-[UnsupportedOSPlatform("browser")]
-static bool AllocatesAndFrees(int count)
-{
-    unsafe
-    {
-        // SAFETY: items is freed once, after its last use.
-        int* items =
-            (int*)NativeMemory.Alloc((nuint)count, sizeof(int));
-        for (int i = 0; i < count; i++)
-            items[i] = i * 3;
-        bool kept = true;
-        for (int i = 0; i < count; i++)
-            kept &= items[i] == i * 3;
-        NativeMemory.Free(items);
-        return kept;
-    }
-}
-```
-
-`calloc` zeroes what it returns, so `Alloc` hands out zeroed memory too, unlike .NET's. `Alloc(0)`
-returns a valid pointer that `Free` takes, and `Free(null)` does nothing. Where .NET throws
-`OutOfMemoryException`, for a size the system can't give or a count times size that overflows, zero
-mode ends the program:
-
-```text
-NativeMemory: the size overflows
-```
-
-`Realloc` keeps a block's bytes, up to the new size, and may move it. What it adds isn't zeroed, as
-in .NET: `realloc` doesn't say how large the block was.
-
-`AlignedAlloc(size, alignment)` returns a block whose address is a multiple of `alignment`, which
-must be a power of two, for a cache line or a page. Resize it with `AlignedRealloc` and free it
-with `AlignedFree`, not `Realloc` or `Free`. `AlignedAlloc` is built on `calloc` too, so it works
-on every target and zeroes its memory. An alignment that isn't a power of two ends the program, where .NET throws `ArgumentException`:
-
-```text
-NativeMemory: the alignment isn't a power of two
-```
-
-Nothing checks a block after it is freed: using it then, or freeing it twice, is the same mistake
-it is in C. [Free memory yourself](../how-to/memory/free-memory-yourself.html) wraps a block in a struct
-that frees it with `using`.
-
-`[SupportedOSPlatform]`, `[UnsupportedOSPlatform]` and `[ConstantExpected]` are there for code
-shared with .NET builds, whose analyzers read them. In zero mode they compile and do nothing.
+`NativeMemory` works as in .NET, on every target; what differs is in
+[Free memory yourself](../how-to/memory/free-memory-yourself.html#what-differs-from.net).
 
 ### OperatingSystem and CLong
 

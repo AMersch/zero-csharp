@@ -200,7 +200,9 @@ itself first, through `sdk/ZeroCSharp.Generate` on the .NET SDK, for every sampl
 serializers; with `ZeroDotnetTypes=Net` .NET's own generator writes `JsonSerializer`'s, and .NET's
 `XmlSerializer` needs none.
 
-F# compilers don't run source generators, so F# has no `JsonSerializerContext`. In F#, use
+A `JsonSerializerContext` has to be C#: the generator reads C# `partial` classes, and F# has none,
+even though F# projects run source generators from the next SDK release on
+([In an F# project](../libraries/generate-code-at-build-time.html#in-an-f-project)). In F#, use
 [Thoth.Json](../fsharp/write-fsharp.html#read-and-write-json-with-thoth.json), which comes with the SDK:
 encoders and decoders written as functions, with no reflection.
 

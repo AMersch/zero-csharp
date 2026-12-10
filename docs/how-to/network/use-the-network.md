@@ -5,27 +5,18 @@ index: 1
 
 # Use the network
 
-A server waits for connections and talks to many clients at once; a client connects, sends a
-request and reads the answer. In .NET that is `TcpListener`, `TcpClient` and `NetworkStream`, often
-under `HttpClient` or ASP.NET Core. Here the socket layer is the same: `lib/Net.cs`, `lib/Sockets.cs`
-and `lib/SocketsAsync.cs` have .NET's `System.Net` and `System.Net.Sockets` (`IPAddress`,
-`IPEndPoint`, `Dns`, `Socket`, `TcpListener`, `TcpClient`, `UdpClient` and `NetworkStream`), and code
-written against them compiles here. What sits on top is not: **there is no `HttpClient` and no web
-server.** For HTTPS, wrap the connection in an `SslStream` and write the request yourself, as
-`samples/Https.cs` does (see [Connect with TLS (HTTPS)](use-https.html)).
-
-There are two ways to wait for the network, and they mix:
+`lib/Net.cs`, `lib/Sockets.cs` and `lib/SocketsAsync.cs` have .NET's `System.Net` and
+`System.Net.Sockets`: `IPAddress`, `IPEndPoint`, `Dns`, `Socket`, `TcpListener`, `TcpClient`, `UdpClient`
+and `NetworkStream`. Code written against them compiles here. There are two ways to wait for the network,
+and they mix:
 
 - **Fibers.** A call that would wait parks its [fiber](../concurrency/use-fibers.html) and lets the others run, so one
   thread can serve many connections with a fiber each.
 - **Async methods.** `ReadAsync`, `AcceptTcpClientAsync` and the rest return a task to `await`, and
   waiting costs no fiber at all (see [Async methods](#async-methods)).
 
-Where .NET throws for something that happens on any network (a reset connection, a refused
-connect), lib/ mostly returns a value instead, so one bad client can't end a server: see
-[When something goes wrong](#when-something-goes-wrong).
-
 `samples/Network.cs` runs every example below, over loopback, so it needs no network.
+
 Networking works on Linux, macOS, Windows, Android and the iOS simulator.
 
 ## Addresses
@@ -44,7 +35,8 @@ var endpoint = new IPEndPoint(IPAddress.IPv6Loopback, 8080);
 
 IPv6 prints in its shortest form (RFC 5952), as .NET's does. `Parse` takes four decimal numbers for
 IPv4, and for IPv6 hexadecimal groups, `::`, a trailing IPv4 part and a numeric `%scope`. Text that
-isn't an address makes `Parse` throw a `FormatException`, as in .NET, so use `TryParse` on input. `IPAddress.Any` and `IPAddress.Loopback` have their IPv6 twins (`IPv6Any`, `IPv6Loopback`), and
+isn't an address makes `Parse` end the program, as a `FormatException` would, so use `TryParse` on
+input. `IPAddress.Any` and `IPAddress.Loopback` have their IPv6 twins (`IPv6Any`, `IPv6Loopback`), and
 `MapToIPv6` and `MapToIPv4` convert between the two.
 
 ## A server
@@ -123,9 +115,9 @@ the same connection.
 
 ## When something goes wrong
 
-A throw ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it.
-So failures that are part of normal network life come back as values, and nothing a client does can
-end a server:
+A `throw` ends the program unless a [`Catch.Run`](../errors/recover-from-errors.html) is waiting for it on
+the same fiber. So failures that are part of normal network life come back as values, and nothing a
+client does can end a server:
 
 - A broken connection ends only its own stream. When the other end resets the connection, or its
   socket is closed under it, `NetworkStream.Read` returns 0, as at the end of the stream, and `Write`
@@ -152,9 +144,9 @@ rude.Client.LingerState = new LingerOption(true, 0);
 rude.Dispose();
 ```
 
-The methods without a `Try` or `out SocketError` form throw on failure, as in .NET: a
-`SocketException` from `Connect`, `AcceptTcpClient` and `Dns.GetHostAddresses`, a `FormatException`
-from `IPAddress.Parse`. Use them where a failure is a bug rather than a
+The methods without a `Try` or `out SocketError` form throw on failure, a `SocketException` as in
+.NET, which ends the program if nothing catches it. That covers `Connect`, `AcceptTcpClient`,
+`Dns.GetHostAddresses` and `IPAddress.Parse`, so use them where a failure is a bug rather than a
 network event, or inside a `Catch.Run`:
 
 <!-- sample: samples/Network.cs refused -->
@@ -336,8 +328,7 @@ fiber's stack. Each socket reuses one task for its receives and one for its send
 each `ValueTask` once.
 
 A token cancels the wait. On a `Socket`, `TcpListener` or `TcpClient`, canceling cancels the task, as in
-.NET, and awaiting a canceled task ends the program (see
-[Use async and await](../concurrency/use-fibers.html#use-async-and-await)). A
+.NET, and awaiting a canceled task ends the program (see [Use async and await](../concurrency/use-async-and-await.html)). A
 server can't afford that per connection, so `NetworkStream` treats a cancel the way it treats a timeout:
 `ReadAsync` returns 0 and `Error` says why. Its `ReadTimeout` and `WriteTimeout` apply to the async
 calls too, which .NET's don't:
@@ -399,9 +390,7 @@ The C library's socket functions are called with Linux's numbers and struct layo
 
 ## What isn't here
 
-- **HTTP:** `HttpClient`, `WebClient` and a server (Kestrel, `HttpListener`). Write HTTP/1.1 over a
-  `NetworkStream`, or over an `SslStream` for HTTPS: see
-  [Connect with TLS (HTTPS)](use-https.html#no-httpclient-write-the-request).
+- **HTTP:** `HttpClient` and a server. For TLS over a `NetworkStream`, see [Use HTTPS](use-https.html).
 - **`Select` and `SocketAsyncEventArgs`:** fibers and the async methods take their place.
 - **Other systems:** WebAssembly (WASI preview 1 can't open sockets), DOS, UEFI and microcontrollers have
   no sockets. A program that uses them there fails to link.

@@ -105,7 +105,7 @@ Is("names", day.ToString("dddd, d. MMMM yyyy", german),
 
 A built-in culture brings its own: `day.ToString("D", CultureInfo.GetCultureInfo("de-DE"))` gives
 the same `Donnerstag, 5. März 2026` (see
-[Built-in cultures](../../concepts/strings.html#built-in-cultures)).
+[Built-in cultures](../text/use-cultures-and-sort-text.html#built-in-cultures)).
 
 ## Offsets: one instant, anywhere
 
@@ -215,7 +215,7 @@ enough, or repeat it.
 
 `TimeProvider.System` is here too, with `GetUtcNow`, `GetTimestamp` and `CreateTimer`, and a
 `TimeProvider` of your own can stand in for the clock in tests: see
-[Use another clock](../concurrency/use-fibers.html#use-another-clock).
+[Use another clock](../concurrency/use-async-and-await.html#use-another-clock).
 
 ## The date on a small target: Clock and CalendarTime
 

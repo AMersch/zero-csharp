@@ -772,9 +772,16 @@ sample_sources() {
         echo samples/Queries.cs
         return
     fi
-    # The Kanban page's rules (web/Kanban/KanbanBoard.cs), tested natively.
+    # The Kanban page's rules and HTML (web/Kanban), tested natively.
     if [ "$1" = KanbanRules ]; then
-        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs
+        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs web/Kanban/KanbanHtml.cs
+        return
+    fi
+    # A page's prerender (web/<Name>/prerender/, built and run by build_wasm):
+    # its C#, and the page's C# files that export nothing to the page.
+    if [[ "$1" == *Prerender ]] && [ -d "web/${1%Prerender}/prerender" ]; then
+        echo web/"${1%Prerender}"/prerender/*.cs
+        grep -L UnmanagedCallersOnly web/"${1%Prerender}"/*.cs
         return
     fi
     if [ "$1" = ExceptionTraceOff ]; then
@@ -1061,6 +1068,13 @@ build_wasm() {
             mkdir -p "$page"
             cp "bin/wasm/$name.wasm" web/zero-dom.js "$page/"
             cp -R "web/$name/wwwroot/." "$page/"
+            # A prerender (web/<Name>/prerender/): a native program, built
+            # for this machine and run, that writes the page with its first
+            # state already in it.
+            if [ -d "web/$name/prerender" ]; then
+                build_native "${name}Prerender"
+                "bin/${name}Prerender" "web/$name/wwwroot" "$page"
+            fi
         fi
     done
 }

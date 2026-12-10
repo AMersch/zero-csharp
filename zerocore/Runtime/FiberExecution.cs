@@ -29,6 +29,7 @@ namespace System.Runtime
 #endif
         }
 
+        [System.Runtime.CompilerServices.ScopeSafe("Fiber.Spawn passes lib/Fibers.cs InitializationHooks.Instance, a static readonly field its static constructor makes: never in an object scope", nameof(Install))]
         internal static Hooks s_hooks;
 
         // Called by every Fiber.Spawn.

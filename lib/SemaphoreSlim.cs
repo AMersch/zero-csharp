@@ -35,7 +35,10 @@ namespace System.Threading
         int _count;
         readonly int _max;
         // Async methods and fibers waiting, oldest first.
-        Waiter? _first, _last;
+        [ScopeSafe("a waiter is work the caller started, which must finish inside the object scope that made it (lib/Arena.cs); it leaves the list when released or canceled", nameof(WaitAsync))]
+        Waiter? _first;
+        [ScopeSafe("a waiter is work the caller started, which must finish inside the object scope that made it (lib/Arena.cs); it leaves the list when released or canceled", nameof(WaitAsync))]
+        Waiter? _last;
 
         static readonly Task<bool> s_true = Task.FromResult(true);
         static readonly Task<bool> s_false = Task.FromResult(false);

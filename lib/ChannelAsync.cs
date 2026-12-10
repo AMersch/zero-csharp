@@ -106,6 +106,7 @@ public sealed partial class Channel<T>
     // queue, never inside the Send that woke it (which hasn't parked yet).
     sealed class ReceiveAll(Channel<T> channel, CancellationToken token) : System.Runtime.CompilerServices.Continuation, IAsyncEnumerable<T>, IAsyncEnumerator<T>
     {
+        [ScopeSafe("the enumerator's own reusable task, made by the `await foreach` that owns the enumerator ReceiveAllAsync just made", nameof(MoveNextAsync))]
         Task<bool>? _next;
         ValueTask<bool> _waiting;
 

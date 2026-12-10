@@ -21,7 +21,11 @@ namespace System.Globalization
         private const string InvariantName = "Invariant Language (Invariant Country)";
         private const string NotSupported = "Culture is not supported.";
 
-        private static CultureInfo s_invariant, s_defaultThread, s_defaultThreadUI;
+        private static CultureInfo s_invariant;
+        [System.Runtime.CompilerServices.ScopeSafe("the program's own culture object, passed in: the program decides where it lives, as with any value it stores", nameof(DefaultThreadCurrentCulture))]
+        private static CultureInfo s_defaultThread;
+        [System.Runtime.CompilerServices.ScopeSafe("the program's own culture object, passed in: the program decides where it lives, as with any value it stores", nameof(DefaultThreadCurrentUICulture))]
+        private static CultureInfo s_defaultThreadUI;
 
 #if ZERO_HARNESS
         // scripts/cultures-check, on .NET: its GC moves objects, so the

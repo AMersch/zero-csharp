@@ -171,4 +171,11 @@ public static class Cases
         items = CollectionsMarshal.AsSpan(list);
         return true;
     }
+
+    // A Dictionary's value ref: adding another key may move the entries.
+    public static void DictRefAfterLambda(Dictionary<int, int> counts, Func<int, int> key)
+    {
+        ref int count = ref CollectionsMarshal.GetValueRefOrAddDefault(counts, 1, out _);
+        count += key(count);
+    }
 }

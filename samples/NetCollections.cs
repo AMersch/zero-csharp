@@ -258,6 +258,18 @@ public static class Program
         values[2] = b;
         a.Owner = values;
         Same("ContainsValue whose Equals grows it", "True 59", values.ContainsValue(b) + " " + values.Capacity);
+
+        // A value changed in place, without a second lookup.
+        var wordCounts = new Dictionary<string, int>();
+        foreach (string word in new[] { "a", "b", "a", "c", "a" })
+            CollectionsMarshal.GetValueRefOrAddDefault(wordCounts, word, out _)++;
+        CollectionsMarshal.GetValueRefOrAddDefault(wordCounts, "b", out bool hadB) += 5;
+        CollectionsMarshal.GetValueRefOrAddDefault(wordCounts, "d", out bool hadD);
+        ref int a10 = ref CollectionsMarshal.GetValueRefOrNullRef(wordCounts, "a");
+        a10 *= 10;
+        bool noZ = System.Runtime.CompilerServices.Unsafe.IsNullRef(ref CollectionsMarshal.GetValueRefOrNullRef(wordCounts, "z"));
+        Same("GetValueRefOrAddDefault, GetValueRefOrNullRef", "a=30 b=6 c=1 d=0 / True False True",
+            "a=" + wordCounts["a"] + " b=" + wordCounts["b"] + " c=" + wordCounts["c"] + " d=" + wordCounts["d"] + " / " + hadB + " " + hadD + " " + noZ);
         Section("Dictionary<TKey, TValue>");
     }
 

@@ -66,6 +66,12 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern int ZeroBacktrace(void** frames, int max);
 
+        // The same for the leak report (System.Runtime.LeakReport), which
+        // walks on every allocation it lists: frame records where every
+        // function keeps one (arm64), else the same walk as ZeroBacktrace.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int ZeroFrameWalk(void** frames, int max);
+
         [DllImport("*"), SuppressGCTransition]
         internal static extern byte* ZeroImageStart();
 

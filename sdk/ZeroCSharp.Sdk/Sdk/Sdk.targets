@@ -292,6 +292,16 @@
     <ZeroDebugChecks Condition="'$(ZeroDebugChecks)' == ''">false</ZeroDebugChecks>
     <ZeroGuardPages Condition="'$(ZeroGuardPages)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'win-x64' or '$(ZeroTarget)' == 'win-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64')">true</ZeroGuardPages>
     <ZeroGuardPages Condition="'$(ZeroGuardPages)' == ''">false</ZeroGuardPages>
+    <!-- ZeroLeakReport (Sdk.props): on in Debug builds of programs for
+         arm64 Linux, macOS, the iOS simulator and Android, where the stack
+         walk it takes per arena, scope and block follows frame records
+         (3 to 20 ns). Opt-in on x64 Linux and Windows, whose walk reads
+         unwind tables, about 2 µs each time, and on Windows arm64, whose
+         walk follows frame records too but hasn't been timed. Not for native libraries (no
+         Main to return), not on .NET (lib's arenas there aren't listed
+         yet), not for UEFI or the small machines (no stack walk). -->
+    <ZeroLeakReport Condition="'$(ZeroLeakReport)' == '' and '$(Configuration)' == 'Debug' and '$(ZeroNativeLibrary)' != 'true' and '$(_ZeroDotnet)' != 'true' and ('$(ZeroTarget)' == 'linux-arm64' or '$(ZeroTarget)' == 'osx-arm64' or '$(ZeroTarget)' == 'iossimulator-arm64' or '$(ZeroTarget)' == 'android-arm64')">true</ZeroLeakReport>
+    <ZeroLeakReport Condition="'$(ZeroLeakReport)' == ''">false</ZeroLeakReport>
     <!-- The feature switches for NativeAOT-LLVM (the bitcode targets). -->
     <_ZeroIlcFeatures Condition="'$(ZeroIdeographOrders)' == 'false'">--feature:Zero.Globalization.IdeographOrders=false</_ZeroIlcFeatures>
     <_ZeroIlcFeatures Condition="'$(ZeroDebugChecks)' == 'true'">$(_ZeroIlcFeatures) --feature:Zero.DebugChecks=true</_ZeroIlcFeatures>
@@ -1281,6 +1291,7 @@
       <_ZeroArg Include="--ldflags /map:$(_ZeroTraceMapArg)" Condition="'$(ZeroTraceMap)' != '' and '$(_ZeroWindows)' == 'true'" />
       <_ZeroArg Include="--feature Zero.DebugChecks=true" Condition="'$(ZeroDebugChecks)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <_ZeroArg Include="--feature Zero.GuardPages=true" Condition="'$(ZeroGuardPages)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
+      <_ZeroArg Include="--feature Zero.LeakReport=true" Condition="'$(ZeroLeakReport)' == 'true' and '$(_ZeroBitcodeTarget)' != 'true'" />
       <!-- The project's own C and assembly (ZeroNativeObjects): their switches
            on, and their objects linked, by bflat or (Apple's) ld64.lld below. -->
       <_ZeroArg Include="$(_ZeroBflatNativeFeatures)" Condition="'$(_ZeroBflatNativeFeatures)' != '' and '$(_ZeroBitcodeTarget)' != 'true'" />
@@ -1690,6 +1701,26 @@
     <Delete Files="$(IntermediateOutputPath)zero-fsharp-check.stamp" Condition="'$(_ZeroFSharpCheckClean)' != 'true'" />
     <ItemGroup>
       <FileWrites Include="$(IntermediateOutputPath)zero-fsharp-check.stamp" />
+    </ItemGroup>
+  </Target>
+  <!--
+    C# and F#, programs and libraries alike: the warning ZERO025 for a
+    static filled outside a static constructor (a cache filled on first use),
+    which inside an object scope would keep a pointer into memory the scope
+    frees (Sdk/ZeroFSharpNative.cs.txt, CheckStaticStores). Not on .NET,
+    which has no object scopes. ZeroStaticsCheck=false turns it off.
+  -->
+  <Target Name="ZeroStaticsCheck" AfterTargets="CoreCompile"
+          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroStaticsCheck)' != 'false'"
+          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-statics-check.stamp">
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" CheckStatics="true">
+      <Output TaskParameter="Clean" PropertyName="_ZeroStaticsCheckClean" />
+    </ZeroFSharpNative>
+    <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
+    <Touch Files="$(IntermediateOutputPath)zero-statics-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroStaticsCheckClean)' == 'true'" />
+    <Delete Files="$(IntermediateOutputPath)zero-statics-check.stamp" Condition="'$(_ZeroStaticsCheckClean)' != 'true'" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-statics-check.stamp" />
     </ItemGroup>
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">

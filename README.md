@@ -260,6 +260,7 @@ nothing AGPL is linked into them.
 | `VirtualTest` | Polymorphism three ways: function-pointer vtables, static abstract interfaces, virtual methods | 17 KB |
 | `Casts` | 41 checks of `is`, `as`, `(T)x`, boxing, interface calls and delegates | 35 KB |
 | `Core` | 32 checks of `Math`, `MathF`, `Interlocked`, `Volatile` and interface dispatch | 74 KB |
+| `Atomics` | 11 checks of `Interlocked` beyond `int`, `long` and `nint`: references, generics, 8- and 16-bit variables beside their neighbours, `And`/`Or`, enums (not on the R4) | 34 KB |
 | `Simd` | A dot product with NEON or AVX and FMA, 12x faster than scalar on Apple Silicon | 23 KB |
 | `Kernels` | `lib/Kernels.cs`: exp, softmax, SiLU, RMSNorm, matrix-vector, int8 dot product; softmax is 7x faster than scalar libm on Apple Silicon | 31 KB |
 | `Avx2Ops` | AVX2 integer operations (16- and 32-bit arithmetic, widening loads, saturating packs, permutes), each checked lane by lane against scalar code | 33 KB |

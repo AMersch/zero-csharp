@@ -341,6 +341,10 @@ static class Specs
         return r == (v < min ? min : v > max ? max : v);
     }
 
+    // min above max: zerocore's check (ThrowHelpers.Fail) must stop it.
+    [ProveFails("throws")]
+    static bool ClampReversed(int v) => Math.Clamp(v, 5, 1) >= 1;
+
     // .NET throws OverflowException for MinValue (without the Assume, the
     // check reports that throw); every other value has its magnitude.
     [Prove] static bool AbsInt(int v) { Prove.Assume(v != int.MinValue); int r = Math.Abs(v); return r >= 0 && (r == v || r == -v); }

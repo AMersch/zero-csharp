@@ -2338,6 +2338,14 @@ sealed class Proof(World world, int nativeWidth)
             dies = true;
             return true;
         }
+        // zerocore's checks fail through ThrowHelpers.Fail: a throw under a
+        // Catch.Run, FailFast otherwise. Either way the path ends there.
+        if (key.StartsWith("Internal.Runtime.CompilerHelpers.ThrowHelpers::Fail(", StringComparison.Ordinal))
+        {
+            Oblige(st, Cond.False, "throws", method, pc);
+            dies = true;
+            return true;
+        }
         if (key == "System.Object::.ctor()Void")
         {
             Pop();
@@ -2624,7 +2632,7 @@ sealed class Proof(World world, int nativeWidth)
             BigInteger v = 0;
             for (int k = layout.Size - 1; k >= 0; k--)
             {
-                var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem \(_ bv{k} 64\)\) #x([0-9a-f]+)\)");
+                var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem (?:\(_ bv{k} 64\)|#x{k:x16})\) #x([0-9a-f]+)\)"); // z3 writes the index either way
                 v = (v << 8) | (b.Success ? Convert.ToByte(b.Groups[1].Value, 16) : 0);
             }
             parts.Add($"{name[3..]} = {Shown(v, new Slot(0, 8 * layout.Size, false) { Type = layout.Type })}");
@@ -2640,7 +2648,7 @@ sealed class Proof(World world, int nativeWidth)
             long total = (long)n * elem;
             for (int k = 0; k < Math.Min(total, 16); k++)
             {
-                var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem \(_ bv{k} 64\)\) #x([0-9a-f]+)\)");
+                var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem (?:\(_ bv{k} 64\)|#x{k:x16})\) #x([0-9a-f]+)\)"); // z3 writes the index either way
                 bytes.Add(b.Success ? b.Groups[1].Value.ToUpperInvariant() : "??");
             }
             parts.Add($"{name[3..]} = {n} items [{string.Join(" ", bytes)}{(total > 16 ? " ..." : "")}]");

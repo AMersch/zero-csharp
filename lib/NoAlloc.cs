@@ -24,3 +24,11 @@ public sealed class NoAllocAttribute : Attribute { }
 /// </summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class NoLockAttribute : Attribute { }
+
+// lib/'s own methods that allocate only the first time and keep what they
+// made (zerocore has its copy): scripts/no-alloc reports what reaches one
+// as allocating on its first use, not on every call. The mark is taken on
+// trust (but for its delegate and virtual calls): say next to it where the
+// method keeps what it made, and keep the marks few.
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class AllocatesOnceAttribute : Attribute { }

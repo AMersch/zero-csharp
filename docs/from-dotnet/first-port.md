@@ -134,7 +134,7 @@ never freed: 2992472 bytes in 51112 allocations
    at FirstPort_FirstPortSample_Program__Report +0x1c8
 ```
 
-([Find where scopes belong](../concepts/memory.html#find-where-scopes-belong) explains the report.
+([Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) explains the report.
 The Debug build's leak report is a different check: it lists arenas, scopes and native blocks lost
 over and over, not objects made with `new`.)
 

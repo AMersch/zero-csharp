@@ -41,10 +41,10 @@ compiles.
 | The garbage collector | None: `new` is never freed; arenas and object scopes where it matters | [Memory without a GC](../concepts/memory.html) |
 | `List<T>`, `Dictionary`, `HashSet<T>`, `Queue<T>`, `Stack<T>` | The same; or `ArenaList<T>`, `Dict`, `RefList<T>` in an arena | [Choose a collection](../how-to/memory/choose-a-collection.html) |
 | `PriorityQueue<TElement, TPriority>` | `ArenaPriorityQueue` | [Queues and priorities](../how-to/memory/choose-a-collection.html#queues-stacks-and-priorities) |
-| `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/choose-a-collection.html#a-linked-list-you-can-remove-from) |
+| `LinkedList<T>` | `ArenaLinkedList<T>` | [A linked list](../how-to/memory/remove-items-one-by-one.html#a-linked-list-you-can-remove-from) |
 | LINQ (`System.Linq`) | `AsQuery()`, then LINQ's names (`lib/Seq.cs`) | [Query data](../how-to/memory/query-data.html) |
 | `GC.GetTotalAllocatedBytes` | The same: bytes allocated outside arenas | [Check a loop](../how-to/memory/query-data.html#check-that-a-loop-allocates-nothing) |
-| A memory profiler | `ZeroAllocationReport` | [Find where scopes belong](../concepts/memory.html#find-where-scopes-belong) |
+| A memory profiler | `ZeroAllocationReport` | [Objects that pile up on the heap](../how-to/memory/catch-arena-mistakes.html#objects-that-pile-up-on-the-heap) |
 | `NativeMemory`, `Marshal.AllocHGlobal` | `NativeMemory` | [Free memory yourself](../how-to/memory/free-memory-yourself.html) |
 | `Lazy<T>` | The same | [Behaves differently](#things-that-compile-but-behave-differently) |
 | A test that a method doesn't allocate | `[NoAlloc]`: the build warns (ZERO027) | [Interrupt handlers](../how-to/platforms/build-for-microcontrollers.html#the-led-registers-and-interrupts) |
@@ -63,14 +63,14 @@ compiles.
 
 | In .NET | Here | More |
 |---|---|---|
-| `Task`, `async`/`await`, `Task.Run`, `Task.Delay` | The same, on fibers in one thread | [Use async and await](../how-to/concurrency/use-fibers.html#use-async-and-await) |
-| `new Thread(...)` | No `Thread`; `Task.RunOnThread` | [Another thread](../how-to/concurrency/use-fibers.html#run-a-blocking-call-on-another-thread) |
+| `Task`, `async`/`await`, `Task.Run`, `Task.Delay` | The same, on fibers in one thread | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
+| `new Thread(...)` | No `Thread`; `Task.RunOnThread` | [Another thread](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread) |
 | `Thread.Sleep` | `Fiber.Sleep`, or `await Task.Delay` | [Sleep](../how-to/concurrency/use-fibers.html#sleep) |
 | `Parallel.For` | `Parallel.For(from, to, state, body)` | [Run in parallel](../how-to/concurrency/run-in-parallel.html) |
 | `lock`, `Interlocked`, `Monitor`, `SemaphoreSlim` | The same | [Lock shared data](../how-to/concurrency/run-in-parallel.html#lock-shared-data) |
 | `System.Threading.Channels` | `lib/`'s `Channel<T>`, its own API | [Channels](../how-to/concurrency/use-fibers.html#pass-values-through-channels) |
-| `CancellationToken`, `TimeProvider` | The same | [Cancel](../how-to/concurrency/use-fibers.html#cancel) |
-| `System.Threading.Timer`, `PeriodicTimer` | The same | [Fire on a timer](../how-to/concurrency/use-fibers.html#fire-on-a-timer) |
+| `CancellationToken`, `TimeProvider` | The same | [Cancel](../how-to/concurrency/use-async-and-await.html#cancel) |
+| `System.Threading.Timer`, `PeriodicTimer` | The same | [Fire on a timer](../how-to/concurrency/use-async-and-await.html#fire-on-a-timer) |
 
 ## Files and the system
 
@@ -89,8 +89,8 @@ compiles.
 | `Process.Start` | The same, .NET 11's API | [Start programs](../how-to/system/start-programs.html) |
 | `Environment.GetEnvironmentVariable`, `Exit` | The same | [The environment](../how-to/system/use-the-environment.html) |
 | `DateTime`, `DateTimeOffset`, `TimeZoneInfo` | The same; no time zone database | [Dates and times](../how-to/system/work-with-dates-and-times.html) |
-| `Stopwatch` | The same | [Measure time](../how-to/system/use-the-clock-and-random-numbers.html#measure-how-long-something-takes) |
-| `new Random()`, `Random.Shared` | `Random.FromClock()`; `Random` is a struct, pass it by `ref` | [Roll dice](../how-to/system/use-the-clock-and-random-numbers.html#roll-dice) |
+| `Stopwatch` | The same | [Measure time](../how-to/system/work-with-dates-and-times.html#measure-how-long-something-takes) |
+| `new Random()`, `Random.Shared` | `Random.FromClock()`; `Random` is a struct, pass it by `ref` | [Roll dice](../how-to/system/use-random-numbers.html#roll-dice) |
 | `Guid.NewGuid` | The same, where there is a random source | [Unique identifiers](../how-to/network/use-cryptography.html#unique-identifiers) |
 
 ## Network and the web
@@ -124,7 +124,7 @@ compiles.
   lost again and again ([Find leaks](../how-to/memory/catch-arena-mistakes.html#find-leaks)).
 - **`new Random()` gives the same numbers on every run**: it is seeded with 0. Use
   `Random.FromClock()`. `Random` is a struct, so a copy repeats the original's numbers
-  ([Pass a Random by ref](../how-to/system/use-the-clock-and-random-numbers.html#pass-a-random-by-ref)).
+  ([Pass a Random by ref](../how-to/system/use-random-numbers.html#pass-a-random-by-ref)).
 - **`Directory.Create`, `Delete` and `Move` return a `FileError`** instead of throwing
   ([Paths and directories](../how-to/system/work-with-paths-and-directories.html)).
 - **Strings sort by character code until you pick a culture**: `"Banana"` before `"apple"`, as

@@ -394,7 +394,7 @@ with an F# tab beside the C#:
   `StrBuilder` live in the arena you give them
   ([Arenas free by lifetime](../../concepts/memory.html#arenas-free-by-lifetime)).
 - **Scratch memory** for a call, which the compiler keeps from leaving it
-  ([Temporary memory the compiler checks](../../concepts/memory.html#temporary-memory-the-compiler-checks);
+  ([Temporary memory the compiler checks](../memory/use-scratch-memory.html);
   what F# checks differently is [below](#temporary-memory-f-checks)).
 - **Object scopes**: `OpenObjectScope` sends ordinary `new`, and so every list, closure and option,
   into an arena until the scope closes, and frees it then
@@ -598,7 +598,7 @@ as above, where a copy can't carry anything out; a state passed by reference is 
 of ordinary values.
 
 The scope also gives lists and text that grow, as in C#
-([Scratch collections](../../concepts/memory.html#scratch-collections), with F# tabs). C#'s
+([Scratch collections](../memory/use-scratch-memory.html#lists-text-and-dictionaries), with F# tabs). C#'s
 `text.Append($"...")`, which formats straight into the text, has no F# counterpart: append the
 pieces. `sprintf` works, but makes a string of its own first.
 

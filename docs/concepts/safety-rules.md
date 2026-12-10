@@ -69,12 +69,19 @@ unsafe
 
 The dangerous operations are the ones that free memory: `Restore()`, `Reset()`, `Destroy()`,
 `OpenScope()` and `OpenObjectScope()`. Calling one of them is what turns other pointers, spans and
-collections into dangling ones, so they are marked `unsafe`. One allocation is marked `unsafe` too:
-`AllocSpan`. A span, unlike a pointer, can be used without an `unsafe` block, so nothing later would
-stop it from being used after the arena frees its memory; the promise has to be made when it is
-allocated. Nothing else can check that promise: an arena doesn't know who still
-holds a pointer into it, and by default a stale pointer still reads memory that looks valid (see
-[Memory without a GC](memory.html)).
+collections into dangling ones, so they are marked `unsafe`. So is `AllocateObjectsHere()`, which
+sends ordinary objects into an arena, where a later `Reset` frees them under any reference still
+held.
+
+Most of the rest hand out a span. A span, unlike a pointer, can be used without an `unsafe` block,
+so nothing later would stop it from being used after the memory under it is freed or moved; the
+promise has to be made when it is taken. That covers `Arena.AllocSpan`, `File.TryReadAllBytes` into
+an arena, and `ArenaList.AsSpan` and `TryGetSpan` on a query over a list, both views of its buffer,
+which moves when the list grows. Two more take memory you own: `Arena.FromBuffer` puts an arena in
+it, which must not outlive it, and the `Arena.Scratch` overloads that take a buffer keep their
+bookkeeping there, so nothing may touch it while they run. Nothing else can check those promises: an
+arena doesn't know who still holds a pointer into it, and by default a stale pointer still reads
+memory that looks valid (see [Memory without a GC](memory.html)).
 
 So the `unsafe` keyword in this code base points at two kinds of line: those that dereference a
 pointer, and those that free memory something else may still point at. A search for `unsafe` finds
@@ -145,3 +152,11 @@ wrong claim compiles. Three tools in `lib/` catch some wrong claims at run time:
 
 [Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows them. They only catch the mistakes
 a run reaches, so the comment remains the main defense.
+
+Some wrong claims the build finds without running anything. The SDK reads the compiled code and
+warns about a static cache filled where an object scope could free it (ZERO025), a handler or
+`[NoAlloc]` method that allocates or waits (ZERO027), and an arena or list two threads change at
+once (ZERO028); see [Let the build check your code](../how-to/errors/check-at-build-time.html).
+For a property that must hold for every input, such as an index that stays in range, the
+repository's prover asks Z3 for a counterexample:
+[State and prove contracts](../how-to/errors/prove-with-contracts.html).

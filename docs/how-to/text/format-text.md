@@ -312,9 +312,9 @@ Check("TryFormat that doesn't fit writes nothing",
 
 Every overload takes an `IFormatProvider`: `CultureInfo.InvariantCulture` gives the invariant
 culture's text, a built-in culture such as `CultureInfo.GetCultureInfo("de-DE")` gives that
-language's (see [Built-in cultures](../../concepts/strings.html#built-in-cultures)), and a
+language's (see [Built-in cultures](use-cultures-and-sort-text.html#built-in-cultures)), and a
 `NumberFormatInfo` of your own gives its separators, signs and patterns (see
-[Formats of your own](../../concepts/strings.html#formats-of-your-own)). A custom format such
+[Formats of your own](use-cultures-and-sort-text.html#formats-of-your-own)). A custom format such
 as `"0.00"` or `"#,##0"` isn't supported and throws a `FormatException`, as does a
 malformed hole such as `"{0:F2"`. `samples/Formats.cs` checks these results on every target, and
 `scripts/format-check/check-formats.sh` compares the formatting with .NET's over millions of values.

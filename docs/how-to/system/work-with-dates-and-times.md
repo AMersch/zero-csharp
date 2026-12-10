@@ -105,7 +105,7 @@ Is("names", day.ToString("dddd, d. MMMM yyyy", german),
 
 A built-in culture brings its own: `day.ToString("D", CultureInfo.GetCultureInfo("de-DE"))` gives
 the same `Donnerstag, 5. März 2026` (see
-[Built-in cultures](../../concepts/strings.html#built-in-cultures)).
+[Built-in cultures](../text/use-cultures-and-sort-text.html#built-in-cultures)).
 
 ## Offsets: one instant, anywhere
 

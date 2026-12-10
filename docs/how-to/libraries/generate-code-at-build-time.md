@@ -10,7 +10,7 @@ measurements, normally carries the file and a parser, and parses the file every 
 a desktop that costs little. On a Commodore 64 the text, the parser and the parsed copy all come
 out of 50 KB, and there may be no file to open at all.
 
-[Constant tables](../../concepts/memory.html) move arithmetic to the build, but only what the native
+[Constant tables](build-tables-at-compile-time.html) move arithmetic to the build, but only what the native
 compiler can run itself: it can't open a file or call a parser.
 
 A C# source generator can. It is a .NET library that the compiler runs while it builds the program.

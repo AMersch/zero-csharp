@@ -1,8 +1,10 @@
 // The Kanban board's module for its web page: the board (KanbanBoard.cs)
-// and the exports the page calls. The page (index.html, kanban.js) draws the board
-// with Lit and asks this module to change it; after each change it reads the
+// and the exports the page calls. The page (wwwroot/) draws the board with
+// Lit and asks this module to change it; after each change it reads the
 // board back as JSON and draws it again. Build: ./build.sh --wasm Kanban,
 // then serve bin/wasm/Kanban/ (python3 -m http.server -d bin/wasm/Kanban).
+// The folder is also the layout of a ZeroCSharp.Sdk project
+// (docs/how-to/make-web-components.md).
 
 using System;
 using System.Buffers;

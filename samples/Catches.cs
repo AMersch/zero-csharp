@@ -1108,6 +1108,14 @@ public static class Program
             "Convert.FromHexString(null) names s, as .NET does");
         e = Catch.Run(() => abc.ToCharArray(Opaque(5), 0));
         Check(e is ArgumentOutOfRangeException { ActualValue: uint and 5 }, "string.ToCharArray compares as uint, so ActualValue is a uint");
+        Check(new ArgumentNullException("items[\"')\"]").ParamName == "items[\"')\"]"
+            && new ArgumentOutOfRangeException("f('x')", 3, "m").ParamName == "f('x')"
+            && new ArgumentException("m", "").ParamName == "",
+            "ParamName reads a name with \"')\" in it whole, as .NET keeps it");
+        bool allNames = true;
+        for (int i = 0; i < 40; i++)
+            allNames &= new ArgumentException("m", "p" + i.ToString()).ParamName == "p" + i.ToString();
+        Check(allNames, "ParamName past the names it keeps is still the name");
 
         // Contract.ForAll and Exists: results, stopping at the first answer,
         // and the argument checks in .NET's order (a reversed range before a

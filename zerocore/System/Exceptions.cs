@@ -138,11 +138,13 @@ namespace System
         public virtual string ParamName => NameInMessage(Message);
 
         // Names read from messages, each made once where nothing frees it:
-        // the exception can outlive the scope ParamName is read in, and a
-        // program that reads it in a loop mustn't grow. zerocore's messages
-        // name a few dozen parameters at most. A list in a field that starts
-        // null, not an array: an array would give ArgumentException a static
-        // constructor that runs at startup in every program.
+        // the exception can outlive the scope ParamName is read in. zerocore's
+        // messages name a few dozen parameters at most; past 32 names one is
+        // made in the reader's scope, freed with it, so a loop that reads
+        // ParamName in a scope of its own doesn't grow the heap. A list in a
+        // field that starts null, not an array: an array would give
+        // ArgumentException a static constructor that runs at startup in
+        // every program.
         private sealed class NameRead
         {
             internal string Name;
@@ -151,31 +153,46 @@ namespace System
 
         private static NameRead s_namesRead;
 
-        // The x of the " (Parameter 'x')" .NET's messages end their first
-        // line with; null without one.
+        // The x of the " (Parameter 'x')" .NET puts at the end of the message,
+        // or before "\nActual value was ..." (ArgumentOutOfRangeException);
+        // null without one. From that end, so a name with "')" in it (an
+        // expression: items["')"]) reads back whole; a name with
+        // " (Parameter '" in it doesn't.
         private static string NameInMessage(string message)
         {
             const string Mark = " (Parameter '";
-            int start = message == null ? -1 : message.IndexOf(Mark, StringComparison.Ordinal);
+            if (message == null)
+                return null;
+            int end = message.Length;
+            if (!ClosesMark(message, end))
+            {
+                end = message.LastIndexOf("\nActual value was ", StringComparison.Ordinal);
+                if (end < 0 || !ClosesMark(message, end))
+                    return null;
+            }
+            // The mark's last quote is at end - 3 for an empty name.
+            int start = end < 3 ? -1 : message.LastIndexOf(Mark, end - 3, StringComparison.Ordinal);
             if (start < 0)
                 return null;
             start += Mark.Length;
-            int end = message.IndexOf("')", start, StringComparison.Ordinal);
-            if (end < 0)
-                return null;
-            int length = end - start;
+            int length = end - 2 - start;
             int count = 0;
             for (NameRead read = s_namesRead; read != null; read = read.Next, count++)
                 if (read.Name.Length == length && SameAt(message, start, read.Name))
                     return read.Name;
+            if (count >= 32)
+                return message.Substring(start, length);
             using (System.Runtime.ObjectAllocator.Lasting())
             {
                 string name = message.Substring(start, length);
-                if (count < 32) // past 32 names: made each time
-                    s_namesRead = new NameRead { Name = name, Next = s_namesRead };
+                s_namesRead = new NameRead { Name = name, Next = s_namesRead };
                 return name;
             }
         }
+
+        // Does "')" end the text just before end?
+        private static bool ClosesMark(string text, int end)
+            => end >= 2 && text[end - 2] == '\'' && text[end - 1] == ')';
 
         private static bool SameAt(string text, int start, string part)
         {

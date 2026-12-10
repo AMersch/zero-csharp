@@ -170,6 +170,8 @@ ok   ArgumentException without a parameter has no ParamName
 ok   string.IndexOf ignoring case keeps an int ActualValue, as .NET does
 ok   Convert.FromHexString(null) names s, as .NET does
 ok   string.ToCharArray compares as uint, so ActualValue is a uint
+ok   ParamName reads a name with "')" in it whole, as .NET keeps it
+ok   ParamName past the names it keeps is still the name
 ok   Contract.ForAll/Exists over nothing: true and false
 ok   Contract.ForAll/Exists answer over ranges and collections
 ok   Contract.ForAll/Exists stop at the first answer

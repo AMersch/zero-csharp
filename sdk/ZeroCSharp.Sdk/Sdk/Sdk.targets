@@ -1750,6 +1750,42 @@
       <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.stamp" />
     </ItemGroup>
   </Target>
+  <!--
+    C# and F#, programs and libraries: the warning ZERO028 for an arena, an
+    ArenaList or a Dict shared between threads without a lock. A lambda
+    given to Task.RunOnThread that captures one, which the method then uses
+    again (or gives to a second thread) before it waits for the first; a
+    Parallel.For or parallel query (Where, Select) body that adds to, grows,
+    removes from or allocates in one that every thread reaches, directly or
+    through what it calls in zerocore and lib/. The rules are
+    scripts/thread-capture's, compiled into zero-bitcode (ThreadCapture.cs).
+    What Arena.DebugChecks stops a Debug program for, when the timing shows
+    it; this sees it in the code. Not on .NET, whose lib/ is built
+    differently. ZeroThreadCaptureCheck=false turns it off;
+    <NoWarn>ZERO028</NoWarn> keeps the check and drops the warning.
+  -->
+  <Target Name="ZeroThreadCaptureCheck" AfterTargets="CoreCompile"
+          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroThreadCaptureCheck)' != 'false'"
+          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-thread-capture-check.stamp">
+    <PropertyGroup>
+      <_ZeroThreadCaptureDotnet>$(DOTNET_HOST_PATH)</_ZeroThreadCaptureDotnet>
+      <_ZeroThreadCaptureDotnet Condition="'$(_ZeroThreadCaptureDotnet)' == ''">dotnet</_ZeroThreadCaptureDotnet>
+    </PropertyGroup>
+    <!-- A warning the build can do without, as ZERO027: if the tool fails
+         (IL it doesn't follow), the build goes on, saying so quietly. -->
+    <Exec Command="&quot;$(_ZeroThreadCaptureDotnet)&quot; &quot;$(ZeroSdkRoot)payload/tools/zero-bitcode/zero-bitcode.dll&quot; thread-capture &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(ZeroSdkRoot)payload/ref/System.Private.CoreLib.dll&quot; &quot;$(ZeroSdkRoot)payload/ref/BflatLib.dll&quot;"
+          ConsoleToMSBuild="true" StandardOutputImportance="low" StandardErrorImportance="low" IgnoreExitCode="true">
+      <Output TaskParameter="ConsoleOutput" ItemName="_ZeroThreadCaptureLines" />
+      <Output TaskParameter="ExitCode" PropertyName="_ZeroThreadCaptureExit" />
+    </Exec>
+    <Message Importance="low" Condition="'$(_ZeroThreadCaptureExit)' != '0'" Text="ZeroCSharp.Sdk: the check for arenas and collections shared between threads (ZERO028) was skipped: zero-bitcode thread-capture exited with $(_ZeroThreadCaptureExit)." />
+    <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
+    <Touch Files="$(IntermediateOutputPath)zero-thread-capture-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroThreadCaptureExit)' == '0' and '@(_ZeroThreadCaptureLines)' == ''" />
+    <Delete Files="$(IntermediateOutputPath)zero-thread-capture-check.stamp" Condition="'$(_ZeroThreadCaptureExit)' != '0' or '@(_ZeroThreadCaptureLines)' != ''" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-thread-capture-check.stamp" />
+    </ItemGroup>
+  </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>
       <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" />

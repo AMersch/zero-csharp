@@ -31,6 +31,8 @@
 //                                               board and shows its console (Board.cs)
 //   zero-bitcode qemu-run MACHINE PROGRAM.elf NAME  runs one in QEMU, with its
 //                                               arguments (Qemu.cs)
+//   zero-bitcode thread-capture PROGRAM.dll DLL...  ZERO028: arenas and collections
+//                                               shared between threads (ThreadCapture.cs)
 //
 // They began as Python scripts (c64/ll2mos.py, c64/wasm2mos.py,
 // dos/wasm2i386.py, removed after the port was checked to write the same
@@ -89,6 +91,7 @@ static class Program
                zero-bitcode run-named MAP PROGRAM [ARG...]
                zero-bitcode board-run BOARD.elf BOARD.uf2 [--serial PORT] [--timeout SECONDS] [-- ARG...]
                zero-bitcode qemu-run MACHINE PROGRAM.elf NAME [-- ARG...]
+               zero-bitcode thread-capture PROGRAM.dll [REFERENCE.dll...]
         """;
 
     // @FILE: the arguments in FILE, separated by white space, "quoted" when
@@ -226,6 +229,8 @@ static class Program
                     return Board.Run(args[1..]);
                 case "qemu-run":
                     return Qemu.Run(args[1..]);
+                case "thread-capture" when args.Length >= 2:
+                    return global::ThreadCaptureCommand.Run(args[1], args[2..]);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 1;

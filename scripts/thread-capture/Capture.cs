@@ -14,6 +14,9 @@
 //              something reached from them, here or in what it calls,
 //              outside a lock
 
+// (Also compiled into the SDK's zero-bitcode, whose project has nullable on.)
+#nullable disable
+
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 
@@ -139,13 +142,15 @@ sealed class Capture
 
     // ---- the hand-offs ----
 
-    // Reports of one method's hand-offs, as "Type::Method: what".
-    public void HandOffs(Module m, MethodDefinitionHandle h, SortedSet<string> found)
+    // Reports of one method's hand-offs, as "Type::Method: what"; with
+    // where, also the IL offset each report was first made at (for the
+    // SDK's warning, the line of the use or of the hand-off).
+    public void HandOffs(Module m, MethodDefinitionHandle h, SortedSet<string> found, Dictionary<string, int> where = null)
     {
         Instruction[] il = m.Body(h);
         if (il is null || !il.Any(i => i.Op is 0x28 or 0x6F && IsHandOff(m.ResolveCallee(i.Token).Name)))
             return;
-        var run = new Run(this, m, h, il, roots: null, found);
+        var run = new Run(this, m, h, il, roots: null, found) { Offsets = where };
         run.Go();
     }
 
@@ -221,6 +226,8 @@ sealed class Capture
         }
 
         bool HandOffRun => _roots is null;
+        public Dictionary<string, int> Offsets;
+        int _at; // the offset of the instruction being run
 
         public void Go()
         {
@@ -233,7 +240,13 @@ sealed class Capture
             IlFlow.Run(_m, _h, _il, start, Step);
         }
 
-        void Report(string what) => _found.Add(HandOffRun ? $"{_where}: {what}" : what);
+        void Report(string what)
+        {
+            string report = HandOffRun ? $"{_where}: {what}" : what;
+            _found.Add(report);
+            if (Offsets is not null && (!Offsets.TryGetValue(report, out int known) || _at < known))
+                Offsets[report] = _at;
+        }
 
         V Pop(FlowState s)
         {
@@ -284,6 +297,7 @@ sealed class Capture
         bool Step(int n, FlowState s)
         {
             Instruction i = _il[n];
+            _at = i.Offset;
             int op = i.Op;
             switch (op)
             {
@@ -432,6 +446,9 @@ sealed class Capture
                 else if (HandOffRun && result.Kind == VKind.Plain)
                 {
                     result = new V(VKind.Obj, Key: "new@" + i.Offset);
+                    // Made again (a loop's next round): a new object, which
+                    // no thread has been given yet.
+                    s.Handed.RemoveWhere(hand => hand.Target.StartsWith("obj:" + result.Key + ".", StringComparison.Ordinal));
                     NoteCopies(result.Key, callee, args);
                 }
                 s.Stack.Add(result);
@@ -615,6 +632,9 @@ sealed class Capture
             for (int n = 1; n < il.Length; n++)
             {
                 if (il[n].Op is not (0x7B or 0x7C or 0x7D))
+                    continue;
+                // A link to the next field, not the end of a path.
+                if (n + 1 < il.Length && il[n + 1].Op is 0x7B or 0x7C)
                     continue;
                 // Back through ldfld links to ldarg.0.
                 var path = new List<string>();

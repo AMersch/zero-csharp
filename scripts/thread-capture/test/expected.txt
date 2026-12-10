@@ -8,7 +8,6 @@ Cases::ForAddsToState: the body given to Parallel.For changes state (ArenaList`1
 Cases::ForAddsToTupleItem: the body given to Parallel.For changes state.Item1 (ArenaList`1::Add), on every thread at once
 Cases::ForAllocatesInState: the body given to Parallel.For changes state (Arena::Alloc), on every thread at once
 Cases::ForSetsDict: the body given to Parallel.For changes state (Dict`2::Set), on every thread at once
-Cases::InLoop: uses CS$<>8__locals1 after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::InLoop: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ReadsAfterHandOff: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ResultTooLate: uses map after giving it to a thread (Task.RunOnThread), before waiting for that thread

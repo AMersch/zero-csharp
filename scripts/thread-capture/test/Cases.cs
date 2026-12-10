@@ -117,6 +117,15 @@ public sealed class Cases
         list.Add(2);
     }
 
+    public static void NewListEachRound()
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            ArenaList<int> list = ArenaList<int>.Create(s_arena);
+            Task.RunOnThread(() => { list.Add(1); });
+        }
+    }
+
     public static void NotUsedAgain()
     {
         ArenaList<int> list = ArenaList<int>.Create(s_arena);

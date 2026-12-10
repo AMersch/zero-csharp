@@ -6,6 +6,9 @@
 // over every path of a method (IlFlow). Each check's check.sh copies this
 // file next to its own.
 
+// (Also compiled into the SDK's zero-bitcode, whose project has nullable on.)
+#nullable disable
+
 using System.Collections.Immutable;
 using System.Reflection;
 using System.Reflection.Metadata;

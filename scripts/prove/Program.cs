@@ -509,7 +509,7 @@ sealed record HeldV(bool IsArg, int Index);
 // Logical: an object's or struct's fields, laid out one after another with
 // no padding (LayoutOf), not as the target lays them out: what reads it by
 // field is right, what reads it by address (Unsafe) would not be.
-sealed record Region(string Name, Val Size, bool IsObject = false, bool Logical = false);
+sealed record Region(string Name, Val Size, bool IsObject = false, bool Logical = false, Layout Fields = null);
 
 sealed record Cond(string Smt, bool? K)
 {
@@ -848,7 +848,7 @@ sealed class Proof(World world, int nativeWidth)
                 // An object: any fields, in memory of its own; null too, but
                 // `this` and F# code's own types.
                 Layout l = LayoutOf(slot.Type);
-                _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true, Logical: true));
+                _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true, Logical: true, Fields: l));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 // Two inputs that could be one object (the caller passes it
                 // twice) would need memory shared between them: not modeled.
@@ -934,7 +934,7 @@ sealed class Proof(World world, int nativeWidth)
             Slot slot = isArg ? f.ArgSlots[index] : f.LocalSlots[index];
             if (slot.Kind != 's' || (isArg ? f.ArgRegion : f.LocalRegion)[index] >= 0)
                 continue; // a span's address is only the receiver of its own members
-            _regions.Add(new($"{Short(method.Key)} {(isArg ? "argument" : "local")} {index}", Smt.Const((ulong)slot.Bits / 8, 64), Logical: IsStruct(slot)));
+            _regions.Add(new($"{Short(method.Key)} {(isArg ? "argument" : "local")} {index}", Smt.Const((ulong)slot.Bits / 8, 64), Logical: IsStruct(slot), Fields: IsStruct(slot) ? LayoutOf(slot.Type) : null));
             int region = _regions.Count - 1;
             (isArg ? f.ArgRegion : f.LocalRegion)[index] = region;
             mem = mem.SetItem(region, ZeroMem());
@@ -1303,7 +1303,10 @@ sealed class Proof(World world, int nativeWidth)
                 if (local is int l)
                     (code is >= ILOpCode.Stloc_0 and <= ILOpCode.Stloc_3 or ILOpCode.Stloc_s or ILOpCode.Stloc ? stores : reads).Add((at, l));
                 else if (code == ILOpCode.Switch)
-                    il.Offset += 4 * (int)il.ReadUInt32();
+                {
+                    int count = (int)il.ReadUInt32();
+                    il.Offset += 4 * count;
+                }
                 else
                     il.Offset += OperandSize(code);
             }
@@ -1329,7 +1332,8 @@ sealed class Proof(World world, int nativeWidth)
         for (int k = 0; k < ins.Count; k++)
         {
             string c = ins[k].Contract;
-            if (c is "Requires")
+            // Requires, Assume and Assert speak of the memory before the body.
+            if (c is "Requires" or "Assume" or "Assert")
                 after.Add((from, ins[k].End, -1));
             if (c is "Ensures")
             {
@@ -1536,7 +1540,8 @@ sealed class Proof(World world, int nativeWidth)
                 {
                     // Checked where it is called, against what the caller knows.
                     if (st.Path.K != false && c.K != true)
-                        _obligations.Add(new(st.Path, c, $"breaks the Requires of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), pass.CallSite));
+                        if (_quiet == 0)  // not inside a callee's own Ensures, whose proof asks it
+                            _obligations.Add(new(st.Path, c, $"breaks the Requires of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), pass.CallSite));
                     // Reported once: the Requires after it may rely on it,
                     // as the callee's own proof does.
                     st.Path = _s.And(st.Path, c);
@@ -1707,11 +1712,39 @@ sealed class Proof(World world, int nativeWidth)
     }
 
     // A load through a ref, checked; the value as the slot keeps it.
+    // Into an object's or struct's fields a raw access must be one field (or
+    // the whole struct): their layout here has no padding, so bytes across
+    // fields aren't the target's.
+    void OneField(RefV at, int bytes)
+    {
+        Layout l = _regions[at.Mem].Fields;
+        if (l is null)
+            return;
+        if (at.Offset.K is not ulong off || !FieldAt(l, off, bytes))
+            throw new Unsupported("a raw access into an object's or struct's fields that isn't one field");
+    }
+
+    bool FieldAt(Layout l, ulong off, int bytes)
+    {
+        if (off == 0 && bytes == l.Size)
+            return true;
+        foreach (var fl in l.Fields)
+        {
+            int size = fl.Slot.Bits / 8;
+            if ((ulong)fl.Offset == off && size == bytes)
+                return true;
+            if (IsStruct(fl.Slot) && off >= (ulong)fl.Offset && off < (ulong)(fl.Offset + size))
+                return FieldAt(LayoutOf(fl.Slot.Type), off - (ulong)fl.Offset, bytes);
+        }
+        return false;
+    }
+
     Val Load(State st, RefV at, Slot slot, Frame f, int pc)
     {
         int bytes = slot.Bits / 8;
         if (slot.Kind != 's' || bytes <= 0)
             throw new Unsupported("reading something not a number through a ref");
+        OneField(at, bytes);
         Oblige(st, InBounds(at, bytes), "reads outside its memory", f.Method, pc);
         Val raw = LoadMem(st.Mem, at, bytes);
         return _s.Resize(raw, slot.StackWidth, slot.Signed);
@@ -1721,6 +1754,7 @@ sealed class Proof(World world, int nativeWidth)
     {
         if (bytes <= 0 || v.Span is not null || v.Ref is not null)
             throw new Unsupported("writing something not a number through a ref");
+        OneField(at, bytes);
         Oblige(st, InBounds(at, bytes), "writes outside its memory", f.Method, pc);
         st.Mem = StoreMem(st.Mem, at.Mem, at.Offset, v, bytes);
     }
@@ -2139,6 +2173,10 @@ sealed class Proof(World world, int nativeWidth)
                 // block before (Requires), the memory it may change, the
                 // block after (Ensures).
                 Relies.Add(callee.Def.Key);
+                // Its proof took `this` as never null; a `call` (not callvirt)
+                // doesn't check, so this caller must.
+                if (callee.HasThis && cargs[0].Null is Cond thisNull && thisNull.K != false)
+                    Oblige(st, _s.Not(thisNull), $"calls {Short(callee.Def.Key)} on null, whose proof takes `this` as never null", method, pc);
                 // Its proof took F# types' arguments as never null (F# can't
                 // make them so): a caller must not pass null either.
                 for (int p = 0; p < callee.Sig.ParameterTypes.Length; p++)
@@ -2241,7 +2279,7 @@ sealed class Proof(World world, int nativeWidth)
                     throw new Unsupported("the address of a static field that isn't a number");
                 if (!_staticRegions.TryGetValue((m, token), out int region))
                 {
-                    _regions.Add(new(name, Smt.Const((ulong)slot.Bits / 8, 64), Logical: IsStruct(slot)));
+                    _regions.Add(new(name, Smt.Const((ulong)slot.Bits / 8, 64), Logical: IsStruct(slot), Fields: IsStruct(slot) ? LayoutOf(slot.Type) : null));
                     _staticRegions[(m, token)] = region = _regions.Count - 1;
                     _constantMem[region] = ZeroMem();
                 }
@@ -2519,7 +2557,7 @@ sealed class Proof(World world, int nativeWidth)
                 string type = key[..key.IndexOf("::", StringComparison.Ordinal)];
                 Layout l = LayoutOf(type);
                 var cargs = PopArgs(callee, [], 1);
-                _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64), IsObject: !l.IsValueType, Logical: true));
+                _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64), IsObject: !l.IsValueType, Logical: true, Fields: l));
                 int region = _regions.Count - 1;
                 st.Mem = st.Mem.SetItem(region, ZeroMem());
                 cargs[0] = new("object", 0, null, Ref: new(region, Smt.Const(0, 64)));

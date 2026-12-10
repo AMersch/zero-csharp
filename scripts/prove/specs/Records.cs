@@ -206,6 +206,18 @@ static class Objects
     }
 }
 
+sealed class Meter
+{
+    public int Count;
+
+    public void Add(int n)
+    {
+        Contract.Requires(n >= 0);
+        Contract.Ensures(Count == Contract.OldValue(Count) + n);
+        Count += n;
+    }
+}
+
 static class ContractSides
 {
     // An Ensures speaks of the arguments as passed: setting x before the
@@ -235,6 +247,31 @@ static class ContractSides
         int[] y = d ? new int[3] : (f ? new int[4] : null);
         int[] z = e ? x : y;
         return z != null;
+    }
+
+    // Assume, like Requires, holds on the way in only: after the body it
+    // isn't assumed again, so an Ensures it no longer backs fails.
+    [ProveFails("breaks its Ensures")]
+    static void Drain(Account a)
+    {
+        Contract.Requires(a != null);
+        Contract.Assume(a.Balance > 0);
+        Contract.Ensures(a.Balance > 0);
+        a.Balance = 0;
+    }
+
+    // Add's proof takes `this` as never null, so its caller must show it.
+    [ProveFails("calls Add of null")]
+    static void AddToMaybeNull(Meter m) => m.Add(1);
+
+    [Prove]
+    static bool AddToChecked(Meter m)
+    {
+        if (m is null)
+            return true;
+        int before = m.Count;
+        m.Add(2);
+        return m.Count == before + 2;
     }
 
     // A null test on one of two arrays.

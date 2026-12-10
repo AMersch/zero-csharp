@@ -282,6 +282,8 @@ Taking an address (`&x`), `stackalloc`, `fixed` and pointer types are safe and n
 
 ## Next
 
+- [Port a .NET program](../how-to/port-a-dotnet-program.html) you already have, one component at
+  a time, with NativeAOT as the first step.
 - [Install with dotnet](install-with-dotnet.html), if you haven't: `dotnet new zero` and
   `dotnet build`.
 - The [tutorial](../tutorial/index.html) builds a small program step by step with `Console`, `In` and

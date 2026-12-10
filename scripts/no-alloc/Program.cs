@@ -15,7 +15,8 @@
 //
 //   allocates      newobj of a class, newarr, box, zerocore's allocators
 //                  (RuntimeExports.RhpNew*, NewArray), malloc, calloc,
-//                  realloc, free
+//                  realloc, free; Windows' HeapAlloc, LocalAlloc,
+//                  CoTaskMemAlloc, ... and their frees
 //   waits          Monitor, Lock, SemaphoreSlim, Thread.Sleep, Join, ...;
 //                  lib's lock internals (LockOwner, MonitorTable); a spin
 //                  lock (a loop back to Interlocked.CompareExchange(ref x,
@@ -152,7 +153,16 @@ sealed partial class NoAlloc
     // that allocates each time).
     readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocatesEach = new();
 
-    static readonly HashSet<string> Allocators = new(StringComparer.Ordinal) { "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc" };
+    static readonly HashSet<string> Allocators = new(StringComparer.Ordinal)
+    {
+        "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc",
+        // Windows' heaps, which take the process heap's lock as malloc does.
+        "HeapAlloc", "HeapReAlloc", "HeapFree", "RtlAllocateHeap", "RtlReAllocateHeap", "RtlFreeHeap",
+        "LocalAlloc", "LocalReAlloc", "LocalFree", "GlobalAlloc", "GlobalReAlloc", "GlobalFree",
+        "CoTaskMemAlloc", "CoTaskMemRealloc", "CoTaskMemFree", "SysAllocString", "SysAllocStringLen",
+        "SysAllocStringByteLen", "SysReAllocString", "SysReAllocStringLen", "SysFreeString",
+        "_aligned_malloc", "_aligned_realloc", "_aligned_free", "_aligned_offset_malloc", "_aligned_offset_realloc",
+    };
     static readonly HashSet<string> Waits = new(StringComparer.Ordinal)
     {
         "Monitor::Enter", "Monitor::TryEnter", "Monitor::Wait", "Monitor::ReliableEnter",

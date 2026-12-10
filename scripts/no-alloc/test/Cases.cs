@@ -220,6 +220,12 @@ public static class Cases
 
     [NoLock] public static int Sleeps() => usleep(10);
 
+    // Bad: Windows' allocators take the heap's lock as malloc does.
+    [System.Runtime.InteropServices.DllImport("kernel32")]
+    static safe extern nint LocalAlloc(uint flags, nuint bytes);
+
+    [NoAlloc] public static nint AllocatesLocal() => LocalAlloc(0, 16);
+
     static int s_spin;
 
     [NoLock] public static void Spins()

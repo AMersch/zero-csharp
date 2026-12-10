@@ -1976,6 +1976,13 @@ build_sdk_payload() {
     mkdir -p "$dir/native/c64/libm/include"
     cp efi/libm/*.c efi/libm/*.h efi/libm/COPYRIGHT "$dir/native/c64/libm/"
     cp efi/libm/include/*.h "$dir/native/c64/libm/include/"
+    # WebAssembly (wasm): zerocore as build.sh --wasm builds it, wasm/'s
+    # runtime and SIMD kernels, which zero-bitcode wasm-link compiles with
+    # the WASI SDK, and, for page modules, web/'s reactor start and
+    # zero-dom.js, the page's half, which the build copies next to a module.
+    mkdir -p "$dir/native/wasm"
+    build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASM_SIMD
+    cp wasm/runtime.c wasm/simd.c web/reactor.c web/zero-dom.js "$dir/native/wasm/"
     # The Commander X16: the same zerocore, and cx16/'s runtime with the math
     # functions zero-bitcode cx16-link compiles from next to it.
     mkdir -p "$dir/native/cx16"

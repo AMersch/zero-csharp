@@ -715,6 +715,7 @@ namespace System.Xml.Serialization
     /// </summary>
     public static class XmlSerializerRegistry
     {
+        [ScopeSafe("XmlSerializer's generated code (sdk/ZeroCSharp.Xml) registers its serializers from a [ModuleInitializer], before Main, when no object scope can be open yet: what it registers lives as long as the program", nameof(Add))]
         private static XmlSerializer s_first;
 
         /// <summary>Registers the generated serializer for <paramref name="type"/> and <paramref name="defaultNamespace"/>.</summary>
@@ -742,8 +743,10 @@ namespace System.Xml.Serialization
 
         private XmlWriter _w;
         private XmlSerializerNamespaces _namespaces;
+        [ScopeSafe("generated serialization writers are made for one Serialize call", nameof(TopLevelElement))]
         private List<object> _objectsInUse;
         private int _tempNamespacePrefix;
+        [ScopeSafe("generated serialization writers are made for one Serialize call", nameof(WriteStartElement))]
         private List<int> _usedPrefixes;
 
         internal void Init(XmlWriter w, XmlSerializerNamespaces namespaces)

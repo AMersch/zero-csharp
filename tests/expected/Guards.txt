@@ -40,6 +40,9 @@ Usage: Guards <case>, where the case is one of:
   threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)
   union-no-case        a switch on a union that holds none of its cases
   debug-assert         a Debug.Assert whose condition is false
+  contract-requires    a Contract.Requires whose condition is false
+  contract-assert      a Contract.Assert whose condition is false
+  contract-assume      a Contract.Assume whose condition is false
   debug-fail           a Debug.Fail
   range-too-long       an array range that ends past the array
   array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)

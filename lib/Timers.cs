@@ -115,7 +115,11 @@ internal abstract class TimerFiber
                     s_free = control->NextFree;
                 System.Threading.Volatile.Write(ref s_lock, 0);
                 if (control == null)
-                    return (Control*)NativeMemory.AllocZeroed((nuint)sizeof(Control));
+                {
+                    control = (Control*)NativeMemory.AllocZeroed((nuint)sizeof(Control));
+                    Arena.KeptForGood(control);
+                    return control;
+                }
                 uint uses = control->Uses;
                 *control = default;
                 control->Uses = uses;
@@ -343,6 +347,7 @@ namespace System.Timers
         bool _disposed;
         ElapsedEventHandler[] _handlers;
         int _handlerCount;
+        [ScopeSafe("made on the timer's own fiber, which is work the program started and must end inside the scope that started it", nameof(Fire))]
         ElapsedEventArgs _args;
 
         /// <summary>A timer with an interval of 100 ms, stopped.</summary>

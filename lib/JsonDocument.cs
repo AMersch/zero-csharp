@@ -101,6 +101,7 @@ namespace System.Text.Json
         }
 
         private readonly ReadOnlyMemory<byte> _utf8;
+        [ScopeSafe("rows grow while JsonDocument.Parse builds the document, before anyone else has it", nameof(Add))]
         private Row[] _rows;
         private int _count;
         private bool _disposed;

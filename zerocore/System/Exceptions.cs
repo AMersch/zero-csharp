@@ -72,6 +72,14 @@ namespace System
         public NotSupportedException(string message) : base(message) { }
     }
 
+    // An atomic operation on a variable no atomic instruction can reach
+    // (Interlocked on a short 7 bytes past an 8-byte boundary).
+    public class DataMisalignedException : Exception
+    {
+        public DataMisalignedException() : base("A datatype misalignment was detected in a load or store instruction.") { }
+        public DataMisalignedException(string message) : base(message) { }
+    }
+
     public class PlatformNotSupportedException : NotSupportedException
     {
         public PlatformNotSupportedException() : base("Operation is not supported on this platform.") { }

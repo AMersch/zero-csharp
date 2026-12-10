@@ -35,7 +35,7 @@ namespace System.Collections.Generic
         }
 
         private int[] _buckets;       // 1-based index into _entries; 0 for none
-        private Entry[] _entries;
+        internal Entry[] _entries;
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
         void IHasCollectionHome.Copied(nint arena)
@@ -338,7 +338,7 @@ namespace System.Collections.Generic
             return size;
         }
 
-        private int FindEntry(TKey key)
+        internal int FindEntry(TKey key)
         {
             if (key == null)
                 throw new ArgumentNullException("key");
@@ -395,14 +395,17 @@ namespace System.Collections.Generic
             }
         }
 
-        private enum InsertionBehavior : byte
+        internal enum InsertionBehavior : byte
         {
             None,
             OverwriteExisting,
             ThrowOnExisting,
         }
 
-        private bool TryInsert(TKey key, TValue value, InsertionBehavior behavior)
+        private bool TryInsert(TKey key, TValue value, InsertionBehavior behavior) => TryInsert(key, value, behavior, out _);
+
+        // at: the entry key is in, found or added (for CollectionsMarshal).
+        internal bool TryInsert(TKey key, TValue value, InsertionBehavior behavior, out int at)
         {
             if (key == null)
                 throw new ArgumentNullException("key");
@@ -426,6 +429,7 @@ namespace System.Collections.Generic
                     if (behavior == InsertionBehavior.OverwriteExisting)
                         entries[i].value = value; // in held, as in .NET
                     Release(held, heldBuckets, outer);
+                    at = i;
                     if (behavior == InsertionBehavior.ThrowOnExisting)
                         throw new ArgumentException("An item with the same key has already been added. Key: " + Show(key));
                     return behavior == InsertionBehavior.OverwriteExisting;
@@ -467,6 +471,7 @@ namespace System.Collections.Generic
             if (holding)
                 Release(held, heldBuckets, outer); // the bucket may be in held's
             _version++;
+            at = index;
             return true;
         }
 

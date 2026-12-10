@@ -1105,6 +1105,24 @@ Arena.Reset: a static field points at an object it is about to free: a lambda th
 A static constructor needs none of this: what it makes is always kept outside every scope. Prefer one
 when the cache can be made at startup.
 
+The SDK finds such caches when it builds: a method that fills a static outside a static constructor
+(in F#, a module's `let mutable` outside its module's own code) gets warning ZERO025, unless it uses
+`Lasting()`. Storing `null`, a string literal or another static's value is fine. When what a method
+stores can't come from a scope, such as an object the program passed in, say why on the field and
+name the methods whose stores that covers:
+
+```csharp no-sample
+[ScopeSafe("the program's own writer, passed in", nameof(SetLog))]
+static TextWriter s_log;
+
+public static void SetLog(TextWriter log) => s_log = log;
+```
+
+A store in a lambda, an F# closure or a `task { }` counts as the function it's written in: name that
+one. A store from any other method still warns, and so does a method named that no longer stores to
+the field. `-p:ZeroStaticsCheck=false` turns the check off. The lambdas the compiler caches in statics
+aren't warned about, since you can't move them: `Arena.DebugChecks` finds those when the program runs.
+
 ### Freeing objects when the block ends
 
 `OpenObjectScope()` is `AllocateObjectsHere()` and `OpenScope()` in one: objects go into the arena while

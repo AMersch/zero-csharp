@@ -9,7 +9,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.Contracts;
 using System.IO;
+using System.Threading;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -296,6 +298,37 @@ public static class Program
         Check(e is ArgumentOutOfRangeException, "new string with a negative count throws ArgumentOutOfRangeException");
         e = Catch.Run(static () => { Numbers[0] = new Index(Opaque(-1)).Value; });
         Check(e is ArgumentOutOfRangeException, "Index with a negative value throws ArgumentOutOfRangeException");
+        // Interlocked's generic methods take a reference type, a primitive type
+        // or an enum, as .NET 9 and later: another struct throws.
+        e = Catch.Run(static () => { Counter c = default; Interlocked.Exchange(ref c, new Counter { Calls = 1 }); });
+        Check(e is NotSupportedException, "Interlocked.Exchange of a plain struct throws NotSupportedException");
+        e = Catch.Run(static () => { (string, int) p = default; Interlocked.CompareExchange(ref p, ("a", 1), p); });
+        Check(e is NotSupportedException, "and so does CompareExchange of a struct holding a reference");
+        e = Catch.Run(static () => { (string, int)? n = default; Interlocked.Exchange(ref n, ("a", 1)); });
+        Check(e is NotSupportedException, "and Exchange of a Nullable of one");
+        e = Catch.Run(static () => { (string, int)? n = default; Interlocked.CompareExchange(ref n, ("a", 1), null); });
+        Check(e is NotSupportedException, "and CompareExchange of a Nullable of one");
+        e = Catch.Run(static () => { float f = 1; Interlocked.And(ref f, 2f); });
+        Check(e is NotSupportedException, "Interlocked.And of a float throws NotSupportedException");
+#if !ZERO_DOTNET
+        // A short at 7 past an 8-byte boundary: no CompareExchange here can
+        // reach both its bytes at once (#459). Not on .NET, whose answer
+        // depends on the processor: x64 changes it with one split-locked
+        // instruction, ARM64 throws as zero mode does.
+        e = Catch.Run(static () =>
+        {
+            unsafe
+            {
+                // An 8-aligned spot made by hand: a 32-bit target's stack may
+                // only be 4-aligned.
+                byte* bytes = stackalloc byte[24];
+                byte* aligned = (byte*)(((nuint)bytes + 7) & ~(nuint)7);
+                // SAFETY: bytes 7 and 8 past aligned, inside the 24 above.
+                Interlocked.Exchange(ref *(short*)(aligned + 7), 1);
+            }
+        });
+        Check(e is DataMisalignedException, "Interlocked on a short across 8-byte words throws DataMisalignedException");
+#endif
 
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });
@@ -1137,6 +1170,39 @@ public static class Program
         Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
             "an empty ToCharArray is the shared empty array");
 
+        // Contract.ForAll and Exists: results, stopping at the first answer,
+        // and the argument checks in .NET's order (a reversed range before a
+        // null predicate).
+        int asked = 0;
+        Check(Contract.ForAll(0, 0, _ => false) && !Contract.Exists(0, 0, _ => true)
+            && Contract.ForAll(Numbers, _ => false) == false && Contract.ForAll(NoItems(), _ => false)
+            && !Contract.Exists(NoItems(), _ => true),
+            "Contract.ForAll/Exists over nothing: true and false");
+        Check(Contract.ForAll(1, 4, i => i > 0) && !Contract.ForAll(1, 4, i => i != 2)
+            && Contract.Exists(1, 4, i => i == 3) && !Contract.Exists(1, 4, i => i == 4)
+            && Contract.ForAll(Numbers, n => n < 4) && Contract.Exists(Numbers, n => n == 2),
+            "Contract.ForAll/Exists answer over ranges and collections");
+        Check(!Contract.ForAll(0, 10, i => { asked++; return i < 2; }) && asked == 3
+            && Contract.Exists(0, 10, i => { asked++; return i == 1; }) && asked == 5,
+            "Contract.ForAll/Exists stop at the first answer");
+        s_partsLeft = false;
+        Check(Contract.Exists(Counted(), n => n == 1) && s_partsLeft,
+            "Contract.Exists disposes the enumerator it stopped early");
+        e = Catch.Run(() => Contract.ForAll(5, 1, null));
+        Check(e is ArgumentException and not ArgumentNullException
+            && e.Message == "fromInclusive must be less than or equal to toExclusive.",
+            "Contract.ForAll checks a reversed range before a null predicate, as .NET does");
+        e = Catch.Run(() => Contract.Exists(1, 1, null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'predicate')",
+            "Contract.Exists names a null predicate");
+        e = Catch.Run(() => Contract.ForAll<int>(null, null));
+        Check(e is ArgumentNullException && e.Message == "Value cannot be null. (Parameter 'collection')",
+            "Contract.ForAll checks the collection first");
+        e = Catch.Run(() => Contract.Exists(Numbers, null));
+        Check(e is ArgumentNullException
+            && e.Message == "Value cannot be null. (Parameter 'predicate')",
+            "Contract.Exists over a collection names a null predicate");
+
         Console.WriteLine(s_failed == 0 ? "All checks passed." : s_failed + " checks failed.");
         return s_failed;
     }
@@ -1149,6 +1215,22 @@ public static class Program
         for (int i = 0; i < 100; i++)
             yield return "part";
         throw new IOException("enumerator failed");
+    }
+
+    static bool s_partsLeft;
+
+    // 0, 1, 2; notes when the caller leaves it (Dispose runs the finally).
+    static IEnumerable<int> Counted()
+    {
+        try
+        {
+            for (int i = 0; i < 3; i++)
+                yield return i;
+        }
+        finally
+        {
+            s_partsLeft = true;
+        }
     }
 
     static IEnumerable<string> ShortParts()

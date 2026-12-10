@@ -414,6 +414,65 @@ Many small blocks mean the first block is too small for the workload. `arena.Pea
 arena ever held at once: run the workload, read it, and pass that as the first block's size so the
 arena never has to grow.
 
+## Find leaks
+
+An arena frees everything at once, so a forgotten `free` can't leak one object. What can leak is the
+arena itself: a function that creates one and returns without `Destroy` loses all of its blocks, and
+in a loop or a server's request handler it loses them again on every call. An object scope never
+disposed, or a `NativeMemory` block never freed, piles up the same way. Nothing goes wrong at once:
+memory grows until the program ends or runs out.
+
+A Debug build lists such things on standard error when `Main` returns. It lists what was made more than
+once at the same place and is still alive, with where it was made:
+
+```text
+leak: 3 arenas never destroyed ("request"), made at:
+   at Server_Program__HandleRequest +0x24
+   at Server_Program__Main +0xa4
+leak: 4 NativeMemory blocks never freed (160 bytes), allocated at:
+   at Server_Program__Parse +0x20
+   at Server_Program__Main +0xd4
+```
+
+The program itself prints offsets (`at +0x24 +0xa4`), as a crash trace does. `dotnet run` names
+them: once the program has ended, it prints each trace again with method names, in the report's
+order. `./run.sh` in the repository names them in place, and `zero-bitcode name-trace` with the
+program's `.map` does it for a report saved elsewhere.
+
+Things the program keeps on purpose don't show: one arena made in `Main`, a buffer a static holds.
+The system takes all of a program's memory back when it ends, so only places that made more than one
+are listed. The same rule means one arena lost by a function that runs once isn't listed either. The
+places are where the library was called from: a loop, or a helper called from several places,
+counts as one place. Two functions the linker folds into one, because their code is the same, count
+as one too, and a loop the compiler unrolled, calling `Arena.Create` itself, as several. Arenas `lib/`
+makes for itself, such as each thread's scratch arena, aren't listed, nor the scopes F#'s `arena { }`
+opens and closes.
+
+Each arena, scope and block it lists costs a walk up the stack when it is made. On arm64 (macOS, Linux,
+Android, the iOS simulator, Windows) that is a few loads, about 20 ns. On x64, where C# code keeps
+no frame pointer, it is a lookup in the unwind tables, a microsecond or more: a Debug program that
+makes millions of blocks a second there would run noticeably slower, so there it is off unless asked
+for.
+
+The report doesn't change the exit code, and `Environment.Exit` skips it, as a program that calls it
+means to leave what it holds. It is on in Debug builds of programs for arm64 Linux, macOS, the iOS
+simulator and Android. On x64 Linux and on Windows (x64 and arm64) it is there when asked for. A
+native library, `ZeroTarget=dotnet`, UEFI and the small machines don't have it: those last have no
+stack walk to say where things were made. Set `ZeroLeakReport` to choose:
+
+```xml
+<PropertyGroup>
+  <!-- true on x64 Linux or Windows; false to turn it off in Debug -->
+  <ZeroLeakReport>true</ZeroLeakReport>
+</PropertyGroup>
+```
+
+In the repository, `ZERO_LEAK_REPORT=1 ./build.sh` turns it on for every sample.
+
+Objects made with `new` outside an arena are a different question: they live until the program
+ends, so none of them is a leak, but a loop that keeps making them grows the heap. The allocation
+report ranks where those were made; see [Find where scopes belong](../concepts/memory.html#find-where-scopes-belong).
+
 ## Other checks
 
 Three more find mistakes that aren't about arena memory:

@@ -157,6 +157,7 @@ namespace System.Xml
 
         // namespace handling
         private XmlNamespaceManager? _namespaceManager;
+        [ScopeSafe("the string kept is the name table's own entry, which lives as long as the name table (whose growth is listed under NameTable::Grow)", nameof(AddAttribute))]
         private string _lastPrefix = "";
 
         // xml context (xml:space, xml:lang, default namespace)
@@ -6301,6 +6302,7 @@ namespace System.Xml
             internal string localName = null!;
             internal string prefix = null!;
             internal string? ns;
+            [ScopeSafe("the string kept is the name table's own entry, which lives as long as the name table (whose growth is listed under NameTable::Grow)", nameof(CreateNameWPrefix))]
             internal string? nameWPrefix;
 
             // value:

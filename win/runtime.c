@@ -734,8 +734,9 @@ typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 // Otherwise each such fault would be a FailFast that prints a trace, walks
 // the stack again, faults again, and never ends.
 // A thread-local slot says so; without one (TlsAlloc failed) a slot of
-// backtrace_threads does, one per walking thread (the allocation report
-// walks on every allocation, on any thread), 0 in a free slot.
+// backtrace_threads does, one per walking thread (the allocation report,
+// and on x64 the leak report, walk on every allocation, on any thread), 0
+// in a free slot.
 static u32 backtrace_key;
 static int backtrace_key_state; // 0: new, 1: creating, 2: ready, 3: unavailable
 #define BACKTRACE_SLOTS 64
@@ -2097,6 +2098,17 @@ int ZeroBacktrace(void **frames, int max)
     SetLastError(error);
     return count;
 }
+
+// For the leak report (zerocore's LeakReport): the same walk on x64.
+// Windows' unwinder reads the unwind tables, as C# code on x64 keeps no
+// frame pointer in many methods; the report asks for only the frames it
+// needs. On arm64, zerocore/native/win-arm64.S follows the frame records.
+#if defined(__x86_64__)
+int ZeroFrameWalk(void **frames, int max)
+{
+    return ZeroBacktrace(frames, max);
+}
+#endif
 
 void ZeroBacktraceShutdown(void)
 {

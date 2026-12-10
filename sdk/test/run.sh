@@ -3421,13 +3421,14 @@ test_statics_filled_on_first_use() {
 
 # ZERO027: an interrupt handler (Board.StartTicks here), or a method marked
 # [NoAlloc] or [NoLock], that allocates or may wait for a lock, directly or
-# through lib/ (the package's no-alloc-summary.txt). Each fixture line
+# through lib/ (the package's no-alloc-summary.txt), in programs for the
+# Pico 2 and in a library built for the host. Each fixture line
 # marked "// warns" warns, and nothing else. Only the IL (ZeroBuildsNative=false): the check runs
 # after CoreCompile, and the pico2 link needs Docker on a Mac.
 test_handlers_that_allocate() {
     local name="handlers that allocate or wait" fixture file dir want got
     can_build "$name" || return
-    for fixture in cshandlers:Program.cs fshandlers:Program.fs; do
+    for fixture in cshandlers:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
         file=${fixture#*:}
         dir=$(fixture "${fixture%%:*}")
         want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')

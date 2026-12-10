@@ -1083,13 +1083,13 @@
       <!-- A stripped Linux program (not a native library) leaves out its
            section headers, and without the crash trace its unwind tables. -->
       <_ZeroTrimElf Condition="'$(ZeroStripSymbols)' == 'true' and '$(ZeroNativeLibrary)' != 'true' and ('$(ZeroTarget)' == 'linux-x64' or '$(ZeroTarget)' == 'linux-arm64')">true</_ZeroTrimElf>
-      <!-- The unwind tables go only without either diagnostic trace
-           (StackTraceSupport or ZeroAllocationReport),
-           and not when the program links a C library (ZeroLinkLibrary): lld
+      <!-- The unwind tables go without either diagnostic trace
+           (StackTraceSupport or ZeroAllocationReport), and on linux-arm64
+           with them too (its traces follow frame records), but not when the program links a C library (ZeroLinkLibrary): lld
            discards .eh_frame from every input of the link, and a static C++
            library needs its own to throw. ZeroUnwindTables=true keeps them,
            false leaves them out even then. -->
-      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and '$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true' and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
+      <_ZeroNoUnwindTables Condition="'$(_ZeroTrimElf)' == 'true' and (('$(StackTraceSupport)' != 'true' and '$(ZeroAllocationReport)' != 'true') or '$(ZeroTarget)' == 'linux-arm64') and '$(ZeroUnwindTables)' != 'true' and ('@(ZeroResolvedLinkLibrary)' == '' or '$(ZeroUnwindTables)' == 'false')">true</_ZeroNoUnwindTables>
       <!-- NuGetPackageRoot is the folder as configured, maybe without a trailing
            slash; package folders are lower-case. -->
       <ZeroBflatDir>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))zerocsharp.bflat.$(ZeroHostRid)/$(ZeroSdkVersion.ToLowerInvariant())/tools/bflat/</ZeroBflatDir>

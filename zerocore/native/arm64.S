@@ -225,18 +225,90 @@ ZeroSystem:
     mov     w0, #2
     ret
 
-// For Environment.FailFast's trace: ZeroBacktrace(frames, max) fills frames
-// with the return addresses of the calls the thread is in, innermost first,
-// and returns how many. glibc's backtrace follows .eh_frame, so it also walks
-// methods that keep no frame pointer. Weak, as is the reference to backtrace:
-// Bionic has none, and android/runtime.c walks the frame records instead.
+// For Environment.FailFast's trace, a caught exception's and the allocation
+// report: ZeroBacktrace(frames, max) fills frames with the return addresses
+// of the calls the thread is in, innermost first, and returns how many.
 // ZeroImageStart and ZeroImageEnd bound this program (or library), so the
 // trace prints offsets into it and leaves out the C library's frames.
+//
+// It follows the frame records, as ZeroFrameWalk below does, instead of
+// glibc's backtrace, which reads .eh_frame: so a program with the trace
+// leaves the unwind tables out (no-unwind-tables.ld), 15 to 20% of it. Every
+// function C# and zerocore are compiled into keeps a record, two words: the
+// caller's record, then the return address. A record the walk reaches
+// through a C# function was written by C# code and is read as it is. One
+// reached through a C function (a C library calling back, or the fault
+// handler's thrower called from inside memmove) may be anything that
+// function left in x29, and this can run while the program is failing: such
+// a record must be readable first. process_vm_readv on our own process
+// answers that with an error instead of a fault (as android/runtime.c's walk
+// does; a seccomp filter that refuses it just ends the walk there). A record
+// must also be 16-byte aligned and at most 1 MB above the one before.
+// Raw system calls change only x0, and no errno. Weak: Android programs link
+// android/runtime.c's, the same walk in C.
+    .hidden __start___managedcode
+    .hidden __stop___managedcode
     .weak ZeroBacktrace
-    .weak backtrace
     .type ZeroBacktrace, %function
 ZeroBacktrace:
-    b       backtrace
+    sub     sp, sp, #48             // 16 bytes to copy into, two iovecs
+    mov     x9, x0                  // frames
+    mov     w10, w1                 // max
+    mov     w16, #0                 // count
+    cmp     w10, #0
+    b.le    9f
+    str     x30, [x9]               // the caller's own place first
+    mov     w16, #1
+    mov     x15, x29                // the caller's record: C#'s
+    mov     w14, #1                 // whether C# code wrote it
+    adrp    x11, __start___managedcode
+    add     x11, x11, :lo12:__start___managedcode
+    adrp    x12, __stop___managedcode
+    add     x12, x12, :lo12:__stop___managedcode
+    mov     x13, #0                 // the process id, once needed
+1:  cmp     w16, w10
+    b.ge    9f
+    tst     x15, #15
+    b.ne    9f
+    cbnz    w14, 3f
+    cbnz    x13, 2f
+    mov     x8, #172                // getpid
+    svc     #0
+    mov     x13, x0
+2:  mov     x5, #16
+    mov     x4, sp
+    stp     x4, x5, [sp, #16]       // local: 16 bytes at sp
+    stp     x15, x5, [sp, #32]      // remote: the record
+    mov     x0, x13
+    add     x1, sp, #16
+    mov     x2, #1
+    add     x3, sp, #32
+    mov     x4, #1
+    mov     x5, #0
+    mov     x8, #270                // process_vm_readv
+    svc     #0
+    cmp     x0, #16
+    b.ne    9f
+3:  ldp     x4, x5, [x15]           // the next record, the return address
+    cbz     x5, 9f
+    str     x5, [x9, w16, uxtw #3]
+    add     w16, w16, #1
+    // The next record is the frame pointer of the function x5 returns
+    // into: written by C# code if x5 is in the C# code.
+    cmp     x5, x11
+    cset    w14, hs
+    cmp     x5, x12
+    csel    w14, w14, wzr, lo
+    cmp     x4, x15
+    b.ls    9f
+    sub     x6, x4, x15
+    cmp     x6, #0x100000
+    b.hi    9f
+    mov     x15, x4
+    b       1b
+9:  mov     w0, w16
+    add     sp, sp, #48
+    ret
 
 // ZeroFrameWalk(frames, max), for the leak report (zerocore's LeakReport),
 // which walks the stack on every allocation it lists: the same, fast. Every

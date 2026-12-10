@@ -4,6 +4,7 @@
 open System
 open TypeShapes
 
+// docs:types-fs
 type Point = { X: int; Y: int }
 
 type Figure =
@@ -12,7 +13,9 @@ type Figure =
     | Empty
 
 type Drawing = { Name: string; Origin: Point; Figures: Figure list }
+// docs:end
 
+// docs:shapes-fs
 [<Struct>]
 type PointShape(value: Point) =
     interface IShape with
@@ -57,14 +60,79 @@ type DrawingShape(value: Drawing) =
             visitor.Member("Origin", PointShape value.Origin)
             visitor.Member("Figures", FigureListShape value.Figures)
             visitor.EndObject()
+// docs:end
+
+// docs:outline-fs
+// One line per value, indented by how deep in the value it is.
+[<Struct>]
+type Outline =
+    val mutable Depth: int
+    val mutable Name: string // the member whose value comes next, if any
+
+    member this.Start() =
+        for _ in 1 .. this.Depth do
+            Out.Write "  "
+        if not (isNull this.Name) then
+            Out.Write this.Name
+            Out.Write ": "
+            this.Name <- null
+
+    member this.Leaf(text: string) =
+        this.Start()
+        Out.Line text
+
+    interface IShapeVisitor with
+        member this.Null() = this.Leaf "-"
+        member this.Boolean value = this.Leaf(if value then "yes" else "no")
+        member this.Integer value = this.Leaf(string value)
+        member this.Unsigned value = this.Leaf(string value)
+        member this.Double value = this.Leaf(string value)
+        member this.Char value = this.Leaf(string value)
+        member this.String s = this.Leaf(if isNull s then "-" else s)
+        member this.Enum(name, _) = this.Leaf name
+
+        member this.BeginObject typeName =
+            this.Start()
+            Out.Line typeName
+            this.Depth <- this.Depth + 1
+
+        member this.Member<'S when 'S :> IShape>(name, shape: 'S) =
+            this.Name <- name
+            shape.Accept(&this)
+
+        member this.EndObject() = this.Depth <- this.Depth - 1
+
+        member this.BeginSequence count =
+            this.Start()
+            Out.Line(string count + " items")
+            this.Depth <- this.Depth + 1
+
+        member this.Item<'S when 'S :> IShape>(shape: 'S) = shape.Accept(&this)
+
+        member this.EndSequence() = this.Depth <- this.Depth - 1
+
+// Generic over the shape, so the call isn't through the interface: zero mode
+// has no generic virtual methods.
+let outline<'S when 'S :> IShape> (shape: 'S) =
+    let mutable visitor = Outline()
+    shape.Accept(&visitor)
+// docs:end
 
 [<EntryPoint>]
 let main _ =
-    let d = { Name = "logo"; Origin = { X = 1; Y = 2 }; Figures = [ Circle 3; Rect(4, 5); Empty ] }
+    // docs:print-fs
+    let d =
+        { Name = "logo"
+          Origin = { X = 1; Y = 2 }
+          Figures = [ Circle 3; Rect(4, 5); Empty ] }
     Shape.Line(DrawingShape d)
+    // docs:end
     Shape.Line(FigureShape(Rect(6, 7)))
     let same = Shape.Hash(DrawingShape { d with Name = "lo" + "go" })
     let other = Shape.Hash(DrawingShape { d with Figures = [ Circle 3 ] })
     let h = Shape.Hash(DrawingShape d)
     Out.Line(if h = same && h <> other then "hash ok" else "hash wrong")
+    // docs:walk-fs
+    outline (DrawingShape d)
+    // docs:end
     0

@@ -124,6 +124,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
   (`[DllImport]`) and C programs call, its exports, and the limits that carry over.
 - [Generate code at build time](generate-code-at-build-time.html): a source generator of your own
   that reads a file while the program builds and hands it over as constants, on every target.
+- [Walk a type without reflection](walk-a-type-without-reflection.html): shapes written at build
+  time that print, hash or hand any value to a visitor of your own, in C# and F#.
 
 ## Debugging
 

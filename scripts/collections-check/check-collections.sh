@@ -35,7 +35,11 @@ namespace ZeroCollections
         internal bool IsHeap => true;
         internal Scope Enter() => default;
         internal ref struct Scope { public void Dispose() { } }
+        internal CollectionHome MovedFrom(nint arena) => this;
     }
+
+    // Arena.CopyOut's hook; on .NET's heap nothing moves.
+    internal interface IHasCollectionHome { void MoveHomeFrom(nint arena); }
 
     internal static class CollectionMemory
     {

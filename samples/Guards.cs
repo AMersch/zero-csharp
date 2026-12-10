@@ -541,8 +541,8 @@ public static class Program
     // emptied the item would be freed memory.
     static void CopyOutRootOutside()
     {
-        Arena arena = Arena.Create(4096, "copied");
-        Arena fresh = Arena.Create(4096, "fresh");
+        Arena arena = Arena.Create(512, "copied");
+        Arena fresh = Arena.Create(512, "fresh");
         object[] holder = new object[1];
         Arena.ObjectScope objects;
         unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
@@ -558,8 +558,8 @@ public static class Program
     // array (both on the heap, made before the scope) -> the item.
     static void CopyOutHeapList()
     {
-        Arena arena = Arena.Create(4096, "copied");
-        Arena fresh = Arena.Create(4096, "fresh");
+        Arena arena = Arena.Create(512, "copied");
+        Arena fresh = Arena.Create(512, "fresh");
         List<object> holder = new(4);
         Arena.ObjectScope objects;
         unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
@@ -573,7 +573,7 @@ public static class Program
 
     static void CopyOutSameArena()
     {
-        Arena arena = Arena.Create(4096, "same");
+        Arena arena = Arena.Create(512, "same");
         Arena.ObjectScope objects;
         unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
         using (objects)

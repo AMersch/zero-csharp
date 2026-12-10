@@ -28,8 +28,8 @@ instead, and lists what compiles as usual but behaves differently.
 | LINQ | `lib/Seq.cs`: `Where`, `Select`, `Sum`, query syntax, without allocating | [Query data](../how-to/memory/query-data.html) |
 | The garbage collector | Arenas, freed all at once | [Memory without a GC](../concepts/memory.html) |
 | `try`/`catch` | A union or a status in the return value; `Catch.Run` to get a `throw` back as a value | [Recover from errors](../how-to/errors/recover-from-errors.html) |
-| `Task`, `async`/`await`, `CancellationToken`, `TimeProvider` | The same, on fibers: one thread runs them all, with no thread pool | [Use async and await](../how-to/concurrency/use-fibers.html#use-async-and-await) |
-| `Thread`, `Parallel.For` | `Parallel.For`; fibers for work that waits | [Run a loop in parallel](../how-to/concurrency/run-in-parallel.html) |
+| `Task`, `async`/`await`, `CancellationToken`, `TimeProvider` | The same, on fibers: one thread runs them all, with no thread pool | [Use async and await](../how-to/concurrency/use-async-and-await.html) |
+| `Thread`, `Parallel.For` | `Parallel.For`; fibers for work that waits | [Choose threads, fibers or tasks](../how-to/concurrency/run-in-parallel.html) |
 | `File.ReadAllText`, `File.WriteAllText`, `FileStream` | `File`, with the same names and exceptions for whole files (`ReadAllText`, `ReadAllLines`, `ReadAllBytes`, `WriteAllText`, `AppendAllText`, `WriteAllBytes`), plus `Try` forms that return false instead of throwing and read into an arena; `FileStream`; their async methods run on an I/O thread | [Read and write files](../how-to/system/read-and-write-files.html) |
 | `Directory`, `Path` | The same names | [Work with paths and directories](../how-to/system/work-with-paths-and-directories.html) |
 | `Stream`, `MemoryStream`, `StreamReader` | The same | [Use streams](../how-to/system/use-streams.html) |
@@ -212,9 +212,9 @@ static int ValueOrMinusOne(string text) => ParseNumber(text) switch
 ## Threads
 
 There is no `Thread`. `Task` and `async`/`await` work, on fibers on one thread (see
-[Use async and await](../how-to/concurrency/use-fibers.html#use-async-and-await)), and `Task.RunOnThread` runs a
+[Use async and await](../how-to/concurrency/use-async-and-await.html)), and `Task.RunOnThread` runs a
 blocking call on a thread of its own
-([Run a blocking call on another thread](../how-to/concurrency/use-fibers.html#run-a-blocking-call-on-another-thread)).
+([Run a blocking call on another thread](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread)).
 For work spread over processors, `Parallel.For` runs a loop on every processor and returns when it
 is done, with `lock`, `Interlocked` and `Volatile` for shared state (see [Lock shared data](../how-to/concurrency/run-in-parallel.html#lock-shared-data)):
 
@@ -228,7 +228,7 @@ Parallel.For(0, 2000, squares,
 ```
 
 Arenas and `lib/`'s collections aren't thread-safe, so give each thread its own;
-[Run a loop in parallel](../how-to/concurrency/run-in-parallel.html) shows how.
+[Choose threads, fibers or tasks](../how-to/concurrency/run-in-parallel.html) shows how.
 
 ## What no longer compiles
 

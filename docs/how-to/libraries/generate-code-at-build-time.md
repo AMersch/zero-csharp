@@ -209,7 +209,7 @@ The program then has a `PackageReference` where the `ProjectReference` was:
 
 ## In an F# project
 
-The F# compiler runs no generators. An `.fsproj` takes the same `ProjectReference` and
+This needs the next SDK release; 0.21.0 doesn't have it. The F# compiler runs no generators. An `.fsproj` takes the same `ProjectReference` and
 `AdditionalFiles` as above, and the SDK runs its generators in a C# library it writes for the
 project, `obj/zero-generators/<Project>.Generated.csproj`. That library has no code of its own;
 the F# project references it like any other C# library:

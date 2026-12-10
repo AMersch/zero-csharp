@@ -47,10 +47,10 @@ With zerocore, as `build.sh` builds it:
 - **Threads**: [`Parallel.For`](../how-to/concurrency/run-in-parallel.html) runs a loop on every processor, with
   `Interlocked`, `Volatile` and [`lock`](../how-to/concurrency/run-in-parallel.html#lock-shared-data) (on any
   object, or a `System.Threading.Lock`) for shared state, and `[ThreadStatic]` fields for per-thread
-  state. [`Task.RunOnThread`](../how-to/concurrency/use-fibers.html#run-a-blocking-call-on-another-thread) runs a
+  state. [`Task.RunOnThread`](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread) runs a
   blocking call on another thread. There is no `Thread` class.
 - **`async` and `await`**, with `Task`, `ValueTask`, `CancellationToken` and `TimeProvider`, on
-  [fibers](../how-to/concurrency/use-fibers.html#use-async-and-await) rather than a thread pool. Sockets and files
+  [fibers](../how-to/concurrency/use-async-and-await.html) rather than a thread pool. Sockets and files
   have their async methods. A throw in an async method faults its task, and awaiting a faulted or
   canceled task throws, which ends the program unless a
   [`Catch.Run`](../how-to/errors/recover-from-errors.html#async-code) is waiting for it.

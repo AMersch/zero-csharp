@@ -13,7 +13,11 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 ## [F#](fsharp/index.html)
 
 - [Write a program in F#](fsharp/write-fsharp.html): an `.fsproj` with the same SDK, `printf`, lists,
-  sequences, maps and sets, libraries and native libraries, the memory to watch, and what's missing.
+  sequences, maps and sets, Thoth.Json, libraries and native libraries, the memory to watch, and
+  what's missing.
+- [F# async, tasks and agents](fsharp/fsharp-async-and-agents.html): `task { }`, `async { }` and
+  `MailboxProcessor` on fibers, what differs from .NET, and a scope per message for agents that run
+  for long.
 
 ## [Memory and collections](memory/index.html)
 
@@ -78,10 +82,14 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Concurrency](concurrency/index.html)
 
-- [Run a loop in parallel](concurrency/run-in-parallel.html): `Parallel.For` over every processor, sharing a total
-  with `Interlocked`, and one arena per thread.
+- [Choose threads, fibers or tasks](concurrency/run-in-parallel.html): which tool for which job, what .NET's
+  `Task.Run`, `Thread` and `Parallel` become here, `Parallel.For` with `Interlocked` and `lock`, a
+  blocking call on another thread, and a task completed from another thread.
 - [Run green threads](concurrency/use-fibers.html): many fibers on one thread, each on its own stack, taking
-  turns; channels between them, sleeping, and what they share.
+  turns; channels and pipes between them, sleeping, stack sizes, and finding a fiber that never yields.
+- [Use async and await](concurrency/use-async-and-await.html): `Task`, `ValueTask` and `async` methods on fibers,
+  awaiting a channel, `SemaphoreSlim`, cancellation, timers and `TimeProvider`, and what differs from
+  .NET's thread pool.
 
 ## [Errors and checks](errors/index.html)
 
@@ -92,12 +100,14 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Speed and math](speed/index.html)
 
-- [Use SIMD](speed/use-simd.html): `Vector128` and `Vector256` without run-time CPU detection, the `-m` flags,
-  and the ready-made kernels in `lib/Kernels.cs`.
+- [Use SIMD](speed/use-simd.html): `Vector128` and `Vector256` (no `Vector<T>`) on every target, hardware
+  intrinsics without run-time CPU detection, the `-m` flags, and the ready-made kernels in
+  `lib/Kernels.cs`.
 - [Work with tensors and matrices](speed/use-tensors.html): `Tensor<T>` and `TensorSpan<T>` as in .NET,
   broadcasting, views that share memory, matrix products, and freeing the temporaries.
-- [Run code on the GPU](speed/run-code-on-the-gpu.html): C# kernels on an Apple Silicon Mac's GPU through
-  Metal (or, newer, an NVIDIA GPU through CUDA), threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
+- [Run code on the GPU](speed/run-code-on-the-gpu.html): C# kernels compiled at build time, where .NET has
+  ILGPU or ComputeSharp: an Apple Silicon Mac's GPU through Metal (or an NVIDIA GPU through CUDA),
+  threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
 - [Run a language model](speed/run-a-language-model.html): a small Llama-style model, compiled into the
   program, telling stories on every target, DOS and UEFI included.
 

@@ -789,8 +789,8 @@
     which dotnet run runs with wasmtime. With ZeroWasmModule=page it is a module
     for a web page instead (docs/how-to/make-web-components.md): it stays
     loaded after Main returns, its [UnmanagedCallersOnly(EntryPoint = ...)]
-    methods are its exports, and zero-dom.js, the page's half, is copied next
-    to it.
+    methods are its exports, and ZeroWasmPage copies zero-dom.js, the page's
+    half, and the project's page (wwwroot/) next to it.
   -->
   <Target Name="ZeroWasmBuild" AfterTargets="CopyFilesToOutputDirectory" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm'"
@@ -828,9 +828,43 @@
     <!-- (No [Comptime] check, ZERO017, here yet: it reads the static
          constructors left in the program from its ELF symbols, and a module
          has none.) -->
-    <Copy SourceFiles="$(ZeroNativeDir)zero-dom.js" DestinationFolder="$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))" Condition="'$(ZeroWasmModule)' == 'page'" SkipUnchangedFiles="true" />
     <Message Importance="high" Text="$(MSBuildProjectName) -> $(ZeroNativeOutput)" />
-    <Message Importance="high" Text="$(MSBuildProjectName) -> serve $([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)')) with your page, and load it with zero-dom.js" Condition="'$(ZeroWasmModule)' == 'page'" />
+  </Target>
+
+  <!-- A page module's page: zero-dom.js, and the project's wwwroot/ folder
+       (its HTML, JavaScript, styles, pictures), next to the module, so that
+       folder is the site to serve. ZeroPageFile items add to wwwroot/'s (or
+       replace them, with ZeroDefaultPageFiles=false); each goes to its path
+       under wwwroot/, or to its file name if it's elsewhere. A target of its
+       own, after the module's: a changed page is copied again even when the
+       module is up to date. -->
+  <ItemGroup Condition="'$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page' and '$(ZeroDefaultPageFiles)' != 'false'">
+    <ZeroPageFile Include="wwwroot/**" />
+  </ItemGroup>
+  <Target Name="ZeroWasmPage" AfterTargets="ZeroWasmBuild" BeforeTargets="IncrementalClean"
+          Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page'">
+    <PropertyGroup>
+      <_ZeroPageDir>$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))/</_ZeroPageDir>
+      <_ZeroWwwroot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/wwwroot/'))</_ZeroWwwroot>
+    </PropertyGroup>
+    <ItemGroup>
+      <_ZeroPageCopy Include="@(ZeroPageFile->'%(FullPath)')">
+        <InWwwroot>$([System.String]::Copy('%(FullPath)').StartsWith('$(_ZeroWwwroot)'))</InWwwroot>
+      </_ZeroPageCopy>
+    </ItemGroup>
+    <ItemGroup>
+      <_ZeroPageCopy Condition="'%(InWwwroot)' == 'true'">
+        <Destination>$(_ZeroPageDir)$([MSBuild]::MakeRelative('$(_ZeroWwwroot)', '%(FullPath)'))</Destination>
+      </_ZeroPageCopy>
+      <_ZeroPageCopy Condition="'%(InWwwroot)' != 'true'">
+        <Destination>$(_ZeroPageDir)%(Filename)%(Extension)</Destination>
+      </_ZeroPageCopy>
+    </ItemGroup>
+    <Copy SourceFiles="$(ZeroNativeDir)zero-dom.js" DestinationFolder="$(_ZeroPageDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_ZeroPageCopy)" DestinationFiles="@(_ZeroPageCopy->'%(Destination)')" SkipUnchangedFiles="true" />
+    <Warning Condition="'@(ZeroPageFile)' == ''"
+             Text="A page module with no page: put its HTML and JavaScript in wwwroot/ (copied next to the module), or list them as ZeroPageFile items." />
+    <Message Importance="high" Text="$(MSBuildProjectName) -> serve $(_ZeroPageDir) (python3 -m http.server -d &quot;$(_ZeroPageDir)&quot;) and open its page in a browser" />
   </Target>
 
   <!-- ZERO024 runs even when native compilation was skipped: changing

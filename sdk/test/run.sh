@@ -542,7 +542,7 @@ test_c64_target() {
 # by tests/web-counter.mjs against the zero-dom.js the build put next to it.
 # NativeAOT-LLVM runs on Linux and Windows x64; a Mac runs it in Docker.
 test_wasm_target() {
-    local name="wasm target" dir wasm page
+    local name="wasm target" dir wasm page out
     can_build "$name" || return
     case "$HOST_RID" in
         linux-x64|linux-arm64|win-x64) ;;
@@ -564,7 +564,15 @@ test_wasm_target() {
     cp "$ROOT/samples/ZeroCounter.cs" "$page/"
     if ! run_in "$page" wasm-page build; then fail "$name" "the page module's build failed"; return; fi
     wasm=$page/bin/Debug/$TFM/wasm/wasmpage.wasm
-    if [ ! -s "$wasm" ] || [ ! -s "$page/bin/Debug/$TFM/wasm/zero-dom.js" ]; then fail "$name" "no wasmpage.wasm and zero-dom.js"; return; fi
+    out=$page/bin/Debug/$TFM/wasm
+    if [ ! -s "$wasm" ] || [ ! -s "$out/zero-dom.js" ]; then fail "$name" "no wasmpage.wasm and zero-dom.js"; return; fi
+    # The page: wwwroot/ as it is, and a ZeroPageFile from elsewhere.
+    if [ ! -s "$out/index.html" ] || [ ! -s "$out/js/page.js" ] || [ ! -s "$out/extra.css" ]; then fail "$name" "the page wasn't copied next to the module"; return; fi
+    # A changed page is copied again, though the module is up to date.
+    echo '<p>changed</p>' >> "$page/wwwroot/index.html"
+    if ! run_in "$page" wasm-page-again build -v:n; then fail "$name" "the page module's second build failed"; return; fi
+    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "a changed page compiled the module again"; return; fi
+    if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
     if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
     if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
     if command -v node > /dev/null 2>&1; then

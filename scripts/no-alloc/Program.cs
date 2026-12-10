@@ -136,6 +136,9 @@ sealed partial class NoAlloc
     sealed class Direct
     {
         public string Alloc, Wait, Unseen, ThrowUnseen, ThrowAlloc;
+        // A static constructor, or [AllocatesOnce]: what it allocates, and
+        // what reaches it, allocates on the first use only.
+        public bool Once;
         public List<MethodRef> Callees = new(), ThrowCallees = new();
         // For the SDK's summary: static members called on a type parameter
         // (FromRaw), which a program's own type argument implements.
@@ -143,6 +146,9 @@ sealed partial class NoAlloc
     }
     // Per method and kind: why (a direct reason, or the callee that does it).
     readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocates = new(), _waits = new();
+    // The allocations on every call: not in a static constructor or an
+    // [AllocatesOnce] method, nor through one.
+    readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocatesEach = new();
 
     static readonly HashSet<string> Allocators = new(StringComparer.Ordinal) { "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc" };
     static readonly HashSet<string> Waits = new(StringComparer.Ordinal)
@@ -191,6 +197,7 @@ sealed partial class NoAlloc
             foreach (MethodDefinitionHandle h in m.Reader.MethodDefinitions)
                 _direct[new MethodRef(m, h)] = Scan(m, h);
         Close(_allocates, d => d.Alloc ?? d.Unseen, throws: false);
+        Close(_allocatesEach, d => d.Once ? null : d.Alloc ?? d.Unseen, throws: false, through: callee => !_direct.TryGetValue(callee, out Direct c) || !c.Once);
         Close(_waits, d => d.Wait ?? d.Unseen ?? (_strictThrows ? d.ThrowUnseen ?? d.ThrowAlloc : null), throws: true);
     }
 
@@ -202,16 +209,54 @@ sealed partial class NoAlloc
         foreach (var (root, (noAlloc, noLock)) in Roots())
         {
             string name = root.Module.MethodName(root.Handle);
-            if (noAlloc && _allocates.ContainsKey(root))
-                found.Add($"{name}: allocates: {Chain(_allocates, root)}");
+            if (noAlloc && _allocatesEach.ContainsKey(root))
+                found.Add($"{name}: allocates: {Chain(_allocatesEach, root)}");
+            else if (noAlloc && _allocates.ContainsKey(root))
+                found.Add($"{name}: allocates on its first use: {Chain(_allocates, root)}");
             if (noLock && _waits.ContainsKey(root))
                 found.Add($"{name}: may wait: {Chain(_waits, root)}");
         }
         return found;
     }
 
+    // Whether box of this type keeps the reference it has: a type parameter
+    // with the class constraint, or one constrained to a class.
+    static bool BoxesReference(Module m, MethodDefinitionHandle h, int token)
+    {
+        EntityHandle handle = MetadataTokens.EntityHandle(token);
+        if (handle.Kind != HandleKind.TypeSpecification)
+            return false;
+        MetadataReader r = m.Reader;
+        BlobReader blob = r.GetBlobReader(r.GetTypeSpecification((TypeSpecificationHandle)handle).Signature);
+        SignatureTypeCode code = blob.ReadSignatureTypeCode();
+        if (code is not (SignatureTypeCode.GenericTypeParameter or SignatureTypeCode.GenericMethodParameter))
+            return false;
+        int number = blob.ReadCompressedInteger();
+        MethodDefinition method = r.GetMethodDefinition(h);
+        GenericParameterHandleCollection parameters = code == SignatureTypeCode.GenericMethodParameter
+            ? method.GetGenericParameters()
+            : r.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters();
+        if (number >= parameters.Count)
+            return false;
+        GenericParameter parameter = r.GetGenericParameter(parameters[number]);
+        if ((parameter.Attributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0)
+            return true;
+        foreach (GenericParameterConstraintHandle c in parameter.GetConstraints())
+        {
+            EntityHandle type = r.GetGenericParameterConstraint(c).Type;
+            if (type.Kind == HandleKind.TypeDefinition)
+            {
+                TypeDefinition definition = r.GetTypeDefinition((TypeDefinitionHandle)type);
+                if ((definition.Attributes & TypeAttributes.Interface) == 0 && !definition.BaseType.IsNil
+                    && m.TypeName(definition.BaseType) is not ("System.ValueType" or "System.Enum"))
+                    return true;
+            }
+        }
+        return false;
+    }
+
     // A fixed point: a method does it if it does directly, or a callee does.
-    void Close(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, Func<Direct, string> direct, bool throws)
+    void Close(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, Func<Direct, string> direct, bool throws, Func<MethodRef, bool> through = null)
     {
         foreach (var (m, d) in _direct)
             if (direct(d) is { } why)
@@ -224,7 +269,9 @@ sealed partial class NoAlloc
                 if (does.ContainsKey(m))
                     continue;
                 foreach (MethodRef callee in throws ? d.Callees.Concat(d.ThrowCallees) : d.Callees)
-                    if (does.ContainsKey(callee) || (throws && _strictThrows && d.ThrowCallees.Contains(callee) && _allocates.ContainsKey(callee)))
+                    if (through is not null && !through(callee))
+                        continue;
+                    else if (does.ContainsKey(callee) || (throws && _strictThrows && d.ThrowCallees.Contains(callee) && _allocates.ContainsKey(callee)))
                     {
                         does[m] = (null, callee);
                         changed = true;
@@ -309,6 +356,7 @@ sealed partial class NoAlloc
             return d;
         }
         bool isCctor = m.Reader.GetString(method.Name) == ".cctor";
+        d.Once = isCctor || m.HasAttribute(h, "AllocatesOnceAttribute");
         TypeDefinitionHandle own = method.GetDeclaringType();
         bool[] throwPaths = Module.ThrowPaths(il, n => il[n].Op is 0x7A or 0xFE1A
             || il[n].Op is 0x28 or 0x6F && m.ResolveCallee(il[n].Token) is { Targets.Count: > 0 } c && c.Targets.All(t => t.Module.NeverReturns(t.Handle)));
@@ -329,6 +377,19 @@ sealed partial class NoAlloc
                     // the compilers never make that box.
                     if (n + 1 < il.Length && (il[n + 1].Op is 0x2C or 0x2D or 0x39 or 0x3A
                         || il[n + 1].Op == 0x14 && n + 2 < il.Length && il[n + 2].Op is 0xFE01 or 0xFE03 or 0x3B or 0x40 or 0x2E or 0x33))
+                        continue;
+                    // Unboxed straight back, or tested and dropped
+                    // (`default(T) is int`: isinst, then only a branch or a
+                    // compare with null): the compiler folds the box away.
+                    // Not `value is IFormattable f`, which keeps the box.
+                    if (n + 1 < il.Length && (il[n + 1].Op == 0xA5
+                        || il[n + 1].Op == 0x75 && n + 2 < il.Length && (il[n + 2].Op is 0x2C or 0x2D or 0x39 or 0x3A or 0xA5
+                            || il[n + 2].Op == 0x14 && n + 3 < il.Length && il[n + 3].Op is 0xFE01 or 0xFE03)))
+                        continue;
+                    // A type parameter that is always a class (`where T :
+                    // class`): C# boxes it before a call on it, and boxing a
+                    // reference is the reference.
+                    if (BoxesReference(m, h, i.Token))
                         continue;
                     if (throws)
                         d.ThrowAlloc ??= $"box {m.TypeName(MetadataTokens.EntityHandle(i.Token))} on a throw's path (malloc may wait for a lock)";

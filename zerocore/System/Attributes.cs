@@ -271,6 +271,13 @@ namespace System.Runtime.CompilerServices
     [AttributeUsage(AttributeTargets.Method)]
     internal sealed class NoLockAttribute : Attribute { }
 
+    // A method that allocates only the first time (per program, thread or
+    // type) and keeps what it made: scripts/no-alloc reports what reaches it
+    // as allocating "on its first use", not on every call. A static
+    // constructor counts as one without the mark.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class AllocatesOnceAttribute : Attribute { }
+
     public sealed class FixedBufferAttribute : Attribute
     {
         public FixedBufferAttribute(Type elementType, int length) { }

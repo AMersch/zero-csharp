@@ -12,6 +12,11 @@ sealed class NoAllocAttribute : Attribute { }
 [AttributeUsage(AttributeTargets.Method)]
 sealed class NoLockAttribute : Attribute { }
 
+[AttributeUsage(AttributeTargets.Method)]
+sealed class AllocatesOnceAttribute : Attribute { }
+
+public class Base { public int Id() => 1; }
+
 enum Line { First }
 
 struct Pair
@@ -24,6 +29,32 @@ public static class Cases
 {
     static object s_gate; // (no initializer: no static constructor of Cases)
     static int s_count;
+
+    // ---- Precision: what looks like an allocation and isn't ----
+
+    // Fine: `default(T) is int` boxes only to test, which is folded away.
+    [NoAlloc] public static int TestsType<T>() => default(T) is int ? 1 : 0;
+
+    // Bad: the box is kept and used.
+    [NoAlloc] public static int KeepsBox<T>(T value) where T : struct => value is IComparable c ? c.CompareTo(null) : 0;
+
+    // Fine: boxing a T that is always a class is the reference itself.
+    [NoAlloc] public static int CallsOnClass<T>(T value) where T : Base => value.Id();
+
+    // Fine: the message is built over several blocks, all of them on the
+    // way to the throw.
+    [NoAlloc] public static void ThrowsWithMessage(int x)
+    {
+        if (x == 0)
+            return;
+        string m = "bad " + x.ToString();
+        throw new InvalidOperationException(x > 5 ? m : "small");
+    }
+
+    // Allocates on its first use only: a cache, and a static constructor.
+    static object s_cache;
+    [AllocatesOnce] static object Cached() => s_cache ??= new object();
+    [NoAlloc] public static int UsesCache() => Cached() != null ? 1 : 0;
 
     [NoAlloc] public static object MakesObject() => new object();
 

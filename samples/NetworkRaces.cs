@@ -1,4 +1,5 @@
-// Test: the cross-thread close races in lib/Sockets.cs and lib/Catch.cs, each
+// Test: the cross-thread close races in lib/Sockets.cs and lib/Catch.cs, and
+// Arena.GuardPages' setup (lib/ArenaGuard.cs), each
 // forced to happen by a hook (lib/TestHooks.cs) instead of waited for.
 // Only built with ZERO_TEST_HOOKS=1 (./build.sh sets it up; test.sh passes it
 // on): without it the hooks aren't in lib/, and this prints that it did
@@ -86,6 +87,42 @@ public static class Program
         client.Connect(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
         other = listener.AcceptTcpClient();
         return client;
+    }
+
+    // ---- 0. Arena.GuardPages: set up once, whichever threads turn it on ----
+
+    static int s_setUps, s_otherOn, s_otherFinishedFirst;
+    static Task s_otherThread;
+
+    // In the setup, on the thread running it: a second thread turns guard
+    // pages on now. It must wait for this setup, not run one of its own: two
+    // at once each made a list of freed ranges, and the slower one put its
+    // empty list in place of the one the other threads had filled and grown
+    // (#482: Threads' arena per part, under ZERO_GUARD_OVERRUNS).
+    static void InGuardSetUp()
+    {
+        if (Interlocked.Increment(ref s_setUps) != 1)
+            return;
+        s_otherThread = Task.RunOnThread(static () =>
+        {
+            Arena.GuardPages = true;
+            Raise(ref s_otherOn);
+        });
+        if (WaitFor(ref s_otherOn, 200))
+            Raise(ref s_otherFinishedFirst);
+    }
+
+    static void GuardPagesSetUpOnce()
+    {
+        unsafe { ArenaTestHooks.InGuardSetUp = &InGuardSetUp; } // SAFETY: a static method
+        Arena.GuardPages = true;
+        unsafe { ArenaTestHooks.InGuardSetUp = null; }
+        s_otherThread.Wait();
+        Check("the setup ran once", Volatile.Read(ref s_setUps) == 1);
+        Check("the other thread waited for it", !Flag(ref s_otherFinishedFirst));
+        Check("guard pages are on", Arena.GuardPages);
+        Arena.GuardPages = false;
+        Section("Guard pages set up once, two threads turning them on");
     }
 
     // ---- 1. Wakes.Woken: a byte written between its read and its clear ----
@@ -402,6 +439,7 @@ public static class Program
 
     public static int Main()
     {
+        GuardPagesSetUpOnce(); // first: before anything sets guard pages up
         WokenLosesNoWake();
         ClosedBeforeFirstWait();
         ClosedBeforeFirstPoll();

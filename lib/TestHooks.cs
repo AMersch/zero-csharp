@@ -2,7 +2,8 @@
 // point in lib/'s cross-thread close code where a test can run something, to
 // force one interleaving of two threads that a stress test only hits now and
 // then. Without the define this file and every call of a hook are compiled
-// out, so no program grows. samples/NetworkRaces.cs uses them.
+// out, so no program grows. samples/NetworkRaces.cs uses them. lib/ArenaGuard.cs
+// has one more, ArenaTestHooks.
 #if ZERO_TEST_HOOKS
 namespace System.Net.Sockets;
 

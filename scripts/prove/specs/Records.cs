@@ -378,8 +378,61 @@ static class ContractSides
 // A caller may pass one object, one array or overlapping spans twice: each
 // spec is proved for every way its inputs can be one another, and a
 // counterexample says which way it was.
+interface IMarked { }
+sealed class Plain { public int X; }
+
+// Its constructor promises the node it's given is left as it was: true,
+// as the new node is never that one.
+sealed class Node
+{
+    public int V;
+    public Node(Node other)
+    {
+        Contract.Requires(other != null);
+        Contract.Ensures(other.V == Contract.OldValue(other.V));
+        V = other.V + 1;
+    }
+}
+
 static class Aliasing
 {
+    // Not one array: the runtime can't see a bool[] as a byte[].
+    [Prove]
+    static bool BoolsAreNotBytes(bool[] a, byte[] b)
+    {
+        if (a is null || b is null || a.Length == 0 || b.Length == 0)
+            return true;
+        b[0] = 2;
+        a[0] = true;
+        return b[0] == 2;
+    }
+
+    // An int[] can be a uint[] (one array seen as the other).
+    [ProveFails("when b is a")]
+    static bool IntsMayBeUInts(int[] a, uint[] b)
+    {
+        if (a is null || b is null || a.Length == 0 || b.Length == 0)
+            return true;
+        b[0] = 2;
+        a[0] = 3;
+        return b[0] == 2;
+    }
+
+    // A sealed class that doesn't implement the interface can't be it.
+    [Prove]
+    static bool SealedIsNotOtherInterface(Plain a, IMarked b) => a == null || b == null || (object)a != b;
+
+    // A constructor's object is new: never one of its arguments.
+    [Prove]
+    static bool NewIsNotTheArgument(Node a)
+    {
+        if (a == null)
+            return true;
+        int v = a.V;
+        _ = new Node(a);
+        return a.V == v;
+    }
+
     static void Move(Account from, Account to, int amount)
     {
         from.Balance -= amount;

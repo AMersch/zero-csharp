@@ -559,6 +559,7 @@ sealed record Slot(int StackWidth, int Bits, bool Signed, char Kind = 's', int E
     // The struct, class or enum it holds, by name (fields and names in
     // counterexamples); a class's slot is a ref ('r') to its object.
     public string Type { get; init; }
+    public string Elem { get; init; }  // an array's element type
 }
 
 // A struct's or a class's fields: each at its byte offset, as the slot it
@@ -2089,18 +2090,23 @@ sealed class Proof(World world, int nativeWidth)
         // could give, two give too. ([SeparateInputs]: the spec's API
         // requires them separate.)
         bool spans = WritesMemory(self) && !m.HasAttribute(h, "SeparateInputsAttribute");
-        var candidates = Enumerable.Range(0, n).Where(i =>
+        // A class constructor's object is new: none of its arguments.
+        var md = m.R.GetMethodDefinition(h);
+        bool newThis = !md.Attributes.HasFlag(MethodAttributes.Static) && m.R.GetString(md.Name) == ".ctor";
+        var candidates = Enumerable.Range(0, n).Where(i => !(newThis && i == 0) && (
             slots[i].Kind == 'r' && slots[i].Type is not null && !LayoutOf(slots[i].Type).IsValueType
-            || slots[i].Kind == 'S' && spans).ToList();
+            || slots[i].Kind == 'S' && spans)).ToList();
         bool CanBeOne(int a, int b)
         {
             Slot x = slots[a], y = slots[b];
             if (x.Kind != y.Kind)
                 return false;
             if (x.Kind == 'S')
-                // Arrays are one only with an array of the same item size
-                // (int[] and uint[] can be); a span can be over anything.
-                return x.Type != "array" || y.Type != "array" || x.ElemBytes == y.ElemBytes;
+                // Arrays are one only as the runtime lets one array be seen
+                // as the other: the same element type, or integers of one
+                // size (int[] and uint[], an enum's and its underlying type's);
+                // not bool[] and byte[]. A span can be over anything.
+                return x.Type != "array" || y.Type != "array" || ArrayElem(x.Elem) == ArrayElem(y.Elem);
             return x.Type == y.Type || Related(x.Type, y.Type) || Related(y.Type, x.Type);
         }
         // Every way to split the candidates into blocks of inputs that can
@@ -2137,23 +2143,70 @@ sealed class Proof(World world, int nativeWidth)
         return cases[AliasCase];
     }
 
+    // An array element type as the runtime matches arrays: signed and
+    // unsigned integers of one size alike, an enum as its underlying type.
+    string ArrayElem(string elem)
+    {
+        if (world.Enums.TryGetValue(elem, out string underlying))
+            elem = Primitive(underlying);
+        return elem switch { "SByte" => "Byte", "Int16" => "UInt16", "Int32" => "UInt32", "Int64" => "UInt64", "IntPtr" => "UIntPtr", _ => elem };
+    }
+
     // Can a value of type `type` be one of type `of`: the same class, a
-    // class derived from it, object, an interface (or a type not read).
+    // class derived from it, object, or an interface that a class of the
+    // other type implements or could (a type not read: yes).
     bool Related(string type, string of)
     {
-        if (of == "System.Object" || !world.Types.TryGetValue(of, out var od) || od is not var (om, oh)
-            || (om.R.GetTypeDefinition(oh).Attributes & TypeAttributes.Interface) != 0)
+        if (of == "System.Object" || !world.Types.TryGetValue(of, out var od) || od is not var (om, oh))
             return true;
+        bool ofInterface = (om.R.GetTypeDefinition(oh).Attributes & TypeAttributes.Interface) != 0;
+        if (!world.Types.TryGetValue(type, out var td0) || td0 is not var (tm0, th0))
+            return true;
+        bool typeInterface = (tm0.R.GetTypeDefinition(th0).Attributes & TypeAttributes.Interface) != 0;
+        if (ofInterface && typeInterface)
+            return true;  // a class can implement both
+        // An interface and a class: the class (or one derived from it, if
+        // it isn't sealed) implements it.
+        if (ofInterface)
+            return !IsSealed(type) || Implements(type, of);
+        if (typeInterface)
+            return !IsSealed(of) || Implements(of, type);
         for (string t = type; t is not null;)
         {
             if (t == of)
                 return true;
             if (!world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
                 return true;
-            if ((dm.R.GetTypeDefinition(dh).Attributes & TypeAttributes.Interface) != 0)
-                return true;
             var bt = dm.R.GetTypeDefinition(dh).BaseType;
             t = bt.IsNil ? null : dm.TypeName(bt);
+        }
+        return false;
+    }
+
+    bool IsSealed(string type)
+        => world.Types.TryGetValue(type, out var d) && d is var (dm, dh)
+           && (dm.R.GetTypeDefinition(dh).Attributes & TypeAttributes.Sealed) != 0;
+
+    // Does this class (or a base) implement the interface, directly or
+    // through another interface? A type not read: yes.
+    bool Implements(string type, string iface, int depth = 0)
+    {
+        if (depth > 32)
+            return true;
+        for (string t = type; t is not null;)
+        {
+            if (t == iface)
+                return true;
+            if (!world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
+                return true;
+            var td = dm.R.GetTypeDefinition(dh);
+            foreach (var ih in td.GetInterfaceImplementations())
+            {
+                string name = dm.TypeName(dm.R.GetInterfaceImplementation(ih).Interface);
+                if (name == iface || name.Contains('<') || Implements(name, iface, depth + 1))
+                    return true;
+            }
+            t = td.BaseType.IsNil ? null : dm.TypeName(td.BaseType);
         }
         return false;
     }
@@ -2195,7 +2248,7 @@ sealed class Proof(World world, int nativeWidth)
         // A one-dimensional array of numbers: kept as a span is (an input
         // may be null: its Val carries that).
         if (type.EndsWith("[]", StringComparison.Ordinal) && !type.EndsWith("[][]", StringComparison.Ordinal))
-            return new Slot(0, 0, false, 'S', SizeOf(type[..^2])) { Type = "array" };
+            return new Slot(0, 0, false, 'S', SizeOf(type[..^2])) { Type = "array", Elem = Primitive(type[..^2]) };
         if (type.StartsWith("System.Span`1<", StringComparison.Ordinal) || type.StartsWith("System.ReadOnlySpan`1<", StringComparison.Ordinal))
             return new(0, 0, false, 'S', SizeOf(type[(type.IndexOf('<') + 1)..^1]));
         if (world.Enums.TryGetValue(type, out string underlying))

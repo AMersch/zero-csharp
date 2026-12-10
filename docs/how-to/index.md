@@ -69,8 +69,8 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step.
 
 - [Build for WebAssembly](build-for-webassembly.html): the toolchain, building and running a WASI
   module, and what differs from the native build.
-- [Make web components](make-web-components.html): custom elements whose logic is a small C#
-  module, the DOM reached through a few imports, and what the page's JavaScript does.
+- [Make web components](make-web-components.html): a page module from a `.csproj`, a Kanban board
+  with Lit for the view and C# for the state, and custom elements written in C#.
 - [Build for DOS](build-for-dos.html): the toolchain, the emulators, memory, input from a file, and
   running a program on a real machine.
 - [Draw on the VGA screen](draw-on-vga.html): graphics mode, colors, drawing a frame without flicker,

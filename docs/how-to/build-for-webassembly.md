@@ -11,6 +11,27 @@ apart from what depends on the platform; [What's different](#whats-different) li
 run. This guide covers the setup, the build, running the modules,
 and what differs. [Run it on WebAssembly](../get-started/webassembly.html) is the short version.
 
+## With the SDK
+
+A `ZeroCSharp.Sdk` project builds for WebAssembly with `ZeroTarget` set to `wasm`, and `dotnet run`
+runs the module with wasmtime:
+
+```xml
+<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+  </PropertyGroup>
+</Project>
+```
+
+The first build downloads NativeAOT-LLVM, the WASI SDK and wasmtime into the SDK's tool cache. It
+builds on Linux, Windows x64 and Apple Silicon Macs, where Docker has to be running: NativeAOT-LLVM
+has no macOS build. `ZeroWasmModule=page` makes a module for a web page instead:
+[Make web components](make-web-components.html).
+
+The rest of this page is about the repository's scripts.
+
 ## Get the toolchain
 
 bflat can't target WebAssembly, so the last steps use other tools. Download them once:

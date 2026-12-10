@@ -586,6 +586,37 @@ test_wasm_target() {
     fi
 }
 
+# The tutorial's project (docs/how-to/make-web-components.md): web/Kanban
+# copied next to the page's .csproj builds, and its output folder is the
+# site, which tests/web-kanban.mjs tests as the repository's build.
+test_web_tutorial() {
+    local name="web components tutorial" dir out
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|linux-arm64|win-x64) ;;
+        osx-arm64)
+            if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
+        *) skip "$name" "not a host for WebAssembly"; return ;;
+    esac
+    dir=$(fixture kanban)
+    cp "$ROOT"/web/Kanban/*.cs "$dir/"
+    cp -R "$ROOT/web/Kanban/wwwroot" "$dir/"
+    if ! run_in "$dir" kanban build; then fail "$name" "dotnet build failed"; return; fi
+    out=$dir/bin/Debug/$TFM/wasm
+    for f in Kanban.wasm zero-dom.js index.html kanban.js board.js; do
+        if [ ! -s "$out/$f" ]; then fail "$name" "no $f in $out"; return; fi
+    done
+    if ! grep -q "serve .*wasm/" "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
+    if command -v node > /dev/null 2>&1; then
+        if ! node "$ROOT/tests/web-kanban.mjs" "$out" > "$WORK/kanban-node.log" 2>&1; then
+            fail "$name" "tests/web-kanban.mjs failed on the project's output (see $WORK/kanban-node.log)"; return
+        fi
+        pass "$name"
+    else
+        pass "$name (module not run: no node)"
+    fi
+}
+
 # ZeroTarget=cx16, the Commander X16: built as for the C64, by the same hosts. A
 # small program is one .prg; samples/SmallMath.cs doesn't fit the X16's fixed
 # RAM, so it comes with its code in banks (NATIVE.BNK, named after the project)
@@ -3854,7 +3885,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    native_hello_runs cross_targets android_target c64_target cx16_target wasm_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild

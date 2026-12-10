@@ -374,3 +374,70 @@ static class ContractSides
         return true;
     }
 }
+
+// A caller may pass one object, one array or overlapping spans twice: each
+// spec is proved for every way its inputs can be one another, and a
+// counterexample says which way it was.
+static class Aliasing
+{
+    static void Move(Account from, Account to, int amount)
+    {
+        from.Balance -= amount;
+        to.Balance += amount;
+    }
+
+    // Moving money keeps the total, also from an account to itself.
+    [Prove]
+    static bool MoveKeepsTotal(Account a, Account b, int amount)
+    {
+        if (a == null || b == null)
+            return true;
+        int before = a.Balance + b.Balance;
+        Move(a, b, amount);
+        return a.Balance + b.Balance == before;
+    }
+
+    // Wrong when a is b.
+    [ProveFails]
+    static bool OtherAccountUnchanged(Account a, Account b)
+    {
+        if (a == null || b == null)
+            return true;
+        int keep = b.Balance;
+        a.Balance = keep + 1;
+        return b.Balance == keep;
+    }
+
+    // Wrong when a is b.
+    [ProveFails]
+    static bool OtherArrayUnchanged(int[] a, int[] b)
+    {
+        if (a == null || b == null || a.Length == 0 || b.Length == 0)
+            return true;
+        b[0] = 2;
+        a[0] = 1;
+        return b[0] == 2;
+    }
+
+    // Wrong when the spans overlap.
+    [ProveFails]
+    static bool OtherSpanUnchanged(Span<int> a, ReadOnlySpan<int> b)
+    {
+        if (a.Length == 0 || b.Length == 0)
+            return true;
+        int keep = b[0];
+        a[0] = keep + 1;
+        return b[0] == keep;
+    }
+
+    // What a span holds after a write to it, whatever the other is over.
+    [Prove]
+    static bool WrittenStays(Span<int> a, ReadOnlySpan<int> b)
+    {
+        if (a.Length == 0)
+            return true;
+        a[0] = 5;
+        int seen = b.Length > 0 ? b[0] : 0;
+        return a[0] == 5;
+    }
+}

@@ -206,6 +206,12 @@ int pthread_attr_setstacksize(ThreadAttributes *attributes, u64 size)
     return 0;
 }
 
+int pthread_attr_getstacksize(ThreadAttributes *attributes, u64 *size)
+{
+    *size = attributes->stack_size;
+    return 0;
+}
+
 int pthread_attr_destroy(ThreadAttributes *attributes)
 {
     (void)attributes;

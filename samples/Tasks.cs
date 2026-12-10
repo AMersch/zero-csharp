@@ -232,20 +232,31 @@ public static class Program
         return turns;
     }
 
-    // Uses 2 MB of its stack.
-    static int BigStack()
-    {
-        Span<byte> big = stackalloc byte[2 << 20];
-        big.Fill(1);
-        return big[0] + big[big.Length - 1];
-    }
-
     static async Task<int> SpinElsewhere()
     {
         int turns = await Task.RunOnThread(() => Spin(50));
         return turns;
     }
     // docs:end
+
+    // Uses 2 MB of its stack, if it's on another thread than the one that
+    // set Caller.t_here (where RunOnThread has no threads, it runs there, on
+    // a smaller stack). In a class of its own: a [ThreadStatic] next to other
+    // statics makes ILC's Windows debug info fail ("Failed to load type
+    // TypeManagerSlot"), as zerocore's FiberExecution notes.
+    static class Caller
+    {
+        [ThreadStatic] internal static bool t_here;
+    }
+
+    static int BigStack()
+    {
+        if (Caller.t_here)
+            return 2;
+        Span<byte> big = stackalloc byte[2 << 20];
+        big.Fill(1);
+        return big[0] + big[big.Length - 1];
+    }
 
     // Another system thread, as a C library's callback thread would be: it
     // completes sources made on the fibers' thread.
@@ -1458,7 +1469,11 @@ public static class Program
             // elsewhere the call runs here, on a smaller stack.)
             if (!small && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
                 || OperatingSystem.IsAndroid()))
+            {
+                Caller.t_here = true;
                 Check("a 2 MB stackalloc there", await Task.RunOnThread(BigStack) == 2);
+                Caller.t_here = false;
+            }
         }
         End("RunOnThread");
         // ThreadCompletionSource (lib/ThreadCompletion.cs): completed on

@@ -160,10 +160,11 @@ public static class Parallel
     }
 }
 
-// Starts the system threads lib/ runs C# on (Parallel.For's workers,
-// RunOnThread's) with an 8 MB stack: the main thread's on Linux, macOS and
-// Android. Left to the system, a thread gets 512 KB on macOS and about 1 MB
-// on Android, so a body that recursed deep or stackalloc'd a lot passed on
+// Starts the threads lib/ runs the program's code on (Parallel.For's
+// workers, RunOnThread's) with at least an 8 MB stack: the main thread's on
+// Linux, macOS and Android, unless `ulimit -s` says more (then the system's
+// default for a thread, which glibc takes from it, is kept). Left to the
+// system, a thread gets 512 KB on macOS and about 1 MB on Android, so a body that recursed deep or stackalloc'd a lot passed on
 // the main thread and on Linux, and overflowed on a worker, only when it ran
 // there. (Windows programs are linked with an 8 MB main stack too: build.sh,
 // the SDK's Sdk.targets.) The memory
@@ -178,6 +179,9 @@ static class NativeThread
 
     [DllImport("libc")]
     static unsafe extern int pthread_attr_setstacksize(void* attributes, nuint size);
+
+    [DllImport("libc")]
+    static unsafe extern int pthread_attr_getstacksize(void* attributes, nuint* size);
 
     [DllImport("libc")]
     static unsafe extern int pthread_attr_destroy(void* attributes);
@@ -195,7 +199,9 @@ static class NativeThread
             ulong* attributes = stackalloc ulong[16];
             if (pthread_attr_init(attributes) != 0)
                 return pthread_create(thread, null, start, argument);
-            pthread_attr_setstacksize(attributes, StackSize);
+            nuint size = 0;
+            if (pthread_attr_getstacksize(attributes, &size) != 0 || size < StackSize)
+                pthread_attr_setstacksize(attributes, StackSize);
             int result = pthread_create(thread, attributes, start, argument);
             pthread_attr_destroy(attributes);
             return result;

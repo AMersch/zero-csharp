@@ -70,7 +70,7 @@ and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus
 
 | Target | Build from this repo | Program sizes |
 |---|---|---|
-| Linux x64 and arm64 | `./build.sh` | 6 KB (Tiny) to 137 KB (Collections) |
+| Linux x64 and arm64 | `./build.sh` | 6 KB (Tiny) to 133 KB (Collections) on x64, 7 to 137 KB on arm64 |
 | macOS, Apple Silicon | `./build.sh --mac`, on a Mac | from 50 KB |
 | iOS simulator, Apple Silicon | `./build.sh --ios`, on a Mac with Xcode | from 50 KB |
 | Android arm64 (command-line programs) | `./build.sh --android` | 12 KB (Tiny) to 150 KB (Collections) |
@@ -281,7 +281,7 @@ nothing AGPL is linked into them.
 | `Llama` | Karpathy's stories260K language model, compiled into the program; it tells the same story on every target, DOS and UEFI included | 1.1 MB |
 | `Vga` | DOS and UEFI only: a small game in 320x200 with 256 colors | 35 KB (UEFI x64) to 44 KB (DOS) |
 | `SmallFibers`, `SmallChannels`, `SmallScratch`, `SmallScratchBuffer` | Fibers, channels and scratch memory sized for a small machine, the Commodore 64 included: taking turns, sleeping, two fibers waiting inside the same function, a pipeline, a scratch arena per fiber, scratch memory in a buffer of the program's | 28 to 33 KB |
-| `SmallStrings`, `SmallIntegers`, `SmallObjects` and 34 more | Tests sized for a small machine: what Strings, Casts, Collections and the others check, in pieces that each fit in a Commodore 64 | 13 to 59 KB |
+| `SmallStrings`, `SmallIntegers`, `SmallObjects` and 35 more | Tests sized for a small machine: what Strings, Casts, Collections and the others check, in pieces that each fit in a Commodore 64 | 13 to 59 KB |
 | `C64Demo` | Commodore 64 only: text, a sprite and raster bars, with objects, a list and a lambda behind them | 35 KB (C64) |
 | `Paddles` | Commodore 64 only: a paddle-and-ball game against the computer, with sprites, SID sound, records and unions | 32 KB (C64) |
 | `C64Reu` | Commodore 64 only: a RAM Expansion Unit, and the clock with the KERNAL's interrupt off | 23 KB (C64) |

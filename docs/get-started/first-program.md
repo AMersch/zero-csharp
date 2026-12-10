@@ -10,7 +10,7 @@ need the repository to build it. This is all of it:
 
 <!-- sample: samples/Hello.cs file -->
 ```csharp
-// Example: zero-mode "Hello World" through Console (~13 KB, no .NET runtime).
+// Example: zero-mode "Hello World" through Console (~12 KB, no .NET runtime).
 // Build: ./build.sh Hello
 //
 // lib/ puts Console in zero mode: Console.WriteLine buffers its text and
@@ -96,7 +96,7 @@ ls -l bin/Debug/zero03/Hello
 A Debug build is unoptimized and carries debug information, for debugging. `dotnet build -c Release`
 optimizes it and leaves out the debug information and the symbol table. Either needs nothing
 installed to run: no .NET, no runtime, only the C library every system has. In the repository,
-`./build.sh Hello` builds it optimized for size: 13 KB on Linux.
+`./build.sh Hello` builds it optimized for size: 12 KB on Linux.
 
 <div class="lang-text" data-lang="fsharp">
 
@@ -113,7 +113,7 @@ call the C library itself. `Minimal` prints the same line through `puts`:
 
 <!-- sample: samples/Minimal.cs file -->
 ```csharp
-// Example: Minimal zero-mode "Hello World" (~12 KB, no .NET runtime).
+// Example: Minimal zero-mode "Hello World" (~11 KB, no .NET runtime).
 // Build: ./build.sh Minimal
 //
 // Under the updated memory safety rules, creating a pointer (stackalloc) is

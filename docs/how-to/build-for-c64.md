@@ -138,7 +138,7 @@ fails when one grows by more than 256 bytes (`scripts/sizes.sh`). These are the 
 | `SmallOrdering`, `SmallUtf8Parsing` | 43 KB | 7 KB |
 | `SmallFloats`, `SmallScratch`, `SmallTrig`, `SmallCatches` | 44 to 44.5 KB | 5.5 to 6 KB |
 | `SmallGuidParsing`, `SmallMath`, `SmallFormats` | 46 to 46.5 KB | 3.5 to 4 KB |
-| `SmallConsoleError`, `SmallDoubles` | 47.5 KB | 2.6 to 2.7 KB |
+| `SmallConsoleError`, `SmallDoubles` | 47.3 to 47.4 KB | 2.6 to 2.7 KB |
 
 The size includes the 2 KB shadow stack NativeAOT-LLVM's code keeps object references on. The Small
 samples are tests written to fit: each covers a piece of what Strings, Casts, Collections and the

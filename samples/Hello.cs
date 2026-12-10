@@ -1,4 +1,4 @@
-// Example: zero-mode "Hello World" through Console (~13 KB, no .NET runtime).
+// Example: zero-mode "Hello World" through Console (~12 KB, no .NET runtime).
 // Build: ./build.sh Hello
 //
 // lib/ puts Console in zero mode: Console.WriteLine buffers its text and

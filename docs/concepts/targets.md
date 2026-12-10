@@ -286,7 +286,7 @@ flag isn't defined anywhere: a program for which that were wrong wouldn't link.
 
 What the C64 target needs, and how it stays honest:
 
-- **Programs that fit in 50 KB**, with their heap and stack. Hello world is 7 KB; arithmetic on
+- **Programs that fit in 50 KB**, with their heap and stack. Hello world is 8 KB; arithmetic on
   `double` alone is 25 KB of software, because the processor has none. The large samples don't fit, so
   the Small samples check the same ground in pieces that do.
 - **Tests that the 6502 really runs.** A compiler that optimizes the whole program sees through a

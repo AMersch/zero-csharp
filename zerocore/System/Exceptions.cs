@@ -121,15 +121,31 @@ namespace System
     {
         public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string message) : base(message) { }
-        // The message holds the parameter as .NET's Message shows it, made
-        // once here rather than in a Message override; none for null or "".
         public ArgumentException(string message, string paramName)
-            : base(paramName == null || paramName.Length == 0 ? message : message + " (Parameter '" + paramName + "')")
-        {
-            ParamName = paramName;
-        }
+            : base(paramName == null || paramName.Length == 0 ? message : message + " (Parameter '" + paramName + "')") { }
 
-        public virtual string ParamName { get; }
+        // .NET keeps the name in a field. Here it is read back from the end
+        // of Message, where the constructor put it, so a program that never
+        // asks pays nothing for it, not even a field.
+        public string ParamName
+        {
+            get
+            {
+                const string Open = " (Parameter '";
+                string m = Message;
+                if (m == null || m.Length < Open.Length + 2 || m[m.Length - 1] != ')' || m[m.Length - 2] != '\'')
+                    return null;
+                for (int at = m.Length - 2 - Open.Length; at >= 0; at--)
+                {
+                    int i = 0;
+                    while (i < Open.Length && m[at + i] == Open[i])
+                        i++;
+                    if (i == Open.Length)
+                        return m.Substring(at + Open.Length, m.Length - 2 - at - Open.Length);
+                }
+                return null;
+            }
+        }
 
         public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
         {

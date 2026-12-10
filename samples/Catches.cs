@@ -251,7 +251,9 @@ public static class Program
         Check(e is ArgumentNullException { ParamName: "s_nothing" } && e.Message == "Value cannot be null. (Parameter 's_nothing')",
             "ArgumentNullException.ThrowIfNull: ParamName and Message");
         e = Catch.Run(() => throw new ArgumentException("bad", ""));
-        Check(e is ArgumentException { ParamName: "" } && e.Message == "bad", "an empty ParamName adds nothing to Message");
+        // ParamName is read back from Message in zero mode, which an empty
+        // name leaves as it was: null there, "" on .NET.
+        Check(e is ArgumentException { ParamName: null or "" } && e.Message == "bad", "an empty ParamName adds nothing to Message");
         int big = 5;
         e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfGreaterThan(big, 3));
         Check(e is ArgumentOutOfRangeException && e.Message == "big ('5') must be less than or equal to '3'. (Parameter 'big')" + Environment.NewLine + "Actual value was 5.",

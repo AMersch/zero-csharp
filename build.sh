@@ -212,6 +212,7 @@ ALL_SAMPLES=(
     XDocuments
     XmlDocuments
     XmlSerialization
+    KanbanRules
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
@@ -771,6 +772,11 @@ sample_sources() {
         echo samples/Queries.cs
         return
     fi
+    # The Kanban page's rules (web/Kanban/KanbanBoard.cs), tested natively.
+    if [ "$1" = KanbanRules ]; then
+        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs
+        return
+    fi
     if [ "$1" = ExceptionTraceOff ]; then
         echo samples/SmallExceptionTrace.cs
         return
@@ -1046,6 +1052,18 @@ build_wasm() {
         "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c "${web[@]}" -lm -o "bin/wasm/$name.wasm" \
             -Wl,--no-stack-first -Wl,--global-base=1024 -Wl,-z,stack-size=1048576 \
             -Wl,--strip-all -Wl,--gc-sections -Wl,--fatal-warnings
+        # A page with a folder of its own (web/<Name>/): the module, the
+        # page's files and web/zero-dom.js together in bin/wasm/<Name>/, as
+        # the SDK's build leaves them, ready to serve.
+        if [ -d "web/$name" ]; then
+            local page=bin/wasm/$name file
+            rm -rf "$page"
+            mkdir -p "$page"
+            cp "bin/wasm/$name.wasm" web/zero-dom.js "$page/"
+            for file in web/"$name"/*; do
+                case "$file" in *.cs|*.fs|*.fsproj|*.csproj) ;; *) cp -R "$file" "$page/" ;; esac
+            done
+        fi
     done
 }
 

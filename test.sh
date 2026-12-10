@@ -193,6 +193,7 @@ SAMPLES=(
     XDocuments
     XmlDocuments
     XmlSerialization
+    KanbanRules
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
@@ -1255,8 +1256,8 @@ test_wasm() {
     fi
 }
 
-# <zero-counter>: a module for a page (WEB_SAMPLES in build.sh), not a
-# program, so it isn't in SAMPLES. tests/web-counter.mjs loads it through
+# <zero-counter> and the Kanban page: modules for a page (WEB_SAMPLES and
+# web/<Name>/ in build.sh), not programs, so they aren't in SAMPLES. tests/web-counter.mjs loads it through
 # web/zero-dom.js with a fake DOM and clicks its buttons.
 test_web_component() {
     local out status=0
@@ -1272,6 +1273,20 @@ test_web_component() {
         failures=$((failures + 1))
     else
         echo "ok   ZeroCounter (its own checks)"
+    fi
+    # The Kanban page (web/Kanban): its module through board.js, as the page
+    # calls it; build.sh leaves both in bin/wasm/Kanban/.
+    status=0
+    if ! ./build.sh --wasm Kanban > /dev/null; then
+        echo "FAIL Kanban: didn't build"; failures=$((failures + 1)); return
+    fi
+    out=$(node tests/web-kanban.mjs bin/wasm/Kanban 2>&1) || status=$?
+    if [ "$status" != 0 ] || [[ "$out" != *"All checks passed."* ]]; then
+        echo "FAIL Kanban: exit code $status"
+        echo "$out" | grep -v '^ok' | tail -8 | sed 's/^/       /'
+        failures=$((failures + 1))
+    else
+        echo "ok   Kanban (its own checks)"
     fi
 }
 

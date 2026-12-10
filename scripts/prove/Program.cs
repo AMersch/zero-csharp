@@ -610,6 +610,13 @@ sealed class Smt
             return other with { Null = Or(And(c, NullOf(a)), And(Not(c), NullOf(b))) };
         }
         Cond nul = a.Null is null && b.Null is null ? null : Or(And(c, NullOf(a)), And(Not(c), NullOf(b)));
+        // A reference that is one of two, met again: still one of two, null
+        // as either side says.
+        if (a.Smt == "mixed" || b.Smt == "mixed")
+            return (a.Smt == "mixed" || a.IsNullLiteral || a.Span is not null || a.Ref is not null)
+                   && (b.Smt == "mixed" || b.IsNullLiteral || b.Span is not null || b.Ref is not null)
+                ? Mixed with { Null = Or(And(c, NullOf(a)), And(Not(c), NullOf(b))) }
+                : throw new Unsupported("a reference that is one of two meets a value that isn't");
         if (a.Smt == b.Smt && a.Span is null && a.Ref is null && a.Held is null && b.Held is null)
             return a;
         if (a.Span is not null || b.Span is not null)
@@ -1236,6 +1243,14 @@ sealed class Proof(World world, int nativeWidth)
                     pushes = code == ILOpCode.Newobj || callee.Sig.ReturnType != "Void" ? 1 : 0;
                     if (callee.Key.StartsWith(ContractType, StringComparison.Ordinal))
                         contract = Short(callee.Key)[ContractType.Length..];
+                    // A call as a statement (nothing returned, or the value
+                    // dropped) is one; a call inside a contract's expression
+                    // is taken as reading only, as contract expressions must.
+                    else if (!callee.Key.StartsWith("System.Object::.ctor", StringComparison.Ordinal)
+                             && !callee.Key.StartsWith("Prove::", StringComparison.Ordinal)
+                             && code != ILOpCode.Newobj
+                             && (callee.Sig.ReturnType == "Void" || NextIsPop(il)))
+                        problem ??= $"a contract block with a statement that calls {Short(callee.Key)} (IL_{start:x4})";
                 }
                 else if (code == ILOpCode.Switch)
                 {
@@ -1252,7 +1267,60 @@ sealed class Proof(World world, int nativeWidth)
                     il.Offset += OperandSize(code);
                 if (pops < 0 || pushes < 0)
                     problem ??= $"a contract block with {code}, whose stack effect isn't known";
+                // A statement among the contract calls runs on one side of the
+                // body only (or, skipped, on neither): one that writes memory
+                // isn't modeled.
+                if (code is ILOpCode.Stfld or ILOpCode.Stsfld or ILOpCode.Stobj or ILOpCode.Initobj or ILOpCode.Cpobj
+                    or ILOpCode.Cpblk or ILOpCode.Initblk or ILOpCode.Starg or ILOpCode.Starg_s
+                    or >= ILOpCode.Stind_ref and <= ILOpCode.Stind_r8 or ILOpCode.Stind_i
+                    or >= ILOpCode.Stelem_i and <= ILOpCode.Stelem_ref or ILOpCode.Stelem)
+                    problem ??= $"a contract block with a statement that writes memory ({code} at IL_{start:x4})";
                 ins.Add((start, il.Offset, pops, pushes, contract, targets));
+            }
+        }
+        // A local set in one part of the block and read outside it would be
+        // read where that part didn't run.
+        if (md.RelativeVirtualAddress != 0)
+        {
+            var reads = new List<(int At, int Local)>();
+            var stores = new List<(int At, int Local)>();
+            var il = m.Pe.GetMethodBody(md.RelativeVirtualAddress).GetILReader();
+            while (il.RemainingBytes > 0)
+            {
+                int at = il.Offset;
+                int op = il.ReadByte();
+                if (op == 0xFE)
+                    op = 0xFE00 | il.ReadByte();
+                var code = (ILOpCode)op;
+                int? local = code switch
+                {
+                    >= ILOpCode.Ldloc_0 and <= ILOpCode.Ldloc_3 => code - ILOpCode.Ldloc_0,
+                    >= ILOpCode.Stloc_0 and <= ILOpCode.Stloc_3 => code - ILOpCode.Stloc_0,
+                    ILOpCode.Ldloc_s or ILOpCode.Ldloca_s or ILOpCode.Stloc_s => il.ReadByte(),
+                    ILOpCode.Ldloc or ILOpCode.Ldloca or ILOpCode.Stloc => il.ReadUInt16(),
+                    _ => null,
+                };
+                if (local is int l)
+                    (code is >= ILOpCode.Stloc_0 and <= ILOpCode.Stloc_3 or ILOpCode.Stloc_s or ILOpCode.Stloc ? stores : reads).Add((at, l));
+                else if (code == ILOpCode.Switch)
+                    il.Offset += 4 * (int)il.ReadUInt32();
+                else
+                    il.Offset += OperandSize(code);
+            }
+            // The parts: each statement, from the end of the one before.
+            var bounds = new List<(int From, int To)>();
+            int at0 = 0;
+            foreach (var x in ins)
+                if (x.Contract is "Requires" or "Ensures" or "EndContractBlock" or "Assert" or "Assume")
+                {
+                    bounds.Add((at0, x.End));
+                    at0 = x.End;
+                }
+            foreach (var (at, l) in stores.Where(st => st.At < blockEnd))
+            {
+                var part = bounds.FirstOrDefault(b => at >= b.From && at < b.To);
+                if (reads.Any(rd => rd.Local == l && (rd.At < part.From || rd.At >= part.To)))
+                    problem ??= $"a contract block that sets local {l} for code outside its statement (IL_{at:x4})";
             }
         }
         // Each statement of the block ends with a call to Contract: the
@@ -1303,6 +1371,9 @@ sealed class Proof(World world, int nativeWidth)
                 from = ins[k].End;
         }
         return _contractParts[method] = (before, after, problem);
+
+        // A copy reads ahead: the reader itself stays where it is.
+        static bool NextIsPop(BlobReader r) => r.RemainingBytes > 0 && r.ReadByte() == (byte)ILOpCode.Pop;
 
         static int Count(string behaviour, string word)
             => behaviour.StartsWith("Var", StringComparison.Ordinal) ? -1
@@ -1770,7 +1841,9 @@ sealed class Proof(World world, int nativeWidth)
     // C# it can.
     bool NeverNullInFSharp(Module m, string type)
         => m.IsFSharp && world.Types.TryGetValue(type, out var def) && def is var (dm, dh) && dm.IsFSharp
-           && !dm.Has(dm.R.GetTypeDefinition(dh).GetCustomAttributes(), "AllowNullLiteralAttribute");
+           && !dm.Has(dm.R.GetTypeDefinition(dh).GetCustomAttributes(), "AllowNullLiteralAttribute")
+           // A union with UseNullAsTrueValue (Option-like) is null for a case.
+           && !dm.Has(dm.R.GetTypeDefinition(dh).GetCustomAttributes(), "CompilationRepresentationAttribute");
 
     // The field a ldfld, stfld or ldflda names: its layout and place.
     (Layout Of, int Offset, Slot Slot) Field(Module m, int token)

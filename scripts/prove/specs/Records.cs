@@ -227,6 +227,16 @@ static class ContractSides
         a.Balance = 0;
     }
 
+    // One of two arrays met with one of two that may be null: may be null.
+    [ProveFails("returns false")]
+    static bool OneOfFourNotNull(bool c, bool d, bool e, bool f)
+    {
+        int[] x = c ? new int[1] : new int[2];
+        int[] y = d ? new int[3] : (f ? new int[4] : null);
+        int[] z = e ? x : y;
+        return z != null;
+    }
+
     // A null test on one of two arrays.
     [Prove]
     static bool PickedIsNotNull(bool c)

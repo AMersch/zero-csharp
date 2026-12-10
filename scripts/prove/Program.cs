@@ -1233,6 +1233,7 @@ sealed class Proof(World world, int nativeWidth)
         // The block's instructions: where each starts, its stack effect, the
         // contract member it calls, the branch targets it has.
         var ins = new List<(int Start, int End, int Pops, int Pushes, string Contract, int[] Targets)>();
+        var throws = new List<int>();
         if (md.RelativeVirtualAddress != 0)
         {
             var il = m.Pe.GetMethodBody(md.RelativeVirtualAddress).GetILReader();
@@ -1289,6 +1290,8 @@ sealed class Proof(World world, int nativeWidth)
                     or >= ILOpCode.Stind_ref and <= ILOpCode.Stind_r8 or ILOpCode.Stind_i
                     or >= ILOpCode.Stelem_i and <= ILOpCode.Stelem_ref or ILOpCode.Stelem)
                     problem ??= $"a contract block with a statement that writes memory ({code} at IL_{start:x4})";
+                if (code is ILOpCode.Throw or ILOpCode.Rethrow)
+                    throws.Add(start);
                 ins.Add((start, il.Offset, pops, pushes, contract, targets));
             }
         }
@@ -1372,6 +1375,13 @@ sealed class Proof(World world, int nativeWidth)
                 foreach (int t in x.Targets)
                     if (PartOf(t) != PartOf(x.Start))
                         problem ??= $"a contract block with a branch from one statement into another (IL_{x.Start:x4} to IL_{t:x4})";
+            // A throw beside an Ensures would be skipped on entry, where it
+            // speaks, and run after the body, where it doesn't.
+            var kinds = ins.Where(x => x.Contract is "Requires" or "Ensures" or "EndContractBlock" or "Assert" or "Assume")
+                .Select(x => x.Contract).ToList();
+            foreach (int at in throws)
+                if (PartOf(at) < kinds.Count && kinds[PartOf(at)] == "Ensures")
+                    problem ??= $"a contract block with a throw beside an Ensures (IL_{at:x4})";
         }
         // Each statement of the block ends with a call to Contract: the
         // part since the one before is that call's argument.
@@ -1379,8 +1389,10 @@ sealed class Proof(World world, int nativeWidth)
         for (int k = 0; k < ins.Count; k++)
         {
             string c = ins[k].Contract;
-            // Requires, Assume and Assert speak of the memory before the body.
-            if (c is "Requires" or "Assume" or "Assert")
+            // Requires, Assume and Assert speak of the memory before the body,
+            // and so does the if-throw before EndContractBlock (the old way
+            // of writing a Requires).
+            if (c is "Requires" or "Assume" or "Assert" or "EndContractBlock")
                 after.Add((from, ins[k].End, -1));
             if (c is "Ensures")
             {

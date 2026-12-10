@@ -28,10 +28,12 @@ hosts=${ZERO_HOSTS:-linux-x64 linux-arm64 win-x64 osx-arm64}
 layouts=${ZERO_LAYOUTS:-../bflat/layouts}
 payload=sdk/ZeroCSharp.Sdk/payload
 version=${ZERO_SDK_VERSION:-$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)}
-# Every package is packed as $version, and the SDK carries a version.props
-# that says so (Sdk.props reads the SDK's own version from it).
-mkdir -p sdk/ZeroCSharp.Sdk/obj
-sed "s|<ZeroSdkVersion>[^<]*</ZeroSdkVersion>|<ZeroSdkVersion>$version</ZeroSdkVersion>|" sdk/version.props > sdk/ZeroCSharp.Sdk/obj/version.props
+# Every package is packed as $version (the SDK's own version.props then says
+# so: ZeroCSharp.Sdk.csproj writes it).
+if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "Error: '$version' isn't a version (as 1.2.3 or 1.2.3-test.w4)." >&2
+    exit 1
+fi
 
 mkdir -p sdk/feed
 rm -f sdk/feed/ZeroCSharp.*.nupkg
@@ -50,8 +52,7 @@ for rid in $hosts; do
         -p:HostRid="$rid" -p:LayoutDir="$PWD/$trimmed" -p:BflatCommit="$bflat_commit" -p:ZeroSdkVersion="$version"
 done
 
-dotnet pack sdk/ZeroCSharp.Sdk/ZeroCSharp.Sdk.csproj -o sdk/feed -v:q -nologo \
-    -p:ZeroSdkVersion="$version" -p:ZeroVersionProps="$PWD/sdk/ZeroCSharp.Sdk/obj/version.props"
+dotnet pack sdk/ZeroCSharp.Sdk/ZeroCSharp.Sdk.csproj -o sdk/feed -v:q -nologo -p:ZeroSdkVersion="$version"
 
 # ZeroCSharp.Dotnet and ZeroCSharp.Dotnet.Net: lib/ built for .NET, which F#
 # projects on ZeroTarget=dotnet reference (dotnet/ZeroLib.FSharp and

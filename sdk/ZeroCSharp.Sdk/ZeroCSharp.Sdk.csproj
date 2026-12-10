@@ -2,9 +2,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../version.props" />
   <PropertyGroup>
-    <!-- The version.props the package carries: sdk/pack.sh passes one with
-         the version it packs as (ZERO_SDK_VERSION, a test-only one). -->
-    <ZeroVersionProps Condition="'$(ZeroVersionProps)' == ''">../version.props</ZeroVersionProps>
     <TargetFramework>netstandard2.0</TargetFramework>
     <EnableDefaultItems>false</EnableDefaultItems>
     <IncludeBuildOutput>false</IncludeBuildOutput>
@@ -23,11 +20,24 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="Sdk/**" Pack="true" PackagePath="Sdk/" />
-    <None Include="$(ZeroVersionProps)" Pack="true" PackagePath="Sdk/version.props" />
     <None Include="payload/**" Pack="true" PackagePath="payload/" />
     <!-- zerocore, which every program links, holds code under these licenses. -->
     <None Include="../../zerocore/THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" />
     <!-- lib/ too (AesGcm is ported from BearSSL). -->
     <None Include="../../lib/THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="lib-THIRD-PARTY-NOTICES.txt" />
   </ItemGroup>
+  <!-- The version.props the package carries names the version it is packed
+       as, which Sdk.props reads the SDK's own version from: sdk/version.props
+       with ZeroSdkVersion's value (-p:ZeroSdkVersion, as sdk/pack.sh passes
+       a test-only one), so the two can't disagree. -->
+  <Target Name="ZeroPackedVersionProps" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <_ZeroVersionPropsText>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../version.props'))</_ZeroVersionPropsText>
+      <_ZeroVersionPropsText>$([System.Text.RegularExpressions.Regex]::Replace('$(_ZeroVersionPropsText)', '&lt;ZeroSdkVersion&gt;[^&lt;]*&lt;/ZeroSdkVersion&gt;', '&lt;ZeroSdkVersion&gt;$(ZeroSdkVersion)&lt;/ZeroSdkVersion&gt;'))</_ZeroVersionPropsText>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)version.props" Lines="$(_ZeroVersionPropsText)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <None Include="$(IntermediateOutputPath)version.props" Pack="true" PackagePath="Sdk/version.props" />
+    </ItemGroup>
+  </Target>
 </Project>

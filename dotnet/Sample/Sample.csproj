@@ -28,5 +28,8 @@
     <!-- Your own libraries (libs/, as build.sh compiles them). -->
     <Compile Include="../../libs/**/*.cs" />
     <ProjectReference Include="../ZeroCompat/ZeroCompat.csproj" />
+    <!-- The shapes of each [Shape(typeof(T))] class (lib/Shapes.cs): no .NET
+         generator writes them. -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.Shapes/ZeroCSharp.Shapes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

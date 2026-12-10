@@ -1,0 +1,1 @@
+Hand { Player = "Ann", Score = 2.5, Cards = [Card { Suit = Hearts, Rank = 12 }, Card { Suit = Spades, Rank = 1 }] }

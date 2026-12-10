@@ -101,6 +101,7 @@ SMALL_SAMPLES=(
     SmallConsoleError
     SmallLayouts
     SmallUnaligned
+    SmallTypeShapes
 )
 SAMPLES=(
     Tiny

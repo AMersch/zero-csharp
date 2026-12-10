@@ -102,7 +102,7 @@ which is per thread), and gather the results after the loop.
 The build sees most of these before the program runs. Warning ZERO028 reports, in C# and F#, an
 arena, `ArenaList` or `Dict` that a `Parallel.For` or parallel query (`Where`, `Select`) body adds
 to, grows, removes from or allocates in, when every thread reaches the same one (through the state,
-or a captured variable), outside a `lock`; and one that a lambda given to `Task.RunOnThread`
+a captured variable or a static field), outside a `lock`; and one that a lambda given to `Task.RunOnThread`
 captures, which the method uses again before it waits for that thread:
 
 ```text
@@ -114,7 +114,9 @@ Program.cs(79,9): warning ZERO028: Program.AddsThroughStrDict the body given to
 ```
 
 It follows the body into what it calls, `lib/`'s code included (above, a `StrDict` growing into its
-arena), but not through a delegate or an interface. Reading from every thread, and each thread writing its own
+arena), but not through a delegate or an interface. Static fields count in the body's own code,
+not in code it calls; a `[ThreadStatic]` one is each thread's own and isn't reported. A
+`Monitor.TryEnter` doesn't count as a lock, since the check doesn't see which branch has it. Reading from every thread, and each thread writing its own
 item in place (`list.Set(i, x)`, a span's `[i]`), is fine and isn't reported. Not on .NET.
 `<ZeroThreadCaptureCheck>false</ZeroThreadCaptureCheck>` turns the check off,
 `<NoWarn>$(NoWarn);ZERO028</NoWarn>` only the warning.

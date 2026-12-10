@@ -16,9 +16,14 @@
 //                           for the first (Wait, Result, await)
 //   Parallel.For, a         the body adds to, grows, removes from, or
 //   parallel query's        allocates in one it reaches from its closure or
-//   Where or Select         its state, there or in what it calls, outside
-//                           a lock: every thread runs that body at once.
-//                           Reading, and writing an item in place, is fine.
+//   Where or Select         its state, there or in what it calls, or from
+//                           a static field of its own assembly in the body
+//                           itself ([ThreadStatic] ones aren't shared),
+//                           outside a lock (Enter, lock, EnterScope; not a
+//                           TryEnter): every thread runs that body at once.
+//                           Making a list or Dict in one, or cloning into
+//                           one, counts as allocating in it. Reading, and
+//                           writing an item in place, is fine.
 //
 // The check reads IL and follows one method at a time for the first, the
 // body and what it calls for the second; a delegate, an interface member or

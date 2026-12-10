@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 static class Program
 {
     static readonly Arena s_arena = Arena.Create(4096);
+    static readonly ArenaList<int> s_seen = ArenaList<int>.Create(s_arena);
 
     static void Main()
     {
@@ -16,6 +17,7 @@ static class Program
         AddsUnderLock();
         AddsThroughHelper();
         AddsThroughStrDict();
+        AddsToStatic();
     }
 
     static void UsedBeforeWait()
@@ -77,5 +79,10 @@ static class Program
     {
         StrDict<int> names = StrDict<int>.Create(s_arena);
         Parallel.For(0, 100, names, static (d, i) => d.Set("n", i)); // warns
+    }
+
+    static void AddsToStatic()
+    {
+        Parallel.For(0, 100, 0, static (_, i) => s_seen.Add(i)); // warns
     }
 }

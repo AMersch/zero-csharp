@@ -17,8 +17,11 @@ static class ThreadCaptureCommand
     {
         var own = new Module(program);
         var modules = new List<Module> { own };
+        // The first of a name: the SDK passes zerocore and lib/ first, then
+        // the program's references, which may name them again.
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Path.GetFileName(program) };
         foreach (string path in references)
-            if (File.Exists(path))
+            if (File.Exists(path) && names.Add(Path.GetFileName(path)))
                 modules.Add(new Module(path));
         var world = new World(modules);
         var capture = new Capture(world);

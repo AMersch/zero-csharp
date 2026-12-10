@@ -39,7 +39,7 @@ sealed class State : IFlowState<State>
 
     public State EmptyStack(bool withException)
     {
-        var s = new State { Locals = Locals, Stack = new List<Value>() };
+        var s = new State { Locals = Locals, Stack = new List<Value>(), Out = Out };
         if (withException)
             s.Stack.Add(Value.Plain);
         return s;

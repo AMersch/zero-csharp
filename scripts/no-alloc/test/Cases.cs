@@ -104,6 +104,12 @@ public static class Cases
     [AllocatesOnce] static object Cached() => s_cache ??= new object();
     [NoAlloc] public static int UsesCache() => Cached() != null ? 1 : 0;
 
+    // Bad: the mark doesn't cover a delegate it calls, which may allocate
+    // each time.
+    static Func<object> s_factory;
+    [AllocatesOnce] static object CachedThrough() => s_cache ??= s_factory();
+    [NoAlloc] public static int UsesCacheThrough() => CachedThrough() != null ? 1 : 0;
+
     [NoAlloc] public static object MakesObject() => new object();
 
     [NoAlloc] public static int MakesArrayInHelper() => Helper().Length;

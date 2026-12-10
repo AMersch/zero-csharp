@@ -147,7 +147,9 @@ sealed partial class NoAlloc
     // Per method and kind: why (a direct reason, or the callee that does it).
     readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocates = new(), _waits = new();
     // The allocations on every call: not in a static constructor or an
-    // [AllocatesOnce] method, nor through one.
+    // [AllocatesOnce] method, nor what they call, which is taken on trust;
+    // but a delegate or virtual call in one still counts (it may run code
+    // that allocates each time).
     readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocatesEach = new();
 
     static readonly HashSet<string> Allocators = new(StringComparer.Ordinal) { "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc" };
@@ -197,7 +199,7 @@ sealed partial class NoAlloc
             foreach (MethodDefinitionHandle h in m.Reader.MethodDefinitions)
                 _direct[new MethodRef(m, h)] = Scan(m, h);
         Close(_allocates, d => d.Alloc ?? d.Unseen, throws: false);
-        Close(_allocatesEach, d => d.Once ? null : d.Alloc ?? d.Unseen, throws: false, through: callee => !_direct.TryGetValue(callee, out Direct c) || !c.Once);
+        Close(_allocatesEach, d => d.Once ? d.Unseen : d.Alloc ?? d.Unseen, throws: false, takes: d => !d.Once);
         Close(_waits, d => d.Wait ?? d.Unseen ?? (_strictThrows ? d.ThrowUnseen ?? d.ThrowAlloc : null), throws: true);
     }
 
@@ -209,7 +211,7 @@ sealed partial class NoAlloc
         foreach (var (root, (noAlloc, noLock)) in Roots())
         {
             string name = root.Module.MethodName(root.Handle);
-            if (noAlloc && _allocatesEach.ContainsKey(root) && !_direct[root].Once)
+            if (noAlloc && _allocatesEach.ContainsKey(root))
                 found.Add($"{name}: allocates: {Chain(_allocatesEach, root)}");
             else if (noAlloc && _allocates.ContainsKey(root))
                 found.Add($"{name}: allocates on its first use: {Chain(_allocates, root)}");
@@ -276,7 +278,7 @@ sealed partial class NoAlloc
     }
 
     // A fixed point: a method does it if it does directly, or a callee does.
-    void Close(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, Func<Direct, string> direct, bool throws, Func<MethodRef, bool> through = null)
+    void Close(Dictionary<MethodRef, (string Why, MethodRef? Via)> does, Func<Direct, string> direct, bool throws, Func<Direct, bool> takes = null)
     {
         foreach (var (m, d) in _direct)
             if (direct(d) is { } why)
@@ -286,12 +288,10 @@ sealed partial class NoAlloc
             changed = false;
             foreach (var (m, d) in _direct)
             {
-                if (does.ContainsKey(m))
+                if (does.ContainsKey(m) || takes is not null && !takes(d))
                     continue;
                 foreach (MethodRef callee in throws ? d.Callees.Concat(d.ThrowCallees) : d.Callees)
-                    if (through is not null && !through(callee))
-                        continue;
-                    else if (does.ContainsKey(callee) || (throws && _strictThrows && d.ThrowCallees.Contains(callee) && _allocates.ContainsKey(callee)))
+                    if (does.ContainsKey(callee) || (throws && _strictThrows && d.ThrowCallees.Contains(callee) && _allocates.ContainsKey(callee)))
                     {
                         does[m] = (null, callee);
                         changed = true;

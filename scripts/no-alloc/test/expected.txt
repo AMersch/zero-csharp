@@ -17,4 +17,5 @@ Cases::Sleeps: may wait: Cases::usleep: usleep
 Cases::Spins: may wait: spins on a lock (Cases::Spins loops back to Interlocked::CompareExchange)
 Cases::TakesLock: may wait: Monitor::Enter
 Cases::UsesCache: allocates on its first use: Cases::Cached: new Object
+Cases::UsesCacheThrough: allocates: Cases::CachedThrough: calls Func`1::Invoke, a delegate, code the check can't see
 Throwing::ThrowsMayWait: may wait: new ArgumentOutOfRangeException on a throw's path (malloc may wait for a lock)

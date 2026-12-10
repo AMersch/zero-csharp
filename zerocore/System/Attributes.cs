@@ -275,8 +275,9 @@ namespace System.Runtime.CompilerServices
     // type) and keeps what it made: scripts/no-alloc reports what reaches it
     // as allocating "on its first use", not on every call. A static
     // constructor counts as one without the mark. The check takes the mark
-    // on trust, like a line of allowed.txt: nothing the method calls counts
-    // as per call, so say next to each mark where it keeps what it made.
+    // on trust, like a line of allowed.txt: nothing it calls counts as per
+    // call but a delegate or virtual call. Say next to each mark where it
+    // keeps what it made, and keep the marks few.
     [AttributeUsage(AttributeTargets.Method)]
     internal sealed class AllocatesOnceAttribute : Attribute { }
 

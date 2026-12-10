@@ -1,9 +1,9 @@
 ---
-title: Coming from .NET
+title: What to use instead
 index: 3
 ---
 
-# Coming from .NET
+# What to use instead
 
 If you write C# for .NET, the language here is the one you know: classes, structs, generics,
 interfaces, records, pattern matching, spans, lambdas, C# 15. What's gone is the runtime under it

@@ -205,3 +205,35 @@ static class Objects
         return a != null;
     }
 }
+
+static class ContractSides
+{
+    // An Ensures speaks of the arguments as passed: setting x before the
+    // return doesn't change what a caller of Reset(42) is promised.
+    [ProveFails("breaks its Ensures")]
+    static int Reset(int x)
+    {
+        Contract.Ensures(Contract.Result<int>() == x);
+        x = 0;
+        return x;
+    }
+
+    // The Ensures reads a's field, but only after the body: on the way in
+    // it is skipped, so a null a still reaches the body and fails there.
+    [ProveFails("uses a field of null")]
+    static void Empty(Account a)
+    {
+        Contract.Ensures(a.Balance == 0);
+        a.Balance = 0;
+    }
+
+    // A null test on one of two arrays.
+    [Prove]
+    static bool PickedIsNotNull(bool c)
+    {
+        int[] a = c ? new int[1] : new int[2];
+        if (a is null)
+            return false;
+        return true;
+    }
+}

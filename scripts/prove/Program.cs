@@ -636,7 +636,7 @@ sealed class Smt
 
     public Cond NonZero(Val v)
         => v.IsNullLiteral ? Cond.False
-        : v.Span is not null || v.Ref is not null ? Not(NullOf(v))  // brtrue on a reference: not null
+        : v.Span is not null || v.Ref is not null || v.Smt == "mixed" ? Not(NullOf(v))  // brtrue on a reference: not null
         : v.Bool ?? (v.K is ulong k ? (k != 0 ? Cond.True : Cond.False) : Name($"(not (= {v.Smt} (_ bv0 {v.Width})))"));
 
     public Val FromCond(Cond c)
@@ -927,7 +927,7 @@ sealed class Proof(World world, int nativeWidth)
             Slot slot = isArg ? f.ArgSlots[index] : f.LocalSlots[index];
             if (slot.Kind != 's' || (isArg ? f.ArgRegion : f.LocalRegion)[index] >= 0)
                 continue; // a span's address is only the receiver of its own members
-            _regions.Add(new($"{Short(method.Key)} {(isArg ? "argument" : "local")} {index}", Smt.Const((ulong)slot.Bits / 8, 64)));
+            _regions.Add(new($"{Short(method.Key)} {(isArg ? "argument" : "local")} {index}", Smt.Const((ulong)slot.Bits / 8, 64), Logical: IsStruct(slot)));
             int region = _regions.Count - 1;
             (isArg ? f.ArgRegion : f.LocalRegion)[index] = region;
             mem = mem.SetItem(region, ZeroMem());
@@ -947,7 +947,10 @@ sealed class Proof(World world, int nativeWidth)
                 pending[st.Pc] = list = new();
             list.Add(st);
         }
-        Add(new State { Pc = 0, Path = entry, Args = args, Locals = locals, Stack = new(), Mem = mem });
+        // A copy: starg changes this run's arguments, not the caller's array,
+        // which a contract's pass after the body reads again (an Ensures
+        // speaks of the arguments as passed, as its callers see them).
+        Add(new State { Pc = 0, Path = entry, Args = (Val[])args.Clone(), Locals = locals, Stack = new(), Mem = mem });
 
         while (pending.Count > 0)
         {
@@ -973,13 +976,16 @@ sealed class Proof(World world, int nativeWidth)
                 _obligations.Add(new(st.Path, Cond.False, $"a loop still runs after {Limit} rounds", Where(method, pc)));
                 continue;
             }
-            // A contract pass doesn't answer for what fails in the part of
-            // the block that speaks of the other side of the body.
-            bool quiet = f.Pass is not null && QuietAt(method, f.Pass.After, pc);
-            if (quiet)
-                _quiet++;
-            try { Step(m, f, st, Add, rets); }
-            finally { if (quiet) _quiet--; }
+            // A contract pass skips the parts of the block that speak of the
+            // other side of the body: not run at all, so they neither fail
+            // nor narrow its paths (a.Balance in an Ensures would drop a
+            // null a before the body could fail on it).
+            if (f.Pass is not null && SkipContractPart(method, f.Pass, st))
+            {
+                Add(st);
+                continue;
+            }
+            Step(m, f, st, Add, rets);
         }
         _calls.Pop();
         return rets;
@@ -1158,28 +1164,50 @@ sealed class Proof(World world, int nativeWidth)
         return _contracts[method] = result;
     }
 
-    // Where a contract pass leaves failures unreported. The block runs once
+    // The parts of a contract block a pass skips. The block runs once
     // before the body and once after it, and each part of it speaks of one
-    // side: a Requires of the memory before (so after the body it isn't
-    // asked again: `D == 1` may divide by a D the body has since zeroed),
-    // an Ensures of the memory after, but for its OldValue operands, which
-    // speak of before. The pass before skips each Ensures but those
-    // operands; the pass after skips each Requires and those operands.
-    readonly Dictionary<MethodRef, (List<(int From, int To)> Before, List<(int From, int To)> After, string Problem)> _contractParts = new();
-    bool QuietAt(MethodRef method, bool after, int pc)
+    // side: a Requires of the memory before (after the body it isn't asked
+    // again: `D == 1` may divide by a D the body has since zeroed), an
+    // Ensures of the memory after, but for its OldValue operands, which
+    // speak of before. The pass before skips each Ensures but those operands
+    // (and empties the stack at its end); the pass after skips each Requires,
+    // and each operand with its OldValue call, which gives the kept value.
+    readonly Dictionary<MethodRef, (List<(int From, int To, bool Clear)> Before, List<(int From, int To, int OldAt)> After, string Problem)> _contractParts = new();
+    bool SkipContractPart(MethodRef method, Pass pass, State st)
     {
         var parts = ContractParts(method);
         if (parts.Problem is not null)
             throw new Unsupported(parts.Problem);
-        return (after ? parts.After : parts.Before).Any(r => pc >= r.From && pc < r.To);
+        if (!pass.After)
+        {
+            foreach (var (from, to, clear) in parts.Before)
+                if (st.Pc == from)
+                {
+                    st.Pc = to;
+                    if (clear)
+                        st.Stack.Clear();
+                    return true;
+                }
+            return false;
+        }
+        foreach (var (from, to, oldAt) in parts.After)
+            if (st.Pc == from)
+            {
+                st.Pc = to;
+                if (oldAt >= 0)
+                    st.Stack.Add(pass.Old.TryGetValue(oldAt, out Val old) ? old
+                        : throw new Unsupported("Contract.OldValue on a path the first pass didn't take"));
+                return true;
+            }
+        return false;
     }
 
-    (List<(int From, int To)> Before, List<(int From, int To)> After, string Problem) ContractParts(MethodRef method)
+    (List<(int From, int To, bool Clear)> Before, List<(int From, int To, int OldAt)> After, string Problem) ContractParts(MethodRef method)
     {
         if (_contractParts.TryGetValue(method, out var known))
             return known;
-        var before = new List<(int, int)>();
-        var after = new List<(int, int)>();
+        var before = new List<(int, int, bool)>();
+        var after = new List<(int, int, int)>();
         string problem = null;
         Module m = method.M;
         var md = m.R.GetMethodDefinition(method.H);
@@ -1234,12 +1262,12 @@ sealed class Proof(World world, int nativeWidth)
         {
             string c = ins[k].Contract;
             if (c is "Requires")
-                after.Add((from, ins[k].End));
+                after.Add((from, ins[k].End, -1));
             if (c is "Ensures")
             {
                 // The operands of its OldValue calls, found by their stack
                 // effect, back from each call: one value made.
-                var operands = new List<(int, int)>();
+                var operands = new List<(int From, int To, int CallEnd)>();
                 for (int j = k - 1; j >= 0 && ins[j].Start >= from; j--)
                 {
                     if (ins[j].Contract != "OldValue")
@@ -1256,18 +1284,20 @@ sealed class Proof(World world, int nativeWidth)
                     if (need != 0 || ins.Any(x => (x.Start >= opFrom && x.Start < opTo && x.Targets.Length > 0)
                                                   || x.Targets.Any(t => t > opFrom && t <= opTo)))
                         problem ??= "a Contract.OldValue of an expression with branches";
-                    operands.Add((opFrom, opTo));
+                    operands.Add((opFrom, opTo, ins[j].End));
                 }
-                after.AddRange(operands);
-                // The pass before: the statement but its operands.
+                foreach (var o in operands)
+                    after.Add((o.From, o.CallEnd, o.To));
+                // The pass before: the statement but its operands (and their
+                // OldValue calls, which keep the values).
                 int at = from;
-                foreach (var (oFrom, oTo) in operands.OrderBy(o => o.Item1))
+                foreach (var o in operands.OrderBy(o => o.From))
                 {
-                    if (oFrom > at)
-                        before.Add((at, oFrom));
-                    at = Math.Max(at, oTo);
+                    if (o.From > at)
+                        before.Add((at, o.From, false));
+                    at = Math.Max(at, o.CallEnd);
                 }
-                before.Add((at, ins[k].End));
+                before.Add((at, ins[k].End, true));
             }
             if (c is "Requires" or "Ensures" or "EndContractBlock" or "Assert" or "Assume")
                 from = ins[k].End;
@@ -1731,6 +1761,10 @@ sealed class Proof(World world, int nativeWidth)
         => world.Types.TryGetValue(type, out var def) && def is var (dm, dh)
            && (dm.R.GetTypeDefinition(dh).Attributes & System.Reflection.TypeAttributes.Sealed) != 0;
 
+    // A struct (not a number, bool or enum): its bytes are laid out by
+    // LayoutOf, with no padding.
+    bool IsStruct(Slot slot) => slot.Kind == 's' && slot.Type is not null && slot.Type != "Boolean" && !world.Enums.ContainsKey(slot.Type);
+
     // F# code can't make null of a type F# defined (a record, union or
     // class) unless it is marked [<AllowNullLiteral>]; arrays and types from
     // C# it can.
@@ -2032,6 +2066,16 @@ sealed class Proof(World world, int nativeWidth)
                 // block before (Requires), the memory it may change, the
                 // block after (Ensures).
                 Relies.Add(callee.Def.Key);
+                // Its proof took F# types' arguments as never null (F# can't
+                // make them so): a caller must not pass null either.
+                for (int p = 0; p < callee.Sig.ParameterTypes.Length; p++)
+                {
+                    string pt = Subst(callee.Sig.ParameterTypes[p], methodArgs);
+                    Val arg = cargs[p + (callee.HasThis ? 1 : 0)];
+                    if (arg.Ref is not null || arg.Smt == "mixed" || arg.IsNullLiteral)
+                        if (NeverNullInFSharp(callee.Def.M, pt))
+                            Oblige(st, _s.Not(Smt.NullOf(arg)), $"passes null to {Short(callee.Def.Key)}, whose proof takes {pt} as never null", method, pc);
+                }
                 // Proved for spans in separate memory: they must be.
                 if (callee.Def.M.HasAttribute(callee.Def.H, "SeparateInputsAttribute"))
                 {
@@ -2124,7 +2168,7 @@ sealed class Proof(World world, int nativeWidth)
                     throw new Unsupported("the address of a static field that isn't a number");
                 if (!_staticRegions.TryGetValue((m, token), out int region))
                 {
-                    _regions.Add(new(name, Smt.Const((ulong)slot.Bits / 8, 64)));
+                    _regions.Add(new(name, Smt.Const((ulong)slot.Bits / 8, 64), Logical: IsStruct(slot)));
                     _staticRegions[(m, token)] = region = _regions.Count - 1;
                     _constantMem[region] = ZeroMem();
                 }
@@ -2181,6 +2225,8 @@ sealed class Proof(World world, int nativeWidth)
                 Val n = Pop();
                 if (e.Kind != 's')
                     throw new Unsupported("an array of something not a number");
+                if (IsStruct(e))
+                    throw new Unsupported("an array of structs, laid out here as no target does");
                 // A negative length throws OverflowException; one that doesn't
                 // fit 32 bits isn't modeled.
                 Oblige(st, _s.Compare("bvsge", n, Smt.Const(0, n.Width)), "makes an array of negative length", method, pc);

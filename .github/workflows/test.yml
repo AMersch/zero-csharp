@@ -327,6 +327,18 @@ jobs:
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
         run: ./build.sh --win Https
+      # For the native job's allocation report check (scripts/check-
+      # allocation-report.sh): Collections with the report on, in bin/win/alloc,
+      # and the usual one built again in its place.
+      - name: Build Collections with the allocation report
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: |
+          ZERO_ALLOCATION_REPORT=1 ./build.sh --win Collections
+          mkdir -p bin/win/alloc
+          mv bin/win/Collections.exe bin/win/Collections.map bin/win/alloc/
+          ./build.sh --win Collections
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -335,6 +347,7 @@ jobs:
           path: |
             zero-csharp/bin/win/*.exe
             zero-csharp/bin/win/Guards.map
+            zero-csharp/bin/win/alloc/
 
   # The programs the windows job built and ran under Wine, run on Windows itself:
   # the ones whose Windows code is this repository's own (files, directories,
@@ -401,6 +414,12 @@ jobs:
         if: always()
         shell: bash
         run: scripts/check-crash-trace.sh bin/win
+      # The allocation report's stack walk, by Windows' walker on every heap
+      # allocation (#465).
+      - name: Allocation report on Windows
+        if: always()
+        shell: bash
+        run: scripts/check-allocation-report.sh bin/win
       # SslStream with the roots from Windows' ROOT store (win/runtime.c's
       # ZeroRootCertificate), which Wine only imitates. Needs the network, so
       # it tries three hosts before failing.
@@ -441,6 +460,18 @@ jobs:
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
         run: ./build.sh --win-arm64
+      # For the native job's allocation report check (scripts/check-
+      # allocation-report.sh): Collections with the report on, in bin/win-arm64/alloc,
+      # and the usual one built again in its place.
+      - name: Build Collections with the allocation report
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: |
+          ZERO_ALLOCATION_REPORT=1 ./build.sh --win-arm64 Collections
+          mkdir -p bin/win-arm64/alloc
+          mv bin/win-arm64/Collections.exe bin/win-arm64/Collections.map bin/win-arm64/alloc/
+          ./build.sh --win-arm64 Collections
       - uses: actions/upload-artifact@v4
         with:
           name: win-arm64-programs
@@ -448,6 +479,7 @@ jobs:
           path: |
             zero-csharp/bin/win-arm64/*.exe
             zero-csharp/bin/win-arm64/Guards.map
+            zero-csharp/bin/win-arm64/alloc/
 
   windows-arm64-native:
     needs: windows-arm64
@@ -472,6 +504,12 @@ jobs:
         if: always()
         shell: bash
         run: scripts/check-crash-trace.sh bin/win-arm64
+      # The allocation report's stack walk, by Windows' walker on every heap
+      # allocation (#465).
+      - name: Allocation report on Windows arm64
+        if: always()
+        shell: bash
+        run: scripts/check-allocation-report.sh bin/win-arm64
 
   uefi:
     needs: bflat

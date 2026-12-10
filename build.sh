@@ -212,6 +212,7 @@ ALL_SAMPLES=(
     XDocuments
     XmlDocuments
     XmlSerialization
+    KanbanRules
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
@@ -771,6 +772,18 @@ sample_sources() {
         echo samples/Queries.cs
         return
     fi
+    # The Kanban page's rules and HTML (web/Kanban), tested natively.
+    if [ "$1" = KanbanRules ]; then
+        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs web/Kanban/KanbanHtml.cs
+        return
+    fi
+    # A page's prerender (web/<Name>/prerender/, built and run by build_wasm):
+    # its C#, and the page's C# files that export nothing to the page.
+    if [[ "$1" == *Prerender ]] && [ -d "web/${1%Prerender}/prerender" ]; then
+        echo web/"${1%Prerender}"/prerender/*.cs
+        grep -L UnmanagedCallersOnly web/"${1%Prerender}"/*.cs
+        return
+    fi
     if [ "$1" = ExceptionTraceOff ]; then
         echo samples/SmallExceptionTrace.cs
         return
@@ -1046,6 +1059,23 @@ build_wasm() {
         "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c "${web[@]}" -lm -o "bin/wasm/$name.wasm" \
             -Wl,--no-stack-first -Wl,--global-base=1024 -Wl,-z,stack-size=1048576 \
             -Wl,--strip-all -Wl,--gc-sections -Wl,--fatal-warnings
+        # A page with a folder of its own and a page in it (web/<Name>/wwwroot/):
+        # the module, web/zero-dom.js and the page together in
+        # bin/wasm/<Name>/, as the SDK's build leaves them, ready to serve.
+        if [ -d "web/$name/wwwroot" ]; then
+            local page=bin/wasm/$name
+            rm -rf "$page"
+            mkdir -p "$page"
+            cp "bin/wasm/$name.wasm" web/zero-dom.js "$page/"
+            cp -R "web/$name/wwwroot/." "$page/"
+            # A prerender (web/<Name>/prerender/): a native program, built
+            # for this machine and run, that writes the page with its first
+            # state already in it.
+            if [ -d "web/$name/prerender" ]; then
+                build_native "${name}Prerender"
+                "bin/${name}Prerender" "web/$name/wwwroot" "$page"
+            fi
+        fi
     done
 }
 

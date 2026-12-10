@@ -15,6 +15,8 @@
     <!-- TensorTypes is top-level statements, which only an executable may have:
          this project can't check it, ./build.sh TensorTypes does. -->
     <Compile Remove="TensorTypes.cs" />
+    <!-- The Kanban page's module (web/Kanban), whose rules KanbanRules tests. -->
+    <Compile Include="../web/Kanban/*.cs;../web/Kanban/prerender/*.cs" />
     <!-- Llama's model, as build.sh generates it (scripts/llama-model-cs.sh bin/gen/Stories260K.cs). -->
     <Compile Include="../bin/gen/Stories260K.cs" Condition="Exists('../bin/gen/Stories260K.cs')" />
     <Compile Remove="Llama.cs" Condition="!Exists('../bin/gen/Stories260K.cs')" />

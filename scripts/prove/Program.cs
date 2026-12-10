@@ -78,9 +78,9 @@
 // its length, an element, a call on it) fails "... of null" unless the code
 // or a Requires rules it out (`o != null`, `o is null`); the path that
 // checked goes on knowing. A null array made a span is an empty one. In
-// an F# assembly, arguments of F# types and arrays aren't null (F# can't
-// make them so but with Unchecked.defaultof), but for [<AllowNullLiteral>]
-// classes. `this` is never null.
+// an F# assembly, arguments of F# types aren't null (F# can't make them so
+// but with Unchecked.defaultof), but for [<AllowNullLiteral>] classes;
+// arrays may be (F# passes null arrays too). `this` is never null.
 //
 // Structs and classes (records too, C#'s and F#'s) whose fields hold
 // numbers, bools, chars, enums and structs of those: a struct's value is
@@ -147,11 +147,18 @@ void Prove(Module m, MethodDefinitionHandle h, int width)
     string name = m.R.GetString(m.R.GetMethodDefinition(h).Name);
     done.Add((name, width, world.Resolve(m, h).Def, mustFail, reason, proof.Refuted, result, proof.Relies, sw.ElapsedMilliseconds));
 }
+// A method that calls something the check can't follow (a name two
+// assemblies define) isn't a contract it can find: not the end of the run.
+bool HasContract(MethodDefinitionHandle h)
+{
+    try { return probe.Contracts(world.Resolve(specs, h).Def).Has; }
+    catch (Unsupported) { return false; }
+}
 foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 {
     // A [Prove] spec, or any method of the specs that states a contract.
     if (!specs.HasAttribute(h, "ProveFailsAttribute") && !specs.HasAttribute(h, "ProveAttribute")
-        && !probe.Contracts(world.Resolve(specs, h).Def).Has)
+        && !HasContract(h))
         continue;
     if (only is { Length: > 0 } && specs.R.GetString(specs.R.GetMethodDefinition(h).Name) != only)
         continue;
@@ -190,13 +197,14 @@ for (bool changed = true; changed;)
 foreach (var d in done)
 {
     // A [ProveFails] spec checks the check: Z3 must find its counterexample
-    // (a timeout or a z3 that didn't run doesn't count), or it must rely on
-    // a contract that isn't proved. With a reason, every problem found must
-    // be for that reason (or one of "a|b"): another failure beside it is a
-    // failure of its own. No question may go unanswered either: "z3 says
-    // unknown" beside the expected failure isn't a counterexample.
+    // (a timeout or a z3 that didn't run doesn't count), or, when its reason
+    // says so, it must rely on a contract that isn't proved. With a reason,
+    // every problem found must be for that reason (or one of "a|b"): another
+    // failure beside it is a failure of its own. No question may go
+    // unanswered either: "z3 says unknown" beside the expected failure isn't
+    // a counterexample.
     bool ok = d.MustFail
-        ? (d.Refuted || d.Result.StartsWith("relies on")) && !d.Result.Contains("z3 says unknown")
+        ? (d.Refuted || d.Reason is not null && d.Result.StartsWith("relies on")) && !d.Result.Contains("z3 says unknown")
           && (d.Reason is null || d.Result.Split("\n       ").All(p => d.Reason.Split('|').Any(p.Contains)))
         : d.Result.StartsWith("proved");
     string result = d.Result;
@@ -1581,6 +1589,23 @@ sealed class Proof(World world, int nativeWidth)
     readonly Dictionary<int, string> _texts = new();
     string TextOf(Val v) => v.Span is { } sp && _texts.TryGetValue(sp.Mem, out string t) ? t : null;
 
+    // An Assume: taken as true. In a callee's contract block run at a call
+    // site it is the caller's to show, as a Requires is: nothing runs it
+    // there (Prove.Assume does nothing at run time), so the caller's path
+    // mustn't narrow on it unasked.
+    void AssumeIn(State st, Cond c, Frame f, string text)
+    {
+        if (f.Pass?.CallSite is string site && st.Path.K != false && c.K != true && _quiet == 0)
+            _obligations.Add(new(st.Path, c, $"breaks the Assume of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), site));
+        st.Path = _s.And(st.Path, c);
+    }
+
+    // The old way of writing a Requires: `if (bad) throw ...;` before
+    // Contract.EndContractBlock. In the method's own proof the throw's path
+    // is one its Requires rules out; at a call site it is the caller's
+    // failure, reported as any throw.
+    bool OldStyleRequires(Frame f, int pc) => f.Pass is { CallSite: null, After: false } && pc < Contracts(f.Method).BlockEnd;
+
     bool ContractMember(string name, int count, State st, Frame f, int pc)
     {
         var stack = st.Stack;
@@ -1600,7 +1625,7 @@ sealed class Proof(World world, int nativeWidth)
                 if (name == "Assert")
                     Oblige(st, c, "fails a Contract.Assert" + (text.Length > 0 ? ": " + text : ""), f.Method, pc);
                 else if (name == "Assume")
-                    st.Path = _s.And(st.Path, c);
+                    AssumeIn(st, c, f, text);
                 else if (pass is null)
                     throw new Unsupported("Contract.Requires in " + Short(f.Method.Key) + " outside its contract block");
                 else if (pass.After)
@@ -1984,7 +2009,8 @@ sealed class Proof(World world, int nativeWidth)
             return new(0, 0, false, 'r');
         if (type is "String" or "System.String")
             return new(0, 0, false, 't', 2);
-        // A one-dimensional array of numbers: kept as a span is (never null).
+        // A one-dimensional array of numbers: kept as a span is (an input
+        // may be null: its Val carries that).
         if (type.EndsWith("[]", StringComparison.Ordinal) && !type.EndsWith("[][]", StringComparison.Ordinal))
             return new Slot(0, 0, false, 'S', SizeOf(type[..^2])) { Type = "array" };
         if (type.StartsWith("System.Span`1<", StringComparison.Ordinal) || type.StartsWith("System.ReadOnlySpan`1<", StringComparison.Ordinal))
@@ -2623,7 +2649,8 @@ sealed class Proof(World world, int nativeWidth)
                 return;
             }
             case ILOpCode.Throw:
-                Oblige(st, Cond.False, "throws", method, pc);
+                if (!OldStyleRequires(f, pc))
+                    Oblige(st, Cond.False, "throws", method, pc);
                 return;
             case ILOpCode.Newobj:
             {
@@ -2820,7 +2847,7 @@ sealed class Proof(World world, int nativeWidth)
             return ContractMember(Short(key)[ContractType.Length..], ArgCount(key), st, f, pc);
         if (key == "Prove::Assume(Boolean)Void")
         {
-            st.Path = _s.And(st.Path, _s.NonZero(Pop()));
+            AssumeIn(st, _s.NonZero(Pop()), f, "");
             return true;
         }
         if (key == "Prove::UpTo(Int32,Int32)Void")
@@ -3172,7 +3199,12 @@ sealed class Proof(World world, int nativeWidth)
         if (slot.Type == "Boolean")
             return v.IsZero ? "false" : "true";
         if (slot.Type is { } t && world.EnumNames.TryGetValue(t, out var names))
-            return names.TryGetValue((ulong)v, out string n) ? $"{n} ({v})" : v.ToString();
+        {
+            // Its constants are kept sign-extended to 64 bits.
+            BigInteger sv = slot.Signed && slot.Bits > 0 && v >= BigInteger.One << (slot.Bits - 1) ? v - (BigInteger.One << slot.Bits) : v;
+            ulong key = sv.Sign < 0 ? unchecked((ulong)(long)sv) : (ulong)sv;
+            return names.TryGetValue(key, out string n) ? $"{n} ({sv})" : sv.ToString();
+        }
         if (slot.Type is { } lt && _layouts.TryGetValue(lt, out Layout l) && l is not null)
             return "{ " + string.Join(", ", l.Fields.Select(fl =>
                 $"{FieldShown(fl.Name)} = {Shown((v >> (8 * fl.Offset)) & ((BigInteger.One << fl.Slot.Bits) - 1), fl.Slot)}")) + " }";

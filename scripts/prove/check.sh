@@ -48,10 +48,19 @@ for v in ${PROVE_VARIANTS:-}; do
 done
 # One spec by name: run only where it is written (C# or F#), so the other
 # side doesn't fail for not having it; a name in neither fails.
+# A definition, not a mention in a comment or a call.
+in_cs() {
+    grep -E -- "^[[:space:]]*(\[[^]]*\][[:space:]]*)*([A-Za-z_][]A-Za-z0-9_<>,?.[]*[[:space:]]+)+$1[[:space:]]*[(<]" "$here"/specs/*.cs \
+        | grep -vE '^[^:]*:[[:space:]]*(//|return |throw |await |else |case |var |yield |new )' | grep -q .
+}
+in_fs() {
+    grep -qE -- "^[[:space:]]*(let|and|member|static member|override|default)[[:space:]]+((inline|rec|private|internal)[[:space:]]+)*([A-Za-z_][A-Za-z0-9_]*\.)?$1\b" \
+        "$here"/specs-fs/*.fs
+}
 csharp=1
 if [ -n "${1:-}" ]; then
-    grep -qw -- "$1" "$here"/specs/*.cs || csharp=
-    if [ -z "$csharp" ] && ! grep -qw -- "$1" "$here"/specs-fs/*.fs; then
+    in_cs "$1" || csharp=
+    if [ -z "$csharp" ] && ! in_fs "$1"; then
         echo "FAIL no spec named $1" >&2
         exit 1
     fi
@@ -80,10 +89,15 @@ VARIANTS
 # The F# specs, against zerocore (the host build) as F# programs compile:
 # fsharp/build-core.sh's first steps, zerocore as System.Runtime.dll, its
 # shim and the small FSharp.Core. Once, as "fsharp".
-if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "${1:-}" ] || grep -qw -- "$1" "$here"/specs-fs/*.fs; }; then
+if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "${1:-}" ] || in_fs "$1"; }; then
     fs=$work/fsharp
     repo=$(cd "$here/../.." && pwd)
-    sdk=$(dotnet --list-sdks | awk '{v = $1; d = $2} END {gsub(/[][]/, "", d); print d "/" v}')
+    # The SDK fsharp/build-core.sh would use: ZERO_FSHARP_SDK, or the newest.
+    sdk=${ZERO_FSHARP_SDK:-$(dotnet --list-sdks | awk '{v = $1; d = $2} END {if (v != "") {gsub(/[][]/, "", d); print d "/" v}}')}
+    if [ -z "$sdk" ] || [ ! -f "$sdk/FSharp/fsc.dll" ]; then
+        echo "FAIL no .NET SDK with an F# compiler found; install one or set ZERO_FSHARP_SDK" >&2
+        exit 2
+    fi
     dotnet build "$here/specs/Specs.csproj" -o "$fs/core" -v quiet -nologo \
         "-p:DefineConstants=DEBUG%3BTRACE%3BCONTRACTS_FULL" > "$work/fs.log" 2>&1 || { cat "$work/fs.log"; exit 2; }
     cp "$fs/core/System.Private.CoreLib.dll" "$fs/System.Runtime.dll"
@@ -97,7 +111,7 @@ if [[ " ${PROVE_VARIANTS:-fsharp} " == *" fsharp "* ]] && { [ -z "${1:-}" ] || g
         $fsc --compiling-fslib --out:"$fs/FSharp.Core.dll" \
             "$core/prelude.fs" "$core/attrs.fs" "$core/core.fs" "$core/ops.fs" "$core/local.fs" \
             "$core/event.fs" "$core/seqcore.fs" "$core/seq.fs" "$core/collections.fs" "$core/map.fs" \
-            "$core/set.fs" "$core/string.fs" "$core/option.fs" "$core/lazy.fs" "$core/nativeptr.fs" "$core/printf.fs"
+            "$core/set.fs" "$core/string.fs" "$core/option.fs" "$core/lazy.fs" "$core/nativeptr.fs" "$core/span.fs" "$core/printf.fs"
         $fsc --define:CONTRACTS_FULL -r:"$fs/FSharp.Core.dll" --out:"$fs/Helpers.dll" "$here/specs-fs/Helpers.fs"
         $fsc --define:CONTRACTS_FULL -r:"$fs/FSharp.Core.dll" -r:"$fs/Helpers.dll" --out:"$fs/Specs.dll" \
             "$here/specs-fs/Contracts.fs" "$here/specs-fs/Records.fs"

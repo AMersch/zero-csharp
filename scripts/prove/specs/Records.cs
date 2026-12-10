@@ -7,6 +7,8 @@ using System.Diagnostics.Contracts;
 
 enum Tier { Basic, Silver, Gold }
 
+enum Sign { Minus = -1, Zero, Plus }
+
 sealed record Order(int Total, Tier Tier, bool Coupon);
 
 readonly record struct Parcel(int Grams, bool Express);
@@ -319,6 +321,48 @@ static class ContractSides
 
     [Prove]
     static bool NewIsZero() => new Fresh().X == 0;
+
+    // An Assume in a callee's contract block is the caller's to show at the
+    // call, as a Requires is: Prove.Assume does nothing at run time, so v = 0
+    // reaches the division.
+    static int Positive(int x)
+    {
+        Prove.Assume(x > 0);
+        Contract.Ensures(Contract.Result<int>() > 0);
+        return x;
+    }
+
+    [ProveFails("breaks the Assume of ContractSides::Positive")]
+    static bool DivideAfterPositive(int v)
+    {
+        Positive(v);
+        return 10 / v > -100;
+    }
+
+    [Prove]
+    static bool DivideAfterPositiveChecked(int v) => v <= 0 || Positive(v) > 0 && 10 / v > -100;
+
+    // The old way of writing a Requires: if-throw before EndContractBlock.
+    // Its own proof takes the throw's path as ruled out; a caller that
+    // doesn't rule it out throws.
+    static int NotNegative(int x)
+    {
+        Contract.Ensures(Contract.Result<int>() >= 0);
+        if (x < 0)
+            throw new ArgumentOutOfRangeException(nameof(x));
+        Contract.EndContractBlock();
+        return x;
+    }
+
+    [ProveFails("throws")]
+    static int NotNegativeOfAny(int x) => NotNegative(x);
+
+    [Prove]
+    static bool NotNegativeChecked(int x) => x < 0 || NotNegative(x) >= 0;
+
+    // A negative enum value is named in a counterexample: s = Minus (-1).
+    [ProveFails("returns false")]
+    static bool NotMinus(Sign s) => s != Sign.Minus;
 
     // A null test on one of two arrays.
     [Prove]

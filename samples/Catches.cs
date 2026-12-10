@@ -11,6 +11,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.Contracts;
 using System.IO;
+using System.Threading;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -297,6 +298,37 @@ public static class Program
         Check(e is ArgumentOutOfRangeException, "new string with a negative count throws ArgumentOutOfRangeException");
         e = Catch.Run(static () => { Numbers[0] = new Index(Opaque(-1)).Value; });
         Check(e is ArgumentOutOfRangeException, "Index with a negative value throws ArgumentOutOfRangeException");
+        // Interlocked's generic methods take a reference type, a primitive type
+        // or an enum, as .NET 9 and later: another struct throws.
+        e = Catch.Run(static () => { Counter c = default; Interlocked.Exchange(ref c, new Counter { Calls = 1 }); });
+        Check(e is NotSupportedException, "Interlocked.Exchange of a plain struct throws NotSupportedException");
+        e = Catch.Run(static () => { (string, int) p = default; Interlocked.CompareExchange(ref p, ("a", 1), p); });
+        Check(e is NotSupportedException, "and so does CompareExchange of a struct holding a reference");
+        e = Catch.Run(static () => { (string, int)? n = default; Interlocked.Exchange(ref n, ("a", 1)); });
+        Check(e is NotSupportedException, "and Exchange of a Nullable of one");
+        e = Catch.Run(static () => { (string, int)? n = default; Interlocked.CompareExchange(ref n, ("a", 1), null); });
+        Check(e is NotSupportedException, "and CompareExchange of a Nullable of one");
+        e = Catch.Run(static () => { float f = 1; Interlocked.And(ref f, 2f); });
+        Check(e is NotSupportedException, "Interlocked.And of a float throws NotSupportedException");
+#if !ZERO_DOTNET
+        // A short at 7 past an 8-byte boundary: no CompareExchange here can
+        // reach both its bytes at once (#459). Not on .NET, whose answer
+        // depends on the processor: x64 changes it with one split-locked
+        // instruction, ARM64 throws as zero mode does.
+        e = Catch.Run(static () =>
+        {
+            unsafe
+            {
+                // An 8-aligned spot made by hand: a 32-bit target's stack may
+                // only be 4-aligned.
+                byte* bytes = stackalloc byte[24];
+                byte* aligned = (byte*)(((nuint)bytes + 7) & ~(nuint)7);
+                // SAFETY: bytes 7 and 8 past aligned, inside the 24 above.
+                Interlocked.Exchange(ref *(short*)(aligned + 7), 1);
+            }
+        });
+        Check(e is DataMisalignedException, "Interlocked on a short across 8-byte words throws DataMisalignedException");
+#endif
 
         // Null arguments, as .NET.
         e = Catch.Run(static () => { Numbers[0] = Convert.FromHexString(NoText()).Length; });

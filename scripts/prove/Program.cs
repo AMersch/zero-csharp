@@ -1319,10 +1319,24 @@ sealed class Proof(World world, int nativeWidth)
                 else if (code == ILOpCode.Switch)
                 {
                     int count = (int)il.ReadUInt32();
-                    il.Offset += 4 * count;
+                    int baseAt = il.Offset + 4 * count;
+                    for (int k = 0; k < count; k++)
+                        BackIntoBlock(at, baseAt + il.ReadInt32());
+                }
+                else if (code.IsBranch())
+                {
+                    int delta = code.GetBranchOperandSize() == 1 ? il.ReadSByte() : il.ReadInt32();
+                    BackIntoBlock(at, il.Offset + delta);
                 }
                 else
                     il.Offset += OperandSize(code);
+            }
+            // The body jumping back into the block would run it again as if
+            // on entry, its Requires assumed, not checked.
+            void BackIntoBlock(int at, int target)
+            {
+                if (at >= blockEnd && target < blockEnd)
+                    problem ??= $"a branch from the body back into the contract block (IL_{at:x4} to IL_{target:x4})";
             }
             // The parts: each statement, from the end of the one before.
             var bounds = new List<(int From, int To, string Contract)>();

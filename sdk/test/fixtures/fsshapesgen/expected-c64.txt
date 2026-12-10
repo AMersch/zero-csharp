@@ -1,0 +1,3 @@
+Sketch { Name = "logo", Origin = Point { X = 1, Y = 2 }, Figures = [Circle { radius = 3 }, Group { Item = [Rect { width = 4, height = 5 }, Empty {}] }] }
+Note { Text = "buy", Done = false }
+hash ok

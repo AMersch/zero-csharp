@@ -332,7 +332,7 @@ test_payload_complete() {
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll tools/zero-fsshapes/zero-fsshapes.dll tools/zero-fsshapes/FSharp.Compiler.Service.dll tools/zero-fsshapes/THIRD-PARTY-NOTICES.txt analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
              dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
@@ -3319,6 +3319,74 @@ test_fsharp_shapes() {
     pass "$name"
 }
 
+# F# shapes written by zero-fsshapes (sdk/ZeroCSharp.FSharpShapes) for the
+# [<Shape>] types of Types.fs: records, unions that reach themselves, enums,
+# lists, options, arrays, tuples. Both ways fsc optimizes, on the C64 where
+# this host builds for it, and on .NET with the same output.
+test_fsharp_generated_shapes() {
+    local name="F# generated shapes" dir exe opt prg
+    can_build "$name" || return
+    dir=$(fixture fsshapesgen)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsshapesgen build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsshapesgen")
+        "$exe" > "$WORK/fsshapesgen.out" 2>&1
+        if ! same_output "$WORK/fsshapesgen.out" "$dir/expected.txt" "$WORK/fsshapesgen.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 600 "$WORK/fsshapesgen.diff")"; return
+        fi
+    done
+    # A second build with nothing changed writes nothing: fsc has no reason to run.
+    local stamp
+    stamp=$(stat -f %m "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs" 2>/dev/null || stat -c %Y "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs")
+    if [ -z "$stamp" ]; then fail "$name" "no obj/Debug/$TFM/zero-shapes/Shapes.g.fs"; return; fi
+    sleep 1
+    if ! run_in "$dir" fsshapesgen-again build -p:Optimize=false; then fail "$name" "the second build failed"; return; fi
+    if [ "$stamp" != "$(stat -f %m "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs" 2>/dev/null || stat -c %Y "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs")" ]; then
+        fail "$name" "a build with nothing changed wrote Shapes.g.fs again"; return
+    fi
+    # A shape used in the file that declares its type: F# reads files in
+    # order and Shapes.g.fs comes after it, so the tool says where to move it.
+    cp "$dir/Types.fs" "$WORK/fsshapesgen-Types.fs"
+    printf '\nlet early = DrawingShape { Title = ""; Layers = [] }\n' >> "$dir/Types.fs"
+    if run_in "$dir" fsshapesgen-early build; then
+        cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+        fail "$name" "a shape used before Shapes.g.fs built"; return
+    fi
+    cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+    if ! grep -q "error ZERO027: DrawingShape is generated after Types.fs" "$LOG"; then
+        fail "$name" "no ZERO027 for a shape used before Shapes.g.fs: $(grep -m3 error "$LOG")"; return
+    fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11; then
+        if ! run_in "$dir" fsshapesgen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        LOG=$WORK/fsshapesgen-dotnet.txt
+        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/fsshapesgen.dll); then fail "$name" "the .NET program failed"; return; fi
+        if ! same_output "$LOG" "$dir/expected.txt" "$WORK/fsshapesgen.diff"; then
+            fail "$name" "on .NET it printed: $(head -c 600 "$WORK/fsshapesgen.diff")"; return
+        fi
+    fi
+    if ! c64_usable; then pass "$name (native and .NET: this host doesn't build for the C64)"; return; fi
+    if ! run_in "$dir" fsshapesgen-c64 build -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+    prg=$dir/bin/Debug/$TFM/c64/fsshapesgen.prg
+    echo "     (C64: $(wc -c < "$prg" | tr -d ' ') bytes)"
+    if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null' 2> /dev/null; then
+        echo "     (no VICE: built, not run)"
+        pass "$name"
+        return
+    fi
+    mkdir -p bin/c64
+    cp "$prg" bin/c64/FsShapesGen.prg
+    cp "$prg.elf" bin/c64/FsShapesGen.prg.elf
+    LOG=$WORK/fsshapesgen-c64.log
+    if ! c64/run.sh FsShapesGen > "$WORK/fsshapesgen-c64.out" 2> "$LOG"; then
+        fail "$name" "the C64 program failed: $(tr '\n' ' ' < "$WORK/fsshapesgen-c64.out")"; return
+    fi
+    if ! same_output "$WORK/fsshapesgen-c64.out" "$dir/expected-c64.txt" "$WORK/fsshapesgen.diff"; then
+        fail "$name" "printed on the C64: $(cat "$WORK/fsshapesgen.diff")"; return
+    fi
+    pass "$name"
+}
+
 # Thoth.Json (fsharp/thoth/): decoders, encoders, codecs and their error
 # messages, against .NET's output with the Thoth.Json packages; both ways fsc
 # optimizes.
@@ -3975,7 +4043,7 @@ ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles 
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

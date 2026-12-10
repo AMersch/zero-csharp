@@ -216,3 +216,59 @@ static class NoAllocs
         return Halved(n) <= n;
     }
 }
+
+// A contracted struct constructor marked [NoAlloc]: making the struct
+// allocates nothing, and its callers may say so.
+struct Level
+{
+    public int Value;
+
+    [NoAlloc]
+    public Level(int value)
+    {
+        Contract.Requires(value >= 0 && value <= 9);
+        Value = value;
+    }
+}
+
+sealed class BadLevelException(int[] tried) : Exception
+{
+    public int[] Tried { get; } = tried;
+}
+
+static class NoAllocChecks
+{
+    [NoAlloc]
+    static int MakesLevel(int value)
+    {
+        Contract.Requires(value >= 0 && value <= 9);
+        return new Level(value).Value >= 0 ? 1 : 0;
+    }
+
+    // The old way of writing a Requires: what the throw's arguments make
+    // is on a path the method's own proof rules out.
+    [NoAlloc]
+    static int Checked(int value)
+    {
+        if (value < 0)
+            throw new BadLevelException(new int[1]);
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // Made in the block, but on the path that doesn't throw too.
+    [NoAlloc]
+    [ProveFails("allocates: new array")]
+    static int CheckedLate(int value)
+    {
+        int[] tried = new int[1];
+        if (value < 0)
+            throw new BadLevelException(tried);
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // Found by its mark alone: an effect check, its result not asked for.
+    [NoAlloc]
+    static bool IsSmall(int value) => value < 10;
+}

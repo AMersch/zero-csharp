@@ -191,8 +191,10 @@ bool HasContract(MethodDefinitionHandle h)
 }
 foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 {
-    // A [Prove] spec, or any method of the specs that states a contract.
+    // A [Prove] spec, a [NoAlloc] method, or any method of the specs that
+    // states a contract.
     if (!specs.HasAttribute(h, "ProveFailsAttribute") && !specs.HasAttribute(h, "ProveAttribute")
+        && !specs.HasAttribute(h, "NoAllocAttribute")
         && !HasContract(h))
         continue;
     if (only is { Length: > 0 } && specs.R.GetString(specs.R.GetMethodDefinition(h).Name) != only)
@@ -836,6 +838,22 @@ sealed class Proof(World world, int nativeWidth)
     // fails. A path that fails anyway (a throw: its exception, a failed
     // check) isn't counted, as scripts/no-alloc doesn't count it.
     bool _noAlloc;
+    // Allocations in an old-style precondition's block (`if (bad) throw new
+    // X(...)` before EndContractBlock), and the paths to the throws there:
+    // an allocation is fine where the input leads to one of those throws,
+    // as the path is ruled out in the method's own proof.
+    readonly List<Obligation> _blockAllocs = new();
+    readonly List<Cond> _requiresThrows = new();
+
+    void Allocates(State st, string what, Frame f, int pc)
+    {
+        if (!_noAlloc || st.Path.K == false || _quiet > 0)
+            return;
+        if (OldStyleRequires(f, pc))
+            _blockAllocs.Add(new(st.Path, Cond.False, what, Where(f.Method, pc)));
+        else
+            Oblige(st, Cond.False, what, f.Method, pc);
+    }
 
     public void RunSpec(Module m, MethodDefinitionHandle h, string z3)
     {
@@ -851,8 +869,9 @@ sealed class Proof(World world, int nativeWidth)
         bool contracted = Contracts(self).Has;
         bool marked = m.HasAttribute(h, "ProveAttribute") || m.HasAttribute(h, "ProveFailsAttribute");
         _noAlloc = m.HasAttribute(h, "NoAllocAttribute");
-        // A spec of another type is checked only for what fails on the way.
-        bool returnsBool = sig.ReturnType == "Boolean" && (marked || !contracted);
+        // A spec of another type is checked only for what fails on the way;
+        // so is one found only by its contract or its [NoAlloc].
+        bool returnsBool = sig.ReturnType == "Boolean" && (marked || !contracted && !_noAlloc);
         var names = md.GetParameters().Select(p => m.R.GetParameter(p)).Where(p => p.SequenceNumber > 0)
             .OrderBy(p => p.SequenceNumber).Select(p => m.R.GetString(p.Name)).ToList();
         // An instance method's object (or struct) is an input too: `this`,
@@ -1016,6 +1035,9 @@ sealed class Proof(World world, int nativeWidth)
         }
         var pass = contracted ? new Pass { Where = where, Result = FreshResult(sig.ReturnType) } : null;
         var rets = Run(self, args, [], Cond.True, mem, pass);
+        Cond thrown = _requiresThrows.Aggregate(Cond.False, _s.Or);
+        foreach (var a in _blockAllocs)
+            _obligations.Add(a with { Prop = thrown });
         foreach (var ret in rets)
         {
             if (returnsBool)
@@ -2536,7 +2558,7 @@ sealed class Proof(World world, int nativeWidth)
                 // Its proof says nothing of what it allocates unless it is
                 // [NoAlloc] too: then that is proved with the rest.
                 if (_noAlloc && !callee.Def.M.HasAttribute(callee.Def.H, "NoAllocAttribute"))
-                    Oblige(st, Cond.False, $"allocates: calls {Short(callee.Def.Key)}, whose contract doesn't say [NoAlloc]", method, pc);
+                    Allocates(st, $"allocates: calls {Short(callee.Def.Key)}, whose contract doesn't say [NoAlloc]", f, pc);
                 // Its proof took `this` as never null; a `call` (not callvirt)
                 // doesn't check, so this caller must.
                 // Its proof took `this` as a whole object or struct of its
@@ -2710,8 +2732,7 @@ sealed class Proof(World world, int nativeWidth)
                 // A negative length throws OverflowException; one that doesn't
                 // fit 32 bits isn't modeled.
                 Oblige(st, _s.Compare("bvsge", n, Smt.Const(0, n.Width)), "makes an array of negative length", method, pc);
-                if (_noAlloc)
-                    Oblige(st, Cond.False, "allocates: new array", method, pc);
+                Allocates(st, "allocates: new array", f, pc);
                 Val len = _s.Resize(n, 32, true);
                 if (n.Width > 32)
                     Oblige(st, _s.Compare("bvsle", n, Smt.Const(int.MaxValue, n.Width)), "makes an array too long", method, pc);
@@ -2907,6 +2928,8 @@ sealed class Proof(World world, int nativeWidth)
             case ILOpCode.Throw:
                 if (!OldStyleRequires(f, pc))
                     Oblige(st, Cond.False, "throws", method, pc);
+                else
+                    _requiresThrows.Add(st.Path);
                 return;
             case ILOpCode.Newobj:
             {
@@ -2928,8 +2951,8 @@ sealed class Proof(World world, int nativeWidth)
                 // by running its constructor on it.
                 string type = key[..key.IndexOf("::", StringComparison.Ordinal)];
                 Layout l = LayoutOf(type);
-                if (_noAlloc && !l.IsValueType)
-                    Oblige(st, Cond.False, "allocates: new " + type, method, pc);
+                if (!l.IsValueType)
+                    Allocates(st, "allocates: new " + type, f, pc);
                 var cargs = PopArgs(callee, [], 1);
                 _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64), IsObject: !l.IsValueType, Logical: true, Fields: l));
                 int region = _regions.Count - 1;
@@ -3107,7 +3130,7 @@ sealed class Proof(World world, int nativeWidth)
         // there (elsewhere the call is one this check doesn't model).
         if (_noAlloc && IsNativeAlloc(Short(key)))
         {
-            Oblige(st, Cond.False, "allocates: calls " + Short(key), method, pc);
+            Allocates(st, "allocates: calls " + Short(key), f, pc);
             dies = true;
             return true;
         }

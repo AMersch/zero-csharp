@@ -129,7 +129,88 @@ namespace System
     {
         public ArgumentException() : base("Value does not fall within the expected range.") { }
         public ArgumentException(string message) : base(message) { }
-        public ArgumentException(string message, string paramName) : base(paramName == null ? message : message + " (Parameter '" + paramName + "')") { }
+        public ArgumentException(string message, string paramName)
+            : base(paramName == null ? message : message + " (Parameter '" + paramName + "')")
+        {
+        }
+
+        // The name its message ends its first line with, as every one made
+        // with a name does (" (Parameter 'x')"), and zerocore's own checks
+        // (ThrowHelpers.Fail) too. Read only when asked, not kept in a field:
+        // a program that never asks doesn't carry the reading (2.4 KB on the
+        // C64), and the constructors stay as small as they were (storing the
+        // name cost SmallCatches 75 bytes of C64 code, past its heap margin).
+        // Unlike .NET, an exception made with no name and a message that
+        // ends in " (Parameter 'x')" answers x; and a message of its own
+        // with that mark before the real one answers that name.
+        public virtual string ParamName => NameInMessage(Message);
+
+        // Names read from messages, each made once where nothing frees it:
+        // the exception can outlive the scope ParamName is read in. zerocore's
+        // messages name a few dozen parameters at most; past 32 names one is
+        // made in the reader's scope, freed with it, so a loop that reads
+        // ParamName in a scope of its own doesn't grow the heap. A list in a
+        // field that starts null, not an array: an array would give
+        // ArgumentException a static constructor that runs at startup in
+        // every program.
+        private sealed class NameRead
+        {
+            internal string Name;
+            internal NameRead Next;
+        }
+
+        private static NameRead s_namesRead;
+
+        // The x of the " (Parameter 'x')" .NET puts at the end of the message,
+        // or before "\nActual value was ..." (ArgumentOutOfRangeException);
+        // null without one. From that end, so a name with "')" in it (an
+        // expression: items["')"]) reads back whole; a name with
+        // " (Parameter '" in it doesn't.
+        private static string NameInMessage(string message)
+        {
+            const string Mark = " (Parameter '";
+            if (message == null)
+                return null;
+            int end = message.Length;
+            // Before "\nActual value was ": the last one that follows a mark
+            // (the value's own text may hold the words too).
+            while (!ClosesMark(message, end))
+            {
+                end = end == 0 ? -1 : message.LastIndexOf("\nActual value was ", end - 1, StringComparison.Ordinal);
+                if (end < 0)
+                    return null;
+            }
+            // The mark's last quote is at end - 3 for an empty name.
+            int start = end < 3 ? -1 : message.LastIndexOf(Mark, end - 3, StringComparison.Ordinal);
+            if (start < 0)
+                return null;
+            start += Mark.Length;
+            int length = end - 2 - start;
+            int count = 0;
+            for (NameRead read = s_namesRead; read != null; read = read.Next, count++)
+                if (read.Name.Length == length && SameAt(message, start, read.Name))
+                    return read.Name;
+            if (count >= 32)
+                return message.Substring(start, length);
+            using (System.Runtime.ObjectAllocator.Lasting())
+            {
+                string name = message.Substring(start, length);
+                s_namesRead = new NameRead { Name = name, Next = s_namesRead };
+                return name;
+            }
+        }
+
+        // Does "')" end the text just before end?
+        private static bool ClosesMark(string text, int end)
+            => end >= 2 && text[end - 2] == '\'' && text[end - 1] == ')';
+
+        private static bool SameAt(string text, int start, string part)
+        {
+            for (int i = 0; i < part.Length; i++)
+                if (text[start + i] != part[i])
+                    return false;
+            return true;
+        }
 
         public static void ThrowIfNullOrEmpty(string argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
         {
@@ -167,6 +248,10 @@ namespace System
         internal static void GreaterThan(string paramName, long value, long other)
             => Fail(paramName, value, "') must be less than or equal to '", other.ToString());
 
+        // Compared as uint, as .NET's ToCharArray does: ActualValue is a uint.
+        internal static void GreaterThan(string paramName, uint value, uint other)
+            => Fail(paramName, value, "') must be less than or equal to '", other.ToString(), true);
+
         internal static void GreaterThanOrEqual(string paramName, long value, long other)
             => Fail(paramName, value, "') must be less than '", other.ToString());
 
@@ -174,14 +259,17 @@ namespace System
             => Fail(paramName, value, "') must be greater than or equal to '", other.ToString());
 
         [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-        private static void Fail(string paramName, long value, string rule, string other)
+        private static void Fail(string paramName, long value, string rule, string other, bool unsigned = false)
         {
             bool catching;
             unsafe { catching = System.Runtime.CatchFrames.s_throw != null; } // SAFETY: only compared with null
             if (catching)
             {
                 string message = paramName + " ('" + value.ToString() + rule + (other == null ? "" : other + "'.");
-                throw new ArgumentOutOfRangeException(paramName, value, message);
+                // Boxed as .NET's arguments are: ints, or a uint where the
+                // check compares as one.
+                object actual = unsigned ? (uint)value : (int)value;
+                throw new ArgumentOutOfRangeException(paramName, actual, message);
             }
             Environment.FailFast("Specified argument was out of the range of valid values.");
         }
@@ -198,7 +286,12 @@ namespace System
             : base((paramName == null ? message : message + " (Parameter '" + paramName + "')")
                 + (actualValue == null ? "" : "\nActual value was " + actualValue.ToString() + "."))
         {
+            _actualValue = actualValue;
         }
+
+        private readonly object _actualValue;
+
+        public virtual object ActualValue => _actualValue;
 
         // .NET's checks (generic over INumberBase there), for the integer types.
         public static void ThrowIfNegative(int value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string paramName = null)

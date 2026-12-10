@@ -44,7 +44,7 @@ contract-requires|Contract.Requires failed: count > 0: the queue is empty|  in C
 contract-assert|Contract.Assert failed: count > 0: the queue is empty|  in ContractAssert at Guards.cs:
 contract-assume|Contract.Assume failed: count > 0: the queue is empty|  in ContractAssume at Guards.cs:
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
-range-too-long|Range: out of range for the length
+range-too-long|Specified argument was out of the range of valid values. (Parameter 'length')
 array-variance-cast|Casts that need generic variance aren't supported
 delegate-variance|Casts that need generic variance aren't supported
 array-as-ilist|Casts that need generic variance aren't supported

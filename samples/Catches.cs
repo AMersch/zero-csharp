@@ -1170,6 +1170,36 @@ public static class Program
         Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
             "an empty ToCharArray is the shared empty array");
 
+        // The parameter an argument exception names, and the value that was
+        // out of range, as .NET keeps them.
+        e = Catch.Run(() => ArgumentNullException.ThrowIfNull(NoText()));
+        Check(e is ArgumentNullException { ParamName: "NoText()" }, "ArgumentNullException.ParamName is the argument's expression");
+        e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3)));
+        Check(e is ArgumentOutOfRangeException { ParamName: "Opaque(-3)", ActualValue: -3 },
+            "ArgumentOutOfRangeException keeps ParamName and ActualValue");
+        e = Catch.Run(() => abc.IndexOf('a', 5));
+        Check(e is ArgumentOutOfRangeException { ParamName: "startIndex" }, "string.IndexOf names startIndex in ParamName");
+        Check(new ArgumentException("m").ParamName == null && new ArgumentException("m", "p").ParamName == "p"
+            && new ArgumentOutOfRangeException("p").ActualValue == null,
+            "ArgumentException without a parameter has no ParamName");
+        e = Catch.Run(() => abc.IndexOf('a', Opaque(5), StringComparison.OrdinalIgnoreCase));
+        Check(e is ArgumentOutOfRangeException { ParamName: "startIndex", ActualValue: int and 5 },
+            "string.IndexOf ignoring case keeps an int ActualValue, as .NET does");
+        e = Catch.Run(() => Convert.FromHexString(NoText()));
+        Check(e is ArgumentNullException { ParamName: "s" } && e.Message == "Value cannot be null. (Parameter 's')",
+            "Convert.FromHexString(null) names s, as .NET does");
+        e = Catch.Run(() => abc.ToCharArray(Opaque(5), 0));
+        Check(e is ArgumentOutOfRangeException { ActualValue: uint and 5 }, "string.ToCharArray compares as uint, so ActualValue is a uint");
+        Check(new ArgumentNullException("items[\"')\"]").ParamName == "items[\"')\"]"
+            && new ArgumentOutOfRangeException("f('x')", 3, "m").ParamName == "f('x')"
+            && new ArgumentException("m", "").ParamName == ""
+            && new ArgumentOutOfRangeException("p", "\nActual value was x", "m").ParamName == "p",
+            "ParamName reads a name with \"')\" in it whole, as .NET keeps it");
+        bool allNames = true;
+        for (int i = 0; i < 40; i++)
+            allNames &= new ArgumentException("m", "p" + i.ToString()).ParamName == "p" + i.ToString();
+        Check(allNames, "ParamName past the names it keeps is still the name");
+
         // Contract.ForAll and Exists: results, stopping at the first answer,
         // and the argument checks in .NET's order (a reversed range before a
         // null predicate).

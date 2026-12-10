@@ -212,6 +212,7 @@ ALL_SAMPLES=(
     XDocuments
     XmlDocuments
     XmlSerialization
+    KanbanRules
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
@@ -771,6 +772,11 @@ sample_sources() {
         echo samples/Queries.cs
         return
     fi
+    # The Kanban page's rules (web/Kanban/KanbanBoard.cs), tested natively.
+    if [ "$1" = KanbanRules ]; then
+        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs
+        return
+    fi
     if [ "$1" = ExceptionTraceOff ]; then
         echo samples/SmallExceptionTrace.cs
         return
@@ -1046,6 +1052,16 @@ build_wasm() {
         "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c "${web[@]}" -lm -o "bin/wasm/$name.wasm" \
             -Wl,--no-stack-first -Wl,--global-base=1024 -Wl,-z,stack-size=1048576 \
             -Wl,--strip-all -Wl,--gc-sections -Wl,--fatal-warnings
+        # A page with a folder of its own and a page in it (web/<Name>/wwwroot/):
+        # the module, web/zero-dom.js and the page together in
+        # bin/wasm/<Name>/, as the SDK's build leaves them, ready to serve.
+        if [ -d "web/$name/wwwroot" ]; then
+            local page=bin/wasm/$name
+            rm -rf "$page"
+            mkdir -p "$page"
+            cp "bin/wasm/$name.wasm" web/zero-dom.js "$page/"
+            cp -R "web/$name/wwwroot/." "$page/"
+        fi
     done
 }
 
@@ -1945,6 +1961,13 @@ build_sdk_payload() {
     mkdir -p "$dir/native/c64/libm/include"
     cp efi/libm/*.c efi/libm/*.h efi/libm/COPYRIGHT "$dir/native/c64/libm/"
     cp efi/libm/include/*.h "$dir/native/c64/libm/include/"
+    # WebAssembly (wasm): zerocore as build.sh --wasm builds it, wasm/'s
+    # runtime and SIMD kernels, which zero-bitcode wasm-link compiles with
+    # the WASI SDK, and, for page modules, web/'s reactor start and
+    # zero-dom.js, the page's half, which the build copies next to a module.
+    mkdir -p "$dir/native/wasm"
+    build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASM_SIMD
+    cp wasm/runtime.c wasm/simd.c web/reactor.c web/zero-dom.js "$dir/native/wasm/"
     # The Commander X16: the same zerocore, and cx16/'s runtime with the math
     # functions zero-bitcode cx16-link compiles from next to it.
     mkdir -p "$dir/native/cx16"

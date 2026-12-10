@@ -9,10 +9,321 @@ A page that wants C# in the browser usually gets a whole runtime with it: severa
 download and start before anything shows, and a framework between the code and the DOM, so using an
 ordinary custom element, an attribute or a DOM event means going through its interop layer.
 
-A zero-mode module is small enough to skip all that. It can implement real
-[custom elements](https://developer.mozilla.org/docs/Web/API/Web_components): the page uses them as
-it uses any HTML element, and the module changes the DOM through a few imports of its own. The
-`<zero-counter>` sample is about 33 KB and starts in a few milliseconds:
+A zero-mode module is small enough to skip all that: tens of kilobytes, started in a few
+milliseconds, and the page talks to it as to any other JavaScript module. That leaves two ways to
+split the work between the page and C#:
+
+```text
+Lit for the view, C# for the state               web/Kanban, about 58 KB
+
+  <kanban-board> (Lit) ── kanban_move(id, column, position) ──▶ KanbanBoard
+  draws what it gets   ◀── the whole board, as JSON ─────────── cards, rules
+
+Custom elements in C#                     samples/ZeroCounter.cs, about 33 KB
+
+  <zero-counter>       ── zero_connected, zero_event ─────────▶ Main and
+  (zero-dom.js)        ◀── create, setText, listen, dispatch ── handlers
+```
+
+The first suits an app: a framework the page already uses draws the screens, and the state and the
+rules that change it live in C#, where they can be tested as a plain program. The second suits a
+small element that needs no framework at all. This page builds the first as a project from scratch,
+then shows the second.
+
+## Start a project
+
+A page module is a `ZeroCSharp.Sdk` project with two settings, and the page in a `wwwroot` folder
+next to the C#:
+
+```xml
+<Project Sdk="ZeroCSharp.Sdk/0.21.0">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+    <ZeroWasmModule>page</ZeroWasmModule>
+  </PropertyGroup>
+</Project>
+```
+
+```text
+Kanban/
+  Kanban.csproj
+  KanbanBoard.cs          the state and the rules
+  Page.cs                 Main and the functions the page calls
+  wwwroot/
+    index.html            the page
+    kanban.js             its Lit components
+    board.js              the module's functions, for kanban.js
+```
+
+`dotnet build` compiles the C# to `Kanban.wasm` and puts it, `zero-dom.js` (which loads it) and
+everything in `wwwroot` together:
+
+```text
+bin/Debug/zero03/wasm/
+  Kanban.wasm  zero-dom.js  index.html  kanban.js  board.js
+```
+
+That folder is the site. Browsers don't load a module from a `file:` URL, so serve it, with any web
+server:
+
+```bash
+dotnet build
+python3 -m http.server -d bin/Debug/zero03/wasm    # open http://localhost:8000
+```
+
+`dotnet run` doesn't run a page module; it says to serve the folder. Without `ZeroWasmModule`, the
+project is a WASI program instead, which `dotnet run` runs with wasmtime.
+
+The first build downloads what WebAssembly needs beyond the .NET SDK: NativeAOT-LLVM, which compiles
+C# to LLVM bitcode, and the WASI SDK, whose clang links the module (about 200 MB, 650 MB unpacked;
+more on Windows). They are checked against the hashes the SDK names and stay in a cache in your user
+folder (`~/.cache/zerocsharp/tools`, or `%LOCALAPPDATA%\ZeroCSharp\tools` on Windows;
+`ZERO_TOOLS_CACHE` picks another) for every project after that. It builds on Linux x64 and arm64,
+Windows x64 and Apple Silicon Macs:
+
+- **On a Mac, Docker has to be running.** Microsoft publishes no NativeAOT-LLVM for Apple Silicon, so
+  the build runs its Linux version in a container, as [for the C64](build-for-c64.html). Docker
+  Desktop works, and so do free alternatives such as [Colima](https://github.com/abiosoft/colima)
+  (`brew install colima docker`, then `colima start`) or Podman.
+
+The repository has this project, ready to build: `web/Kanban`, with `KanbanBoard.cs`, `Page.cs` and
+`wwwroot` as above. Copy them next to the `.csproj`.
+
+## Lit for the view, C# for the state
+
+[Lit](https://lit.dev) draws components from the data it's given and draws them again when the data
+changes. That is all the board needs from the page: the cards, their order and what may happen to
+them are C#, and after each change the page gets the whole board back and Lit draws it.
+
+### The state and the rules
+
+`KanbanBoard` holds three columns of cards and refuses what the board doesn't allow: an empty title,
+one longer than 60 characters, a fourth card in Doing, a 65th card. A page stays open for hours and
+has no collector, so every table is made once, at its full size:
+
+<!-- sample: web/Kanban/KanbanBoard.cs board -->
+```csharp
+// Every table is made once, at its full size: an action allocates nothing,
+// so a page can stay open all day without its memory growing.
+public sealed class KanbanBoard
+{
+    public const int MaxCards = 64;
+    public const int MaxTitle = 60;
+    const int Columns = 3;
+
+    // Card id -> its column (-1: a free id), its title's length, and its
+    // title in MaxTitle chars of one table.
+    readonly int[] _column = new int[MaxCards];
+    readonly int[] _titleLength = new int[MaxCards];
+    readonly char[] _titles = new char[MaxCards * MaxTitle];
+    // Each column's card ids in order, in MaxCards ints of one table.
+    readonly int[] _order = new int[Columns * MaxCards];
+    readonly int[] _count = new int[Columns];
+
+    public int DoingLimit { get; set; } = 3;
+```
+
+Each action checks first and changes the tables only when it's allowed, then says what happened:
+
+<!-- sample: web/Kanban/KanbanBoard.cs move -->
+```csharp
+// The card to position (0: the top; past the end: the bottom) of column.
+// Doing takes at most DoingLimit cards; moving within it is always fine.
+public Result Move(int id, Column to, int position)
+{
+    if (!Exists(id))
+        return Result.NoSuchCard;
+    if ((uint)to >= Columns)
+        return Result.NoSuchColumn;
+    Column from = ColumnOf(id);
+    bool entersDoing = to == Column.Doing && from != Column.Doing;
+    if (entersDoing && Count(Column.Doing) >= DoingLimit)
+        return Result.DoingFull;
+    Take(id);
+    Insert(id, to, Math.Clamp(position, 0, Count(to)));
+    return Result.Ok;
+}
+```
+
+Nothing in `KanbanBoard.cs` knows about the page. `samples/KanbanRules.cs` tests it as a plain
+program, natively and on [.NET](build-for-dotnet.html), including that moving, renaming and writing
+the board allocate nothing.
+
+### Across the boundary
+
+The page calls the module's exports, and a WebAssembly function takes and returns only numbers.
+Card ids, columns and positions are numbers already. Text goes through the module's memory, which
+the page can read and write as an array:
+
+```text
+                    the module's memory
+ board.js           ┌──────────────────────────────────────┐
+ a title  ── writes ▶ s_input   256 chars (UTF-16)         │  kanban_add(length)
+                    │                                      │
+ the board ◀── reads  s_output  {"message":"","board":…}   │  kanban_snapshot()
+                    └──────────────────────────────────────┘
+```
+
+Both buffers are made when the module starts, with the board:
+
+<!-- sample: web/Kanban/Page.cs state -->
+```csharp
+// Made once, when the module starts. The page writes titles into s_input
+// and reads the board's JSON from s_output, both in the module's memory.
+static readonly KanbanBoard s_board = new KanbanBoard();
+static readonly char[] s_input = new char[256];
+static readonly ArrayBufferWriter<byte> s_output = new(16 * 1024);
+static readonly Utf8JsonWriter s_json = new(s_output);
+static Result s_last;
+```
+
+Each `[UnmanagedCallersOnly(EntryPoint = "...")]` method is an export of the module under that
+name. The page writes a title into the input and passes its length:
+
+<!-- sample: web/Kanban/Page.cs exports -->
+```csharp
+// Where the page writes a title (UTF-16), and how many chars fit.
+[UnmanagedCallersOnly(EntryPoint = "kanban_input")]
+static unsafe char* Input()
+{
+    fixed (char* p = s_input)
+        return p;
+}
+
+[UnmanagedCallersOnly(EntryPoint = "kanban_input_size")]
+static int InputSize() => s_input.Length;
+
+// The page wrote length chars into the input first. Each action returns
+// its Result; the next snapshot describes it.
+[UnmanagedCallersOnly(EntryPoint = "kanban_add")]
+static int Add(int length) => Done(Fits(length)
+    ? s_board.Add(s_input.AsSpan(0, length), out _)
+    : Result.TitleTooLong);
+
+[UnmanagedCallersOnly(EntryPoint = "kanban_rename")]
+static int Rename(int id, int length) => Done(Fits(length)
+    ? s_board.Rename(id, s_input.AsSpan(0, length))
+    : Result.TitleTooLong);
+
+[UnmanagedCallersOnly(EntryPoint = "kanban_move")]
+static int Move(int id, int column, int position) =>
+    Done(s_board.Move(id, (Column)column, position));
+
+[UnmanagedCallersOnly(EntryPoint = "kanban_remove")]
+static int Remove(int id) => Done(s_board.Remove(id));
+```
+
+After each action the page asks for the board. `Utf8JsonWriter` writes it into the same buffer
+every time, with the reason the last action was refused, if it was:
+
+<!-- sample: web/Kanban/Page.cs snapshot -->
+```csharp
+// The board as UTF-8 JSON, with the last action's message: returns its
+// length; kanban_snapshot_at says where it is.
+[UnmanagedCallersOnly(EntryPoint = "kanban_snapshot")]
+static int Snapshot()
+{
+    s_output.ResetWrittenCount();
+    s_json.Reset(s_output);
+    s_json.WriteStartObject();
+    s_json.WriteString("message", KanbanBoard.Describe(s_last));
+    s_json.WritePropertyName("board");
+    s_board.Write(s_json);
+    s_json.WriteEndObject();
+    s_json.Flush();
+    return s_output.WrittenCount;
+}
+
+[UnmanagedCallersOnly(EntryPoint = "kanban_snapshot_at")]
+static unsafe byte* SnapshotAt()
+{
+    fixed (byte* p = s_output.WrittenSpan)
+        return p;
+}
+```
+
+`board.js` turns the exports into functions that take strings and return the board. `load` comes
+from `zero-dom.js`: it fetches the module, gives it the little of WASI it uses and runs `Main`:
+
+```js
+import { load } from './zero-dom.js';
+
+export async function openBoard(url = 'Kanban.wasm') {
+  const m = await load(url);
+  // A title into the module's input; returns its length.
+  const write = title => {
+    const input = new Uint16Array(
+      m.memory.buffer, m.kanban_input(), m.kanban_input_size());
+    const n = Math.min(title.length, input.length);
+    for (let i = 0; i < n; i++) input[i] = title.charCodeAt(i);
+    return title.length;
+  };
+  // The board, out of the module's output.
+  const snapshot = () => {
+    const length = m.kanban_snapshot();
+    const bytes = new Uint8Array(
+      m.memory.buffer, m.kanban_snapshot_at(), length);
+    return JSON.parse(new TextDecoder().decode(bytes));
+  };
+  return {
+    snapshot,
+    add: title => (m.kanban_add(write(title)), snapshot()),
+    move: (id, column, position) =>
+      (m.kanban_move(id, column, position), snapshot()),
+    // rename and remove: the same
+  };
+}
+```
+
+`tests/web-kanban.mjs` tests the module through `board.js` under Node, without a browser.
+
+### The view
+
+`<kanban-board>` keeps the last board the module returned as a reactive property. Every change goes
+through one method, so the page never changes the board itself:
+
+```js
+change(f) {
+  const next = f(this.board);   // C# changes the board and returns it
+  this.state = next;            // Lit draws it
+  return next;
+}
+```
+
+```js
+render() {
+  const { message, board } = this.state;
+  return html`
+    <p class="message" role="status">${message}</p>
+    ${board.columns.map((column, c) => html`
+      <section @drop=${e => this.drop(e, c)}>
+        ${column.cards.map(card => html`
+          <kanban-card .card=${card} .column=${c}
+            @move=${e => this.change(b => b.move(
+              card.id, e.detail.column, e.detail.position))}
+            @remove=${() => this.change(b => b.remove(card.id))}>
+          </kanban-card>`)}
+      </section>`)}`;
+}
+```
+
+`<kanban-card>` only reports what the user did with its card, as events: the arrows, the remove
+button, a rename. A refused change comes back as the same board with a message, which the page shows.
+
+The cards move with a [view transition](https://developer.mozilla.org/docs/Web/API/View_Transition_API):
+each `<kanban-card>` gets a `view-transition-name` from its card's id, and `change` runs the update
+inside one. The names are in `<kanban-board>`'s shadow root, which a transition of the whole document
+doesn't see, so the transition is started on the columns element (`element.startViewTransition`,
+Chrome and Edge 147 on); other browsers show the change at once.
+
+Lit comes from a CDN in this sample (`lit-core.min.js`); a project with a bundler would import it from
+npm instead. Nothing on the C# side changes either way.
+
+## Custom elements in C#
+
+`<zero-counter>` needs no framework: the module implements the element itself and changes its DOM
+through a few imports, which `zero-dom.js` supplies. The page uses it as it uses any HTML element:
 
 ```html
 <script type="module">
@@ -23,42 +334,14 @@ it uses any HTML element, and the module changes the DOM through a few imports o
 <zero-counter start="10"></zero-counter>
 ```
 
-This is an early version: what's here is one sample, `samples/ZeroCounter.cs`, and
-`web/zero-dom.js`, the JavaScript half. It builds only in a clone of this repository, with
-`./build.sh` and the [WebAssembly toolchain](build-for-webassembly.html); `ZeroCSharp.Sdk` can't
-build a page module yet.
+The imports are in `lib/Dom.cs` (`using Web;`): define, create, setText, setAttribute, getAttribute,
+listen and dispatch ([reference](../reference/dom.html)). Each takes the strings as UTF-16 straight
+out of the module's memory, which `zero-dom.js` reads with one `TextDecoder` call, never JSON. DOM
+nodes cross as small integers, handles into a table in `zero-dom.js`. `[WasmImportLinkage]` makes a
+`DllImport` an import of the module, with the library name as the module and `EntryPoint` as the
+name; without it, a `DllImport` is a C function linked in at build time:
 
-## How a page module differs
-
-A [WebAssembly program](build-for-webassembly.html) is a WASI command: it runs `Main` and exits, and
-its memory goes with it. A page's module has to stay: `Main` sets things up, and after that the page
-calls the module for as long as it's open, when an element is added or removed and when the user
-clicks. So `build.sh` builds the samples in its `WEB_SAMPLES` list differently:
-
-```text
-WASI command (./build.sh --wasm Hello)   page module (./build.sh --wasm ZeroCounter)
-
-  _start: Main, then exit                  _initialize: the C library
-                                           zero_start:  Main, which defines elements
-                                           zero_connected, zero_event, ...: the page
-                                             calls these, any number of times
-```
-
-- **Exports.** Each `[UnmanagedCallersOnly(EntryPoint = "...")]` method is exported under that name.
-- **Imports.** `[WasmImportLinkage]` on a `DllImport` makes it an import of the module, with the
-  library name as the module and `EntryPoint` as the name, which the page's JavaScript supplies.
-  Without it, a `DllImport` is a C function linked in at build time.
-- **WASI.** Startup and `Console` still use a little of WASI; `zero-dom.js` supplies that much, and
-  `Console.WriteLine` goes to the `log` function `load` is given (the browser console by default).
-
-## The DOM from C#
-
-The DOM is reached through seven imports: define, create, setText, setAttribute, getAttribute,
-listen and dispatch. Each takes the strings as UTF-16 straight out of the module's memory, which
-`zero-dom.js` reads with one `TextDecoder` call, never JSON. DOM nodes cross as small integers,
-handles into a table in `zero-dom.js`:
-
-<!-- sample: samples/ZeroCounter.cs import -->
+<!-- sample: lib/Dom.cs import -->
 ```csharp
 // A function of the page's JavaScript: WasmImportLinkage makes it an
 // import of the module ("zero-dom" "create") instead of a C function.
@@ -66,12 +349,10 @@ handles into a table in `zero-dom.js`:
 static unsafe extern int CreateImport(int parent, char* tag, int length);
 ```
 
-The sample wraps each import in a method that takes a `string`:
+Each import has a method that takes a `string` or a span:
 
-<!-- sample: samples/ZeroCounter.cs import-wrapper -->
+<!-- sample: lib/Dom.cs import-wrapper -->
 ```csharp
-// A new element, child of parent; nodes are handles into a table in
-// zero-dom.js. The string goes as UTF-16 out of the module's memory.
 public static int Create(int parent, string tag)
 {
     unsafe
@@ -96,8 +377,7 @@ public static void Main()
 ```
 
 When an element is put in the page, `zero_connected` gets the element and its shadow root, and builds
-the contents. The counters live in a table of structs made once, so a click allocates nothing and no
-arena grows however long the page stays open:
+the contents. The counters live in a table of structs made once, so a click allocates nothing:
 
 <!-- sample: samples/ZeroCounter.cs connected -->
 ```csharp
@@ -156,20 +436,43 @@ document.addEventListener('change', e => console.log(e.target, e.detail));
 When the element is removed, `zero_disconnected` frees its slot, and `zero-dom.js` empties its shadow
 root and gives its node handles back.
 
-## Build and run
+## How a page module differs
 
-```bash
-./build.sh --wasm ZeroCounter        # bin/wasm/ZeroCounter.wasm
-cp bin/wasm/ZeroCounter.wasm web/
-python3 -m http.server -d web        # open http://localhost:8000/counter.html
+A WASI program runs `Main` and exits, and its memory goes with it. A page's module has to stay:
+`Main` sets things up, and after that the page calls the module for as long as it's open.
+`ZeroWasmModule=page` builds it that way:
+
+```text
+WASI program                             page module (ZeroWasmModule=page)
+
+  _start: Main, then exit                  _initialize: the C library
+                                           zero_start:  Main
+                                           your exports: the page calls these,
+                                             any number of times
 ```
 
-`web/counter.html` shows three counters, adds and removes them, and prints the last `change` event.
-The page must come from a server: browsers don't fetch a module from a `file:` URL.
+Startup and `Console` still use a little of WASI. `zero-dom.js` supplies that much, and
+`Console.WriteLine` goes to the `log` function `load` is given (the browser console by default).
 
-`./test.sh --wasm` tests the sample under Node, with a small fake DOM (`tests/web-counter.mjs`):
-attributes, clicks, events leaving the shadow root, elements removed and added again, and elements
-added while the module is busy.
+## In this repository
+
+The repository builds both samples with `./build.sh` and the
+[WebAssembly toolchain](build-for-webassembly.html), without the SDK:
+
+```bash
+./build.sh --wasm Kanban       # bin/wasm/Kanban/: module, zero-dom.js, page
+python3 -m http.server -d bin/wasm/Kanban
+
+./build.sh --wasm ZeroCounter  # bin/wasm/ZeroCounter.wasm
+cp bin/wasm/ZeroCounter.wasm web/
+python3 -m http.server -d web  # open http://localhost:8000/counter.html
+```
+
+A folder under `web/` is a page module: `build.sh` compiles its C# and copies its `wwwroot` next to
+the module, as the SDK does. `./test.sh` runs `KanbanRules`, and `./test.sh --wasm` tests both
+modules under Node: `tests/web-kanban.mjs` through `board.js`, and `tests/web-counter.mjs` with a
+small fake DOM (attributes, clicks, events leaving the shadow root, elements removed and added
+again, and elements added while the module is busy).
 
 ## What to watch out for
 
@@ -179,13 +482,16 @@ added while the module is busy.
   queues such calls and runs them when the module returns, so they happen later than they would in
   JavaScript. An element removed before its queued connect runs is never connected.
 - **Memory is yours to manage.** There is no collector in the page either. State that lives as long
-  as the page belongs in tables made once, as in the sample, or in an arena that is reset. A value
+  as the page belongs in tables made once, as in both samples, or in an arena that is reset. A value
   rebuilt on every change can move between two arenas with
   [`Arena.CopyOut`](../concepts/memory.html#keeping-a-value-while-its-arena-is-emptied).
+- **Views into the module's memory go stale.** A `Uint8Array` over `memory.buffer` stops working when
+  the module's memory grows. Make a new one for each call, as `board.js` does.
 - **No fibers, timers or tasks.** WebAssembly doesn't run fibers ([what's
   different](build-for-webassembly.html#whats-different)), so a handler runs to the end and returns.
+- **No C of the project's own yet.** A page module can't have `ZeroNativeSource` items.
 - **F# through a C# file.** The exports and imports are C#. An F# program can keep its logic in F#:
   compile it into `bin/web/<Name>/` (with the FSharp.Core it was built against), and put the C#
   that exports it in `web/<Name>/`. `build.sh` builds such a folder as a page module with
-  `--wasm`, and natively too, to test the same code with guard pages first. There's no F# sample
-  of this in the repository yet.
+  `--wasm`, and natively too, to test the same code with guard pages first. An F# project hasn't been
+  tried with `ZeroTarget=wasm` yet, and there's no F# sample of this in the repository.

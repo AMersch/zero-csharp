@@ -203,10 +203,6 @@ namespace System.Runtime
         internal static void Restored(void* key, nuint level)
         {
 #if !WASM
-            bool warn = false;
-            int rounds = 0;
-            nuint from = 0;
-            Entry copy = default;
             Enter();
             Entry* entry = Find((nint)key);
             if (entry != null && entry->Kind == Arena)
@@ -230,17 +226,14 @@ namespace System.Runtime
                         entry->NextWarning = Rising;
                     if (entry->RisingRounds >= entry->NextWarning)
                     {
-                        warn = true;
-                        rounds = entry->RisingRounds;
-                        from = entry->RiseStart;
-                        copy = *entry;
+                        // Written under the lock, as the exit report is, so
+                        // two threads' warnings don't mix their lines.
+                        WriteGrowth(entry, entry->RisingRounds, entry->RiseStart, entry->Low);
                         entry->NextWarning = entry->NextWarning > int.MaxValue / 2 ? int.MaxValue : entry->NextWarning * 2;
                     }
                 }
             }
             Leave();
-            if (warn)
-                WriteGrowth(&copy, rounds, from, copy.Low);
 #endif
         }
 

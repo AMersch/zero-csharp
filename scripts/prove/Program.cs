@@ -1263,8 +1263,10 @@ sealed class Proof(World world, int nativeWidth)
                     // is taken as reading only, as contract expressions must.
                     else if (!callee.Key.StartsWith("System.Object::.ctor", StringComparison.Ordinal)
                              && !callee.Key.StartsWith("Prove::", StringComparison.Ordinal)
-                             && code != ILOpCode.Newobj
-                             && (callee.Sig.ReturnType == "Void" || NextIsPop(il)))
+                             // new X(...) as a statement (the object dropped) is
+                             // one too: its constructor may write elsewhere.
+                             && (code == ILOpCode.Newobj ? NextIsPop(il)
+                                 : callee.Sig.ReturnType == "Void" || NextIsPop(il)))
                         problem ??= $"a contract block with a statement that calls {Short(callee.Key)} (IL_{start:x4})";
                 }
                 else if (code == ILOpCode.Switch)

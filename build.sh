@@ -65,7 +65,7 @@
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
 #         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
-#         ZERO_GUARDS, ZERO_ALLOCATION_REPORT (1: report never-freed heap allocations; see bflat_flags),
+#         ZERO_GUARDS, ZERO_LEAK_REPORT, ZERO_ALLOCATION_REPORT (1: report never-freed heap allocations; see bflat_flags),
 #         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
 #         ARM_DEBUG (1: --pico2, --r4 and --riscv programs carry C# lines for a debugger)
 set -euo pipefail
@@ -189,6 +189,7 @@ ALL_SAMPLES=(
     Locales
     Sorting
     SortingRoot
+    Leaks
     ExceptionTraceOff
     Keys
     Tensors
@@ -214,9 +215,10 @@ ALL_SAMPLES=(
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
 # program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions with Catch.Run,
-# which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
+# which jumps back up the stack, which it can't do either. Https needs sockets. Leaks needs
+# the stack walk WebAssembly doesn't have. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Faults "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -522,7 +524,7 @@ done
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network NetworkRaces Processes Https Faults "
+NOT_UEFI=" Directories Network NetworkRaces Processes Https Leaks Faults "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")
@@ -622,6 +624,10 @@ bflat_flags() {
     # ZERO_GUARDS=1: Arena.DebugChecks and Arena.GuardPages on from the first
     # arena, as in the SDK's Debug builds (lib/Arena.cs, GuardsFromBuild).
     [ -z "${ZERO_GUARDS:-}" ] || echo --feature Zero.DebugChecks=true --feature Zero.GuardPages=true
+    # ZERO_LEAK_REPORT=1: when Main returns, what it left behind more than
+    # once from the same place (zerocore's LeakReport), as in the SDK's
+    # Debug builds. Leaks always has it.
+    { [ -n "${ZERO_LEAK_REPORT:-}" ] || [ "$1" = Leaks ]; } && echo --feature Zero.LeakReport=true
     [ "${ZERO_ALLOCATION_REPORT:-}" != 1 ] || echo --feature Zero.Diagnostics.AllocationReport=true
     case "$1" in
         # The smallest program: no trace when it fails (Environment.FailFast).
@@ -2305,7 +2311,7 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_ALLOCATION_REPORT="${ZERO_ALLOCATION_REPORT:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_LEAK_REPORT="${ZERO_LEAK_REPORT:-}" -e ZERO_ALLOCATION_REPORT="${ZERO_ALLOCATION_REPORT:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
         -e PICO2_CLOCK="${PICO2_CLOCK:-}" -e ARM_DEBUG="${ARM_DEBUG:-}" \
         "$IMAGE" ./build.sh "$@"
 }

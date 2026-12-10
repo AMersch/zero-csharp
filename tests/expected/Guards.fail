@@ -19,6 +19,8 @@ buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
 lambda-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free
 lambda-in-open-scope|Arena "frame":|Arena.Restore: a static field points at an object it is about to free
 cache-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free|make it in ObjectAllocator.Lasting()
+culture-in-scope|Arena "culture":|Arena.Reset: CultureInfo.CurrentCulture points at an object it is about to free
+ui-culture-in-scope|Arena "UI culture":|Arena.Restore: CultureInfo.CurrentUICulture points at an object it is about to free
 scope-not-created|Arena.AllocateObjectsHere: the arena was not created
 destroy-in-scope|Arena "frame":|Arena.Destroy: the arena is in use by an object scope that is still open on this thread
 copyout-after-close|Arena.ObjectScope.CopyOut: the scope is closed
@@ -35,6 +37,9 @@ threads-dict|Arena "shared":|Arena.DebugChecks: a Dict was used by two threads a
 threads-claims-deep|Arena.DebugChecks: more than 16 arena or collection operations inside each other
 union-no-case|Unhandled exception: InvalidOperationException
 debug-assert|Debug.Assert failed: count > 0: the queue is empty|  in DebugAssert at Guards.cs:
+contract-requires|Contract.Requires failed: count > 0: the queue is empty|  in ContractRequires at Guards.cs:
+contract-assert|Contract.Assert failed: count > 0: the queue is empty|  in ContractAssert at Guards.cs:
+contract-assume|Contract.Assume failed: count > 0: the queue is empty|  in ContractAssume at Guards.cs:
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
 range-too-long|Specified argument was out of the range of valid values. (Parameter 'length')
 array-variance-cast|Casts that need generic variance aren't supported
@@ -58,6 +63,7 @@ set-changed|Unhandled exception: Collection was modified; enumeration operation 
 set-grew-in-predicate|IndexOutOfRangeException
 null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source')
 list-parallel-grown|Unhandled exception: Collection was modified; enumeration operation may not execute.
+list-parallel-moved|seen 6|Unhandled exception: Collection was modified; enumeration operation may not execute.
 dict-parallel-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 bad-base64|Convert.FromBase64String: not valid Base64
 string-builder-range|Unhandled exception: Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'length')

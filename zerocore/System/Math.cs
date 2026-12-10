@@ -1,5 +1,6 @@
 using System.Runtime;
 using System.Runtime.CompilerServices;
+using Internal.Runtime.CompilerHelpers;
 
 // x != x is the test for NaN, the one value that isn't equal to itself.
 #pragma warning disable CS1718
@@ -81,6 +82,13 @@ namespace System
         public static int Abs(int value) => value < 0 ? checked(-value) : value;
         public static long Abs(long value) => value < 0 ? checked(-value) : value;
 
+        // Clamp throws as .NET's does (ArgumentException when min > max)
+        // through ThrowHelpers, not `throw new`: the exception is made only in
+        // a program with a Catch.Run, so where nothing can catch, a check costs
+        // a compare and a call. The message is short, not .NET's.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowMinMax() => ThrowHelpers.Fail(RuntimeFailure.Argument, "Math.Clamp: min > max");
+
         [Intrinsic]
         public static double Abs(double value) => Platform.fabs(value);
 
@@ -116,9 +124,12 @@ namespace System
         public static double Max(double a, double b)
             => a != b ? (double.IsNaN(a) ? a : b < a ? a : b) : double.IsNegative(b) ? a : b;
 
-        public static int Clamp(int value, int min, int max) => value < min ? min : value > max ? max : value;
-        public static long Clamp(long value, long min, long max) => value < min ? min : value > max ? max : value;
-        public static double Clamp(double value, double min, double max) => value < min ? min : value > max ? max : value;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Clamp(int value, int min, int max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static long Clamp(long value, long min, long max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static double Clamp(double value, double min, double max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
 
         [Intrinsic]
         public static double Sqrt(double value) => Platform.sqrt(value);
@@ -210,9 +221,12 @@ namespace System
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
 #endif
         public static float Max(float a, float b) => MathF.Max(a, b);
-        public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;
-        public static uint Clamp(uint value, uint min, uint max) => value < min ? min : value > max ? max : value;
-        public static ulong Clamp(ulong value, ulong min, ulong max) => value < min ? min : value > max ? max : value;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Clamp(float value, float min, float max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint Clamp(uint value, uint min, uint max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Clamp(ulong value, ulong min, ulong max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
 
         public static int Sign(int value) => (value >> 31) | (int)((uint)-value >> 31);
         public static int Sign(long value) => (int)(value >> 63) | (int)((ulong)-value >> 63);
@@ -502,7 +516,7 @@ namespace System
 
         public const float Tau = 6.28318531f;
 
-        public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;
+        public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
 
         public static float IEEERemainder(float x, float y)
         {

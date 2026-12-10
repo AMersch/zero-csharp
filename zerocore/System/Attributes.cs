@@ -58,9 +58,13 @@ namespace System.Reflection
 
 namespace System.Diagnostics
 {
+    // As .NET's: more than one on a method (Contract.Assert is both DEBUG and
+    // CONTRACTS_FULL), and the call stays if any of them is defined.
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
     public sealed class ConditionalAttribute : Attribute
     {
-        public ConditionalAttribute(string conditionString) { }
+        public ConditionalAttribute(string conditionString) => ConditionString = conditionString;
+        public string ConditionString { get; }
     }
 }
 

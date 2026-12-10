@@ -66,6 +66,12 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern int ZeroBacktrace(void** frames, int max);
 
+        // The same for the leak report (System.Runtime.LeakReport), which
+        // walks on every allocation it lists: frame records where every
+        // function keeps one (arm64), else the same walk as ZeroBacktrace.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int ZeroFrameWalk(void** frames, int max);
+
         [DllImport("*"), SuppressGCTransition]
         internal static extern byte* ZeroImageStart();
 
@@ -95,6 +101,14 @@ namespace System.Runtime
         // checks. Windows and DOS get it from their runtime.c.
         [DllImport("*"), SuppressGCTransition]
         internal static extern int sched_yield();
+
+#if WASM && INTERRUPTS
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int zero_core_number();
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int zero_in_interrupt();
+#endif
 
         // Thread-local storage, for ObjectAllocator. pthread_key_t is an int
         // on Linux and a long on macOS: nuint holds either. Windows, DOS and

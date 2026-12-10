@@ -170,6 +170,7 @@ SAMPLES=(
     Locales
     Sorting
     SortingRoot
+    Leaks
     ExceptionTraceOff
     Keys
     Tensors
@@ -196,11 +197,12 @@ SAMPLES=(
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
 # and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading and XmlSerialization catch exceptions, which Catch.Run can't do there.
-# SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Faults "
+# SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
+# needs a stack walk, which WebAssembly and UEFI don't have.
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network NetworkRaces Processes Faults "
+NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
 NOT_PAGE=" Files Streams Directories "
@@ -616,6 +618,12 @@ run_all() {
             expected=$(mktemp)
             { grep '^out ' "$EXPECTED/$name.txt"; grep -v '^out ' "$EXPECTED/$name.txt"; } > "$expected"
         fi
+        # Leaks' report says where each leak was made: a trace, whose offsets
+        # change with every build and whose outer frames differ by target.
+        # Each trace becomes one line here; the names are checked below.
+        if [ "$name" = Leaks ]; then
+            out=$(echo "$out" | awk '/^(at \+0x|   at )/ { if (!t) print "   at ..."; t = 1; next } { t = 0; print }')
+        fi
         if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
             out=$(echo "$out" | grep -v '^Arena used:' || true)
             expected=$(mktemp)
@@ -794,6 +802,28 @@ run_all() {
             ;;
     esac
 
+    # Leaks' report names where each leak was made: first, the program's
+    # method that called Arena.Create, AllocateObjectsHere, NativeMemory.Alloc
+    # or Marshal.AllocHGlobal (name-trace leaves the library's frames out).
+    if [[ " ${samples[*]} " == *" Leaks "* ]] && [ -n "$symbols" ]; then
+        local leaks_symbols=${symbols/Guards/Leaks}
+        status=0
+        if [ -n "$why" ] || [ ! -e "$leaks_symbols" ]; then
+            echo "skip Leaks names where each leak was made (${why:-no $leaks_symbols})"
+        elif out=$("${run[@]}" Leaks < /dev/null 2>&1) || status=$?; \
+            [ "$status" = 0 ] \
+            && [[ "$out" == *"arenas never destroyed (\"request\"), made at:"$'\n'"   at Leaks_LeaksSample_Program__HandleRequest +0x"* ]] \
+            && [[ "$out" == *"object scopes never disposed, opened at:"$'\n'"   at Leaks_LeaksSample_Program__OpenAndForget +0x"* ]] \
+            && [[ "$out" == *"(160 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Parse +0x"* ]] \
+            && [[ "$out" == *"(48 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Interop +0x"* ]]; then
+            echo "ok   Leaks names where each leak was made"
+        else
+            echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse and Interop (exit code $status)"
+            echo "$out" | tail -12 | sed 's/^/       /'
+            failures=$((failures + 1))
+        fi
+    fi
+
     # A caught exception's StackTrace is the same kind of line: with its
     # "trace" argument SmallExceptionTrace prints the first one, and the
     # throw's method must be in it (not only the runtime's throw helpers).
@@ -883,6 +913,29 @@ run_all() {
         else
             echo "ok   Fibers overflow (stopped, as it must be)"
         fi
+    fi
+
+    # Code outside the fibers reading a Lazy<T> or a type whose factory or
+    # static constructor a suspended fiber of its own scheduler is running
+    # could never go on: zerocore stops the program with a message instead
+    # of waiting forever.
+    if [[ " ${samples[*]} " == *" Fibers "* ]]; then
+        for fiber_case in "lazy-on-scheduler|Lazy<T>: the value factory is suspended" \
+                    "cctor-on-scheduler|Static constructor: the initializer is suspended"; do
+            argument=${fiber_case%%|*}
+            status=0
+            out=$("${run[@]}" Fibers "$argument" < /dev/null 2>&1) || status=$?
+            if [ "$status" = "$timeout_status" ]; then
+                echo "FAIL Fibers $argument: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+                failures=$((failures + 1))
+            elif [ "$status" = 0 ] || [[ "$out" != *"${fiber_case#*|}"* ]]; then
+                echo "FAIL Fibers $argument: not stopped with the message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Fibers $argument (stopped, as it must be)"
+            fi
+        done
     fi
 
     # A fiber waiting for a lock its thread took outside the fibers can never

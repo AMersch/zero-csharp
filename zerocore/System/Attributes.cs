@@ -315,6 +315,19 @@ namespace System.Runtime.CompilerServices
 
 namespace System.Runtime.InteropServices
 {
+    // A parameter's default value and whether it may be left out, as compilers
+    // write them for optional parameters (F# [<Optional; DefaultParameterValue>],
+    // and the members a type provider generates).
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class DefaultParameterValueAttribute : Attribute
+    {
+        public DefaultParameterValueAttribute(object? value) => Value = value;
+        public object? Value { get; }
+    }
+
+    [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
+    public sealed class OptionalAttribute : Attribute { }
+
     public enum LayoutKind
     {
         Sequential = 0,

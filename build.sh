@@ -152,6 +152,7 @@ ALL_SAMPLES=(
     Kernels
     Strings
     StringFuzz
+    WebEncode
     QuizStep1
     QuizStep2
     QuizStep3
@@ -2474,8 +2475,9 @@ case "$TARGET" in
             "$PAYLOAD_DIR/dotnet/compat-net" "$PAYLOAD_DIR/dotnet/native/osx"
         cp lib/*.cs "$PAYLOAD_DIR/dotnet/lib/"
         # (As dotnet/Faithful/Faithful.csproj: lib/'s own cryptography and
-        # TLS stay out, all but X25519, which .NET has no type for.)
-        rm "$PAYLOAD_DIR"/dotnet/lib/Crypto*.cs "$PAYLOAD_DIR/dotnet/lib/SslStream.cs" "$PAYLOAD_DIR"/dotnet/lib/Tls*.cs
+        # TLS stay out, all but X25519, which .NET has no type for, and so does
+        # WebUtility: lib/ has only HtmlEncode, and would hide .NET's whole class.)
+        rm "$PAYLOAD_DIR"/dotnet/lib/Crypto*.cs "$PAYLOAD_DIR/dotnet/lib/SslStream.cs" "$PAYLOAD_DIR"/dotnet/lib/Tls*.cs "$PAYLOAD_DIR/dotnet/lib/WebUtility.cs"
         cp lib/CryptoX25519.cs "$PAYLOAD_DIR/dotnet/lib/"
         # compat/ for programs with lib/ compiled in, and compat-zero/ with
         # lib/'s own types (the default: dotnet/Faithful). With .NET's own

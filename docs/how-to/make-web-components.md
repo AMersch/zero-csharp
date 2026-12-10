@@ -179,7 +179,9 @@ added while the module is busy.
   queues such calls and runs them when the module returns, so they happen later than they would in
   JavaScript. An element removed before its queued connect runs is never connected.
 - **Memory is yours to manage.** There is no collector in the page either. State that lives as long
-  as the page belongs in tables made once, as in the sample, or in an arena that is reset.
+  as the page belongs in tables made once, as in the sample, or in an arena that is reset. A value
+  rebuilt on every change can move between two arenas with
+  [`Arena.CopyOut`](../concepts/memory.html#keeping-a-value-while-its-arena-is-emptied).
 - **No fibers, timers or tasks.** WebAssembly doesn't run fibers ([what's
   different](build-for-webassembly.html#whats-different)), so a handler runs to the end and returns.
 - **F# through a C# file.** The exports and imports are C#. An F# program can keep its logic in F#:

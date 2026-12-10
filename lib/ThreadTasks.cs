@@ -22,6 +22,7 @@
 // - it may touch only what nothing else touches meanwhile, or use
 //   Interlocked: not this thread's tasks, channels, semaphores or fibers,
 //   nor lib's collections or arenas if they're shared;
+// - it has an 8 MB stack, as the main thread has (lib/Threads.cs);
 // - objects it makes with new are fine (zerocore's allocator is
 //   thread-safe), and so is returning them;
 // - static constructors aren't thread-safe: touch a type's statics first.
@@ -135,7 +136,6 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern int poll(void* fds, nuint count, int timeout);
-    [DllImport("libc")] static unsafe extern int pthread_create(nint* thread, void* attributes, delegate* unmanaged<void*, void*> start, void* argument);
     [DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
     [DllImport("libc")] static unsafe extern void free(void* memory);
 
@@ -270,7 +270,7 @@ sealed partial class WorkerThreads : Fiber.IoWaiter
             worker->WakeWrite = fds[1];
             worker->Shared = _shared;
             nint thread = 0;
-            if (pthread_create(&thread, null, &Work, worker) != 0)
+            if (NativeThread.Start(&thread, &Work, worker) != 0)
                 return null; // the pipe and worker are kept: rare, and small
             _workers[_count++] = worker;
             return worker;

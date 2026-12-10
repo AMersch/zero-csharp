@@ -30,9 +30,6 @@ using System.Threading;
 public static class Parallel
 {
     [DllImport("libc")]
-    static unsafe extern int pthread_create(nint* thread, void* attributes, delegate* unmanaged<void*, void*> start, void* argument);
-
-    [DllImport("libc")]
     static unsafe extern int pthread_join(nint thread, void** result);
 
     [DllImport("libc")]
@@ -98,7 +95,7 @@ public static class Parallel
             int started = 0;
             for (int i = 1; i < threads; i++)
             {
-                if (pthread_create(&workers[started], null, &Worker, shared) != 0)
+                if (NativeThread.Start(&workers[started], &Worker, shared) != 0)
                     break; // no threads here, or no more: the rest runs below
                 started++;
             }
@@ -160,5 +157,48 @@ public static class Parallel
         }
         for (int i = start; i < end; i++)
             body(state, i);
+    }
+}
+
+// Starts the system threads lib/ runs C# on (Parallel.For's workers,
+// RunOnThread's) with an 8 MB stack: the main thread's on Linux, macOS and
+// Android. Left to the system, a thread gets 512 KB on macOS and about 1 MB
+// on Android, so a body that recursed deep or stackalloc'd a lot passed on
+// the main thread and on Linux, and overflowed on a worker, only when it ran
+// there. (Windows programs are linked with an 8 MB main stack too: build.sh,
+// the SDK's Sdk.targets.) The memory
+// is reserved, not used, until the stack grows into it.
+static class NativeThread
+{
+    [DllImport("libc")]
+    static unsafe extern int pthread_create(nint* thread, void* attributes, delegate* unmanaged<void*, void*> start, void* argument);
+
+    [DllImport("libc")]
+    static unsafe extern int pthread_attr_init(void* attributes);
+
+    [DllImport("libc")]
+    static unsafe extern int pthread_attr_setstacksize(void* attributes, nuint size);
+
+    [DllImport("libc")]
+    static unsafe extern int pthread_attr_destroy(void* attributes);
+
+    internal const nuint StackSize = 8 * 1024 * 1024;
+
+    // pthread_create's answer: 0 once the thread is started.
+    internal static unsafe int Start(nint* thread, delegate* unmanaged<void*, void*> start, void* argument)
+    {
+        unsafe
+        {
+            // SAFETY: pthread_attr_t is 56 or 64 bytes on the systems here
+            // (win/runtime.c's, 8); 128 leaves room. The thread doesn't keep
+            // the attributes past pthread_create.
+            ulong* attributes = stackalloc ulong[16];
+            if (pthread_attr_init(attributes) != 0)
+                return pthread_create(thread, null, start, argument);
+            pthread_attr_setstacksize(attributes, StackSize);
+            int result = pthread_create(thread, attributes, start, argument);
+            pthread_attr_destroy(attributes);
+            return result;
+        }
     }
 }

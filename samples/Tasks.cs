@@ -232,6 +232,14 @@ public static class Program
         return turns;
     }
 
+    // Uses 2 MB of its stack.
+    static int BigStack()
+    {
+        Span<byte> big = stackalloc byte[2 << 20];
+        big.Fill(1);
+        return big[0] + big[big.Length - 1];
+    }
+
     static async Task<int> SpinElsewhere()
     {
         int turns = await Task.RunOnThread(() => Spin(50));
@@ -1444,6 +1452,13 @@ public static class Program
             Exception thrownThere = await Catch.RunAsync(() => Task.RunOnThread(() => { throw new FormatException("action"); }));
             Check("and an Action's", thrownThere is FormatException && thrownThere.Message == "action");
             Check("the pool still works", await Task.RunOnThread(() => 6) == 6);
+
+            // A worker's stack is 8 MB, as the main thread's: left to the
+            // system, it was 512 KB on macOS. (Only where there are threads;
+            // elsewhere the call runs here, on a smaller stack.)
+            if (!small && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()
+                || OperatingSystem.IsAndroid()))
+                Check("a 2 MB stackalloc there", await Task.RunOnThread(BigStack) == 2);
         }
         End("RunOnThread");
         // ThreadCompletionSource (lib/ThreadCompletion.cs): completed on

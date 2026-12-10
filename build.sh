@@ -1238,6 +1238,19 @@ build_dos_link() {
 # its 387 coprocessor. $1: llvm-objdump; the rest: samples.
 NEWER_THAN_386='^(cmov|fcmov|fu?comip? |fisttp|bswap|cmpxchg|xadd|cpuid|rdtsc|rdmsr|wrmsr|rdpmc|invd|wbinvd|invlpg|sysenter|sysexit|ud2|prefetch|cvt|nopw|nopl|[lms]fence|pause|emms|fxsave|fxrstor|popcnt|lzcnt|tzcnt|movbe|<unknown>)|xmm|ymm|%mm[0-7]'
 
+# LLVM writes a count of trailing zeros as `rep bsf` (which disassembles as
+# tzcnt) whenever it doesn't optimize for size: on a 386 that's `nop; bsf`,
+# in place (sdk/ZeroCSharp.Bitcode/DosBsf.cs says why). $1: llvm-objdump; the
+# rest: samples.
+plain_bsf() {
+    local objdump=$1 name addresses
+    shift
+    for name in "$@"; do
+        addresses=$("$objdump" -d --no-show-raw-insn "bin/dos/$name.exe" | awk '$2 ~ /^tzcnt[lw]?$/ { print $1 }')
+        [ -z "$addresses" ] || zero_bitcode dos-bsf "bin/dos/$name.exe" $addresses
+    done
+}
+
 check_386() {
     local objdump=$1 name bad
     shift
@@ -2672,12 +2685,14 @@ case "$TARGET" in
         run dos-link "$@"
         objdump=$(dirname "$DOS_CLANG")/llvm-objdump
         [ -x "$objdump" ] || objdump=$(command -v llvm-objdump || true)
-        if [ -n "$objdump" ]; then
-            check_386 "$objdump" "$@"
-            echo "[dos]   checked: no instruction newer than a 386/387"
-        else
-            echo "[dos]   (not checked for instructions newer than a 386: no llvm-objdump found)"
+        # Needed, not only for the check: plain_bsf makes LLVM's code 386 code.
+        if [ -z "$objdump" ]; then
+            echo "Error: no llvm-objdump next to $DOS_CLANG or on PATH: needed to make the programs 386 code. Run ./setup.sh --dos" >&2
+            exit 1
         fi
+        plain_bsf "$objdump" "$@"
+        check_386 "$objdump" "$@"
+        echo "[dos]   checked: no instruction newer than a 386/387"
         ;;
     c64)
         check_c64

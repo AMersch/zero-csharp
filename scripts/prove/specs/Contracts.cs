@@ -272,3 +272,54 @@ static class NoAllocChecks
     [NoAlloc]
     static bool IsSmall(int value) => value < 10;
 }
+
+// Allocations the contract block rules out, wherever they are made in it.
+sealed class NativeFailureException(nint at) : Exception
+{
+    public nint At { get; } = at;
+}
+
+static class NoAllocBlocks
+{
+    static int[] MakeTried() => new int[1];
+
+    // In a helper the throw's argument calls.
+    [NoAlloc]
+    static int CheckedThroughHelper(int value)
+    {
+        if (value < 0)
+            throw new BadLevelException(MakeTried());
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // In a Requires, only for inputs it forbids.
+    [NoAlloc]
+    static int RequiresAllocatesWhenBroken(int n)
+    {
+        Contract.Requires(n >= 0 || new int[1].Length == 0);
+        return n;
+    }
+
+    // From the C heap, in the throw's argument.
+    [NoAlloc]
+    static int CheckedNative(int value)
+    {
+        if (value < 0)
+            unsafe { throw new NativeFailureException((nint)System.Runtime.InteropServices.NativeMemory.Alloc(1)); }
+        Contract.EndContractBlock();
+        return value;
+    }
+
+    // The helper's array on the path that doesn't throw: still fails.
+    [NoAlloc]
+    [ProveFails("allocates: new array")]
+    static int HelperBeforeCheck(int value)
+    {
+        int[] tried = MakeTried();
+        if (value < 0)
+            throw new BadLevelException(tried);
+        Contract.EndContractBlock();
+        return value;
+    }
+}

@@ -838,18 +838,22 @@ sealed class Proof(World world, int nativeWidth)
     // fails. A path that fails anyway (a throw: its exception, a failed
     // check) isn't counted, as scripts/no-alloc doesn't count it.
     bool _noAlloc;
-    // Allocations in an old-style precondition's block (`if (bad) throw new
-    // X(...)` before EndContractBlock), and the paths to the throws there:
-    // an allocation is fine where the input leads to one of those throws,
-    // as the path is ruled out in the method's own proof.
+    // Allocations in the method's own contract block (also in what it calls
+    // from there), and the paths the block rules out: a Requires or Assume
+    // that fails, a throw before EndContractBlock (an old-style Requires).
+    // An allocation is fine where the input is one of those, as the method's
+    // own proof doesn't take that path (`if (bad) throw new X(new int[1])`).
     readonly List<Obligation> _blockAllocs = new();
-    readonly List<Cond> _requiresThrows = new();
+    readonly List<Cond> _ruledOut = new();
+    int _inOwnBlock;  // calls run from the method's own contract block
+
+    bool InOwnBlock(Frame f, int pc) => OldStyleRequires(f, pc) || _inOwnBlock > 0;
 
     void Allocates(State st, string what, Frame f, int pc)
     {
         if (!_noAlloc || st.Path.K == false || _quiet > 0)
             return;
-        if (OldStyleRequires(f, pc))
+        if (InOwnBlock(f, pc))
             _blockAllocs.Add(new(st.Path, Cond.False, what, Where(f.Method, pc)));
         else
             Oblige(st, Cond.False, what, f.Method, pc);
@@ -1035,7 +1039,7 @@ sealed class Proof(World world, int nativeWidth)
         }
         var pass = contracted ? new Pass { Where = where, Result = FreshResult(sig.ReturnType) } : null;
         var rets = Run(self, args, [], Cond.True, mem, pass);
-        Cond thrown = _requiresThrows.Aggregate(Cond.False, _s.Or);
+        Cond thrown = _ruledOut.Aggregate(Cond.False, _s.Or);
         foreach (var a in _blockAllocs)
             _obligations.Add(a with { Prop = thrown });
         foreach (var ret in rets)
@@ -1736,6 +1740,8 @@ sealed class Proof(World world, int nativeWidth)
     {
         if (f.Pass?.CallSite is string site && st.Path.K != false && c.K != true && _quiet == 0)
             _obligations.Add(new(st.Path, c, $"breaks the Assume of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), site));
+        else if (f.Pass is { CallSite: null, After: false })
+            _ruledOut.Add(_s.And(st.Path, _s.Not(c)));
         st.Path = _s.And(st.Path, c);
     }
 
@@ -1780,7 +1786,10 @@ sealed class Proof(World world, int nativeWidth)
                     st.Path = _s.And(st.Path, c);
                 }
                 else
+                {
+                    _ruledOut.Add(_s.And(st.Path, _s.Not(c)));
                     st.Path = _s.And(st.Path, c);  // the method's own Requires
+                }
                 return true;
             }
             case "Ensures":
@@ -2614,7 +2623,12 @@ sealed class Proof(World world, int nativeWidth)
                 finally { _quiet--; }
             }
             else
-                crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem);
+            {
+                bool fromBlock = InOwnBlock(f, pc);
+                if (fromBlock) _inOwnBlock++;
+                try { crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem); }
+                finally { if (fromBlock) _inOwnBlock--; }
+            }
             result = null;
             if (crets.Count == 0)
                 return false; // every path through it fails, and is reported
@@ -2929,7 +2943,7 @@ sealed class Proof(World world, int nativeWidth)
                 if (!OldStyleRequires(f, pc))
                     Oblige(st, Cond.False, "throws", method, pc);
                 else
-                    _requiresThrows.Add(st.Path);
+                    _ruledOut.Add(st.Path);
                 return;
             case ILOpCode.Newobj:
             {
@@ -3131,6 +3145,14 @@ sealed class Proof(World world, int nativeWidth)
         if (_noAlloc && IsNativeAlloc(Short(key)))
         {
             Allocates(st, "allocates: calls " + Short(key), f, pc);
+            // In the contract block the path may go on to a throw that rules
+            // it out: the memory is a number nothing reads through here.
+            if (InOwnBlock(f, pc))
+            {
+                for (int i = ArgCount(key); i > 0; i--) Pop();
+                stack.Add(_s.Fresh($"allocated{_results++}", nativeWidth));
+                return true;
+            }
             dies = true;
             return true;
         }

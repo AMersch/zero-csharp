@@ -3,7 +3,7 @@
 ![F# and Thoth.Json on a Raspberry Pi Pico 2: the code, the board, and its output, the same as on desktop .NET](pico-thoth.png)
 
 C# and F# compiled to small native programs with no .NET runtime and no garbage collector. On Linux a hello
-world is 14 KB. It builds on [bflat](https://flattened.net/)'s zero mode, uses C# 15 with the updated
+world is 12 KB. It builds on [bflat](https://flattened.net/)'s zero mode, uses C# 15 with the updated
 memory safety rules, and runs on Linux, macOS, Windows, WebAssembly, DOS on a 386, and UEFI with no
 operating system at all. Programs that are small enough run on a Commodore 64.
 
@@ -70,27 +70,27 @@ and where to read the docs: `/plugin install zero-csharp --marketplace OnurGumus
 
 | Target | Build from this repo | Program sizes |
 |---|---|---|
-| Linux x64 and arm64 | `./build.sh` | 9 KB (Tiny) to 133 KB (Collections) |
+| Linux x64 and arm64 | `./build.sh` | 6 KB (Tiny) to 133 KB (Collections) on x64, 7 to 137 KB on arm64 |
 | macOS, Apple Silicon | `./build.sh --mac`, on a Mac | from 50 KB |
 | iOS simulator, Apple Silicon | `./build.sh --ios`, on a Mac with Xcode | from 50 KB |
-| Android arm64 (command-line programs) | `./build.sh --android` | 15 KB (Tiny) to 148 KB (Collections) |
-| macOS with C# kernels on the GPU (Metal), experimental | `./build.sh --gpu`, on a Mac | 181 KB (the Gpu sample) |
-| Linux with C# kernels on NVIDIA GPUs (CUDA), experimental: never run on a real NVIDIA GPU | `./build.sh --cuda` | 131 KB (the Gpu sample, arm64) |
-| Windows x64 | `./build.sh --win`, from Linux or macOS | 17 KB (Tiny) to 127 KB (Collections) |
-| Windows arm64 | `./build.sh --win-arm64`, from Linux or macOS | 14 KB (Tiny) to 135 KB (Collections) |
+| Android arm64 (command-line programs) | `./build.sh --android` | 12 KB (Tiny) to 150 KB (Collections) |
+| macOS with C# kernels on the GPU (Metal), experimental | `./build.sh --gpu`, on a Mac | 182 KB (the Gpu sample) |
+| Linux with C# kernels on NVIDIA GPUs (CUDA), experimental: never run on a real NVIDIA GPU | `./build.sh --cuda` | 133 KB (the Gpu sample, arm64) |
+| Windows x64 | `./build.sh --win`, from Linux or macOS | 17 KB (Tiny) to 130 KB (Collections) |
+| Windows arm64 | `./build.sh --win-arm64`, from Linux or macOS | 13 KB (Tiny) to 134 KB (Collections) |
 | WebAssembly (WASI) | `./build.sh --wasm` | 17 KB (Tiny) to 178 KB (Collections) |
-| DOS, 386 with a 387 | `./build.sh --dos` | 22 KB (Tiny) to 202 KB (Collections) |
-| UEFI x64 and arm64, no OS | `./build.sh --uefi` | 12 KB (Tiny) to 130 KB (Collections) |
+| DOS, 386 with a 387 | `./build.sh --dos` | 23 KB (Tiny) to 200 KB (Collections) |
+| UEFI x64 and arm64, no OS | `./build.sh --uefi` | 12 KB (Tiny) to 132 KB (Collections) |
 | Commodore 64 | `./build.sh --c64` | 6 KB to 47 KB, of the 50 KB there are |
 | Commander X16 (65C02, 38 KB of fixed RAM), in x16emu, with `lib/CX16.cs` and more: text, graphics, sprites, mouse, sound; community-maintained | `./build.sh --cx16` | 5 KB to 34 KB |
-| Raspberry Pi Pico 2 (Cortex-M33), in QEMU | `./build.sh --pico2` | 8 KB (Tiny) to 138 KB (Collections) of flash |
-| Arduino Uno R4 (Cortex-M4, 32 KB of RAM), in QEMU | `./build.sh --r4` | 8 KB (Tiny) to 214 KB (Guards) of flash |
+| Raspberry Pi Pico 2 (Cortex-M33), in QEMU | `./build.sh --pico2` | 8 KB (Tiny) to 135 KB (Collections) of flash |
+| Arduino Uno R4 (Cortex-M4, 32 KB of RAM), in QEMU | `./build.sh --r4` | 8 KB (Tiny) to 252 KB (Guards) of flash |
 | 32-bit RISC-V (the Pico 2's Hazard3 cores), in QEMU | `./build.sh --riscv` | 20 KB (Tiny) to 168 KB (Collections) of flash |
 | .NET 11 (CoreCLR): the same source as a .NET program | `dotnet/test.sh` runs every sample there | an ordinary .NET assembly |
 
 The sizes are examples, not bounds: Tiny, the smallest program, and Collections, a mid-sized one
 (for the Commodore 64, the Commander X16 and the R4, the smallest and largest that build there).
-Programs that use more of the library are bigger: Queries is 369 KB on Linux x64, the samples with
+Programs that use more of the library are bigger: Queries is 450 KB on Linux x64, the samples with
 culture and collation data (Cultures, Locales, Sorting) about 1 MB, and Llama, which carries its
 model, about 1.1 MB. Windows programs
 are built and tested under Wine, and CI then runs them again on Windows itself, with page heap
@@ -252,42 +252,42 @@ nothing AGPL is linked into them.
 
 | Sample | Shows | Size (Linux x64) |
 |---|---|---|
-| `Tiny` | The smallest program (`-Os`) | 9 KB |
-| `Minimal` | Hello world through `puts` | 13 KB |
-| `Hello` | Hello world through `Console.WriteLine` | 14 KB |
-| `Arena` | The arena allocator: growth, alignment, `Save`/`Restore`, scopes, objects in an arena, debug checks | 103 KB |
+| `Tiny` | The smallest program (`-Os`) | 6 KB |
+| `Minimal` | Hello world through `puts` | 11 KB |
+| `Hello` | Hello world through `Console.WriteLine` | 12 KB |
+| `Arena` | The arena allocator: growth, alignment, `Save`/`Restore`, scopes, objects in an arena, debug checks | 109 KB |
 | `Collections` | `ArenaList`, `Dict`, `RefList`, `StrDict`, `RefDict`: word counts, sorting, `foreach`, `Clone` | 133 KB |
-| `VirtualTest` | Polymorphism three ways: function-pointer vtables, static abstract interfaces, virtual methods | 17 KB |
-| `Casts` | 41 checks of `is`, `as`, `(T)x`, boxing, interface calls and delegates | 35 KB |
-| `Core` | 32 checks of `Math`, `MathF`, `Interlocked`, `Volatile` and interface dispatch | 74 KB |
-| `Atomics` | 11 checks of `Interlocked` beyond `int`, `long` and `nint`: references, generics, 8- and 16-bit variables beside their neighbours, `And`/`Or`, enums (not on the R4) | 34 KB |
-| `Simd` | A dot product with NEON or AVX and FMA, 12x faster than scalar on Apple Silicon | 23 KB |
-| `Kernels` | `lib/Kernels.cs`: exp, softmax, SiLU, RMSNorm, matrix-vector, int8 dot product; softmax is 7x faster than scalar libm on Apple Silicon | 31 KB |
-| `Avx2Ops` | AVX2 integer operations (16- and 32-bit arithmetic, widening loads, saturating packs, permutes), each checked lane by lane against scalar code | 33 KB |
-| `Strings` | 140 checks of span operations, parsing, `$"..."` formatting, arena strings and `StrBuilder` | 249 KB |
-| `Quiz`, `QuizStep1` to `QuizStep3` | A quiz that reads answers with `In.ReadLine`, and the tutorial's steps towards it | 16 to 28 KB |
-| `Guards` | One mistake per run that `lib/` stops the program for, such as marks restored out of order | 256 KB |
-| `Queries` | LINQ-style queries with `lib/Seq.cs`, checked to allocate nothing | 368 KB |
-| `Threads` | `Parallel.For` with one arena per thread | 48 KB |
-| `Fibers` | `lib/Fibers.cs`: green threads taking turns, channels, sleeping, 2,000 fibers at once (6 on DOS or a microcontroller), and the cost of a switch | 93 KB |
-| `Timers` | `lib/Timers.cs`: `System.Timers.Timer`, `System.Threading.Timer` and `PeriodicTimer` on fibers, and `TimeSpan`: repeating and one-shot timers, stopping and restarting from a handler, changing the interval | 142 KB |
-| `Files` | `lib/File.cs`: whole files, and an open file read, written and moved through | 37 KB |
-| `Dice` | `lib/Random.cs` and `lib/Clock.cs`: seeded dice rolls that match on every target, durations, the date | 39 KB |
-| `Env` | `System.Environment`: variables, `Exit` from anywhere (writing what `Console` holds), the processor count | 20 KB |
-| `Pipe` | `In.Read`: standard input as bytes, checked byte for byte through a pipe | 25 KB |
-| `Records` | `record struct` and `record class`, `with`, `ToString`, `typeof`, anonymous types | 43 KB |
-| `Refs` | Structs in an arena passed and returned by `ref` | 32 KB |
-| `TensorTypes` | `Tensor<T>` and `TensorSpan<T>` as in .NET: broadcasting, views, a matrix product from `Dot`, SoftMax per row, temporaries freed with an arena | 119 KB |
+| `VirtualTest` | Polymorphism three ways: function-pointer vtables, static abstract interfaces, virtual methods | 15 KB |
+| `Casts` | 41 checks of `is`, `as`, `(T)x`, boxing, interface calls and delegates | 40 KB |
+| `Core` | 32 checks of `Math`, `MathF`, `Interlocked`, `Volatile` and interface dispatch | 86 KB |
+| `Atomics` | 11 checks of `Interlocked` beyond `int`, `long` and `nint`: references, generics, 8- and 16-bit variables beside their neighbours, `And`/`Or`, enums (not on the R4) | 35 KB |
+| `Simd` | A dot product with NEON or AVX and FMA, 12x faster than scalar on Apple Silicon | 21 KB |
+| `Kernels` | `lib/Kernels.cs`: exp, softmax, SiLU, RMSNorm, matrix-vector, int8 dot product; softmax is 7x faster than scalar libm on Apple Silicon | 29 KB |
+| `Avx2Ops` | AVX2 integer operations (16- and 32-bit arithmetic, widening loads, saturating packs, permutes), each checked lane by lane against scalar code | 32 KB |
+| `Strings` | 140 checks of span operations, parsing, `$"..."` formatting, arena strings and `StrBuilder` | 271 KB |
+| `Quiz`, `QuizStep1` to `QuizStep3` | A quiz that reads answers with `In.ReadLine`, and the tutorial's steps towards it | 13 to 26 KB |
+| `Guards` | One mistake per run that `lib/` stops the program for, such as marks restored out of order | 301 KB |
+| `Queries` | LINQ-style queries with `lib/Seq.cs`, checked to allocate nothing | 450 KB |
+| `Threads` | `Parallel.For` with one arena per thread | 49 KB |
+| `Fibers` | `lib/Fibers.cs`: green threads taking turns, channels, sleeping, 2,000 fibers at once (6 on DOS or a microcontroller), and the cost of a switch | 147 KB |
+| `Timers` | `lib/Timers.cs`: `System.Timers.Timer`, `System.Threading.Timer` and `PeriodicTimer` on fibers, and `TimeSpan`: repeating and one-shot timers, stopping and restarting from a handler, changing the interval | 151 KB |
+| `Files` | `lib/File.cs`: whole files, and an open file read, written and moved through | 58 KB |
+| `Dice` | `lib/Random.cs` and `lib/Clock.cs`: seeded dice rolls that match on every target, durations, the date | 38 KB |
+| `Env` | `System.Environment`: variables, `Exit` from anywhere (writing what `Console` holds), the processor count | 18 KB |
+| `Pipe` | `In.Read`: standard input as bytes, checked byte for byte through a pipe | 24 KB |
+| `Records` | `record struct` and `record class`, `with`, `ToString`, `typeof`, anonymous types | 44 KB |
+| `Refs` | Structs in an arena passed and returned by `ref` | 31 KB |
+| `TensorTypes` | `Tensor<T>` and `TensorSpan<T>` as in .NET: broadcasting, views, a matrix product from `Dot`, SoftMax per row, temporaries freed with an arena | 121 KB |
 | `Llama` | Karpathy's stories260K language model, compiled into the program; it tells the same story on every target, DOS and UEFI included | 1.1 MB |
-| `Vga` | DOS and UEFI only: a small game in 320x200 with 256 colors | 34 KB (UEFI x64) to 44 KB (DOS) |
-| `SmallFibers`, `SmallChannels`, `SmallScratch`, `SmallScratchBuffer` | Fibers, channels and scratch memory sized for a small machine, the Commodore 64 included: taking turns, sleeping, two fibers waiting inside the same function, a pipeline, a scratch arena per fiber, scratch memory in a buffer of the program's | 30 to 35 KB |
-| `SmallStrings`, `SmallIntegers`, `SmallObjects` and seven more | Tests sized for a small machine: what Strings, Casts, Collections and the others check, in pieces that each fit in a Commodore 64 | 17 to 39 KB |
-| `C64Demo` | Commodore 64 only: text, a sprite and raster bars, with objects, a list and a lambda behind them | 36 KB (C64) |
+| `Vga` | DOS and UEFI only: a small game in 320x200 with 256 colors | 35 KB (UEFI x64) to 44 KB (DOS) |
+| `SmallFibers`, `SmallChannels`, `SmallScratch`, `SmallScratchBuffer` | Fibers, channels and scratch memory sized for a small machine, the Commodore 64 included: taking turns, sleeping, two fibers waiting inside the same function, a pipeline, a scratch arena per fiber, scratch memory in a buffer of the program's | 28 to 33 KB |
+| `SmallStrings`, `SmallIntegers`, `SmallObjects` and 35 more | Tests sized for a small machine: what Strings, Casts, Collections and the others check, in pieces that each fit in a Commodore 64 | 13 to 59 KB |
+| `C64Demo` | Commodore 64 only: text, a sprite and raster bars, with objects, a list and a lambda behind them | 35 KB (C64) |
 | `Paddles` | Commodore 64 only: a paddle-and-ball game against the computer, with sprites, SID sound, records and unions | 32 KB (C64) |
 | `C64Reu` | Commodore 64 only: a RAM Expansion Unit, and the clock with the KERNAL's interrupt off | 23 KB (C64) |
 | `C64RomOut` | Commodore 64 only: the 8 KB of RAM under the KERNAL ROM, with printing, input and the clock still working | 25 KB (C64) |
-| `Gpu` | GPU only (`--gpu`): kernels for adding, Collatz, SAXPY, a reduction, matrix multiply (plain and tiled, and on tensors), histograms and float atomics, each checked against the CPU and timed against a plain C# loop on one core | 181 KB (macOS) |
-| `Blink` | Microcontrollers only: the board's LED, blinked by a C# interrupt handler, and a check that a busy handler leaves the interrupted code's references alone | 27 KB of flash (Pico 2) |
+| `Gpu` | GPU only (`--gpu`): kernels for adding, Collatz, SAXPY, a reduction, matrix multiply (plain and tiled, and on tensors), histograms and float atomics, each checked against the CPU and timed against a plain C# loop on one core | 182 KB (macOS) |
+| `Blink` | Microcontrollers only: the board's LED, blinked by a C# interrupt handler, and a check that a busy handler leaves the interrupted code's references alone | 28 KB of flash (Pico 2) |
 
 And one project, built with the SDK rather than `build.sh`:
 [`samples/C64Llm`](samples/C64Llm/README.md), Karpathy's stories260K language model on a Commodore 64

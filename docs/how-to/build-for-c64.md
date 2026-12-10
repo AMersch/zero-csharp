@@ -125,20 +125,20 @@ fails when one grows by more than 256 bytes (`scripts/sizes.sh`). These are the 
 |---|---|---|
 | `Tiny`, `Minimal` | 6 KB | 44 KB |
 | `Hello` | 8 KB | 42 KB |
-| `QuizStep1` | 12 KB | 38 KB |
+| `QuizStep1`, `SmallNativeSource` | 12 KB | 38 KB |
 | `VirtualTest` | 14 KB | 36 KB |
-| `SmallStack`, `SmallDot`, `SmallNative`, `QuizStep2` | 17 to 18 KB | 32 to 33 KB |
-| `SmallKeys` | 20 KB | 30 KB |
-| `C64Reu`, `C64RomOut` | 23 to 24 KB | 26 to 27 KB |
-| `SmallEncoding`, `SmallDicts` | 25.5 to 29 KB | 21 to 24.5 KB |
-| `SmallParsing`, `Paddles`, `Refs`, `SmallScratchBuffer`, `SmallStrings` | 31.5 to 33.5 KB | 16.5 to 18.5 KB |
-| `SmallIntegers`, `SmallStrDicts`, `SmallDecimalFormats`, `SmallText`, `SmallUnicode`, `C64Demo`, `SmallObjects` | 34.5 to 37 KB | 13 to 15.5 KB |
-| `SmallArena` | 37 KB | 13 KB |
-| `SmallFibers`, `SmallBuilders` | 40 KB | 10 KB |
-| `SmallChannels`, `SmallDoubleFormats`, `SmallLists` | 41.5 to 42 KB | 8 to 8.5 KB |
-| `SmallCatches`, `SmallFloats`, `SmallTrig`, `SmallScratch` | 43.5 to 45 KB | 5.2 to 6.5 KB |
-| `SmallFormats`, `SmallMath` | 46 KB | 3.6 to 4.1 KB |
-| `SmallDoubles` | 47 KB | 2.7 KB |
+| `SmallLayouts`, `SmallDot`, `SmallStack`, `QuizStep2`, `SmallNative` | 16 to 18 KB | 32 to 34 KB |
+| `SmallKeys`, `SmallUnaligned` | 20.5 to 22 KB | 28 to 29.5 KB |
+| `C64Reu`, `C64RomOut`, `SmallEncoding`, `SmallParsing` | 23 to 25.5 KB | 24.5 to 27 KB |
+| `SmallVectors`, `SmallDicts`, `SmallExceptionTrace`, `Refs`, `SmallOutOfMemory` | 28 to 31 KB | 19 to 22 KB |
+| `Paddles`, `SmallScratchBuffer`, `SmallStrings` | 32 to 33.5 KB | 16.5 to 18 KB |
+| `SmallGuids`, `SmallIntegers`, `SmallStrDicts`, `SmallFormatScope`, `SmallDecimalFormats`, `SmallText`, `C64Demo`, `SmallArena`, `SmallUnicode`, `SmallObjects` | 34 to 37 KB | 13 to 16 KB |
+| `SmallEquality`, `SmallBuilders`, `SmallFibers` | 39 to 40 KB | 10 to 11 KB |
+| `SmallLists`, `SmallDoubleFormats`, `SmallChannels` | 41 to 42 KB | 8 to 9 KB |
+| `SmallOrdering`, `SmallUtf8Parsing` | 43 KB | 7 KB |
+| `SmallFloats`, `SmallScratch`, `SmallTrig`, `SmallCatches` | 44 to 44.5 KB | 5.5 to 6 KB |
+| `SmallGuidParsing`, `SmallMath`, `SmallFormats` | 46 to 46.5 KB | 3.5 to 4 KB |
+| `SmallConsoleError`, `SmallDoubles` | 47.3 to 47.4 KB | 2.6 to 2.7 KB |
 
 The size includes the 2 KB shadow stack NativeAOT-LLVM's code keeps object references on. The Small
 samples are tests written to fit: each covers a piece of what Strings, Casts, Collections and the

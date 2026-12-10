@@ -2249,6 +2249,11 @@ sealed class Proof(World world, int nativeWidth)
                 Relies.Add(callee.Def);
                 // Its proof took `this` as never null; a `call` (not callvirt)
                 // doesn't check, so this caller must.
+                // Its proof took `this` as a whole object or struct of its
+                // own; raw memory read as one (Unsafe.As over a span) may be
+                // shorter or laid out otherwise, and its body isn't run here.
+                if (callee.HasThis && cargs[0].Ref is { } thisAt && !_regions[thisAt.Mem].Logical)
+                    throw new Unsupported($"a call to {Short(callee.Def.Key)} on raw memory, whose proof takes `this` as an object or struct of its own");
                 if (callee.HasThis && cargs[0].Null is Cond thisNull && thisNull.K != false)
                     Oblige(st, _s.Not(thisNull), $"calls {Short(callee.Def.Key)} on null, whose proof takes `this` as never null", method, pc);
                 // Its proof took F# types' arguments as never null (F# can't

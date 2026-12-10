@@ -968,6 +968,34 @@ sealed class Capture
                 blob.ReadTypeHandle();
                 SkipType(ref blob);
                 break;
+            case SignatureTypeCode.Pinned or SignatureTypeCode.Sentinel:
+                SkipType(ref blob);
+                break;
+            case SignatureTypeCode.Array:
+            {
+                // int[,]: the element type, then the shape (ECMA-335 II.23.2.13).
+                SkipType(ref blob);
+                blob.ReadCompressedInteger(); // rank
+                int sizes = blob.ReadCompressedInteger();
+                for (int k = 0; k < sizes; k++)
+                    blob.ReadCompressedInteger();
+                int lowerBounds = blob.ReadCompressedInteger();
+                for (int k = 0; k < lowerBounds; k++)
+                    blob.ReadCompressedSignedInteger();
+                break;
+            }
+            case SignatureTypeCode.FunctionPointer:
+            {
+                // delegate*<int, int>: a whole method signature.
+                SignatureHeader header = blob.ReadSignatureHeader();
+                if (header.IsGeneric)
+                    blob.ReadCompressedInteger();
+                int parameters = blob.ReadCompressedInteger();
+                SkipType(ref blob); // the return type
+                for (int k = 0; k < parameters; k++)
+                    SkipType(ref blob);
+                break;
+            }
         }
     }
 

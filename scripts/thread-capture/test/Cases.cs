@@ -377,6 +377,24 @@ public sealed class Cases
         Parallel.For(0, 100, new[] { list }, static (s, i) => s[0].Add(i));
     }
 
+    // A parameter after a rectangular array or a function pointer is
+    // still read as what it is.
+    static void Fill(int[,] data, ArenaList<int> list) => list.Add(data[0, 0]);
+    static unsafe void Apply(delegate*<int, int> f, ArenaList<int> list) { unsafe { list.Add(f(1)); } } // SAFETY: a test case; never run.
+    static int Twice(int x) => 2 * x;
+
+    public static void ForFillsAfterMatrix()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (s, i) => Fill(new int[1, 1], s));
+    }
+
+    public static void ForAppliesAfterFunctionPointer()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (s, i) => { unsafe { Apply(&Twice, s); } }); // SAFETY: a test case; never run.
+    }
+
     // ---- Parallel.For: fine ----
 
     public static void ForSizeAsState()

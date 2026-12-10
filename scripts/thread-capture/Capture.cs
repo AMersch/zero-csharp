@@ -65,7 +65,9 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
 // One captured value given to a thread that hasn't been waited for: the
 // field of an object ("obj:new@12.list") or an F# closure's copy of a local
 // or argument ("loc:2"), what to call it, and the RunOnThread (Id).
-readonly record struct Hand(string Target, string What, int Id);
+// Locked: the thread's lambda takes a lock (so a use under a lock here is
+// taken to be under the same one).
+readonly record struct Hand(string Target, string What, int Id, bool Locked = false);
 
 sealed class FlowState : IFlowState<FlowState>
 {
@@ -312,23 +314,22 @@ sealed class Capture
         }
 
         // A load of a local or argument a thread was given a copy of.
-        // Not under a lock: the thread is taken to take the same one.
+        // Not under a lock when the thread's lambda takes one too: it's
+        // taken to be the same lock. (Which lock isn't followed.)
         void Used(FlowState s, string src)
         {
-            if (s.Held > 0)
-                return;
             foreach (Hand hand in s.Handed)
-                if (hand.Target == src)
+                if (hand.Target == src && !(s.Held > 0 && hand.Locked))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
 
         void UsedField(FlowState s, V obj, string field)
         {
-            if (obj.Kind != VKind.Obj || s.Held > 0)
+            if (obj.Kind != VKind.Obj)
                 return;
             string target = "obj:" + obj.Key + "." + field;
             foreach (Hand hand in s.Handed)
-                if (hand.Target == target)
+                if (hand.Target == target && !(s.Held > 0 && hand.Locked))
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
         }
 
@@ -615,7 +616,7 @@ sealed class Capture
                     {
                         if (s.Handed.Any(hand => hand.Target == target))
                             Report($"gives {field} to a second thread (Task.RunOnThread) while the first may still use it");
-                        s.Handed.Add(new Hand(target, field, _il[n].Offset));
+                        s.Handed.Add(new Hand(target, field, _il[n].Offset, _c.TakesLock(body)));
                     }
                 }
                 return;
@@ -725,6 +726,18 @@ sealed class Capture
     // directly or through the closure's links to others
     // (ldarg.0; ldfld CS$<>8__locals1; ldfld list).
     readonly Dictionary<MethodRef, List<string[]>> _fieldsUsed = new();
+    // Whether a method takes a lock itself (lock, Monitor.Enter, Lock.Enter,
+    // EnterScope, SpinLock.Enter).
+    readonly Dictionary<MethodRef, bool> _takesLock = new();
+    public bool TakesLock(MethodRef body)
+    {
+        if (_takesLock.TryGetValue(body, out bool known))
+            return known;
+        Instruction[] il = body.Module.Body(body.Handle);
+        bool takes = il is not null && il.Any(i => i.Op is 0x28 or 0x6F && LockEnters.Contains(body.Module.ResolveCallee(i.Token).Name));
+        return _takesLock[body] = takes;
+    }
+
     public List<string[]> GuardedFieldsUsed(MethodRef body)
     {
         if (_fieldsUsed.TryGetValue(body, out var known))

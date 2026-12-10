@@ -118,7 +118,8 @@ arena), but not through a delegate or an interface. Static fields count in the b
 not in code it calls; a `[ThreadStatic]` one is each thread's own and isn't reported. A
 `Monitor.TryEnter` doesn't count as a lock, since the check doesn't see which branch has it, and
 neither does `SemaphoreSlim`, which in zero mode is for one thread's fibers. A use after
-`Task.RunOnThread` under a `lock` isn't reported: the thread is taken to take the same lock. Reading from every thread, and each thread writing its own
+`Task.RunOnThread` under a `lock` isn't reported when the thread's lambda takes a lock too: the check
+takes it to be the same one, and doesn't follow which lock it is. Reading from every thread, and each thread writing its own
 item in place (`list.Set(i, x)`, a span's `[i]`), is fine and isn't reported. Not on .NET.
 `<ZeroThreadCaptureCheck>false</ZeroThreadCaptureCheck>` turns the check off,
 `<NoWarn>$(NoWarn);ZERO028</NoWarn>` only the warning.

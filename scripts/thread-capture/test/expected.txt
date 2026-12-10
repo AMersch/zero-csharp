@@ -18,6 +18,7 @@ Cases::ForSemaphoreIsNoLock: the body given to Parallel.For changes state.List (
 Cases::ForSetsDict: the body given to Parallel.For changes state (Dict`2::Set), on every thread at once
 Cases::ForTryEnterMisses: the body given to Parallel.For changes state.List (ArenaList`1::Add), on every thread at once
 Cases::InLoop: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
+Cases::LockedOnOneSide: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::OnlyLooks: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ReadsAfterHandOff: uses list after giving it to a thread (Task.RunOnThread), before waiting for that thread
 Cases::ResultTooLate: uses map after giving it to a thread (Task.RunOnThread), before waiting for that thread

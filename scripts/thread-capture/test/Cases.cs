@@ -130,6 +130,16 @@ public sealed class Cases
         t.Wait();
     }
 
+    public static void LockedOnOneSide()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        object gate = new object();
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        lock (gate)
+            list.Add(2);
+        t.Wait();
+    }
+
     // ---- RunOnThread: fine ----
 
     public static void LockedOnBothSides()

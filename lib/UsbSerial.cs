@@ -166,8 +166,16 @@ namespace Rp2350
             Board.Write(control, value | Available);
         }
 
-        static nuint Ep0InControl => Chip.UsbDeviceDpram.EpInBufferControl(0).Address;
-        static nuint Ep0OutControl => Chip.UsbDeviceDpram.EpOutBufferControl(0).Address;
+        // The endpoints' registers in the USB RAM, where Chip.UsbDeviceDpram's
+        // EpInControl(n), EpInBufferControl(n) and the others put them. Not
+        // through those: this is interrupt code, and their range check's
+        // throw would allocate there (scripts/no-alloc).
+        static nuint InControl(int endpoint) => Dpram + 0x8 + (nuint)(endpoint - 1) * 8;
+        static nuint OutControl(int endpoint) => Dpram + 0xc + (nuint)(endpoint - 1) * 8;
+        static nuint InBufferControl(int endpoint) => Dpram + 0x80 + (nuint)endpoint * 8;
+        static nuint OutBufferControl(int endpoint) => Dpram + 0x84 + (nuint)endpoint * 8;
+        static nuint Ep0InControl => InBufferControl(0);
+        static nuint Ep0OutControl => OutBufferControl(0);
 
         // Sends data on endpoint 0 (empty: a status packet).
         static void Ep0Send(ReadOnlySpan<byte> data)
@@ -329,11 +337,10 @@ namespace Rp2350
         // never used) and the data endpoints (2 out and 2 in, bulk, 64 bytes).
         static void Configure()
         {
-            var ram = Chip.UsbDeviceDpram;
             uint enable = 1u << 31, perBuffer = 1u << 29;
-            Board.Write(ram.EpInControl(1).Address, enable | perBuffer | 3u << 26 | Ep1InBuffer);
-            Board.Write(ram.EpOutControl(2).Address, enable | perBuffer | 2u << 26 | Ep2OutBuffer);
-            Board.Write(ram.EpInControl(2).Address, enable | perBuffer | 2u << 26 | Ep2InBuffer);
+            Board.Write(InControl(1), enable | perBuffer | 3u << 26 | Ep1InBuffer);
+            Board.Write(OutControl(2), enable | perBuffer | 2u << 26 | Ep2OutBuffer);
+            Board.Write(InControl(2), enable | perBuffer | 2u << 26 | Ep2InBuffer);
             s_ep2InPid = 0;
             s_ep2OutPid = 0;
             s_ep2InBusy = false;
@@ -343,13 +350,13 @@ namespace Rp2350
 
         static void ReceiveEp2()
         {
-            Arm(Chip.UsbDeviceDpram.EpOutBufferControl(2).Address, (s_ep2OutPid != 0 ? Data1 : 0) | 64);
+            Arm(OutBufferControl(2), (s_ep2OutPid != 0 ? Data1 : 0) | 64);
             s_ep2OutPid ^= 1;
         }
 
         static void Ep2OutDone()
         {
-            uint control = Board.Read(Chip.UsbDeviceDpram.EpOutBufferControl(2).Address);
+            uint control = Board.Read(OutBufferControl(2));
             int length = Math.Min((int)(control & 0x3ff), 64);
             // SAFETY: endpoint 2's out buffer, length bytes just received.
             unsafe { zero_usb_console_give((byte*)(Dpram + Ep2OutBuffer), length); }
@@ -369,7 +376,7 @@ namespace Rp2350
                 return;
             Interlocked.MemoryBarrier();
             s_ep2InBusy = true;
-            Arm(Chip.UsbDeviceDpram.EpInBufferControl(2).Address, Full | (s_ep2InPid != 0 ? Data1 : 0) | (uint)n);
+            Arm(InBufferControl(2), Full | (s_ep2InPid != 0 ? Data1 : 0) | (uint)n);
             s_ep2InPid ^= 1;
         }
 

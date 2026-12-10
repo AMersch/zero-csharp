@@ -36,14 +36,15 @@ public static class Cases
 
     [NoAlloc] public static int CallsDelegate(Func<int> f) => f();
 
-    // Fine: a struct, Interlocked, Volatile. (A span's bounds check is
-    // not: its failure makes an exception, issue #450.)
+    // Fine: a struct, Interlocked, Volatile, and a span's bounds check,
+    // whose failure in a handler makes no exception (issue #450).
     [NoAlloc, NoLock]
     public static int Fine(int x)
     {
         var pair = new Pair(x, 2);
         Interlocked.Increment(ref s_count);
-        return pair.A + pair.B + Volatile.Read(ref s_count);
+        ReadOnlySpan<byte> table = [1, 2, 3];
+        return pair.A + pair.B + Volatile.Read(ref s_count) + table[x & 3];
     }
 
     // An interrupt handler: checked as if marked with both.

@@ -317,6 +317,16 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         private static extern void ZeroRemoveFaultFilter(void* filter);
 
+        // Whether this thread is inside a fault filter: win/runtime.c's, the
+        // one lib/ArenaGuard.cs sets through sigaction, or this file's
+        // (ZeroAddFaultFilter calls it between the two). efi/runtime.c's
+        // says no.
+        [DllImport("*"), SuppressGCTransition]
+        private static extern int ZeroInFaultHandler();
+
+        // For CatchFrames.Fail: see there.
+        internal static bool InHandler() => ZeroInFaultHandler() != 0;
+
         // Whether the function at pc has an exception handler of its own
         // (__try/__except, a C++ catch), from its unwind data: win/runtime.c's
         // (efi/runtime.c's says no).
@@ -403,6 +413,27 @@ namespace System.Runtime
 
         private const int SegmentationFault = 11, ArithmeticFault = 8;
         private static int s_busSignal;
+
+        [DllImport("*"), SuppressGCTransition]
+        private static extern int pthread_sigmask(int how, void* set, void* previous);
+
+        // For CatchFrames.Fail: whether this thread is inside a fault's
+        // signal handler (OnSignal, lib/ArenaGuard.cs's OnFault, or another
+        // library's). The system blocks the signal while its handler runs,
+        // and nothing else in a program blocks these three. Reads no thread
+        // static: the first read on a thread would calloc its storage.
+        internal static bool InHandler()
+        {
+            bool mac = Platform.ZeroSystem() == OperatingSystem.MacOS;
+            // A sigset_t, more than any system's (glibc's, 128 bytes); bit
+            // n - 1 for signal n in the first word on each of them.
+            // SIG_BLOCK (0 on Linux, 1 on macOS) with no set: only reads.
+            uint* mask = stackalloc uint[32];
+            if (pthread_sigmask(mac ? 1 : 0, null, mask) != 0)
+                return false;
+            uint faults = 1u << (SegmentationFault - 1) | 1u << (ArithmeticFault - 1) | 1u << ((mac ? 10 : 7) - 1);
+            return (*mask & faults) != 0;
+        }
 
         // The actions there were before, 256 bytes for each of the three
         // signals (more than any system's struct sigaction): from calloc.

@@ -167,9 +167,10 @@ sealed partial class NoAlloc
     };
 
     // Whether a throw's path counts what it allocates, or code it can't
-    // see, as a wait. The check does; the SDK's summary (ZERO027) doesn't
-    // yet: every bounds check's failure makes its exception (issue #450),
-    // which would make nearly every method of lib/ "may wait".
+    // see, as a wait. The check does; the SDK's summary (ZERO027) doesn't:
+    // lib/'s argument checks (`throw new ArgumentException`) would make
+    // nearly every method of it "may wait". (A failed bounds or null check
+    // isn't such a path: see ThrowHelpers::Fail below.)
     readonly bool _strictThrows;
 
     // Whether every type a type parameter can be is in the analyzed
@@ -345,6 +346,18 @@ sealed partial class NoAlloc
                     // kind, an allowed line for it would hide everything
                     // else a handler that passes faults on does.
                     if (m.MethodName(h) == "System.Runtime.SignalChain::PassOn")
+                        continue;
+                    // ThrowHelpers.Fail calls CatchFrames.Fail, which makes
+                    // the exception for a failed check (an index out of
+                    // range, a null), but in a handler returns first
+                    // (CatchFrames.InHandler, issue #450), and Fail then ends
+                    // the program: nothing allocated, nothing waited for.
+                    // "A handler" there is an interrupt's or a fault
+                    // signal's: every handler lib/ and zerocore set. A
+                    // program's own handler for another signal isn't one,
+                    // and this misses its failed checks (lib/NoAlloc.cs
+                    // says so).
+                    if (m.MethodName(h) == "Internal.Runtime.CompilerHelpers.ThrowHelpers::Fail")
                         continue;
                     Callee hook = m.HookCallee(il, n);
                     if (hook is null)

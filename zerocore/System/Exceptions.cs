@@ -146,8 +146,16 @@ namespace System
         // Names read from messages, each made once where nothing frees it:
         // the exception can outlive the scope ParamName is read in, and a
         // program that reads it in a loop mustn't grow. zerocore's messages
-        // name a few dozen parameters at most.
-        private static readonly string[] s_namesRead = new string[32];
+        // name a few dozen parameters at most. A list in a field that starts
+        // null, not an array: an array would give ArgumentException a static
+        // constructor that runs at startup in every program.
+        private sealed class NameRead
+        {
+            internal string Name;
+            internal NameRead Next;
+        }
+
+        private static NameRead s_namesRead;
 
         // The x of the " (Parameter 'x')" .NET's messages end their first
         // line with; null without one.
@@ -162,22 +170,17 @@ namespace System
             if (end < 0)
                 return null;
             int length = end - start;
-            string[] seen = s_namesRead;
-            for (int i = 0; i < seen.Length; i++)
-            {
-                string known = seen[i];
-                if (known == null)
-                {
-                    using (System.Runtime.ObjectAllocator.Lasting())
-                        known = message.Substring(start, length);
-                    seen[i] = known;
-                    return known;
-                }
-                if (known.Length == length && SameAt(message, start, known))
-                    return known;
-            }
+            int count = 0;
+            for (NameRead read = s_namesRead; read != null; read = read.Next, count++)
+                if (read.Name.Length == length && SameAt(message, start, read.Name))
+                    return read.Name;
             using (System.Runtime.ObjectAllocator.Lasting())
-                return message.Substring(start, length); // past 32 names: made each time
+            {
+                string name = message.Substring(start, length);
+                if (count < 32) // past 32 names: made each time
+                    s_namesRead = new NameRead { Name = name, Next = s_namesRead };
+                return name;
+            }
         }
 
         private static bool SameAt(string text, int start, string part)

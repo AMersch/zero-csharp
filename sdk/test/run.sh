@@ -3486,6 +3486,11 @@ test_handlers_that_allocate() {
     if ! grep -q "warning ZERO027: Handlers.CallsDelegate runs in an interrupt and calls code the check can't see" "$WORK/cshandlers.log"; then
         fail "$name" "a delegate's call isn't reported"; return
     fi
+    # Checked once per target: the same project built for the Pico 2 after
+    # the host (obj/ shared, the IL unchanged) is checked again, against
+    # the microcontrollers' summary.
+    if ! run_in "$WORK/cshandlershost" cshandlershost-pico2 build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2; then fail "$name" "the Pico 2 build of cshandlershost failed"; return; fi
+    if ! grep -q 'warning ZERO027: Program.Locks' "$LOG"; then fail "$name" "the Pico 2 build after the host's wasn't checked"; return; fi
     # ZeroHandlersCheck=false turns it off.
     if ! run_in "$WORK/cshandlers" cshandlers-off build -p:ZeroBuildsNative=false -p:ZeroHandlersCheck=false --no-incremental; then fail "$name" "the build with ZeroHandlersCheck=false failed"; return; fi
     if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "ZeroHandlersCheck=false still warned"; return; fi

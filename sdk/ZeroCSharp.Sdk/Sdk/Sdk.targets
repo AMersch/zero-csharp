@@ -1734,27 +1734,29 @@
     waits in its own places (malloc, pthread locks, fibers). A library
     against all four at once, whatever its ZeroTarget: its code can end up in
     a program for any of them, and a program checks only its own code, not
-    a library's. Not on .NET (ZeroTarget=dotnet): its runtime isn't
-    zerocore. ZeroHandlersCheck=false turns it off.
+    a library's; but a native library (NativeLib=Shared), built for one
+    target, against that target's. Not on .NET (ZeroTarget=dotnet): its
+    runtime isn't zerocore. Checked once per target: obj/ is shared, so the
+    stamp is named for the target. ZeroHandlersCheck=false turns it off.
   -->
   <PropertyGroup>
     <_ZeroHandlerSummaries>$(ZeroSdkRoot)payload/no-alloc/desktop.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(_ZeroWindows)' == 'true' or '$(ZeroTarget)' == 'uefi-x64' or '$(ZeroTarget)' == 'uefi-arm64'">$(ZeroSdkRoot)payload/no-alloc/llp64.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'c64' or '$(ZeroTarget)' == 'cx16'">$(ZeroSdkRoot)payload/no-alloc/c64.txt</_ZeroHandlerSummaries>
     <_ZeroHandlerSummaries Condition="'$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4'">$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
-    <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
+    <_ZeroHandlerSummaries Condition="'$(OutputType)' == 'Library' and '$(ZeroNativeLibrary)' != 'true'">$(ZeroSdkRoot)payload/no-alloc/desktop.txt;$(ZeroSdkRoot)payload/no-alloc/llp64.txt;$(ZeroSdkRoot)payload/no-alloc/c64.txt;$(ZeroSdkRoot)payload/no-alloc/arm.txt</_ZeroHandlerSummaries>
   </PropertyGroup>
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
           Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc/arm.txt')"
-          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-handlers-check.stamp">
+          Inputs="@(IntermediateAssembly);$(_ZeroHandlerSummaries)" Outputs="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(_ZeroHandlerSummaries)">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
     </ZeroFSharpNative>
     <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
-    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
-    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
+    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
+    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
     <ItemGroup>
-      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.stamp" />
+      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.$(ZeroTarget).stamp" />
     </ItemGroup>
   </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">

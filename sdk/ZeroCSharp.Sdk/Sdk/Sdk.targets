@@ -844,7 +844,7 @@
   <Target Name="ZeroWasmPage" AfterTargets="ZeroWasmBuild" BeforeTargets="IncrementalClean"
           Condition="'$(ZeroBuildsNative)' == 'true' and '$(ZeroTarget)' == 'wasm' and '$(ZeroWasmModule)' == 'page'">
     <PropertyGroup>
-      <_ZeroPageDir>$([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))/</_ZeroPageDir>
+      <_ZeroPageDir>$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetDirectoryName('$(ZeroNativeOutput)'))))</_ZeroPageDir>
       <_ZeroWwwroot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/wwwroot/'))</_ZeroWwwroot>
     </PropertyGroup>
     <ItemGroup>

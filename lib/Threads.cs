@@ -196,6 +196,13 @@ static class NativeThread
             // SAFETY: pthread_attr_t is 56 or 64 bytes on the systems here
             // (win/runtime.c's, 8); 128 leaves room. The thread doesn't keep
             // the attributes past pthread_create.
+            // Only where there are threads: on the other targets (the
+            // bitcode ones, where OperatingSystem answers at build time)
+            // pthread_create fails as it did, without the attribute calls
+            // (472 bytes on an Uno R4).
+            if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()
+                && !OperatingSystem.IsAndroid() && !OperatingSystem.IsWindows())
+                return pthread_create(thread, null, start, argument);
             ulong* attributes = stackalloc ulong[16];
             if (pthread_attr_init(attributes) != 0)
                 return pthread_create(thread, null, start, argument);

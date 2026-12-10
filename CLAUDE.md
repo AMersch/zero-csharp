@@ -134,6 +134,16 @@ The site is `docs/`, built by `scripts/build-docs.py` into `output/`, deployed f
 - Two pull requests that pass alone can fail together. When merging several that touch shared
   budgets (Guards, C64/R4 sizes), `gh pr update-branch` the next one and wait for CI, or check
   `master`'s run after each merge.
+- **Review every finished part.** When a part of the work is done (a fix, a feature, a step of a
+  plan), run `/code-review high` on it before going on, and fix the "important" findings; nits go
+  to a follow-up list. Then push.
+- **Ask Copilot after pushing a PR, and follow it up.** Request the review with GraphQL
+  `requestReviewsByLogin` (`botLogins: ["copilot-pull-request-reviewer"]`, `union: true`);
+  `gh pr edit --add-reviewer @copilot` can print success and do nothing. Wait for the review, check
+  its body has no "didn't start before the timeout" warning (re-request when CI is idle if so),
+  then answer every comment: fix it or say why not, reply, and resolve the thread. Request it again
+  after pushing fixes. A PR is ready when CI is green, `/code-review high` has no "important"
+  finding and every Copilot thread is answered.
 - Stacked pull requests: merge bottom-up one at a time, or retarget each to `master` first.
   Before pushing more to a PR branch, check it isn't already merged (`gh pr view N --json state`).
 - CI (`test.yml`) covers Linux x64/arm64, Wine, real Windows, UEFI, macOS/iOS, WebAssembly, the

@@ -36,14 +36,17 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 - [Read input from the user](text/read-input.html): read a line into a buffer with `In.ReadLine`, and handle
   the end of input, lines that don't fit, and numbers; or read raw bytes with `In.Read`.
-- [Format text](text/format-text.html): `$"..."` with alignment and number formats, written to stdout, into an
-  arena string or into a `StrBuilder`.
+- [Format text](text/format-text.html): `$"..."`, `ToString` and `string.Format` with .NET's number
+  formats, written to stdout without a string, into an arena string or into a `StrBuilder`.
 - [Match text with regular expressions](text/match-patterns.html): compile a pattern into an arena, find
   matches and groups without allocating, and what the subset can't say.
 - [Read and write JSON](text/read-and-write-json.html): `Utf8JsonWriter` and `Utf8JsonReader`, as in .NET:
-  JSON written and read a token at a time, with .NET's escaping, numbers and error messages.
+  JSON written and read a token at a time, with .NET's escaping, numbers, dates and error messages.
+- [Use JSON documents](text/use-json-documents.html): `JsonDocument` to look at JSON in any order, and
+  `JsonNode` to change it or build it in code, as in .NET.
 - [Turn objects into JSON and back](text/serialize-json.html): `JsonSerializer` with a
-  `[JsonSerializable]` context, as in .NET's source-generated mode, since there is no reflection.
+  `[JsonSerializable]` context, as in .NET's source-generated mode, since there is no reflection;
+  Thoth.Json for F#.
 - [Read and write XML](text/read-and-write-xml.html): `XmlReader`, `XmlWriter`, `XmlDocument` and
   `XDocument`, as in .NET.
 - [Turn objects into XML and back](text/serialize-xml.html): `XmlSerializer`'s attributes, with
@@ -51,30 +54,33 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Files, processes and time](system/index.html)
 
-- [Read and write files](system/read-and-write-files.html): whole files in one call, an open file read and
-  written piece by piece, and what differs on each target.
+- [Read and write files](system/read-and-write-files.html): .NET's whole-file calls, an open file read and
+  written piece by piece, copying and moving, and what differs on each target.
 - [Work with paths and directories](system/work-with-paths-and-directories.html): the parts of a path,
-  `Path.Combine` and `Normalize`; creating, listing and deleting directories.
+  `Path.Combine` and `Normalize`; creating, listing and deleting directories, and the names that
+  differ from .NET's.
 - [Use streams](system/use-streams.html): `Stream`, `MemoryStream` and `FileStream`, as in .NET, with
   buffers of a size you choose, from an arena.
 - [Start programs](system/start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in
   .NET 11: arguments, standard streams, timeouts, signals and pipes between programs.
-- [Read environment variables and exit](system/use-the-environment.html): `Environment.GetEnvironmentVariable`,
-  `Environment.Exit` from anywhere, the processor count and `NewLine`.
+- [Read arguments, environment variables and exit](system/use-the-environment.html): `args`,
+  `Environment.GetEnvironmentVariable`, `Environment.Exit` from anywhere, and what to use for the
+  members that aren't here.
 - [Work with dates and times](system/work-with-dates-and-times.html): `DateTime`, `DateTimeOffset`,
-  `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET, with local time from the system.
-- [Use the clock and random numbers](system/use-the-clock-and-random-numbers.html): measure a duration, tell
-  the date and time, and roll dice with numbers that are the same on every target.
+  `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET; reading ISO 8601 dates, `Stopwatch`,
+  and `Clock` for small targets.
+- [Use random numbers](system/use-random-numbers.html): `Random` with .NET's methods, as a struct passed by
+  `ref`, giving the same numbers on every target.
 
 ## [Network and security](network/index.html)
 
 - [Use the network](network/use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
-  `Dns`, as in .NET, with a fiber per connection.
+  `Dns`, as in .NET, with a fiber or an async method per connection; no `HttpClient`.
 - [Connect with TLS (HTTPS)](network/use-https.html): `SslStream` over a connection, as in .NET: a TLS 1.3
-  handshake that checks the server's certificate, then encrypted reads and writes.
+  handshake that checks the server's certificate, then an HTTP request written by hand.
 - [Use cryptography](network/use-cryptography.html): SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM and
-  X25519 with .NET's names, random bytes from the system, an encrypted stream over a connection, and
-  checking signatures and certificate chains.
+  X25519 with .NET's names, random bytes from the system, an encrypted stream over a connection,
+  checking signatures and certificate chains, and what .NET has that isn't here.
 
 ## [Concurrency](concurrency/index.html)
 

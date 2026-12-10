@@ -698,7 +698,7 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   [`Path`, `Directory`](../how-to/system/work-with-paths-and-directories.html) and
   [the streams](../how-to/system/use-streams.html), no time zone database (see
   [Work with dates and times](../how-to/system/work-with-dates-and-times.html#whats-different-from.net)),
-  no `System.Random` (use [`lib/`'s `Random`](../how-to/system/use-the-clock-and-random-numbers.html)), no reflection (a `Type`
+  no `System.Random` (use [`lib/`'s `Random`](../how-to/system/use-random-numbers.html)), no reflection (a `Type`
   only compares), no `Thread`, and no boxing of `Nullable<T>`.
 - **Comparing a struct of your own that overrides only `Equals(object)` allocates.** A struct's
   default `Equals` compares field by field, as in .NET, and `EqualityComparer<T>` (so `Dict` and

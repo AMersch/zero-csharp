@@ -217,7 +217,7 @@ Silicon, per the README). `test.sh` checks only their exit codes, since timings 
   `-m x86-64-v3` program would stop at its first AVX instruction. In QEMU, `run.sh --uefi` passes
   `-cpu max` or `-cpu host` so the emulated processor has AVX2 and FMA.
 - **Time it with `Clock.Monotonic`.** It counts nanoseconds on a clock that only moves forward, on
-  every target (see [Use the clock and random numbers](../system/use-the-clock-and-random-numbers.html)).
+  every target (see [Measure how long something takes](../system/work-with-dates-and-times.html#measure-how-long-something-takes)).
 
 See also: the [`Kernels` reference](../../reference/kernels.html),
 [What zero mode is](../../concepts/zero-mode.html), and [Limits](../../concepts/limits.html).

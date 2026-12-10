@@ -15,6 +15,9 @@ span-slice|Span: slice out of range
 copy-too-short|ReadOnlySpan: destination too short
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
+copy-out-root-outside|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too
+copy-out-heap-list|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too
+copy-out-same-arena|Arena.CopyOut: objects are being allocated in this arena; open AllocateObjectsHere on another one first
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
 lambda-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free
 lambda-in-open-scope|Arena "frame":|Arena.Restore: a static field points at an object it is about to free
@@ -41,7 +44,7 @@ contract-requires|Contract.Requires failed: count > 0: the queue is empty|  in C
 contract-assert|Contract.Assert failed: count > 0: the queue is empty|  in ContractAssert at Guards.cs:
 contract-assume|Contract.Assume failed: count > 0: the queue is empty|  in ContractAssume at Guards.cs:
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
-range-too-long|Range: out of range for the length
+range-too-long|Specified argument was out of the range of valid values. (Parameter 'length')
 array-variance-cast|Casts that need generic variance aren't supported
 delegate-variance|Casts that need generic variance aren't supported
 array-as-ilist|Casts that need generic variance aren't supported

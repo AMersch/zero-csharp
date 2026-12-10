@@ -33,7 +33,7 @@ static partial class NameTrace
     // zerocore's own frames between the failure or allocation and the
     // code that made it, and the library's between the program and where
     // the leak report listed what it made (Arena.Create, NativeMemory.Alloc
-    // and the like):
+    // and the like) or its growth watch saw a Restore:
     // exact names (Mach-O's leading underscore removed), left out only at
     // the top.
     [GeneratedRegex(@"^(S_P_CoreLib_System_Environment__(FailFast|WriteTrace)" +
@@ -45,11 +45,12 @@ static partial class NameTrace
                     @"|S_P_CoreLib_System_Runtime_ObjectAllocator__AllocateFromHeap" +
                     @"|S_P_CoreLib_System_Runtime_CatchFrames__Throw" +
                     @"|S_P_CoreLib_System_Runtime_Platform__\w+" +
-                    @"|S_P_CoreLib_System_Runtime_LeakReport__Add" +
+                    @"|S_P_CoreLib_System_Runtime_LeakReport__\w+" +
                     @"|S_P_CoreLib_System_Runtime_InteropServices_NativeMemory__\w+" +
                     @"|S_P_CoreLib_System_Runtime_InteropServices_Marshal__(AllocHGlobal|AllocCoTaskMem|ReAllocHGlobal|ReAllocCoTaskMem|StringToCoTaskMemUTF8|HGlobal|CoTaskMem)(_\d+)?" +
                     @"|BflatLib_Arena_ScopeRecords__Take" +
-                    @"|BflatLib_Arena__(Create|AllocateObjectsHere|StartObjects|OpenObjectScope|OpenObjects|OpenObjectsForBuilder)(_\d+)?" +
+                    @"|BflatLib_Arena_(Scope|ObjectScope)__Dispose" +
+                    @"|BflatLib_Arena__(Create|AllocateObjectsHere|StartObjects|OpenObjectScope|OpenObjects|OpenObjectsForBuilder|Restore|RestoreClaimed|Reset|ResetClaimed)(_\d+)?" +
                     @"|RhpThrowEx|RhpFallbackFailFast|ZeroBacktrace|ZeroFrameWalk|backtrace)$")]
     private static partial Regex ZerocoreFrame();
 

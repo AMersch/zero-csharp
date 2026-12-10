@@ -295,6 +295,7 @@ namespace System.Globalization
         // any object scope the program has open (Runtime/ObjectAllocator.cs, Lasting).
         public static CultureInfo InvariantCulture
         {
+            [System.Runtime.CompilerServices.AllocatesOnce] // kept in s_invariant
             get
             {
                 if (s_invariant == null)
@@ -526,13 +527,21 @@ namespace System.Globalization
             : base(WithName(message, paramName, invalidCultureName == null ? null : invalidCultureName + " is an invalid culture identifier."))
         {
             InvalidCultureName = invalidCultureName;
+            _paramName = paramName;
         }
 
         public CultureNotFoundException(string paramName, int invalidCultureId, string message)
             : base(WithName(message, paramName, invalidCultureId.ToString() + " (0x" + invalidCultureId.ToString("x4") + ") is an invalid culture identifier."))
         {
             InvalidCultureId = invalidCultureId;
+            _paramName = paramName;
         }
+
+        // Its own field, as the message is already made (and the culture
+        // harness builds this file against .NET's ArgumentException).
+        private readonly string _paramName;
+
+        public override string ParamName => _paramName ?? base.ParamName;
 
         public string InvalidCultureName { get; }
         public int? InvalidCultureId { get; }

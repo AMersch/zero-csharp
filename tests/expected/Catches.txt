@@ -126,6 +126,8 @@ ok   a file a callback returns stays open
 ok   Copy reports a missing source
 ok   Copy copies
 ok   scratch memory from the calls jumped out of is freed
+ok   Arena.CopyOut of a caught exception keeps its stack trace
+ok   a CopyOut that runs out of memory under Catch.Run is reported, every time
 ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
@@ -169,6 +171,15 @@ ok   string.CopyTo names a count past the end as .NET does
 ok   string.ToCharArray compares a negative start as uint, as .NET does
 ok   a throw inside string.Join comes back, and Join still works
 ok   an empty ToCharArray is the shared empty array
+ok   ArgumentNullException.ParamName is the argument's expression
+ok   ArgumentOutOfRangeException keeps ParamName and ActualValue
+ok   string.IndexOf names startIndex in ParamName
+ok   ArgumentException without a parameter has no ParamName
+ok   string.IndexOf ignoring case keeps an int ActualValue, as .NET does
+ok   Convert.FromHexString(null) names s, as .NET does
+ok   string.ToCharArray compares as uint, so ActualValue is a uint
+ok   ParamName reads a name with "')" in it whole, as .NET keeps it
+ok   ParamName past the names it keeps is still the name
 ok   Contract.ForAll/Exists over nothing: true and false
 ok   Contract.ForAll/Exists answer over ranges and collections
 ok   Contract.ForAll/Exists stop at the first answer

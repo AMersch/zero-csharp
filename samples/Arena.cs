@@ -428,11 +428,17 @@ public static class Program
             return a[99] + inner;
         });
 
-        unsafe { guarded.Destroy(); budget.Destroy(); kept.Destroy(); } // SAFETY: nothing of theirs is used again.
+        // Turned off: arenas made from now on aren't guarded, and one made
+        // while it was on still is, and still grows (a new block).
         Arena.GuardPages = false;
+        byte* grown = guarded.AllocArray<byte>(4000);
+        bool grewAfterOff = grown != null && !Arena.GuardPages;
+        unsafe { if (grown != null) { grown[3999] = 5; grewAfterOff &= grown[3999] == 5; } }
+
+        unsafe { guarded.Destroy(); budget.Destroy(); kept.Destroy(); } // SAFETY: nothing of theirs is used again.
 
         Console.WriteLine();
-        Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, loop kept small: {keptSmall}, scratch {scratchSum}");
+        Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, loop kept small: {keptSmall}, scratch {scratchSum}, grows after off: {grewAfterOff}");
     }
 
     static int[] s_kept;

@@ -57,7 +57,7 @@ Text too big for printf's buffer went to the object scope's arena: True
 Comparers and encodings first made inside a scope: True
 lib's caches first made inside a scope: True
 
-With guard pages: older data intact: True, object rounds total 1046890, budget kept: True, loop kept small: True, scratch 42
+With guard pages: older data intact: True, object rounds total 1046890, budget kept: True, loop kept small: True, scratch 42, grows after off: True
 
 DebugChecks: pointer is live before Reset: True
 After Reset the stale pointer reads 0xDDDDDDDD, IsLive: False

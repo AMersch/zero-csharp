@@ -97,6 +97,7 @@ public partial struct Arena
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
         public bool Guard;         // GuardPages was on when the arena was created
         public bool Overruns;      // and GuardOverruns: an allocation per block, a guard page after each
+        public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
@@ -290,7 +291,11 @@ public partial struct Arena
     // Guard pages (ArenaGuard.cs). The GuardPages setter fills these in, so a
     // program that never turns them on links none of that file's code:
     // - s_guardMap returns that many bytes of new, zeroed pages (the size is
-    //   a multiple of s_guardPage), or null;
+    //   a multiple of s_guardPage), or null. Set once and never cleared:
+    //   arenas made with guard pages keep using it after they're turned off;
+    // - GuardSetUp.s_new (ArenaGuard.cs): whether new arenas get guard pages
+    //   (GuardPages). Written last and read with Volatile, so a thread that
+    //   sees it set sees the rest set up too;
     // - s_guardRetire takes the pages in [from, to) away for good: any later
     //   access stops the program, and the addresses are never handed out
     //   again. `what` says who freed them (the Freed* constants).
@@ -392,8 +397,9 @@ public partial struct Arena
         State* state;
         unsafe
         {
-            // SAFETY: s_guardMap, when set, is ArenaGuard.cs's MapPages.
-            guard = sizeof(nuint) == 8 && s_guardMap != null;
+            // SAFETY: s_guardMap is ArenaGuard.cs's MapPages once
+            // GuardSetUp.s_new is set.
+            guard = sizeof(nuint) == 8 && Volatile.Read(ref GuardSetUp.s_new) != 0;
             state = guard ? (State*)s_guardMap(GuardPageUp((nuint)sizeof(State))) : (State*)malloc((nuint)sizeof(State));
         }
         if (state == null)
@@ -439,7 +445,10 @@ public partial struct Arena
 #if !ZERO_DOTNET
         // Listed until Destroy, for the report of what Main left behind.
         if (System.Runtime.LeakReport.Enabled)
+        {
             unsafe { System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); } // SAFETY: only keeps the address
+            unsafe { state->Watched = true; } // SAFETY: Create's own state, live
+        }
 #endif
         return new Arena { _state = state };
     }
@@ -453,6 +462,19 @@ public partial struct Arena
 #if !ZERO_DOTNET
         if (System.Runtime.LeakReport.Enabled)
             unsafe { System.Runtime.LeakReport.Remove(memory); } // SAFETY: only forgets the address
+#endif
+    }
+
+    // The same for one of lib's arenas, which its Restores and Resets then
+    // don't report to the growth watch either.
+    internal static void KeptForGood(Arena arena)
+    {
+#if !ZERO_DOTNET
+        if (System.Runtime.LeakReport.Enabled && arena._state != null)
+        {
+            unsafe { arena._state->Watched = false; } // SAFETY: a live arena's state
+            unsafe { KeptForGood((void*)arena._state); } // SAFETY: only forgets the address
+        }
 #endif
     }
 
@@ -1034,6 +1056,11 @@ public partial struct Arena
             state->Used = mark.Used;
             state->LastNormal = mark.LastNormal;
             state->PrevNormal = mark.PrevNormal;
+#if !ZERO_DOTNET
+            // Tells the growth watch the level this arena went back to.
+            if (System.Runtime.LeakReport.Enabled && state->Watched)
+                System.Runtime.LeakReport.Restored(state, state->Used);
+#endif
         }
     }
 
@@ -1539,14 +1566,18 @@ public partial struct Arena
     // nothing sets it, the reads fold to null and the class drops out.
     internal static class QueuedWork
     {
-        internal static delegate*<byte*, byte*, string> s_into;
+        internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
+        internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
+        internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
     }
 
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
-    // objects here. With debug checks on: stops it if a static field or
-    // current culture points into memory about to be freed. Only an object created inside an
+    // objects here. With debug checks on: stops it if a static field,
+    // current culture, or this thread's unfinished async work (an async
+    // method, Task.Delay, Task.RunOnThread call or async file operation)
+    // points into memory about to be freed. Only an object created inside an
     // object scope can make that happen; statics that point into memory that
     // stays are fine.
     static unsafe void CheckObjectsBeforeFree(State* state, Mark* mark, bool destroying)
@@ -1579,9 +1610,16 @@ public partial struct Arena
                 if (culture != null)
                     Fail(state, name + ": " + culture + " points at an object it is about to free. Restore the previous culture before the scope ends.");
 #endif
-                string work = start < end && QueuedWork.s_into != null ? QueuedWork.s_into(start, end) : null;
+                // Each set by the first use of what it looks at.
+                string work = null;
+                if (start < end && QueuedWork.s_into != null)
+                    work = QueuedWork.s_into(start, end);
+                if (work == null && start < end && QueuedWork.s_threadCalls != null)
+                    work = QueuedWork.s_threadCalls(start, end);
+                if (work == null && start < end && QueuedWork.s_fileJobs != null)
+                    work = QueuedWork.s_fileJobs(start, end);
                 if (work != null)
-                    Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");
+                    Fail(state, name + ": " + work + " hasn't finished, and memory it uses is about to be freed. Await it first.");
             }
         }
     }
@@ -1684,6 +1722,10 @@ public partial struct Arena
                 state->BeforeFree(state, null, false);
             state->Used = 0;
             state->Generation++;
+#if !ZERO_DOTNET
+            if (System.Runtime.LeakReport.Enabled && state->Watched)
+                System.Runtime.LeakReport.Restored(state, 0);
+#endif
 
             // With guard pages the block is never used again: the arena gets
             // new pages below.

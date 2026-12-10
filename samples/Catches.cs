@@ -759,6 +759,56 @@ public static class Program
         // (Not with Arena.GuardPages on, which never hands an address out twice.)
         Check(e != null && (ScratchStart() == before || Arena.GuardPages), "scratch memory from the calls jumped out of is freed");
 
+        // Arena.CopyOut keeps a caught exception's stack trace (crash
+        // tracing keeps it after the exception's fields).
+        Arena copySource = Arena.Create();
+        Arena copyTarget = Arena.Create();
+        Exception caughtError, copiedError;
+        Arena.ObjectScope copyScope;
+        // SAFETY: what is made in copySource is copied out before any Reset.
+        unsafe { copyScope = copySource.AllocateObjectsHere(); }
+        using (copyScope)
+            caughtError = Catch.Run(static () => throw new InvalidOperationException("traced"));
+        // SAFETY: the copy lives in copyTarget, which outlives this method's use.
+        unsafe { copyScope = copyTarget.AllocateObjectsHere(); }
+        using (copyScope)
+            copiedError = copySource.CopyOut(caughtError);
+        Check(copiedError is InvalidOperationException && copiedError.Message == "traced" && copiedError.StackTrace == caughtError.StackTrace,
+            "Arena.CopyOut of a caught exception keeps its stack trace");
+
+        // A copy that runs out of memory under Catch.Run is reported; Run
+        // frees the copy's own bookkeeping, which the throw jumped past.
+        List<int>[] copyLists;
+        // SAFETY: as above.
+        unsafe { copyScope = copySource.AllocateObjectsHere(); }
+        using (copyScope)
+        {
+            copyLists = new List<int>[200];
+            for (int i = 0; i < copyLists.Length; i++)
+                copyLists[i] = new List<int> { i };
+        }
+        Arena copySmall = Arena.Create(256, "small", throwOnOutOfMemory: true, maxCapacity: 512);
+        int copyFailures = 0;
+        for (int round = 0; round < 100; round++)
+        {
+            e = Catch.Run(() =>
+            {
+                Arena.ObjectScope copyInto;
+                // SAFETY: nothing made in copySmall is kept; it is reset below.
+                unsafe { copyInto = copySmall.AllocateObjectsHere(); }
+                using (copyInto)
+                    copySource.CopyOut(copyLists);
+            });
+            if (e is OutOfMemoryException)
+                copyFailures++;
+            unsafe { copySmall.Reset(); } // SAFETY: as above.
+        }
+#if ZERO_DOTNET
+        copyFailures = 100; // CopyOut returns the value itself on .NET: nothing to run out of
+#endif
+        Check(copyFailures == 100, "a CopyOut that runs out of memory under Catch.Run is reported, every time");
+        unsafe { copySource.Destroy(); copyTarget.Destroy(); copySmall.Destroy(); } // SAFETY: nothing from them is used after this
+
         // The object allocator is put back.
         // (The exception itself was made inside the scope, so it's in the arena.)
         Arena arena = Arena.Create();
@@ -1119,6 +1169,36 @@ public static class Program
         Check(e is IOException && string.Join(",", ShortParts()) == "x,y", "a throw inside string.Join comes back, and Join still works");
         Check((object)"".ToCharArray() == (object)Array.Empty<char>() && (object)abc.ToCharArray(1, 0) == (object)Array.Empty<char>(),
             "an empty ToCharArray is the shared empty array");
+
+        // The parameter an argument exception names, and the value that was
+        // out of range, as .NET keeps them.
+        e = Catch.Run(() => ArgumentNullException.ThrowIfNull(NoText()));
+        Check(e is ArgumentNullException { ParamName: "NoText()" }, "ArgumentNullException.ParamName is the argument's expression");
+        e = Catch.Run(() => ArgumentOutOfRangeException.ThrowIfNegative(Opaque(-3)));
+        Check(e is ArgumentOutOfRangeException { ParamName: "Opaque(-3)", ActualValue: -3 },
+            "ArgumentOutOfRangeException keeps ParamName and ActualValue");
+        e = Catch.Run(() => abc.IndexOf('a', 5));
+        Check(e is ArgumentOutOfRangeException { ParamName: "startIndex" }, "string.IndexOf names startIndex in ParamName");
+        Check(new ArgumentException("m").ParamName == null && new ArgumentException("m", "p").ParamName == "p"
+            && new ArgumentOutOfRangeException("p").ActualValue == null,
+            "ArgumentException without a parameter has no ParamName");
+        e = Catch.Run(() => abc.IndexOf('a', Opaque(5), StringComparison.OrdinalIgnoreCase));
+        Check(e is ArgumentOutOfRangeException { ParamName: "startIndex", ActualValue: int and 5 },
+            "string.IndexOf ignoring case keeps an int ActualValue, as .NET does");
+        e = Catch.Run(() => Convert.FromHexString(NoText()));
+        Check(e is ArgumentNullException { ParamName: "s" } && e.Message == "Value cannot be null. (Parameter 's')",
+            "Convert.FromHexString(null) names s, as .NET does");
+        e = Catch.Run(() => abc.ToCharArray(Opaque(5), 0));
+        Check(e is ArgumentOutOfRangeException { ActualValue: uint and 5 }, "string.ToCharArray compares as uint, so ActualValue is a uint");
+        Check(new ArgumentNullException("items[\"')\"]").ParamName == "items[\"')\"]"
+            && new ArgumentOutOfRangeException("f('x')", 3, "m").ParamName == "f('x')"
+            && new ArgumentException("m", "").ParamName == ""
+            && new ArgumentOutOfRangeException("p", "\nActual value was x", "m").ParamName == "p",
+            "ParamName reads a name with \"')\" in it whole, as .NET keeps it");
+        bool allNames = true;
+        for (int i = 0; i < 40; i++)
+            allNames &= new ArgumentException("m", "p" + i.ToString()).ParamName == "p" + i.ToString();
+        Check(allNames, "ParamName past the names it keeps is still the name");
 
         // Contract.ForAll and Exists: results, stopping at the first answer,
         // and the argument checks in .NET's order (a reversed range before a

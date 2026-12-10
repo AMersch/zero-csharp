@@ -83,7 +83,7 @@ namespace System
             int start = Start.GetOffset(length);
             int end = End.GetOffset(length);
             if ((uint)end > (uint)length || (uint)start > (uint)end)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Range: out of range for the length");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'length')");
             return (start, end - start);
         }
 
@@ -105,7 +105,7 @@ namespace System.Runtime.CompilerServices
         public static T[] GetSubArray<T>(T[] array, Range range)
         {
             if (array == null)
-                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "RuntimeHelpers.GetSubArray: array is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'array')");
             (int offset, int length) = range.GetOffsetAndLength(array.Length);
             T[] result = new T[length];
             for (int i = 0; i < length; i++)

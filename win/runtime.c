@@ -190,15 +190,44 @@ static u32 run_thread(void *parameter)
     return 0;
 }
 
-int pthread_create(Handle *thread, void *attributes, void *(*start)(void *), void *argument)
+// pthread_attr_t as lib/Threads.cs's NativeThread uses it: the stack size
+// only, which CreateThread reserves (0: the program's default).
+typedef struct { u64 stack_size; } ThreadAttributes;
+
+int pthread_attr_init(ThreadAttributes *attributes)
+{
+    attributes->stack_size = 0;
+    return 0;
+}
+
+int pthread_attr_setstacksize(ThreadAttributes *attributes, u64 size)
+{
+    attributes->stack_size = size;
+    return 0;
+}
+
+int pthread_attr_getstacksize(ThreadAttributes *attributes, u64 *size)
+{
+    *size = attributes->stack_size;
+    return 0;
+}
+
+int pthread_attr_destroy(ThreadAttributes *attributes)
 {
     (void)attributes;
+    return 0;
+}
+
+int pthread_create(Handle *thread, ThreadAttributes *attributes, void *(*start)(void *), void *argument)
+{
+    u64 stack_size = attributes ? attributes->stack_size : 0;
     ThreadStart *parameter = HeapAlloc(GetProcessHeap(), 0, sizeof(ThreadStart));
     if (!parameter)
         return 11; // EAGAIN
     parameter->start = start;
     parameter->argument = argument;
-    *thread = CreateThread(0, 0, run_thread, parameter, 0, 0);
+    // STACK_SIZE_PARAM_IS_A_RESERVATION: reserved, committed as it grows.
+    *thread = CreateThread(0, stack_size, run_thread, parameter, stack_size ? 0x10000 : 0, 0);
     if (!*thread) {
         HeapFree(GetProcessHeap(), 0, parameter);
         return 11;

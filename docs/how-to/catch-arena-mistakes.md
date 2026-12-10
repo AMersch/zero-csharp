@@ -498,6 +498,44 @@ Objects made with `new` outside an arena are a different question: they live unt
 ends, so none of them is a leak, but a loop that keeps making them grows the heap. The allocation
 report ranks where those were made; see [Find where scopes belong](../concepts/memory.html#find-where-scopes-belong).
 
+### An arena that keeps growing
+
+A program whose `Main` never returns, such as a server or a game, never gets that report, and the
+leak it most often has is a smaller one: a loop that frees its work with a scope, but allocates a
+little outside the scope on every pass. Each pass leaves the arena a little fuller:
+
+```text
+pass 1:  [scope.......|kept]             Restore goes back to 0 bytes
+pass 2:  [kept|scope.......|kept]        16 bytes
+pass 3:  [kept|kept|scope.......|kept]   32 bytes, and so on for ever
+```
+
+While the program runs, the same Debug builds watch the level each listed arena goes back to when a
+scope ends (`Restore`, which `OpenScope` and object scopes use). When that level keeps rising, they
+say so on standard error: the bytes in use it went back to, at first and now, and where the
+scope ended:
+
+```text
+growth: arena "frame" rose from 0 to 8192 bytes over 1024 Restores, restored at:
+   at Game_Program__Update +0x110
+   at Game_Program__Main +0x114
+```
+
+It speaks after 1024 Restores, then again after 2048, 4096 and so on, so a long run prints a few
+lines, not one per frame. Restores are counted in rounds of 64, and it is the lowest level of each
+round that must rise, round after round: with nested scopes in the loop, each pass goes back to an
+inner level and then to the outer one, so the level falls on every pass even when it leaks. An
+arena that always goes back to the same level never gets a line, however big it is, and neither does
+one that is `Reset` at least once every 64 Restores (a `Reset` counts as a Restore to 0).
+
+It can't tell a leak from results kept on purpose. A loop that reads a big file line by line, with
+a scope for each line's work and each line's result added to a list in the same arena, rises the
+same way, and after 1024 lines gets a line too. Keep such results in an arena of their own, and do
+each line's work in a scratch scope: the results arena then grows without Restores, which the
+watch doesn't count, and the scratch arena goes back to the same level every time. (It is the same
+advice `Restore` gives for a collection that grows between `Save` and `Restore`.) The line is only
+a warning: nothing else changes.
+
 ## Other checks
 
 Three more find mistakes that aren't about arena memory:

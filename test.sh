@@ -101,12 +101,14 @@ SMALL_SAMPLES=(
     SmallConsoleError
     SmallLayouts
     SmallUnaligned
+    SmallTypeShapes
 )
 SAMPLES=(
     Tiny
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts
@@ -133,6 +135,7 @@ SAMPLES=(
     Kernels
     Strings
     StringFuzz
+    WebEncode
     QuizStep1
     QuizStep2
     QuizStep3
@@ -192,6 +195,7 @@ SAMPLES=(
     XDocuments
     XmlDocuments
     XmlSerialization
+    KanbanRules
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
@@ -220,6 +224,7 @@ DOS_SAMPLES=(
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts
@@ -807,7 +812,8 @@ run_all() {
 
     # Leaks' report names where each leak was made: first, the program's
     # method that called Arena.Create, AllocateObjectsHere, NativeMemory.Alloc
-    # or Marshal.AllocHGlobal (name-trace leaves the library's frames out).
+    # or Marshal.AllocHGlobal (name-trace leaves the library's frames out);
+    # the growth watch's, the method whose scope's end restored the arena.
     if [[ " ${samples[*]} " == *" Leaks "* ]] && [ -n "$symbols" ]; then
         local leaks_symbols=${symbols/Guards/Leaks}
         status=0
@@ -818,10 +824,11 @@ run_all() {
             && [[ "$out" == *"arenas never destroyed (\"request\"), made at:"$'\n'"   at Leaks_LeaksSample_Program__HandleRequest +0x"* ]] \
             && [[ "$out" == *"object scopes never disposed, opened at:"$'\n'"   at Leaks_LeaksSample_Program__OpenAndForget +0x"* ]] \
             && [[ "$out" == *"(160 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Parse +0x"* ]] \
-            && [[ "$out" == *"(48 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Interop +0x"* ]]; then
+            && [[ "$out" == *"(48 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Interop +0x"* ]] \
+            && [[ "$out" == *"Restores, restored at:"$'\n'"   at Leaks_LeaksSample_Program__Grow +0x"* ]]; then
             echo "ok   Leaks names where each leak was made"
         else
-            echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse and Interop (exit code $status)"
+            echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse, Interop and Grow (exit code $status)"
             echo "$out" | tail -12 | sed 's/^/       /'
             failures=$((failures + 1))
         fi
@@ -1114,14 +1121,15 @@ run_all() {
     # method busy past Fiber.WatchdogMilliseconds must end the program with a
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay hasn't finished")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread" "thread-call-in-scope|a Task.RunOnThread call hasn't finished" "thread-target-in-scope|a Task.RunOnThread call hasn't finished" "file-in-scope|an async file operation hasn't finished") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
             status=0
             out=$("${run[@]}" Tasks "$arg" < /dev/null 2>&1) || status=$?
+            rm -f TASKSX.TMP # file-in-scope's, left by the stop
             if [ "$status" = 0 ] || [[ "$out" != *"$message"* ]]; then
                 echo "FAIL Tasks $arg: not stopped with the message (exit code $status)"
                 echo "$out" | tail -3 | sed 's/^/       /'
@@ -1251,8 +1259,8 @@ test_wasm() {
     fi
 }
 
-# <zero-counter>: a module for a page (WEB_SAMPLES in build.sh), not a
-# program, so it isn't in SAMPLES. tests/web-counter.mjs loads it through
+# <zero-counter> and the Kanban page: modules for a page (WEB_SAMPLES and
+# web/<Name>/ in build.sh), not programs, so they aren't in SAMPLES. tests/web-counter.mjs loads it through
 # web/zero-dom.js with a fake DOM and clicks its buttons.
 test_web_component() {
     local out status=0
@@ -1268,6 +1276,20 @@ test_web_component() {
         failures=$((failures + 1))
     else
         echo "ok   ZeroCounter (its own checks)"
+    fi
+    # The Kanban page (web/Kanban): its module through board.js, as the page
+    # calls it; build.sh leaves both in bin/wasm/Kanban/.
+    status=0
+    if ! ./build.sh --wasm Kanban > /dev/null; then
+        echo "FAIL Kanban: didn't build"; failures=$((failures + 1)); return
+    fi
+    out=$(node tests/web-kanban.mjs bin/wasm/Kanban 2>&1) || status=$?
+    if [ "$status" != 0 ] || [[ "$out" != *"All checks passed."* ]]; then
+        echo "FAIL Kanban: exit code $status"
+        echo "$out" | grep -v '^ok' | tail -8 | sed 's/^/       /'
+        failures=$((failures + 1))
+    else
+        echo "ok   Kanban (its own checks)"
     fi
 }
 

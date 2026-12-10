@@ -124,7 +124,9 @@ string only = Environment.GetEnvironmentVariable("PROVE_ONLY");
 int failures = 0, ran = 0;
 var probe = new Proof(world, 64);
 var widths = (Environment.GetEnvironmentVariable("PROVE_WIDTHS") ?? "32,64").Split(',').Select(int.Parse).ToArray();
-var done = new List<(string Name, int Width, string Key, bool MustFail, string Reason, bool Refuted, string Result, SortedSet<string> Relies, long Ms)>();
+// Methods by MethodRef (assembly and handle), not by name: two assemblies
+// may define one helper's name, and a proof of one isn't of the other.
+var done = new List<(string Name, int Width, MethodRef Ref, bool MustFail, string Reason, bool Refuted, string Result, HashSet<MethodRef> Relies, long Ms)>();
 void Prove(Module m, MethodDefinitionHandle h, int width)
 {
     bool mustFail = m.Attribute(h, "ProveFailsAttribute", out string reason);
@@ -143,7 +145,7 @@ void Prove(Module m, MethodDefinitionHandle h, int width)
         result = "skipped: " + e.Message;
     }
     string name = m.R.GetString(m.R.GetMethodDefinition(h).Name);
-    done.Add((name, width, world.Resolve(m, h).Def.Key, mustFail, reason, proof.Refuted, result, proof.Relies, sw.ElapsedMilliseconds));
+    done.Add((name, width, world.Resolve(m, h).Def, mustFail, reason, proof.Refuted, result, proof.Relies, sw.ElapsedMilliseconds));
 }
 foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 {
@@ -160,13 +162,9 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 // The contracts the proofs relied on are proved too, wherever they are
 // (zerocore's own), also when PROVE_ONLY left them out.
 for (int i = 0; i < done.Count; i++)
-    foreach (string key in done[i].Relies)
-        if (!done.Any(o => o.Key == key && o.Width == done[i].Width))
-        {
-            var (m, h) = modules.SelectMany(mm => mm.R.MethodDefinitions.Select(hh => (mm, hh)))
-                .First(x => world.Resolve(x.mm, x.hh).Def?.Key == key);
-            Prove(m, h, done[i].Width);
-        }
+    foreach (MethodRef r in done[i].Relies.ToList())
+        if (!done.Any(o => o.Ref == r && o.Width == done[i].Width))
+            Prove(r.M, r.H, done[i].Width);
 // A proof that called a method with a contract took that contract on
 // trust: it holds only if the method keeps it. A method whose contract
 // failed or was skipped makes everything that relied on it unproved,
@@ -181,11 +179,11 @@ for (bool changed = true; changed;)
             continue;
         // Proved only for spans up to some length is not proved: a caller
         // may pass a longer one.
-        int b = done.FindIndex(o => o.Width == d.Width && o.Result != "proved" && d.Relies.Contains(o.Key));
+        int b = done.FindIndex(o => o.Width == d.Width && o.Result != "proved" && d.Relies.Contains(o.Ref));
         if (b < 0)
             continue;
         var broken = done[b];
-        done[i] = d with { Result = $"relies on the contract of {broken.Key[..broken.Key.IndexOf('(')]}, which is {(broken.Result.StartsWith("proved") ? broken.Result : "not proved")}" };
+        done[i] = d with { Result = $"relies on the contract of {broken.Ref.Key[..broken.Ref.Key.IndexOf('(')]}, which is {(broken.Result.StartsWith("proved") ? broken.Result : "not proved")}" };
         changed = true;
     }
 }
@@ -203,7 +201,7 @@ foreach (var d in done)
         : d.Result.StartsWith("proved");
     string result = d.Result;
     if (result.StartsWith("proved") && d.Relies.Count > 0)
-        result += " (with the contracts of " + string.Join(", ", d.Relies.Select(k => k[..k.IndexOf('(')])) + ")";
+        result += " (with the contracts of " + string.Join(", ", d.Relies.Select(r => r.Key[..r.Key.IndexOf('(')]).Order()) + ")";
     if (d.MustFail)
         result = ok ? "fails, as it must: " + result : "should fail but " + result;
     if (!ok)
@@ -1253,6 +1251,9 @@ sealed class Proof(World world, int nativeWidth)
                     pushes = code == ILOpCode.Newobj || callee.Sig.ReturnType != "Void" ? 1 : 0;
                     if (callee.Key.StartsWith(ContractType, StringComparison.Ordinal))
                         contract = Short(callee.Key)[ContractType.Length..];
+                    // Prove.Assume is an Assume: on the way in only.
+                    else if (callee.Key.StartsWith("Prove::Assume(", StringComparison.Ordinal))
+                        contract = "Assume";
                     // A call as a statement (nothing returned, or the value
                     // dropped) is one; a call inside a contract's expression
                     // is taken as reading only, as contract expressions must.
@@ -1321,12 +1322,12 @@ sealed class Proof(World world, int nativeWidth)
                     il.Offset += OperandSize(code);
             }
             // The parts: each statement, from the end of the one before.
-            var bounds = new List<(int From, int To)>();
+            var bounds = new List<(int From, int To, string Contract)>();
             int at0 = 0;
             foreach (var x in ins)
                 if (x.Contract is "Requires" or "Ensures" or "EndContractBlock" or "Assert" or "Assume")
                 {
-                    bounds.Add((at0, x.End));
+                    bounds.Add((at0, x.End, x.Contract));
                     at0 = x.End;
                 }
             foreach (var (at, l) in stores.Where(st => st.At < blockEnd))
@@ -1334,6 +1335,13 @@ sealed class Proof(World world, int nativeWidth)
                 var part = bounds.FirstOrDefault(b => at >= b.From && at < b.To);
                 if (reads.Any(rd => rd.Local == l && (rd.At < part.From || rd.At >= part.To)))
                     problem ??= $"a contract block that sets local {l} for code outside its statement (IL_{at:x4})";
+                // An Ensures part runs after the body only: a local set in it
+                // (`int before = a.Balance;` just before the Ensures, in IL
+                // one part) would be set from the memory the body left, not
+                // the memory it was meant to keep. Contract.OldValue keeps
+                // that one.
+                else if (part.Contract == "Ensures")
+                    problem ??= $"a contract block that sets local {l} beside an Ensures, where it would be set after the body (IL_{at:x4}): use Contract.OldValue";
             }
         }
         // Each statement of the block ends with a call to Contract: the
@@ -1515,7 +1523,7 @@ sealed class Proof(World world, int nativeWidth)
     }
 
     // The methods whose contracts a proof took on trust (it called them).
-    public readonly SortedSet<string> Relies = new();
+    public readonly HashSet<MethodRef> Relies = new();
 
     // The text of a string literal the IL pushed (a contract's expression
     // or message), or null.
@@ -1728,6 +1736,10 @@ sealed class Proof(World world, int nativeWidth)
     // aren't the target's. `type` is the access's struct, null for a number.
     void OneField(RefV at, int bytes, string type)
     {
+        // A struct out of raw memory: read with the layout here, which no
+        // target has.
+        if (type is not null && !_regions[at.Mem].Logical)
+            throw new Unsupported($"a {type} in raw memory, laid out here as no target does");
         Layout l = _regions[at.Mem].Fields;
         if (l is null)
             return;
@@ -2189,7 +2201,7 @@ sealed class Proof(World world, int nativeWidth)
                 // Its contract, not its body (that is proved on its own): the
                 // block before (Requires), the memory it may change, the
                 // block after (Ensures).
-                Relies.Add(callee.Def.Key);
+                Relies.Add(callee.Def);
                 // Its proof took `this` as never null; a `call` (not callvirt)
                 // doesn't check, so this caller must.
                 if (callee.HasThis && cargs[0].Null is Cond thisNull && thisNull.K != false)
@@ -2633,6 +2645,10 @@ sealed class Proof(World world, int nativeWidth)
                     Push(_s.Resize(bits, slot.StackWidth, slot.Signed));
                     Next(); return;
                 }
+                // A field of raw memory (an array or span read as a struct):
+                // its layout here has no padding, the target's has.
+                if (!_regions[at.Mem].Logical)
+                    throw new Unsupported($"a field of {l.Type} in raw memory, laid out here as no target does");
                 var field = new RefV(at.Mem, _s.Binary("bvadd", at.Offset, Smt.Const((ulong)offset, 64)));
                 if (code == ILOpCode.Ldflda)
                     Push(new("ref", 0, null, Ref: field));

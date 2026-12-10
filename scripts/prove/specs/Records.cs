@@ -260,6 +260,16 @@ static class ContractSides
         a.Balance = 0;
     }
 
+    // Prove.Assume in the contract block is an Assume: on the way in only.
+    [ProveFails("breaks its Ensures")]
+    static void DrainProveAssume(Account a)
+    {
+        Contract.Requires(a != null);
+        Prove.Assume(a.Balance > 0);
+        Contract.Ensures(a.Balance > 0);
+        a.Balance = 0;
+    }
+
     // Add's proof takes `this` as never null, so its caller must show it.
     [ProveFails("calls Add of null")]
     static void AddToMaybeNull(Meter m) => m.Add(1);

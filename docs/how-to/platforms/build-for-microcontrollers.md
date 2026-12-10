@@ -215,8 +215,10 @@ warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
 ```
 
 A method marked `[NoAlloc]` or `[NoLock]` gets the same check, in C# and F#: mark the helpers a
-handler calls. The check runs in Pico 2 and Uno R4 builds, the ones with interrupts, and in
-libraries, whatever they target, so a library's marked methods are checked where it is built.
+handler calls. The check runs in every build but .NET's, against what the library does on that
+target (on Linux, `lock` waits on a pthread mutex; on a Pico 2, on interrupts held off), and in
+libraries against every target at once, so a library's marked methods are checked where it is
+built.
 Calls the check can't follow (a delegate, an interface method, another library's code) are
 reported as such. It doesn't see shared state: printing a
 literal or an interpolated string allocates nothing, but if the main program was in the middle of

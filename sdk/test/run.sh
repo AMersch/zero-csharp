@@ -4390,6 +4390,7 @@ FSHARP_DOC_SAMPLES=(
     Faults
     Fibers
     SmallConsoleError
+    WebEncode
 )
 test_fsharp_doc_samples() {
     local name="F# doc samples" s dir input out expected code

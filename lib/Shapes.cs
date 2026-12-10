@@ -303,7 +303,7 @@ public static class Shape
         {
             if (value == 0)
                 value = 0;
-            else if (value != value)
+            else if (double.IsNaN(value))
                 value = double.NaN;
             Add(BitConverter.DoubleToInt64Bits(value));
         }

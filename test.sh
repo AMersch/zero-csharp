@@ -134,6 +134,7 @@ SAMPLES=(
     Kernels
     Strings
     StringFuzz
+    WebEncode
     QuizStep1
     QuizStep2
     QuizStep3

@@ -124,24 +124,18 @@ namespace System
         public ArgumentException(string message, string paramName)
             : base(paramName == null ? message : message + " (Parameter '" + paramName + "')")
         {
-            _paramName = paramName;
         }
 
-        // A message already made, with the parameter it names.
-        internal ArgumentException(string fullMessage, string paramName, bool _) : base(fullMessage)
-        {
-            _paramName = paramName;
-        }
-
-        private readonly string _paramName;
-
-        // Without a name given, the one its message names: zerocore's own
-        // checks (ThrowHelpers.Fail) put it only there. Read only when asked,
-        // so a program that never asks doesn't carry the reading (2.4 KB on
-        // the C64). Unlike .NET, an exception made with no name and a message
-        // that ends in " (Parameter 'x')" answers x: telling Fail's apart
-        // grew every program that catches by 200-500 bytes on the C64.
-        public virtual string ParamName => _paramName ?? NameInMessage(Message);
+        // The name its message ends its first line with, as every one made
+        // with a name does (" (Parameter 'x')"), and zerocore's own checks
+        // (ThrowHelpers.Fail) too. Read only when asked, not kept in a field:
+        // a program that never asks doesn't carry the reading (2.4 KB on the
+        // C64), and the constructors stay as small as they were (storing the
+        // name cost SmallCatches 75 bytes of C64 code, past its heap margin).
+        // Unlike .NET, an exception made with no name and a message that
+        // ends in " (Parameter 'x')" answers x; and a message of its own
+        // with that mark before the real one answers that name.
+        public virtual string ParamName => NameInMessage(Message);
 
         // Names read from messages, each made once where nothing frees it:
         // the exception can outlive the scope ParamName is read in, and a
@@ -205,8 +199,6 @@ namespace System
         public ArgumentNullException() : base("Value cannot be null.") { }
         public ArgumentNullException(string paramName) : base("Value cannot be null.", paramName) { }
         public ArgumentNullException(string paramName, string message) : base(message, paramName) { }
-        // For Catch's Fail: the message only, its name read from it if asked.
-        internal ArgumentNullException(string message, bool _) : base(message) { }
 
         public static void ThrowIfNull(object argument, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(argument))] string paramName = null)
         {
@@ -261,13 +253,11 @@ namespace System
         public ArgumentOutOfRangeException() : base("Specified argument was out of the range of valid values.") { }
         public ArgumentOutOfRangeException(string paramName) : base("Specified argument was out of the range of valid values.", paramName) { }
         public ArgumentOutOfRangeException(string paramName, string message) : base(message, paramName) { }
-        // For Catch's Fail: the message only, its name read from it if asked.
-        internal ArgumentOutOfRangeException(string message, bool _) : base(message) { }
 
         // .NET's message with the value that was out of range on a line of its own.
         public ArgumentOutOfRangeException(string paramName, object actualValue, string message)
             : base((paramName == null ? message : message + " (Parameter '" + paramName + "')")
-                + (actualValue == null ? "" : "\nActual value was " + actualValue.ToString() + "."), paramName, false)
+                + (actualValue == null ? "" : "\nActual value was " + actualValue.ToString() + "."))
         {
             _actualValue = actualValue;
         }

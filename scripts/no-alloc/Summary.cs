@@ -15,7 +15,10 @@
 // arrays as their element code in hex and the type, generic instances as
 // <type args>, anything else as its element code. flags: A allocates,
 // W may wait, U can't be seen through a callvirt, S a struct's member
-// (newobj of its constructor allocates nothing), - none.
+// (newobj of its constructor allocates nothing), - none. Then, comma
+// separated, the static members it calls on a type parameter, here or in
+// what it calls (FromRaw): the SDK follows a program's own type
+// argument's implementation of each.
 
 using System.Reflection;
 using System.Reflection.Metadata;
@@ -26,6 +29,24 @@ sealed partial class NoAlloc
     public List<string> Summary()
     {
         Analyze();
+        // The type parameter members each method reaches.
+        var members = new Dictionary<MethodRef, HashSet<string>>();
+        foreach (var (at, d) in _direct)
+            if (d.TypeParameterMembers is not null)
+                members[at] = new HashSet<string>(d.TypeParameterMembers, StringComparer.Ordinal);
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            foreach (var (at, d) in _direct)
+                foreach (MethodRef c in d.Callees.Concat(d.ThrowCallees))
+                    if (!c.Equals(at) && members.TryGetValue(c, out HashSet<string> theirs))
+                    {
+                        if (!members.TryGetValue(at, out HashSet<string> mine))
+                            members[at] = mine = new HashSet<string>(StringComparer.Ordinal);
+                        foreach (string name in theirs)
+                            changed |= mine.Add(name);
+                    }
+        }
         var lines = new List<string>();
         foreach (Module m in _world.Modules)
             foreach (TypeDefinitionHandle th in m.Reader.TypeDefinitions)
@@ -51,7 +72,8 @@ sealed partial class NoAlloc
                         type + "::" + m.Reader.GetString(method.Name) + Shape(m.Reader, method.Signature),
                         flags.Length == 0 ? "-" : flags,
                         allocates ? Chain(_allocates, at) : "",
-                        waits ? Chain(_waits, at) : ""));
+                        waits ? Chain(_waits, at) : "",
+                        members.TryGetValue(at, out HashSet<string> reached) ? string.Join(',', reached.Order(StringComparer.Ordinal)) : ""));
                 }
             }
         lines.Sort(StringComparer.Ordinal);

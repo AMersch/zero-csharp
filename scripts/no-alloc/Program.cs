@@ -58,7 +58,7 @@ if (args[0] == "--summary")
 {
     var summaryWorld = new World(args.Skip(2).Select(path => new Module(path)).ToList());
     summaryWorld.ComputeSummaries();
-    List<string> lines = new NoAlloc(summaryWorld, strictThrows: false).Summary();
+    List<string> lines = new NoAlloc(summaryWorld, strictThrows: false, closedWorld: false).Summary();
     File.WriteAllLines(args[1], lines);
     Console.WriteLine($"{lines.Count} methods, {lines.Count(l => l.Split('\t')[1] != "-")} that allocate, wait or can't be seen: {args[1]}");
     return 0;
@@ -137,6 +137,9 @@ sealed partial class NoAlloc
     {
         public string Alloc, Wait, Unseen, ThrowUnseen, ThrowAlloc;
         public List<MethodRef> Callees = new(), ThrowCallees = new();
+        // For the SDK's summary: static members called on a type parameter
+        // (FromRaw), which a program's own type argument implements.
+        public HashSet<string> TypeParameterMembers;
     }
     // Per method and kind: why (a direct reason, or the callee that does it).
     readonly Dictionary<MethodRef, (string Why, MethodRef? Via)> _allocates = new(), _waits = new();
@@ -169,10 +172,17 @@ sealed partial class NoAlloc
     // which would make nearly every method of lib/ "may wait".
     readonly bool _strictThrows;
 
-    public NoAlloc(World world, bool strictThrows = true)
+    // Whether every type a type parameter can be is in the analyzed
+    // assemblies: true when checking zerocore and lib/ themselves; not for
+    // the SDK's summary, where a program's own type can be the type
+    // argument, with implementations of its own.
+    readonly bool _closedWorld;
+
+    public NoAlloc(World world, bool strictThrows = true, bool closedWorld = true)
     {
         _world = world;
         _strictThrows = strictThrows;
+        _closedWorld = closedWorld;
     }
 
     void Analyze()
@@ -263,13 +273,14 @@ sealed partial class NoAlloc
                 {
                     if (il[n].Op != 0xFE06) // ldftn
                         continue;
-                    EntityHandle target = MetadataTokens.EntityHandle(il[n].Token);
-                    if (target.Kind != HandleKind.MethodDefinition)
-                        continue;
+                    // The handler may be another analyzed assembly's (a
+                    // MemberRef): resolved as a call to it would be.
+                    List<MethodRef> targets = m.ResolveCallee(il[n].Token).Targets;
                     for (int k = n + 1; k < il.Length && k <= n + 4; k++)
                         if (il[k].Op is 0x28 or 0x6F && m.ResolveCallee(il[k].Token).Name is "Interrupts::Attach" or "Board::StartTicks")
                         {
-                            Add(new MethodRef(m, (MethodDefinitionHandle)target), true, true);
+                            foreach (MethodRef target in targets)
+                                Add(target, true, true);
                             break;
                         }
                 }
@@ -388,11 +399,20 @@ sealed partial class NoAlloc
             if (m.DirectReason(i.Op, callee, constrained) is { } why)
             {
                 // A type parameter's static interface member (a register's
-                // FromRaw): one of the analyzed assemblies' implementations,
-                // as a handler there only uses their types.
-                List<MethodRef> implementations = constrained != 0 && m.IsGenericParameter(constrained) ? Implementations(callee) : null;
+                // FromRaw): one of the analyzed assemblies' implementations.
+                // In the SDK's summary, a program's own type can be the type
+                // argument too: the member's name goes in the summary, and
+                // the SDK follows the program's implementation.
+                bool onTypeParameter = constrained != 0 && m.IsGenericParameter(constrained);
+                List<MethodRef> implementations = onTypeParameter ? Implementations(callee) : null;
+                if (onTypeParameter && !_closedWorld)
+                    (d.TypeParameterMembers ??= new()).Add(callee.Name[(callee.Name.LastIndexOf("::", StringComparison.Ordinal) + 2)..]);
                 if (implementations is { Count: > 0 })
                     callees.AddRange(implementations);
+                else if (onTypeParameter && !_closedWorld)
+                {
+                    // the program's own implementation: the SDK's to follow
+                }
                 else if (throwPath)
                     d.ThrowUnseen ??= "calls " + why + ", code the check can't see";
                 else

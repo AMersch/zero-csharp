@@ -20,7 +20,7 @@
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 
-enum VKind : byte { Plain, Shared, LocalAddress, Obj, Fn, Delegate, Task }
+enum VKind : byte { Plain, Shared, LocalAddress, Obj, Fn, Delegate, Task, Unknown }
 
 // What a stack slot or local holds. Shared: reached from what the threads
 // share (Key: how, for reports). Obj: an object or struct the method can
@@ -32,6 +32,9 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
 {
     public static readonly V Plain = new(VKind.Plain);
 
+    // Values only go up: Plain (or an object) -> a delegate or task ->
+    // Unknown -> Shared, so a loop's states settle. Unknown is two values
+    // that differ, and is used as Plain is.
     public static V Join(V a, V b)
     {
         if (a == b)
@@ -40,13 +43,22 @@ readonly record struct V(VKind Kind, string Key = null, int Local = -1, int Toke
             return a;
         if (b.Kind == VKind.Shared)
             return b;
+        if (a.Kind == VKind.Unknown || b.Kind == VKind.Unknown)
+            return new V(VKind.Unknown);
         // C# caches a lambda that captures nothing in a static: the
         // delegate made on one path is the one read on the other.
         if (a.Kind == VKind.Delegate && b.Kind == VKind.Plain)
             return a;
         if (b.Kind == VKind.Delegate && a.Kind == VKind.Plain)
             return b;
-        return Plain;
+        // An async method's awaiter: the task's on the path that didn't
+        // wait, read back from the state machine's field on the one that
+        // resumed. Either way it's that task's.
+        if (a.Kind == VKind.Task && b.Kind is VKind.Plain or VKind.Obj)
+            return a;
+        if (b.Kind == VKind.Task && a.Kind is VKind.Plain or VKind.Obj)
+            return b;
+        return new V(VKind.Unknown);
     }
 }
 
@@ -59,7 +71,7 @@ sealed class FlowState : IFlowState<FlowState>
 {
     public V[] Locals;
     public List<V> Stack;
-    public int Held;               // locks held (Monitor, Lock, SemaphoreSlim, SpinLock)
+    public int Held;               // locks held (Monitor, Lock, SpinLock)
     public HashSet<Hand> Handed;   // given to a thread, not waited for
 
     public FlowState Copy() => new() { Locals = (V[])Locals.Clone(), Stack = new List<V>(Stack), Held = Held, Handed = new HashSet<Hand>(Handed) };
@@ -123,17 +135,16 @@ sealed class Capture
     // Arena: everything but these reads.
     static readonly HashSet<string> ArenaReads = new() { "IsLive", "Dump", "Save", "Equals", "GetHashCode", "ToString" };
 
-    // Only the enters that always take the lock: a TryEnter, or a Wait with
-    // a timeout (one that returns a bool), may not have it, and the check
-    // doesn't tell its branches apart.
+    // Only the enters that always take the lock: a TryEnter may not have it,
+    // and the check doesn't tell its branches apart. Not SemaphoreSlim:
+    // lib/'s is for one thread's fibers, not for threads.
     static readonly HashSet<string> LockEnters = new()
     {
-        "Monitor::Enter", "Monitor::ReliableEnter", "Lock::Enter", "Lock::EnterScope",
-        "SemaphoreSlim::Wait", "SpinLock::Enter",
+        "Monitor::Enter", "Monitor::ReliableEnter", "Lock::Enter", "Lock::EnterScope", "SpinLock::Enter",
     };
     static readonly HashSet<string> LockExits = new()
     {
-        "Monitor::Exit", "Lock::Exit", "Lock/Scope::Dispose", "SemaphoreSlim::Release", "SpinLock::Exit",
+        "Monitor::Exit", "Lock::Exit", "Lock/Scope::Dispose", "SpinLock::Exit",
     };
 
     readonly World _world;
@@ -301,8 +312,11 @@ sealed class Capture
         }
 
         // A load of a local or argument a thread was given a copy of.
+        // Not under a lock: the thread is taken to take the same one.
         void Used(FlowState s, string src)
         {
+            if (s.Held > 0)
+                return;
             foreach (Hand hand in s.Handed)
                 if (hand.Target == src)
                     Report($"uses {hand.What} after giving it to a thread (Task.RunOnThread), before waiting for that thread");
@@ -310,7 +324,7 @@ sealed class Capture
 
         void UsedField(FlowState s, V obj, string field)
         {
-            if (obj.Kind != VKind.Obj)
+            if (obj.Kind != VKind.Obj || s.Held > 0)
                 return;
             string target = "obj:" + obj.Key + "." + field;
             foreach (Hand hand in s.Handed)
@@ -370,7 +384,7 @@ sealed class Capture
                     V obj = Seen(s, Pop(s));
                     string field = FieldName(i.Token);
                     UsedField(s, obj, field);
-                    if (obj.Kind == VKind.Obj && _taskFields.TryGetValue(obj.Key + "." + field, out V task) && op == 0x7B)
+                    if (obj.Kind == VKind.Obj && _taskFields.TryGetValue(obj.Key + "." + field, out V task))
                     {
                         s.Stack.Add(task);
                         return true;
@@ -492,7 +506,7 @@ sealed class Capture
             string type = name.Contains("::") ? TypeOf(name) : "?";
             string member = name.Contains("::") ? MemberOf(name) : name;
 
-            if (LockEnters.Contains(name) && !(member == "Wait" && callee.ReturnsValue))
+            if (LockEnters.Contains(name))
                 s.Held++;
             else if (LockExits.Contains(name) && s.Held > 0)
                 s.Held--;
@@ -503,10 +517,13 @@ sealed class Capture
                 Change(s, callee, args, newobj, type, member);
 
             // What comes back.
-            bool anyShared = args.Any(a => Seen(s, a).Kind == VKind.Shared) && !_c.ReturnsData(_m, i.Token);
+            // A list or Dict made or cloned into an arena is shared only if
+            // the arena is: list.Clone(own) of a shared list is the caller's.
+            int fromArg = Guarded.Contains(type) && member is "Create" or "Clone" && callee.HasThis && !newobj ? 1 : 0;
+            bool anyShared = args.Skip(fromArg).Any(a => Seen(s, a).Kind == VKind.Shared) && !_c.ReturnsData(_m, i.Token);
             V result = V.Plain;
             if (anyShared)
-                result = new V(VKind.Shared, Key: args.Select(a => Seen(s, a)).First(a => a.Kind == VKind.Shared).Key);
+                result = new V(VKind.Shared, Key: args.Skip(fromArg).Select(a => Seen(s, a)).First(a => a.Kind == VKind.Shared).Key);
             if (newobj)
             {
                 if (HandOffRun && IsDelegateCtor(callee) && args.Length == 2 && args[1].Kind == VKind.Fn)
@@ -522,19 +539,25 @@ sealed class Capture
                 s.Stack.Add(result);
                 return;
             }
-            if (HandOffRun && args.Length > 0 && args[0].Kind == VKind.Task && Waits(type, member))
+            V receiver = args.Length > 0 && callee.HasThis ? Seen(s, args[0]) : V.Plain;
+            if (HandOffRun && receiver.Kind == VKind.Task && TaskOrAwaiter(type))
             {
-                s.Handed.RemoveWhere(hand => hand.Id == args[0].Id);
-                if (member == "ConfigureAwait")
-                    result = args[0];
+                // Waiting: Wait, Result, an awaiter's GetResult. GetAwaiter
+                // and ConfigureAwait only get ready to; IsCompleted and the
+                // like only look.
+                if (member is "Wait" or "get_Result" or "GetResult")
+                    s.Handed.RemoveWhere(hand => hand.Id == receiver.Id);
+                else if (member is "GetAwaiter" or "ConfigureAwait")
+                    result = receiver;
+                foreach (V a in args.Skip(1))
+                    Lose(s, a);
             }
             else if (HandOffRun)
             {
                 // A task given to anything else (WaitAll, WhenAll, a list):
                 // the check loses it, so it stops reporting its uses.
                 foreach (V a in args)
-                    if (a.Kind == VKind.Task)
-                        s.Handed.RemoveWhere(hand => hand.Id == a.Id);
+                    Lose(s, Seen(s, a));
             }
             if (callee.ReturnsValue)
             {
@@ -544,8 +567,8 @@ sealed class Capture
             }
         }
 
-        static bool Waits(string type, string member) => type is "Task" or "Task`1" or "ValueTask" or "ValueTask`1"
-            && member is "Wait" or "get_Result" or "GetAwaiter" or "ConfigureAwait";
+        static bool TaskOrAwaiter(string type) => type is "Task" or "Task`1" or "ValueTask" or "ValueTask`1"
+            || type.Contains("Awaiter", StringComparison.Ordinal) || type.Contains("Awaitable", StringComparison.Ordinal);
 
         static bool IsDelegateCtor(Callee callee)
         {

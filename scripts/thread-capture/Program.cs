@@ -13,7 +13,9 @@
 //                           or in an F# closure's copy of a local), and the
 //                           method that started the thread uses it again,
 //                           or gives it to a second thread, before it waits
-//                           for the first (Wait, Result, await)
+//                           for the first (Wait, Result, await), not
+//                           under a lock (the thread is taken to take it
+//                           too)
 //   Parallel.For, a         the body adds to, grows, removes from, or
 //   parallel query's        allocates in one it reaches from its closure or
 //   Where or Select         its state, there or in what it calls, or from

@@ -116,7 +116,9 @@ Program.cs(79,9): warning ZERO028: Program.AddsThroughStrDict the body given to
 It follows the body into what it calls, `lib/`'s code included (above, a `StrDict` growing into its
 arena), but not through a delegate or an interface. Static fields count in the body's own code,
 not in code it calls; a `[ThreadStatic]` one is each thread's own and isn't reported. A
-`Monitor.TryEnter` doesn't count as a lock, since the check doesn't see which branch has it. Reading from every thread, and each thread writing its own
+`Monitor.TryEnter` doesn't count as a lock, since the check doesn't see which branch has it, and
+neither does `SemaphoreSlim`, which in zero mode is for one thread's fibers. A use after
+`Task.RunOnThread` under a `lock` isn't reported: the thread is taken to take the same lock. Reading from every thread, and each thread writing its own
 item in place (`list.Set(i, x)`, a span's `[i]`), is fine and isn't reported. Not on .NET.
 `<ZeroThreadCaptureCheck>false</ZeroThreadCaptureCheck>` turns the check off,
 `<NoWarn>$(NoWarn);ZERO028</NoWarn>` only the warning.

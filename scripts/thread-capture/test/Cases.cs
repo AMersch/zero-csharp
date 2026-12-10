@@ -10,6 +10,7 @@ sealed class Holder
 {
     public ArenaList<int> List;
     public object Gate = new object();
+    public SemaphoreSlim Semaphore = new SemaphoreSlim(1, 1);
 }
 
 struct AddsToList : ISeqPredicate<int>
@@ -111,7 +112,44 @@ public sealed class Cases
         return n;
     }
 
+    public static void AwaiterTakenEarly()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        var awaiter = t.GetAwaiter();
+        list.Add(2);
+        awaiter.GetResult();
+    }
+
+    public static void OnlyLooks()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        if (!t.IsCompleted)
+            list.Add(2);
+        t.Wait();
+    }
+
     // ---- RunOnThread: fine ----
+
+    public static void LockedOnBothSides()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        object gate = new object();
+        Task t = Task.RunOnThread(() => { lock (gate) list.Add(1); });
+        lock (gate)
+            list.Add(2);
+        t.Wait();
+    }
+
+    public static async Task AwaitsAfterYield()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Task t = Task.RunOnThread(() => { list.Add(1); });
+        await Task.Yield();
+        await t;
+        list.Add(2);
+    }
 
     // t is used after an await, so the state machine keeps it in a field.
     public static async Task<bool> WaitsForKeptTask()
@@ -285,7 +323,30 @@ public sealed class Cases
             A(into, i);
     }
 
+    public static void ForSemaphoreIsNoLock()
+    {
+        var holder = new Holder { List = ArenaList<int>.Create(s_arena) };
+        Parallel.For(0, 100, holder, static (h, i) =>
+        {
+            h.Semaphore.Wait();
+            h.List.Add(i);
+            h.Semaphore.Release();
+        });
+    }
+
     // ---- Parallel.For: fine ----
+
+    public static void ForClonesIntoOwn()
+    {
+        ArenaList<int> list = ArenaList<int>.Create(s_arena);
+        Parallel.For(0, 100, list, static (l, i) =>
+        {
+            Arena own = Arena.Create(4096);
+            ArenaList<int> mine = l.Clone(own);
+            mine.Add(i);
+            unsafe { own.Destroy(); } // SAFETY: nothing of it is used after.
+        });
+    }
 
     public static void ForArenaOfStateSize()
     {

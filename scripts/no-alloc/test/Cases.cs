@@ -51,6 +51,48 @@ public static class Cases
         throw new InvalidOperationException(x > 5 ? m : "small");
     }
 
+    // Fine: unboxing what was just boxed, and testing without keeping.
+    [NoAlloc] public static int Unboxes<T>(T value) where T : struct => value is int i ? i : (int)(object)value;
+    [NoAlloc] public static bool TestsOnly<T>(T value) where T : struct { bool b = value is int; return b; }
+
+    // Fine: a T that is a class (the class constraint).
+    [NoAlloc] public static bool IsNull<T>(T value) where T : class => value is null;
+
+    // Bad: this block reaches a throw and a return, so it runs on the way
+    // to a return too.
+    [NoAlloc] public static int AllocatesBeforeBranch(int x)
+    {
+        var a = new int[x];
+        if (a.Length > 3)
+            throw new InvalidOperationException();
+        return a.Length;
+    }
+
+    // Bad: a never-returning call that is a loop, not a throw.
+    [NoAlloc] public static void AllocatesBeforeLoop(int x)
+    {
+        var a = new int[x];
+        if (x > 1)
+            s_count = a.Length;
+        Spin();
+    }
+    static void Spin() { while (true) s_count++; }
+
+    // Bad: the method catches its own throw and goes on.
+    [NoAlloc] public static int AllocatesInCatchingTry(int x)
+    {
+        try
+        {
+            if (x > 0)
+                s_gate = new object();
+            throw new InvalidOperationException();
+        }
+        catch (InvalidOperationException)
+        {
+            return 1;
+        }
+    }
+
     // Allocates on its first use only: a cache, and a static constructor.
     static object s_cache;
     [AllocatesOnce] static object Cached() => s_cache ??= new object();

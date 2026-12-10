@@ -274,7 +274,9 @@ namespace System.Runtime.CompilerServices
     // A method that allocates only the first time (per program, thread or
     // type) and keeps what it made: scripts/no-alloc reports what reaches it
     // as allocating "on its first use", not on every call. A static
-    // constructor counts as one without the mark.
+    // constructor counts as one without the mark. The check takes the mark
+    // on trust, like a line of allowed.txt: nothing the method calls counts
+    // as per call, so say next to each mark where it keeps what it made.
     [AttributeUsage(AttributeTargets.Method)]
     internal sealed class AllocatesOnceAttribute : Attribute { }
 

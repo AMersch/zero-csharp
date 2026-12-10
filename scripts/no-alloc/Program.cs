@@ -209,7 +209,7 @@ sealed partial class NoAlloc
         foreach (var (root, (noAlloc, noLock)) in Roots())
         {
             string name = root.Module.MethodName(root.Handle);
-            if (noAlloc && _allocatesEach.ContainsKey(root))
+            if (noAlloc && _allocatesEach.ContainsKey(root) && !_direct[root].Once)
                 found.Add($"{name}: allocates: {Chain(_allocatesEach, root)}");
             else if (noAlloc && _allocates.ContainsKey(root))
                 found.Add($"{name}: allocates on its first use: {Chain(_allocates, root)}");
@@ -359,7 +359,10 @@ sealed partial class NoAlloc
         d.Once = isCctor || m.HasAttribute(h, "AllocatesOnceAttribute");
         TypeDefinitionHandle own = method.GetDeclaringType();
         bool[] throwPaths = Module.ThrowPaths(il, n => il[n].Op is 0x7A or 0xFE1A
-            || il[n].Op is 0x28 or 0x6F && m.ResolveCallee(il[n].Token) is { Targets.Count: > 0 } c && c.Targets.All(t => t.Module.NeverReturns(t.Handle)));
+            || il[n].Op is 0x28 or 0x6F && m.ResolveCallee(il[n].Token) is { Targets.Count: > 0 } c && c.Targets.All(t => t.Module.NeverReturns(t.Handle)),
+            m.BodyBlock(h).ExceptionRegions
+                .Where(r => r.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter)
+                .Select(r => (r.TryOffset, r.TryOffset + r.TryLength)).ToList());
         for (int n = 0; n < il.Length; n++)
         {
             Instruction i = il[n];

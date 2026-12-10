@@ -607,7 +607,8 @@ sealed partial class Module
     // it as well as the newobj. A block starts at the method's start, at a
     // branch's target, and after a branch, return, throw, leave or
     // endfinally.
-    public static bool[] ThrowPaths(Instruction[] il, Func<int, bool> endsInThrow)
+    public static bool[] ThrowPaths(Instruction[] il, Func<int, bool> endsInThrow,
+        IReadOnlyList<(int Start, int End)> caught = null)
     {
         var starts = new HashSet<int> { 0 };
         foreach (Instruction i in il)
@@ -642,10 +643,11 @@ sealed partial class Module
         // `string m = "0x" + x.ToString(); throw new IOException(m switch
         // ...)` builds its message over several blocks before the one that
         // throws. Not one that returns, leaves a finally or loops back
-        // forever: only blocks that end in a throw start it.
-        var index = new Dictionary<int, int>(il.Length);
-        for (int n = 0; n < il.Length; n++)
-            index[il[n].Offset] = n;
+        // forever. Only a throw or rethrow starts it, not a call that never
+        // returns: a method with no ret may be an endless loop, and the
+        // code before it runs every time. And not inside a try that has a
+        // catch (caught: the try ranges, end exclusive): the method may
+        // catch the throw and go on.
         var blocks = new List<(int First, int Last)>();
         for (int n = 0; n < il.Length; n++)
             if (n == 0 || starts.Contains(il[n].Offset))
@@ -655,6 +657,18 @@ sealed partial class Module
         var blockAt = new Dictionary<int, int>(blocks.Count);
         for (int b = 0; b < blocks.Count; b++)
             blockAt[il[blocks[b].First].Offset] = b;
+        var thrown = new bool[blocks.Count];
+        for (int b = 0; b < blocks.Count; b++)
+            thrown[b] = il[blocks[b].Last].Op is 0x7A or 0xFE1A;
+        bool InCatchingTry(int b)
+        {
+            if (caught is null)
+                return false;
+            foreach (var (start, end) in caught)
+                if (il[blocks[b].First].Offset < end && il[blocks[b].Last].Offset >= start)
+                    return true;
+            return false;
+        }
         List<int> Successors(int b)
         {
             Instruction last = il[blocks[b].Last];
@@ -690,13 +704,14 @@ sealed partial class Module
             changed = false;
             for (int b = 0; b < blocks.Count; b++)
             {
-                if (on[blocks[b].First])
+                if (thrown[b] || InCatchingTry(b))
                     continue;
                 List<int> next = Successors(b);
-                if (next is null || next.Count == 0 || !next.All(t => on[blocks[t].First]))
+                if (next is null || next.Count == 0 || !next.All(t => thrown[t]))
                     continue;
                 for (int k = blocks[b].First; k <= blocks[b].Last; k++)
                     on[k] = true;
+                thrown[b] = true;
                 changed = true;
             }
         }

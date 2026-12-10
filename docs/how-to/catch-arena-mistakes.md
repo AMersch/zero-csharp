@@ -480,9 +480,9 @@ leak it most often has is a smaller one: a loop that frees its work with a scope
 little outside the scope on every pass. Each pass leaves the arena a little fuller:
 
 ```text
-pass 1:  [kept|scope.......]        Restore goes back to here: 16 bytes
-pass 2:  [kept|kept|scope.......]   32 bytes
-pass 3:  [kept|kept|kept|scope....] 48 bytes, and so on for ever
+pass 1:  [scope.......|kept]             Restore goes back to 0 bytes
+pass 2:  [kept|scope.......|kept]        16 bytes
+pass 3:  [kept|kept|scope.......|kept]   32 bytes, and so on for ever
 ```
 
 While the program runs, the same Debug builds watch the level each listed arena goes back to when a
@@ -500,7 +500,8 @@ It speaks after 1024 Restores, then again after 2048, 4096 and so on, so a long 
 lines, not one per frame. Restores are counted in rounds of 64, and it is the lowest level of each
 round that must rise, round after round: with nested scopes in the loop, each pass goes back to an
 inner level and then to the outer one, so the level falls on every pass even when it leaks. An
-arena that is `Reset`, or always goes back to the same level, never gets a line, however big it is.
+arena that always goes back to the same level never gets a line, however big it is, and neither does
+one that is `Reset` at least once every 64 Restores (a `Reset` counts as a Restore to 0).
 
 It can't tell a leak from results kept on purpose. A loop that reads a big file line by line, with
 a scope for each line's work and each line's result added to a list in the same arena, rises the

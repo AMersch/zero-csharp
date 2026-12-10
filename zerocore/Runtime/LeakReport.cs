@@ -456,8 +456,12 @@ namespace System.Runtime
             Text(" bytes over "u8);
             Number((ulong)rounds * Round);
             Text(" Restores, restored at:\n"u8);
-            void** frames = stackalloc void*[Depth];
-            int count = Platform.ZeroFrameWalk(frames, Depth);
+            // More frames than a listed place keeps: in a Debug build the
+            // library's own (Restored, Restore, a scope's Dispose and the
+            // import stub) take most of 8, before the program's.
+            const int Frames = 16;
+            void** frames = stackalloc void*[Frames];
+            int count = Platform.ZeroFrameWalk(frames, Frames);
             Environment.WriteFrames(frames, count < 0 ? 0 : count, true);
 #endif
         }

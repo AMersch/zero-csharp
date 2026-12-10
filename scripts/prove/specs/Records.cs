@@ -206,6 +206,13 @@ static class Objects
     }
 }
 
+// Its constructor's proof starts from the object new made: fields zero.
+sealed class Fresh
+{
+    public int X;
+    public Fresh() { Contract.Ensures(X == 0); }
+}
+
 sealed class Meter
 {
     public int Count;
@@ -309,6 +316,9 @@ static class ContractSides
         string s = c ? "abc" : null;
         return s is null || s.Length == 3;
     }
+
+    [Prove]
+    static bool NewIsZero() => new Fresh().X == 0;
 
     // A null test on one of two arrays.
     [Prove]

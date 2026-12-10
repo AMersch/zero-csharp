@@ -856,6 +856,11 @@ sealed class Proof(World world, int nativeWidth)
                 Layout l = LayoutOf(slot.Type);
                 _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true, Logical: true, Fields: l));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
+                // A class's constructor runs on the object new just made: its
+                // fields zero. (A call to it but through newobj is refused.)
+                if (instance && i == 0 && !l.IsValueType && m.R.GetString(md.Name) == ".ctor")
+                    for (int k = 0; k < l.Size; k++)
+                        _s.Defs.Append($"(assert (= ({name}_mem (_ bv{k} 64)) #x00))\n");
                 // Two inputs that could be one object (the caller passes it
                 // twice) would need memory shared between them: not modeled.
                 foreach (var (other, otherType) in _objectTypes)
@@ -1292,7 +1297,9 @@ sealed class Proof(World world, int nativeWidth)
                     or >= ILOpCode.Stind_ref and <= ILOpCode.Stind_r8 or ILOpCode.Stind_i
                     or >= ILOpCode.Stelem_i and <= ILOpCode.Stelem_ref or ILOpCode.Stelem)
                     problem ??= $"a contract block with a statement that writes memory ({code} at IL_{start:x4})";
-                if (code is ILOpCode.Throw or ILOpCode.Rethrow)
+                // A throw, or a value dropped (`_ = 1 / D;`), beside an Ensures
+                // is checked below.
+                if (code is ILOpCode.Throw or ILOpCode.Rethrow or ILOpCode.Pop)
                     throws.Add(start);
                 ins.Add((start, il.Offset, pops, pushes, contract, targets));
             }
@@ -1377,13 +1384,14 @@ sealed class Proof(World world, int nativeWidth)
                 foreach (int t in x.Targets)
                     if (PartOf(t) != PartOf(x.Start))
                         problem ??= $"a contract block with a branch from one statement into another (IL_{x.Start:x4} to IL_{t:x4})";
-            // A throw beside an Ensures would be skipped on entry, where it
-            // speaks, and run after the body, where it doesn't.
+            // A throw, or a value computed and dropped, beside an Ensures
+            // would be skipped on entry, where it speaks (a division by a
+            // zero D), and run after the body, where it doesn't.
             var kinds = ins.Where(x => x.Contract is "Requires" or "Ensures" or "EndContractBlock" or "Assert" or "Assume")
                 .Select(x => x.Contract).ToList();
             foreach (int at in throws)
                 if (PartOf(at) < kinds.Count && kinds[PartOf(at)] == "Ensures")
-                    problem ??= $"a contract block with a throw beside an Ensures (IL_{at:x4})";
+                    problem ??= $"a contract block with a throw or a dropped value beside an Ensures, run after the body only (IL_{at:x4})";
         }
         // Each statement of the block ends with a call to Contract: the
         // part since the one before is that call's argument.
@@ -2664,6 +2672,11 @@ sealed class Proof(World world, int nativeWidth)
                     throw new Unsupported("a member of a generic type: " + Short(key));
                 if (code == ILOpCode.Callvirt && Overridable(callee.Def))
                     throw new Unsupported("a virtual call to " + Short(key));
+                // A class constructor's proof took its object as new, fields
+                // zero; a base or chained call runs it on one that may not be.
+                if (code == ILOpCode.Call && callee.Def.Key.Contains("::.ctor(", StringComparison.Ordinal)
+                    && Contracts(callee.Def).Has && !LayoutOf(key[..key.IndexOf("::", StringComparison.Ordinal)]).IsValueType)
+                    throw new Unsupported($"a call to the constructor {Short(key)}, whose proof takes its object as new");
                 var cargs = PopArgs(callee, methodArgs, callee.HasThis ? 1 : 0);
                 if (callee.HasThis)
                 {

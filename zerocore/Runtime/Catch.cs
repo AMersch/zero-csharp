@@ -93,23 +93,14 @@ namespace System.Runtime
         [RuntimeImport("*", "ZeroCatchJump"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ZeroCatchJump(void* saved);
 
-#if WASM && INTERRUPTS
-        // Whether ZeroCatchJump would jump to the mark from here: it was made
-        // in the interrupt being handled, or with none (arm/bare-metal.c).
-        [DllImport("*"), SuppressGCTransition]
-        private static extern int ZeroCatchReachable(void* saved);
-#endif
-
-        // Whether this is a fault's or an interrupt's handler, which a throw
-        // must not leave: on a microcontroller, an interrupt with no mark of
-        // its own; elsewhere, a fault's signal handler (Faults.InHandler).
+        // Whether this is a fault's or an interrupt's handler, which a failed
+        // check must not malloc in: on a microcontroller any interrupt, even
+        // one inside a Catch.Run of its own (it may have stopped malloc);
+        // elsewhere, a fault's signal handler (Faults.InHandler).
         private static bool InHandler()
         {
 #if WASM && INTERRUPTS
-            if (Platform.zero_in_interrupt() == 0)
-                return false;
-            CatchFrame* frame = t_innermost;
-            return frame == null || ZeroCatchReachable(frame->Saved) == 0;
+            return Platform.zero_in_interrupt() != 0;
 #elif WASM
             return false;
 #else

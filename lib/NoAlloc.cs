@@ -11,11 +11,12 @@ using System;
 /// build time for the Pico 2, the Uno R4 and libraries (warning ZERO027).
 /// Interrupt handlers (Interrupts.Attach, Board.StartTicks, Pin.OnChange)
 /// are checked as if marked with this and [NoLock].
-/// A failed bounds or null check isn't counted: in an interrupt handler or
-/// a fault's (SIGSEGV, SIGBUS, SIGFPE; Windows' access violations) it ends
-/// the program without making its exception. In any other signal handler
-/// (a SIGINT one the program sets itself) it still makes the exception, and
-/// the check doesn't say so: keep such a handler's checks from failing.
+/// A failed bounds or null check isn't counted. In an interrupt handler,
+/// and in zerocore's and Arena.GuardPages' fault handlers (SIGSEGV, SIGBUS,
+/// SIGFPE; Windows' access violations), it ends the program without making
+/// its exception. Anywhere else, a program's own signal handler or a method
+/// called outside any handler, it makes the exception as usual, and the
+/// check doesn't say so: keep a signal handler's checks from failing.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class NoAllocAttribute : Attribute { }

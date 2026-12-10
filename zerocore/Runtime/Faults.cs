@@ -414,26 +414,9 @@ namespace System.Runtime
         private const int SegmentationFault = 11, ArithmeticFault = 8;
         private static int s_busSignal;
 
-        [DllImport("*"), SuppressGCTransition]
-        private static extern int pthread_sigmask(int how, void* set, void* previous);
-
         // For CatchFrames.Fail: whether this thread is inside a fault's
-        // signal handler (OnSignal, lib/ArenaGuard.cs's OnFault, or another
-        // library's). The system blocks the signal while its handler runs,
-        // and nothing else in a program blocks these three. Reads no thread
-        // static: the first read on a thread would calloc its storage.
-        internal static bool InHandler()
-        {
-            bool mac = Platform.ZeroSystem() == OperatingSystem.MacOS;
-            // A sigset_t, more than any system's (glibc's, 128 bytes); bit
-            // n - 1 for signal n in the first word on each of them.
-            // SIG_BLOCK (0 on Linux, 1 on macOS) with no set: only reads.
-            uint* mask = stackalloc uint[32];
-            if (pthread_sigmask(mac ? 1 : 0, null, mask) != 0)
-                return false;
-            uint faults = 1u << (SegmentationFault - 1) | 1u << (ArithmeticFault - 1) | 1u << ((mac ? 10 : 7) - 1);
-            return (*mask & faults) != 0;
-        }
+        // signal handler (SignalChain.InHandler).
+        internal static bool InHandler() => SignalChain.InHandler();
 
         // The actions there were before, 256 bytes for each of the three
         // signals (more than any system's struct sigaction): from calloc.
@@ -518,8 +501,10 @@ namespace System.Runtime
         [UnmanagedCallersOnly, NoAlloc, NoLock]
         private static void OnSignal(int signal, byte* information, byte* context)
         {
+            SignalChain.EnterHandler();
             if (!Take(signal, information, context))
                 PassOn(signal, information, context);
+            SignalChain.LeaveHandler();
         }
 
         // Whether the fault was this code's, and the thread made to throw.

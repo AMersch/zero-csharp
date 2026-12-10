@@ -616,15 +616,6 @@ void ZeroCatchJump(void *shadowStack, void *saved)
         longjmp(mark->buffer, 1);
 }
 
-// Whether ZeroCatchJump would jump to the mark from here: zerocore's
-// CatchFrames.Fail makes no exception in an interrupt that can't reach
-// one, where its malloc could be in the middle of the one interrupted.
-int32_t ZeroCatchReachable(void *saved)
-{
-    struct catch_mark *mark = saved;
-    return mark->exception == current_exception();
-}
-
 // ---- lib/FileSystem.cs ----------------------------------------------------
 
 // Which system this is: 8 for Arm and 12 for RISC-V microcontrollers.

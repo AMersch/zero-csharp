@@ -164,10 +164,12 @@ namespace System
             if (message == null)
                 return null;
             int end = message.Length;
-            if (!ClosesMark(message, end))
+            // Before "\nActual value was ": the last one that follows a mark
+            // (the value's own text may hold the words too).
+            while (!ClosesMark(message, end))
             {
-                end = message.LastIndexOf("\nActual value was ", StringComparison.Ordinal);
-                if (end < 0 || !ClosesMark(message, end))
+                end = end == 0 ? -1 : message.LastIndexOf("\nActual value was ", end - 1, StringComparison.Ordinal);
+                if (end < 0)
                     return null;
             }
             // The mark's last quote is at end - 3 for an empty name.

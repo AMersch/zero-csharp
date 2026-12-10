@@ -1110,7 +1110,8 @@ public static class Program
         Check(e is ArgumentOutOfRangeException { ActualValue: uint and 5 }, "string.ToCharArray compares as uint, so ActualValue is a uint");
         Check(new ArgumentNullException("items[\"')\"]").ParamName == "items[\"')\"]"
             && new ArgumentOutOfRangeException("f('x')", 3, "m").ParamName == "f('x')"
-            && new ArgumentException("m", "").ParamName == "",
+            && new ArgumentException("m", "").ParamName == ""
+            && new ArgumentOutOfRangeException("p", "\nActual value was x", "m").ParamName == "p",
             "ParamName reads a name with \"')\" in it whole, as .NET keeps it");
         bool allNames = true;
         for (int i = 0; i < 40; i++)

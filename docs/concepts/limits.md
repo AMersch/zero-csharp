@@ -47,10 +47,10 @@ With zerocore, as `build.sh` builds it:
 - **Threads**: [`Parallel.For`](../how-to/concurrency/run-in-parallel.html) runs a loop on every processor, with
   `Interlocked`, `Volatile` and [`lock`](../how-to/concurrency/run-in-parallel.html#lock-shared-data) (on any
   object, or a `System.Threading.Lock`) for shared state, and `[ThreadStatic]` fields for per-thread
-  state. [`Task.RunOnThread`](../how-to/concurrency/use-fibers.html#run-a-blocking-call-on-another-thread) runs a
+  state. [`Task.RunOnThread`](../how-to/concurrency/run-in-parallel.html#run-a-blocking-call-on-another-thread) runs a
   blocking call on another thread. There is no `Thread` class.
 - **`async` and `await`**, with `Task`, `ValueTask`, `CancellationToken` and `TimeProvider`, on
-  [fibers](../how-to/concurrency/use-fibers.html#use-async-and-await) rather than a thread pool. Sockets and files
+  [fibers](../how-to/concurrency/use-async-and-await.html) rather than a thread pool. Sockets and files
   have their async methods. A throw in an async method faults its task, and awaiting a faulted or
   canceled task throws, which ends the program unless a
   [`Catch.Run`](../how-to/errors/recover-from-errors.html#async-code) is waiting for it.
@@ -480,7 +480,7 @@ Check("IEquatable<T> struct, compared without allocating",
 ```
 
 Every primitive and `string` implements `IComparable<T>`; strings compare by character code (see
-[Coming from .NET](../from-dotnet/what-to-use-instead.html#what-compiles-but-behaves-differently)).
+[What to use instead](../from-dotnet/what-to-use-instead.html#things-that-compile-but-behave-differently)).
 Enums compare by their value, and `Nullable<T>` puts null first. Spans, `ArenaList<T>` and `RefList<T>`
 sort with these comparers ([Choose a collection](../how-to/memory/choose-a-collection.html#sort-and-iterate)).
 
@@ -644,7 +644,7 @@ static void PrintArea<T>(in T shape) where T : struct, IArea<T>
   [`Path`, `Directory`](../how-to/system/work-with-paths-and-directories.html) and
   [the streams](../how-to/system/use-streams.html), no time zone database (see
   [Work with dates and times](../how-to/system/work-with-dates-and-times.html#whats-different-from.net)),
-  no `System.Random` (use [`lib/`'s `Random`](../how-to/system/use-the-clock-and-random-numbers.html)), no reflection (a `Type`
+  no `System.Random` (use [`lib/`'s `Random`](../how-to/system/use-random-numbers.html)), no reflection (a `Type`
   only compares), no `Thread`, and no boxing of `Nullable<T>`.
 - **Comparing a struct of your own that overrides only `Equals(object)` allocates.** A struct's
   default `Equals` compares field by field, as in .NET, and `EqualityComparer<T>` (so `Dict` and

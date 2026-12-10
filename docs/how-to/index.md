@@ -13,7 +13,11 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 ## [F#](fsharp/index.html)
 
 - [Write a program in F#](fsharp/write-fsharp.html): an `.fsproj` with the same SDK, `printf`, lists,
-  sequences, maps and sets, libraries and native libraries, the memory to watch, and what's missing.
+  sequences, maps and sets, Thoth.Json, libraries and native libraries, the memory to watch, and
+  what's missing.
+- [F# async, tasks and agents](fsharp/fsharp-async-and-agents.html): `task { }`, `async { }` and
+  `MailboxProcessor` on fibers, what differs from .NET, and a scope per message for agents that run
+  for long.
 
 ## [Memory and collections](memory/index.html)
 
@@ -46,14 +50,17 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 - [Read input from the user](text/read-input.html): read a line into a buffer with `In.ReadLine`, and handle
   the end of input, lines that don't fit, and numbers; or read raw bytes with `In.Read`.
-- [Format text](text/format-text.html): `$"..."` with alignment and number formats, written to stdout, into an
-  arena string or into a `StrBuilder`.
+- [Format text](text/format-text.html): `$"..."`, `ToString` and `string.Format` with .NET's number
+  formats, written to stdout without a string, into an arena string or into a `StrBuilder`.
 - [Match text with regular expressions](text/match-patterns.html): compile a pattern into an arena, find
   matches and groups without allocating, and what the subset can't say.
 - [Read and write JSON](text/read-and-write-json.html): `Utf8JsonWriter` and `Utf8JsonReader`, as in .NET:
-  JSON written and read a token at a time, with .NET's escaping, numbers and error messages.
+  JSON written and read a token at a time, with .NET's escaping, numbers, dates and error messages.
+- [Use JSON documents](text/use-json-documents.html): `JsonDocument` to look at JSON in any order, and
+  `JsonNode` to change it or build it in code, as in .NET.
 - [Turn objects into JSON and back](text/serialize-json.html): `JsonSerializer` with a
-  `[JsonSerializable]` context, as in .NET's source-generated mode, since there is no reflection.
+  `[JsonSerializable]` context, as in .NET's source-generated mode, since there is no reflection;
+  Thoth.Json for F#.
 - [Read and write XML](text/read-and-write-xml.html): `XmlReader`, `XmlWriter`, `XmlDocument` and
   `XDocument`, as in .NET.
 - [Turn objects into XML and back](text/serialize-xml.html): `XmlSerializer`'s attributes, with
@@ -64,37 +71,44 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Files, processes and time](system/index.html)
 
-- [Read and write files](system/read-and-write-files.html): whole files in one call, an open file read and
-  written piece by piece, and what differs on each target.
+- [Read and write files](system/read-and-write-files.html): .NET's whole-file calls, an open file read and
+  written piece by piece, copying and moving, and what differs on each target.
 - [Work with paths and directories](system/work-with-paths-and-directories.html): the parts of a path,
-  `Path.Combine` and `Normalize`; creating, listing and deleting directories.
+  `Path.Combine` and `Normalize`; creating, listing and deleting directories, and the names that
+  differ from .NET's.
 - [Use streams](system/use-streams.html): `Stream`, `MemoryStream` and `FileStream`, as in .NET, with
   buffers of a size you choose, from an arena.
 - [Start programs](system/start-programs.html): `Process.Run`, `RunAndCaptureText` and `Process`, as in
   .NET 11: arguments, standard streams, timeouts, signals and pipes between programs.
-- [Read environment variables and exit](system/use-the-environment.html): `Environment.GetEnvironmentVariable`,
-  `Environment.Exit` from anywhere, the processor count and `NewLine`.
+- [Read arguments, environment variables and exit](system/use-the-environment.html): `args`,
+  `Environment.GetEnvironmentVariable`, `Environment.Exit` from anywhere, and what to use for the
+  members that aren't here.
 - [Work with dates and times](system/work-with-dates-and-times.html): `DateTime`, `DateTimeOffset`,
-  `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET, with local time from the system.
-- [Use the clock and random numbers](system/use-the-clock-and-random-numbers.html): measure a duration, tell
-  the date and time, and roll dice with numbers that are the same on every target.
+  `DateOnly`, `TimeOnly`, `TimeSpan` and time zones, as in .NET; reading ISO 8601 dates, `Stopwatch`,
+  and `Clock` for small targets.
+- [Use random numbers](system/use-random-numbers.html): `Random` with .NET's methods, as a struct passed by
+  `ref`, giving the same numbers on every target.
 
 ## [Network and security](network/index.html)
 
 - [Use the network](network/use-the-network.html): TCP and UDP sockets, `TcpListener`, `TcpClient` and
-  `Dns`, as in .NET, with a fiber per connection.
+  `Dns`, as in .NET, with a fiber or an async method per connection; no `HttpClient`.
 - [Connect with TLS (HTTPS)](network/use-https.html): `SslStream` over a connection, as in .NET: a TLS 1.3
-  handshake that checks the server's certificate, then encrypted reads and writes.
+  handshake that checks the server's certificate, then an HTTP request written by hand.
 - [Use cryptography](network/use-cryptography.html): SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM and
-  X25519 with .NET's names, random bytes from the system, an encrypted stream over a connection, and
-  checking signatures and certificate chains.
+  X25519 with .NET's names, random bytes from the system, an encrypted stream over a connection,
+  checking signatures and certificate chains, and what .NET has that isn't here.
 
 ## [Concurrency](concurrency/index.html)
 
-- [Run a loop in parallel](concurrency/run-in-parallel.html): `Parallel.For` over every processor, sharing a total
-  with `Interlocked`, and one arena per thread.
+- [Choose threads, fibers or tasks](concurrency/run-in-parallel.html): which tool for which job, what .NET's
+  `Task.Run`, `Thread` and `Parallel` become here, `Parallel.For` with `Interlocked` and `lock`, a
+  blocking call on another thread, and a task completed from another thread.
 - [Run green threads](concurrency/use-fibers.html): many fibers on one thread, each on its own stack, taking
-  turns; channels between them, sleeping, and what they share.
+  turns; channels and pipes between them, sleeping, stack sizes, and finding a fiber that never yields.
+- [Use async and await](concurrency/use-async-and-await.html): `Task`, `ValueTask` and `async` methods on fibers,
+  awaiting a channel, `SemaphoreSlim`, cancellation, timers and `TimeProvider`, and what differs from
+  .NET's thread pool.
 
 ## [Errors and checks](errors/index.html)
 
@@ -105,12 +119,14 @@ the [tutorial](../tutorial/index.html) builds a quiz step by step. Coming from .
 
 ## [Speed and math](speed/index.html)
 
-- [Use SIMD](speed/use-simd.html): `Vector128` and `Vector256` without run-time CPU detection, the `-m` flags,
-  and the ready-made kernels in `lib/Kernels.cs`.
+- [Use SIMD](speed/use-simd.html): `Vector128` and `Vector256` (no `Vector<T>`) on every target, hardware
+  intrinsics without run-time CPU detection, the `-m` flags, and the ready-made kernels in
+  `lib/Kernels.cs`.
 - [Work with tensors and matrices](speed/use-tensors.html): `Tensor<T>` and `TensorSpan<T>` as in .NET,
   broadcasting, views that share memory, matrix products, and freeing the temporaries.
-- [Run code on the GPU](speed/run-code-on-the-gpu.html): C# kernels on an Apple Silicon Mac's GPU through
-  Metal (or, newer, an NVIDIA GPU through CUDA), threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
+- [Run code on the GPU](speed/run-code-on-the-gpu.html): C# kernels compiled at build time, where .NET has
+  ILGPU or ComputeSharp: an Apple Silicon Mac's GPU through Metal (or an NVIDIA GPU through CUDA),
+  threadgroup memory and barriers, 2D grids, atomics, and when a launch is worth it.
 - [Run a language model](speed/run-a-language-model.html): a small Llama-style model, compiled into the
   program, telling stories on every target, DOS and UEFI included.
 

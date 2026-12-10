@@ -152,10 +152,9 @@ namespace System.Numerics
                 return 32;
             if (X86Base.IsSupported)
                 return (int)X86Base.BitScanForward(value);
-#if WASM
-            // LLVM turns the popcount below into its cttz, which it compiles
-            // to tzcnt (rep bsf) for DOS, where the 386 check refuses it.
-            // Halving the search doesn't look like cttz to it.
+#if MOS6502
+            // The 6502 has no instruction for it: halving the search is
+            // 184 bytes there, the popcount below 400.
             int count = 0;
             if ((value & 0xFFFF) == 0) { count += 16; value >>= 16; }
             if ((value & 0xFF) == 0) { count += 8; value >>= 8; }
@@ -163,7 +162,9 @@ namespace System.Numerics
             if ((value & 3) == 0) { count += 2; value >>= 2; }
             return count + (int)(~value & 1);
 #else
-            // The bits below the lowest set bit, counted.
+            // The bits below the lowest set bit, counted. LLVM sees its cttz
+            // here: WebAssembly's i32.ctz, rbit and clz on the Cortex-M33,
+            // and on DOS a bsf (build.sh's plain_bsf turns its rep bsf into one).
             return PopCount((value & (0 - value)) - 1);
 #endif
         }

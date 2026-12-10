@@ -149,6 +149,9 @@ static class Program
                 case "wasm2i386" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Target());
                     return 0;
+                case "dos-bsf" when args.Length >= 2:
+                    DosBsf.Run(args[1], args[2..]);
+                    return 0;
                 case "wasm2arm" when args.Length == 3:
                     Wasm.Convert(args[1], args[2], new Arm());
                     return 0;

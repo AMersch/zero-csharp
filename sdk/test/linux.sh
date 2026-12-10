@@ -8,6 +8,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 if [ -z "${ZERO_NO_PACK:-}" ]; then
+    # A test-only version, as run.sh packs (see there): the container's NuGet
+    # cache (the zero-csharp-nuget volume) is shared by every checkout.
+    release=$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)
+    export ZERO_SDK_VERSION=$release-test.w$(printf '%s' "$PWD" | cksum | cut -d' ' -f1)
     sdk/pack.sh > sdk/test/work.pack.log 2>&1 || { tail -30 sdk/test/work.pack.log; exit 1; }
 fi
 case "$(uname -m)" in x86_64 | amd64) platform=linux/amd64 ;; *) platform=linux/arm64 ;; esac

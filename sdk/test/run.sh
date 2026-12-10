@@ -5,7 +5,8 @@
 #
 # Usage:  sdk/test/run.sh                 pack (sdk/pack.sh), then run every test
 #         sdk/test/run.sh name...         only these tests (names as in the list below)
-# Env:    ZERO_NO_PACK=1                  use sdk/feed as it is (CI downloads it)
+# Env:    ZERO_NO_PACK=1                  use sdk/feed as it is (CI downloads it), at the
+#                                         version its packages have
 #         ZERO_HOSTS                      the host packages to expect (default: all,
 #                                         "linux-x64 linux-arm64 win-x64"); also passed to pack.sh
 #
@@ -15,7 +16,24 @@ cd "$(dirname "$0")/../.."
 ROOT=$PWD
 WORK=$ROOT/sdk/test/work
 FEED=$ROOT/sdk/feed
-VERSION=$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)
+# The release's version (sdk/version.props), and the one the tests pack and
+# build with. That one is test-only, <release>-test.w<a checksum of this
+# checkout's path>: NuGet keeps every package it restores in the machine's
+# cache, by version, and uses a cached one instead of the feed's. Packed as
+# the release's version, a branch's build would take the release's place
+# there for every project on the machine, and two checkouts testing at once
+# would replace each other's packages halfway through. (One checkout runs
+# one test suite at a time.)
+RELEASE_VERSION=$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)
+if [ -n "${ZERO_NO_PACK:-}" ]; then
+    VERSION=$(ls "$FEED"/ZeroCSharp.Sdk.*.nupkg 2>/dev/null | head -1 | sed 's|.*/ZeroCSharp\.Sdk\.\(.*\)\.nupkg$|\1|')
+    [ -n "$VERSION" ] || { echo "ZERO_NO_PACK=1, but $FEED has no ZeroCSharp.Sdk package"; exit 1; }
+else
+    VERSION=$RELEASE_VERSION-test.w$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)
+    export ZERO_SDK_VERSION=$VERSION
+fi
+# NuGet's cache folders are named in lower case.
+VERSION_FOLDER=$(echo "$VERSION" | tr 'A-Z' 'a-z')
 # The target framework: ZeroFramework (sdk/version.props), not made from the version.
 TFM=$(sed -n 's|.*<ZeroFramework>\(.*\)</ZeroFramework>.*|\1|p' sdk/version.props)
 case "$(uname -s)" in
@@ -2325,13 +2343,13 @@ test_release_tag_check() {
     local name="release tag check"
     LOG=$WORK/tagcheck.log
     # BFLAT_REF named: CI's environment sets it (sdk.yml).
-    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$VERSION" > "$LOG" 2>&1; then fail "$name" "sdk-v$VERSION was refused"; return; fi
-    if BFLAT_REF=master sdk/check-tag.sh "sdk-v0.0.9" > "$LOG" 2>&1; then fail "$name" "sdk-v0.0.9 was accepted for $VERSION"; return; fi
-    if ! grep -q "$VERSION" "$LOG"; then fail "$name" "the error doesn't name $VERSION"; return; fi
+    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$RELEASE_VERSION" > "$LOG" 2>&1; then fail "$name" "sdk-v$RELEASE_VERSION was refused"; return; fi
+    if BFLAT_REF=master sdk/check-tag.sh "sdk-v0.0.9" > "$LOG" 2>&1; then fail "$name" "sdk-v0.0.9 was accepted for $RELEASE_VERSION"; return; fi
+    if ! grep -q "$RELEASE_VERSION" "$LOG"; then fail "$name" "the error doesn't name $RELEASE_VERSION"; return; fi
     # A release carries bflat from the fork's master, never a branch build.
-    if BFLAT_REF=windows-lld sdk/check-tag.sh "sdk-v$VERSION" > "$LOG" 2>&1; then fail "$name" "a release from the fork branch windows-lld was accepted"; return; fi
+    if BFLAT_REF=windows-lld sdk/check-tag.sh "sdk-v$RELEASE_VERSION" > "$LOG" 2>&1; then fail "$name" "a release from the fork branch windows-lld was accepted"; return; fi
     if ! grep -q "BFLAT_REF" "$LOG"; then fail "$name" "the error doesn't name BFLAT_REF"; return; fi
-    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$VERSION" > "$LOG" 2>&1; then fail "$name" "BFLAT_REF=master was refused"; return; fi
+    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$RELEASE_VERSION" > "$LOG" 2>&1; then fail "$name" "BFLAT_REF=master was refused"; return; fi
     pass "$name"
 }
 
@@ -2806,7 +2824,7 @@ test_link_library() {
 # in, packed into <feed>.
 sdl3_package() {
     local dir=$1 feed=$2
-    rm -rf "$dir" "$feed" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3"
+    rm -rf "$dir" "$feed" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3/$VERSION_FOLDER"
     mkdir -p "$dir"
     "$ROOT/sdk/ZeroCSharp.SDL3/fetch-windows-sdl.sh" > "$WORK/sdl3-fetch.log" 2>&1 || { cat "$WORK/sdl3-fetch.log"; return 1; }
     cp -R "$ROOT/sdk/ZeroCSharp.SDL3" "$dir/Sdl3"
@@ -3827,7 +3845,7 @@ test_sdl_template() {
     local name="sdl template" dir=$WORK/sdltemplate out run=
     can_build "$name" || return
     if [ ! -f "$FEED/ZeroCSharp.SDL3.$VERSION.nupkg" ]; then fail "$name" "the feed has no ZeroCSharp.SDL3"; return; fi
-    rm -rf "$dir" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3" && mkdir -p "$dir"
+    rm -rf "$dir" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3/$VERSION_FOLDER" && mkdir -p "$dir"
     fixture hello sdltemplate-config > /dev/null    # just for its nuget.config
     cp "$WORK/sdltemplate-config/nuget.config" "$dir/"
     dotnet new uninstall ZeroCSharp.Templates > /dev/null 2>&1 || true
@@ -4014,7 +4032,7 @@ test_mac_target_newer_dylib() {
     can_build "$name" || return
     lib=$(fixture nativelib macnewer-lib)
     if ! run_in "$lib" macnewer-lib build -p:ZeroTarget=osx-arm64; then fail "$name" "the library didn't build"; return; fi
-    lld=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.bflat.$HOST_RID/$(echo "$VERSION" | tr 'A-Z' 'a-z')/tools/bflat/bin/lld
+    lld=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.bflat.$HOST_RID/$VERSION_FOLDER/tools/bflat/bin/lld
     [ "$HOST_OS" = Windows ] && lld=$lld.exe
     newer=$(native_path "$WORK/macnewer/libnewer.dylib" | tr '\\' '/')
     mkdir -p "$WORK/macnewer"
@@ -4493,7 +4511,7 @@ test_fsharp_tables_c64() {
     if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 warning"; return; fi
     if grep -q 'ZERO023' "$LOG"; then fail "$name" "C64 symbol table not read"; return; fi
     before=$(wc -c < "$program" | tr -d ' ')
-    symbols=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION/payload/tools/zero-bitcode/zero-bitcode.dll" tools llvm-mos)/bin/llvm-nm
+    symbols=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll" tools llvm-mos)/bin/llvm-nm
     symbols=$(exe "$symbols")
     "$symbols" "$program.elf" > "$WORK/fstables-c64-before.nm"
     if ! grep -q 'Program__at' "$WORK/fstables-c64-before.nm"; then fail "$name" "array lookup folded away"; return; fi
@@ -4591,8 +4609,14 @@ if [ -z "${ZERO_NO_PACK:-}" ]; then
     fi
 fi
 # The feed's packages keep their version between runs, so drop the cached
-# copies: restore must take the ones just packed.
-rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}"/zerocsharp.*
+# copies of that version: restore must take the ones just packed. Only that
+# version: a release's packages, and other checkouts' tests, stay.
+rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}"/zerocsharp.*/"$VERSION_FOLDER"
+# Other checkouts' test versions (about 300 MB each: the SDK and bflat for
+# this host) restored more than three days ago: a checkout still testing
+# restores its own afresh each run, so these are left by removed worktrees.
+find "${NUGET_PACKAGES:-$HOME/.nuget/packages}" -mindepth 2 -maxdepth 2 -path '*/zerocsharp.*/*-test.w*' \
+    -type d -mtime +3 -exec rm -rf {} + 2>/dev/null || true
 # MSBuild processes that stay alive between builds keep the SDK's files in
 # memory; with the same version repacked, they'd build with the old ones.
 export MSBUILDDISABLENODEREUSE=1

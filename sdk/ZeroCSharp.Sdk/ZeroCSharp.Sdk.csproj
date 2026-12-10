@@ -2,6 +2,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../version.props" />
   <PropertyGroup>
+    <!-- The version.props the package carries: sdk/pack.sh passes one with
+         the version it packs as (ZERO_SDK_VERSION, a test-only one). -->
+    <ZeroVersionProps Condition="'$(ZeroVersionProps)' == ''">../version.props</ZeroVersionProps>
     <TargetFramework>netstandard2.0</TargetFramework>
     <EnableDefaultItems>false</EnableDefaultItems>
     <IncludeBuildOutput>false</IncludeBuildOutput>
@@ -20,7 +23,7 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="Sdk/**" Pack="true" PackagePath="Sdk/" />
-    <None Include="../version.props" Pack="true" PackagePath="Sdk/" />
+    <None Include="$(ZeroVersionProps)" Pack="true" PackagePath="Sdk/version.props" />
     <None Include="payload/**" Pack="true" PackagePath="payload/" />
     <!-- zerocore, which every program links, holds code under these licenses. -->
     <None Include="../../zerocore/THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" />

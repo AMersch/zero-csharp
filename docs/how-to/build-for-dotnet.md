@@ -63,7 +63,8 @@ The folder is named after the machine's runtime identifier: `linux-x64`, `win-x6
 elsewhere.
 
 An ordinary .NET project with `PublishAot` can also use a zero library built for .NET
-([Libraries](#libraries)).
+([Libraries](#libraries)), which is how [Port a .NET program](port-a-dotnet-program.html) moves a
+program to zero mode one component at a time.
 
 ## Two modes: whose `Task`
 

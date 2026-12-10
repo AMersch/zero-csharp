@@ -274,6 +274,21 @@ static class ContractSides
         return m.Count == before + 2;
     }
 
+    // A [Prove] spec with a Requires must still return true.
+    [ProveFails("returns false")]
+    static bool FalseUnderRequires(int x)
+    {
+        Contract.Requires(x >= 0);
+        return x < 0;
+    }
+
+    [Prove]
+    static bool TrueUnderRequires(int x)
+    {
+        Contract.Requires(x >= 0);
+        return x >= 0;
+    }
+
     // A string met with null: its Length may be of null.
     [ProveFails("reads the Length of null")]
     static bool LengthOfMaybeNull(bool c) => (c ? "abc" : null).Length == 3;

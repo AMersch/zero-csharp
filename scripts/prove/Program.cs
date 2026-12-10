@@ -798,12 +798,14 @@ sealed class Proof(World world, int nativeWidth)
         bool instance = !md.Attributes.HasFlag(MethodAttributes.Static);
         var sig = md.DecodeSignature(new TypeText(m), null);
         string where = m.TypeName(md.GetDeclaringType()) + "::" + m.R.GetString(md.Name);
-        // A method with a contract is checked against it; a spec without one
-        // must return true.
+        // A method with a contract is checked against it; a spec (marked
+        // [Prove] or [ProveFails]) must return true too, contract or not. A
+        // method found only by its contract returns what it likes.
         var self = world.Resolve(m, h).Def;
         bool contracted = Contracts(self).Has;
+        bool marked = m.HasAttribute(h, "ProveAttribute") || m.HasAttribute(h, "ProveFailsAttribute");
         // A spec of another type is checked only for what fails on the way.
-        bool returnsBool = sig.ReturnType == "Boolean" && !contracted;
+        bool returnsBool = sig.ReturnType == "Boolean" && (marked || !contracted);
         var names = md.GetParameters().Select(p => m.R.GetParameter(p)).Where(p => p.SequenceNumber > 0)
             .OrderBy(p => p.SequenceNumber).Select(p => m.R.GetString(p.Name)).ToList();
         // An instance method's object (or struct) is an input too: `this`,

@@ -27,6 +27,8 @@
   <ItemGroup>
     <Compile Include="../../samples/$(SampleFile).cs" />
     <Compile Include="../../bin/gen/Stories260K.cs" Condition="'$(Sample)' == 'Llama'" />
+    <!-- The Kanban page's rules, which KanbanRules tests (build.sh's sample_sources). -->
+    <Compile Include="../../web/Kanban/KanbanBoard.cs" Condition="'$(Sample)' == 'KanbanRules'" />
     <Compile Include="../../libs/**/*.cs" />
     <Compile Include="../../lib/*.cs" />
     <!-- Not lib/'s own cryptography: its hashes, HMAC, HKDF, ciphers, random

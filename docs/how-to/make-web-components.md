@@ -58,7 +58,7 @@ listen and dispatch. Each takes the strings as UTF-16 straight out of the module
 `zero-dom.js` reads with one `TextDecoder` call, never JSON. DOM nodes cross as small integers,
 handles into a table in `zero-dom.js`:
 
-<!-- sample: samples/ZeroCounter.cs import -->
+<!-- sample: lib/Dom.cs import -->
 ```csharp
 // A function of the page's JavaScript: WasmImportLinkage makes it an
 // import of the module ("zero-dom" "create") instead of a C function.
@@ -68,10 +68,8 @@ static unsafe extern int CreateImport(int parent, char* tag, int length);
 
 The sample wraps each import in a method that takes a `string`:
 
-<!-- sample: samples/ZeroCounter.cs import-wrapper -->
+<!-- sample: lib/Dom.cs import-wrapper -->
 ```csharp
-// A new element, child of parent; nodes are handles into a table in
-// zero-dom.js. The string goes as UTF-16 out of the module's memory.
 public static int Create(int parent, string tag)
 {
     unsafe

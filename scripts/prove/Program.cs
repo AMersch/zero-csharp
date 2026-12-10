@@ -147,12 +147,13 @@ void Prove(Module m, MethodDefinitionHandle h, int width)
     string name = m.R.GetString(m.R.GetMethodDefinition(h).Name);
     done.Add((name, width, world.Resolve(m, h).Def, mustFail, reason, proof.Refuted, result, proof.Relies, sw.ElapsedMilliseconds));
 }
-// A method that calls something the check can't follow (a name two
-// assemblies define) isn't a contract it can find: not the end of the run.
+// Finding a contract reads only the calls to Contract (one the check
+// can't resolve is no such call). Should reading the method fail anyway,
+// it is checked, so that it is reported skipped rather than left out.
 bool HasContract(MethodDefinitionHandle h)
 {
     try { return probe.Contracts(world.Resolve(specs, h).Def).Has; }
-    catch (Unsupported) { return false; }
+    catch (Unsupported) { return true; }
 }
 foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 {
@@ -1188,7 +1189,7 @@ sealed class Proof(World world, int nativeWidth)
         {
             var il = m.Pe.GetMethodBody(md.RelativeVirtualAddress).GetILReader();
             foreach (var (key, end) in Calls(m, il))
-                if (key.StartsWith(ContractType, StringComparison.Ordinal)
+                if (key is not null && key.StartsWith(ContractType, StringComparison.Ordinal)
                     && Short(key)[ContractType.Length..] is "Requires" or "Ensures" or "EndContractBlock")
                     result = (true, end);
         }
@@ -1465,7 +1466,9 @@ sealed class Proof(World world, int nativeWidth)
         typeof(System.Reflection.Emit.OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
             .Select(fi => (System.Reflection.Emit.OpCode)fi.GetValue(null)).ToDictionary(o => o.Value);
 
-    // Each call and newobj in a method's IL: the callee's key, the offset after it.
+    // Each call and newobj in a method's IL: the callee's key (null for one
+    // the check can't resolve, such as a name two assemblies define), the
+    // offset after it.
     IEnumerable<(string Key, int End)> Calls(Module m, BlobReader il)
     {
         il.Offset = 0;
@@ -1478,7 +1481,10 @@ sealed class Proof(World world, int nativeWidth)
             if (code is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj)
             {
                 var token = MetadataTokens.EntityHandle(il.ReadInt32());
-                yield return (world.Resolve(m, token).Key, il.Offset);
+                string key;
+                try { key = world.Resolve(m, token).Key; }
+                catch (Unsupported) { key = null; }
+                yield return (key, il.Offset);
                 continue;
             }
             if (code == ILOpCode.Switch)

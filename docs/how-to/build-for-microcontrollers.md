@@ -205,17 +205,17 @@ a flag, change a pin. It must not allocate or print. It gets a stack of its own 
 its locals, so it can't disturb the code it interrupted; `Blink` checks that too, with a busier
 handler at 1000 ticks a second while the main program works.
 
-The build checks the first rule. Warning ZERO026 reports a handler (a method passed to
+The build checks the first rule. Warning ZERO027 reports a handler (a method passed to
 `Board.StartTicks`, `Interrupts.Attach` or `Pin.OnChange`) that allocates or may wait for a lock,
 in its own code or in what it calls in the library, with the calls that lead there:
 
 ```text
-warning ZERO026: Handlers.Prints runs in an interrupt and allocates: Int32.ToString:
-  System.Number::FormatInt64: ...
+warning ZERO027: Handlers.Prints runs in an interrupt and allocates:
+  Int32.ToString: System.Number::FormatInt64: ...
 ```
 
 A method marked `[NoAlloc]` or `[NoLock]` gets the same check, in C# and F#: mark the helpers a
-handler calls, or code a signal handler runs. Calls the check can't follow (a delegate, an interface
+handler calls. The check runs in Pico 2 and Uno R4 builds, the ones with interrupts. Calls the check can't follow (a delegate, an interface
 method, another library's code) are reported as such. It doesn't see shared state: printing a
 literal or an interpolated string allocates nothing, but if the main program was in the middle of
 printing, the handler's text lands inside its output. `ZeroHandlersCheck=false` turns the warning

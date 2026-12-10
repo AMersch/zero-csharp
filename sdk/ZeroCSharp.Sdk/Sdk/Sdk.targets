@@ -1724,16 +1724,19 @@
     </ItemGroup>
   </Target>
   <!--
-    C# and F#: the warning ZERO026 for an interrupt handler (a method passed
+    C# and F#: the warning ZERO027 for an interrupt handler (a method passed
     to Interrupts.Attach, Board.StartTicks or Pin.OnChange), or a method
     marked [NoAlloc] or [NoLock], that allocates or may wait for a lock,
     in its own code or through what it calls in zerocore, lib/ and the F#
     libraries (payload/no-alloc-summary.txt, from scripts/no-alloc).
-    Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. Not on .NET, which has no
-    interrupts. ZeroHandlersCheck=false turns it off.
+    Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. Only for the
+    microcontrollers (pico2, r4): the summary is what their zerocore does,
+    and another target's build of it allocates and locks elsewhere (scripts/
+    no-alloc checks signal handlers in zerocore and lib/ for those).
+    ZeroHandlersCheck=false turns it off.
   -->
   <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
-          Condition="'$(ZeroTarget)' != 'dotnet' and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc-summary.txt')"
+          Condition="('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4') and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc-summary.txt')"
           Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-handlers-check.stamp">
     <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(ZeroSdkRoot)payload/no-alloc-summary.txt">
       <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />

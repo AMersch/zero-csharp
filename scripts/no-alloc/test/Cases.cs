@@ -110,6 +110,10 @@ static class Throwing
     [NoAlloc] public static int ThrowsAllocFine(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x));
 
     [NoLock] public static int ThrowsMayWait(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x));
+
+    // The whole block that ends in the throw is its path: the message's
+    // string too, not only the exception.
+    [NoAlloc] public static int ThrowsWithMessageFine(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x), "bad " + x.ToString());
 }
 
 static class Table

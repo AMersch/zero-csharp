@@ -1,4 +1,4 @@
-// The summary the SDK's warning ZERO026 reads (build.sh --sdk-payload writes
+// The summary the SDK's warning ZERO027 reads (build.sh --sdk-payload writes
 // it into the package): for each method a program can call in zerocore,
 // lib/ and the F# libraries, whether it may allocate, may wait for a lock,
 // or is a member whose code a call can't know (an interface's, an

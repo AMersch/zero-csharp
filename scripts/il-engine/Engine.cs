@@ -601,6 +601,46 @@ sealed partial class Module
 
     // Whether a method never returns: [DoesNotReturn], or no ret in its
     // body. Caller code it runs can't reach a view its caller still reads.
+    // Which instructions are on a throw's path: in a basic block that ends
+    // in a throw, a rethrow or a call that never returns (endsInThrow), so
+    // what builds the exception (its message, a formatted argument) is on
+    // it as well as the newobj. A block starts at the method's start, at a
+    // branch's target, and after a branch, return, throw, leave or
+    // endfinally.
+    public static bool[] ThrowPaths(Instruction[] il, Func<int, bool> endsInThrow)
+    {
+        var starts = new HashSet<int> { 0 };
+        foreach (Instruction i in il)
+        {
+            if (i.Op is (>= 0x2B and <= 0x44) or 0xDD or 0xDE)
+            {
+                starts.Add(i.Operand);
+                starts.Add(i.Next);
+            }
+            else if (i.Op == 0x45)
+            {
+                foreach (int target in i.Targets)
+                    starts.Add(target);
+                starts.Add(i.Next);
+            }
+            else if (i.Op is 0x2A or 0x7A or 0xDC or 0xFE1A)
+                starts.Add(i.Next);
+        }
+        var on = new bool[il.Length];
+        for (int n = 0; n < il.Length; n++)
+        {
+            if (!endsInThrow(n))
+                continue;
+            for (int k = n; k >= 0 && !on[k]; k--)
+            {
+                on[k] = true;
+                if (starts.Contains(il[k].Offset))
+                    break;
+            }
+        }
+        return on;
+    }
+
     public bool NeverReturns(MethodDefinitionHandle handle)
     {
         if (HasAttribute(handle, "DoesNotReturnAttribute"))

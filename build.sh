@@ -2339,7 +2339,7 @@ case "$TARGET" in
         # FSharp.Core. Only the .NET SDK is needed, so it runs on the host.
         fsharp/build-core.sh "$PAYLOAD_DIR/ref/System.Private.CoreLib.dll" "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/ref/fsharp"
         # What each public method of zerocore (the microcontrollers'), lib/
-        # and FSharp.Core allocates or waits for, for the warning ZERO026
+        # and FSharp.Core allocates or waits for, for the warning ZERO027
         # about handlers (scripts/no-alloc/Summary.cs). Also on the host.
         scripts/no-alloc/check.sh --summary "$PAYLOAD_DIR"
         # Windows x64 and arm64: the same win/ files, for each architecture.

@@ -1,4 +1,4 @@
-// ZERO026: an interrupt handler, or a method marked [NoAlloc] or [NoLock],
+// ZERO027: an interrupt handler, or a method marked [NoAlloc] or [NoLock],
 // that allocates or may wait for a lock. Each line that must warn says so
 // in a comment; every other method must not.
 using System;
@@ -17,7 +17,7 @@ unsafe
     Board.StartTicks(1000, &Handlers.CallsHelper);
     Board.StartTicks(1000, &Handlers.CallsDelegate);
 }
-Console.WriteLine(Handlers.Marked(2) + Handlers.MarkedFine(1));
+Console.WriteLine(Handlers.Marked(2) + Handlers.MarkedFine(1) + Handlers.MarkedThrows(1) + (int)Handlers.MarkedMalloc());
 
 static class Handlers
 {
@@ -48,4 +48,13 @@ static class Handlers
     [NoAlloc] public static int Marked(int x) => Helper(x); // warns
 
     [NoLock] public static int MarkedFine(int x) => x + s_ticks;
+
+    // The program's own P/Invoke of malloc allocates.
+    [DllImport("c")] static unsafe extern nint malloc(nuint size);
+
+    [NoAlloc] public static nint MarkedMalloc() { unsafe { return malloc(16); } } // warns
+
+    // A throw's path is the whole block that ends in the throw: the
+    // message's string doesn't count either.
+    [NoAlloc] public static int MarkedThrows(int x) => x >= 0 ? x : throw new ArgumentOutOfRangeException(nameof(x), "bad " + x.ToString());
 }

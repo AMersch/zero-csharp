@@ -30,7 +30,8 @@
 // read or written, a static method called, an object made. Those count as
 // calls to it, as ILC may not have run it at build time.
 //
-// A throw's path (`throw new X()`, a call that never returns) doesn't
+// A throw's path (the basic block that ends in `throw` or in a call that
+// never returns: `throw new X($"bad {x}")`, message and all) doesn't
 // count as allocating: an exception that leaves a handler ends the
 // program, and the only way to catch it, Catch.Run, calls a delegate,
 // which is reported. But what it allocates counts as a wait: malloc takes
@@ -163,7 +164,7 @@ sealed partial class NoAlloc
     };
 
     // Whether a throw's path counts what it allocates, or code it can't
-    // see, as a wait. The check does; the SDK's summary (ZERO026) doesn't
+    // see, as a wait. The check does; the SDK's summary (ZERO027) doesn't
     // yet: every bounds check's failure makes its exception (issue #450),
     // which would make nearly every method of lib/ "may wait".
     readonly bool _strictThrows;
@@ -298,10 +299,12 @@ sealed partial class NoAlloc
         }
         bool isCctor = m.Reader.GetString(method.Name) == ".cctor";
         TypeDefinitionHandle own = method.GetDeclaringType();
+        bool[] throwPaths = Module.ThrowPaths(il, n => il[n].Op is 0x7A or 0xFE1A
+            || il[n].Op is 0x28 or 0x6F && m.ResolveCallee(il[n].Token) is { Targets.Count: > 0 } c && c.Targets.All(t => t.Module.NeverReturns(t.Handle)));
         for (int n = 0; n < il.Length; n++)
         {
             Instruction i = il[n];
-            bool throws = n + 1 < il.Length && il[n + 1].Op == 0x7A;
+            bool throws = throwPaths[n];
             switch (i.Op)
             {
                 case 0x8D: // newarr
@@ -323,6 +326,15 @@ sealed partial class NoAlloc
                     continue;
                 case 0x29: // calli
                 {
+                    // SignalChain.PassOn calls the handler there was before
+                    // for this signal: the system's, the program's or
+                    // zerocore's Faults.OnSignal (checked itself), which the
+                    // system would have run in the signal anyway. Not a
+                    // reason here: as a method keeps one report of each
+                    // kind, an allowed line for it would hide everything
+                    // else a handler that passes faults on does.
+                    if (m.MethodName(h) == "System.Runtime.SignalChain::PassOn")
+                        continue;
                     Callee hook = m.HookCallee(il, n);
                     if (hook is null)
                         d.Unseen ??= "calls a function pointer, code the check can't see";
@@ -340,7 +352,7 @@ sealed partial class NoAlloc
                     continue;
             }
             Callee callee = m.ResolveCallee(i.Token);
-            bool throwPath = throws || (callee.Targets.Count > 0 && callee.Targets.All(t => t.Module.NeverReturns(t.Handle)));
+            bool throwPath = throws;
             List<MethodRef> callees = throwPath ? d.ThrowCallees : d.Callees;
             string name = callee.Name;
             if (Waits.Contains(name))

@@ -106,7 +106,7 @@ Report test results as they were: what ran, on which targets, what failed, what 
 - **Handlers that allocate or wait** (`scripts/no-alloc/check.sh`, `allowed.txt`, CI): interrupt
   handlers (`Interrupts.Attach`, `Board.StartTicks`) and methods marked `[NoAlloc]`/`[NoLock]` (signal
   handlers) must not allocate or take a lock through anything they call. Mark a new signal handler.
-  `check.sh --summary` writes what programs' handlers are checked against (SDK warning ZERO026),
+  `check.sh --summary` writes what programs' handlers are checked against (SDK warning ZERO027),
   into the payload; a change to what a public method allocates changes what users are warned about.
 - **GC stress on .NET** (`dotnet/test.sh --gc-stress`) finds `lib/` code that keeps an object's
   address; a flaky failure there is still a real bug.

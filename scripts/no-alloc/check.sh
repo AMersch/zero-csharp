@@ -6,7 +6,7 @@
 #
 # Usage:  scripts/no-alloc/check.sh [bin]   (default: bin, after ./build.sh)
 #         scripts/no-alloc/check.sh --summary <payload>
-#                 writes <payload>/no-alloc-summary.txt for the SDK's ZERO026
+#                 writes <payload>/no-alloc-summary.txt for the SDK's ZERO027
 #         scripts/no-alloc/check.sh --self-test
 #                 builds test/Cases.cs and checks that exactly the reports in
 #                 test/expected.txt come out

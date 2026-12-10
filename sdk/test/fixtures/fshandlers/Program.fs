@@ -1,4 +1,4 @@
-// ZERO026 in F#: functions marked [<NoAlloc>] or [<NoLock>] that allocate
+// ZERO027 in F#: functions marked [<NoAlloc>] or [<NoLock>] that allocate
 // or may wait for a lock. Each line that must warn says so; the rest must not.
 module Program
 

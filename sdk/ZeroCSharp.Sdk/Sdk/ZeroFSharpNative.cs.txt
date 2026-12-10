@@ -123,7 +123,7 @@ public class ZeroFSharpNative : Task
     private const int TypeRef = 0x01, TypeDef = 0x02, Field = 0x04, MethodDef = 0x06, Param = 0x08, MemberRef = 0x0A,
         Constant = 0x0B, ClassLayout = 0x0F, FieldLayout = 0x10,
         CustomAttribute = 0x0C, Property = 0x17, MethodSemantics = 0x18, TypeSpec = 0x1B, AssemblyTable = 0x20,
-        AssemblyRef = 0x23, NestedClass = 0x29, MethodSpec = 0x2B;
+        AssemblyRef = 0x23, NestedClass = 0x29, MethodSpec = 0x2B, ImplMap = 0x1C;
 
     // Coded indexes (II.24.2.6): the tag bits and the tables they select.
     private static readonly int[] TypeDefOrRef = { 0x02, 0x01, 0x1B };
@@ -227,8 +227,9 @@ public class ZeroFSharpNative : Task
             {
                 // A warning the build can do without: IL this reader doesn't
                 // follow mustn't stop it.
-                Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for handlers that allocate or wait (ZERO026) was skipped: " + e.Message);
-                Clean = true;
+                // Clean stays as CheckHandlers left it: false if it already
+                // warned, so the next build checks (and warns) again.
+                Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for handlers that allocate or wait (ZERO027) was skipped: " + e.Message);
             }
             return true;
         }
@@ -2048,7 +2049,7 @@ public class ZeroFSharpNative : Task
         throw new SignatureError("takes or returns a type an export can't: use numbers, pointers, nativeint and structs of them.");
     }
 
-    // ---- Check: handlers that allocate or wait (ZERO026) ----------------------
+    // ---- Check: handlers that allocate or wait (ZERO027) ----------------------
 
     // An interrupt handler (a method passed to Interrupts.Attach,
     // Board.StartTicks or Pin.OnChange) runs between any two instructions of
@@ -2091,6 +2092,48 @@ public class ZeroFSharpNative : Task
     // Per method of the program: what it does itself (0 allocates, 1 waits,
     // 2 can't be seen), and its callees in the program (on a throw's path
     // only its waits count).
+    // As scripts/no-alloc/Program.cs: native functions that allocate, and
+    // that block, by import name.
+    private static readonly HashSet<string> HandlerAllocators = new HashSet<string>(StringComparer.Ordinal)
+        { "malloc", "calloc", "realloc", "free", "posix_memalign", "aligned_alloc" };
+    private static readonly HashSet<string> HandlerNativeWaits = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "pthread_mutex_lock", "pthread_cond_wait", "pthread_cond_timedwait", "pthread_join",
+        "pthread_rwlock_rdlock", "pthread_rwlock_wrlock", "sem_wait", "sem_timedwait",
+        "usleep", "nanosleep", "sleep", "poll", "ppoll", "select", "epoll_wait", "kevent", "futex",
+        "Sleep", "SleepEx", "WaitForSingleObject", "WaitForSingleObjectEx", "WaitForMultipleObjects",
+        "EnterCriticalSection", "AcquireSRWLockExclusive", "AcquireSRWLockShared",
+        "SleepConditionVariableSRW", "SleepConditionVariableCS", "WaitOnAddress",
+        "ZeroFiberSwitch",
+    };
+
+    // Whether the program's own method never returns: [DoesNotReturn], or a
+    // body with no ret (a throw helper), as scripts/il-engine's NeverReturns.
+    private Dictionary<int, bool> _neverReturns;
+    private bool OwnNeverReturns(int method, HashSet<int> doesNotReturn)
+    {
+        if (_neverReturns == null) _neverReturns = new Dictionary<int, bool>();
+        if (_neverReturns.TryGetValue(method, out bool known)) return known;
+        bool never = IsMarked(method, doesNotReturn);
+        int rva = Cell(MethodDef, method, 0);
+        if (!never && rva != 0)
+        {
+            int p = FileOffset(rva), end;
+            if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
+            else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
+            never = p < end;
+            while (p < end)
+            {
+                int op = _pe[p++];
+                if (op == 0xFE) op = 0xFE00 | _pe[p++];
+                if (op == 0x2A) { never = false; break; }
+                p += OperandSize(op, p);
+            }
+        }
+        _neverReturns[method] = never;
+        return never;
+    }
+
     private sealed class HandlerMethod
     {
         public string[] Direct = new string[3];
@@ -2121,16 +2164,37 @@ public class ZeroFSharpNative : Task
 
         var info = new HandlerMethod[methods + 1];
         string[] summaryAssemblies = { "System.Private.CoreLib", "BflatLib", "FSharp.Core", "FSharp.Printf", "FSharp.Control", "Thoth.Json" };
+        // The program's own P/Invokes ([DllImport], [LibraryImport]'s inner
+        // one), by import name: malloc and its kind allocate, the native
+        // waits wait, as scripts/no-alloc counts them.
+        var imports = new Dictionary<int, string>();
+        for (int row = 1; row <= _rows[ImplMap]; row++)
+        {
+            int forwarded = Cell(ImplMap, row, 1);
+            if (MemberForwarded[forwarded % 2] != MethodDef) continue;
+            string entry = Str(Cell(ImplMap, row, 2));
+            imports[forwarded >> 1] = entry.Length > 0 ? entry : MethodName(forwarded >> 1);
+        }
+        HashSet<int> doesNotReturn = AttributeParents("DoesNotReturnAttribute");
         for (int m = 1; m <= methods; m++)
         {
             var h = info[m] = new HandlerMethod();
             int rva = Cell(MethodDef, m, 0);
-            if (rva == 0) continue;
+            if (rva == 0)
+            {
+                if (imports.TryGetValue(m, out string entry))
+                {
+                    if (HandlerAllocators.Contains(entry)) h.Direct[0] = entry;
+                    if (HandlerNativeWaits.Contains(entry)) h.Direct[1] = entry;
+                }
+                continue;
+            }
             int p = FileOffset(rva), end;
             if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
             else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
             int code = p;
             var ops = new List<int[]>();    // IL offset, opcode, token or operand, the offset after
+            var starts = new HashSet<int> { 0 };    // where basic blocks start
             while (p < end)
             {
                 int offset = p - code;
@@ -2138,14 +2202,44 @@ public class ZeroFSharpNative : Task
                 if (op == 0xFE) op = 0xFE00 | _pe[p++];
                 int operand = OperandSize(op, p);
                 int value = operand == 4 ? U32(p) : operand == 1 ? (sbyte)_pe[p] : 0;
-                ops.Add(new[] { offset, op, value, p + operand - code });
+                int next = p + operand - code;
+                if ((op >= 0x2B && op <= 0x44) || op == 0xDD || op == 0xDE)    // branches, leave
+                {
+                    starts.Add(next + value);
+                    starts.Add(next);
+                }
+                else if (op == 0x45)    // switch
+                {
+                    for (int t = 0; t < U32(p); t++) starts.Add(next + U32(p + 4 + 4 * t));
+                    starts.Add(next);
+                }
+                else if (op == 0x2A || op == 0x7A || op == 0xDC || op == 0xFE1A)    // ret, throw, endfinally, rethrow
+                    starts.Add(next);
+                ops.Add(new[] { offset, op, value, next });
                 p += operand;
+            }
+            // A throw's path: the basic block that ends in a throw, a rethrow
+            // or a call of the program's own that never returns, so what
+            // builds the exception (its message) is on it too.
+            var throwPaths = new bool[ops.Count];
+            for (int n = 0; n < ops.Count; n++)
+            {
+                int op = ops[n][1];
+                bool ends = op == 0x7A || op == 0xFE1A;
+                if ((op == 0x28 || op == 0x6F) && (int)((uint)ops[n][2] >> 24) == MethodDef)
+                    ends = OwnNeverReturns(ops[n][2] & 0xFFFFFF, doesNotReturn);
+                if (!ends) continue;
+                for (int k = n; k >= 0 && !throwPaths[k]; k--)
+                {
+                    throwPaths[k] = true;
+                    if (starts.Contains(ops[k][0])) break;
+                }
             }
             for (int n = 0; n < ops.Count; n++)
             {
                 int op = ops[n][1], token = ops[n][2];
                 int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
-                bool throws = n + 1 < ops.Count && ops[n + 1][1] == 0x7A;
+                bool throws = throwPaths[n];
                 void Direct(int kind, string why, bool onThrowPath)
                 {
                     if (onThrowPath && kind != 1) return;
@@ -2294,7 +2388,7 @@ public class ZeroFSharpNative : Task
                     + " Use Volatile and Interlocked instead.");
             if (does[2][m] != null)
                 messages.Add(name + what + "calls code the check can't see: " + Chain(2, m) + ". That code may allocate or wait for a lock;"
-                    + " call a static method instead, or, if it can't do either, suppress ZERO026 there.");
+                    + " call a static method instead, or, if it can't do either, suppress ZERO027 there.");
             if (messages.Count == 0) continue;
             if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
             string file;
@@ -2303,7 +2397,7 @@ public class ZeroFSharpNative : Task
             foreach (string message in messages)
             {
                 Clean = false;
-                Log.LogWarning(null, "ZERO026", null, file, line, column, 0, 0, message);
+                Log.LogWarning(null, "ZERO027", null, file, line, column, 0, 0, message);
             }
         }
     }

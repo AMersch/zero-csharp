@@ -73,7 +73,7 @@ line of input are: the program grows until memory runs out. The same goes for bo
 strings, which also call `calloc`.
 
 `NativeMemory.Alloc` and `Free` also work, for a block you free yourself, as in C (see
-[Free memory yourself](../how-to/free-memory-yourself.html)). They suit code shared with .NET that already uses them;
+[Free memory yourself](../how-to/memory/free-memory-yourself.html)). They suit code shared with .NET that already uses them;
 otherwise an arena is the better tool.
 
 ## Find where scopes belong
@@ -171,7 +171,7 @@ A few properties follow from the design:
   big for the next block gets a block of its own. Every allocation picks its alignment.
 - **Not thread-safe.** Use one arena per thread. With `Arena.DebugChecks` on, an arena that two
   threads use at the same moment stops the program with a message
-  ([Catch arena mistakes](../how-to/catch-arena-mistakes.html)).
+  ([Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html)).
 
 ## Three ways to free
 
@@ -250,7 +250,7 @@ whose memory is separate from your arenas, or in a separate arena of your own, a
 out before that memory is freed. With strings that copy is
 `sb.ToArenaString(target)` or `Str.ToArenaString(target, s)`; with collections it is
 `list.Clone(arena)` or `dict.Clone(arena)`. Copies are always explicit: `var b = a` on an `ArenaList`, `Dict`
-or `StrBuilder` shares the contents, it doesn't copy them. [Keep a string](../how-to/keep-a-string.html)
+or `StrBuilder` shares the contents, it doesn't copy them. [Keep a string](../how-to/memory/keep-a-string.html)
 shows the pattern.
 
 ## Temporary memory the compiler checks
@@ -1185,7 +1185,7 @@ for _ in 1 .. 1000 do
 Both sets of rules apply: nothing created inside may be kept past the block, and no collection created
 before the scope may grow inside it.
 
-A scope applies only to the thread that opens it, so each thread of a [parallel loop](../how-to/run-in-parallel.html)
+A scope applies only to the thread that opens it, so each thread of a [parallel loop](../how-to/concurrency/run-in-parallel.html)
 can send its objects to an arena of its own.
 
 ### Keeping a value while its arena is emptied
@@ -1311,7 +1311,7 @@ On .NET (`ZeroTarget=dotnet`) objects aren't in arenas and the collector frees o
 By default, out of memory is a value you check: null from an allocation, false from `Add`. Where the
 code couldn't carry on anyway, create the arena with `throwOnOutOfMemory: true`. It then throws an
 `OutOfMemoryException` instead, so nothing built on that arena has to check: a `Catch.Run` can get it
-back ([Out of memory](../how-to/recover-from-errors.html#out-of-memory)), and with none waiting the
+back ([Out of memory](../how-to/errors/recover-from-errors.html#out-of-memory)), and with none waiting the
 program ends with a message. That matters most on DOS
 and WebAssembly, where memory really does run out.
 
@@ -1589,5 +1589,5 @@ Arena guarded = Arena.Create(256, "guarded");
 `Arena.GuardOverruns` adds a page without access after every allocation, so reading or writing past
 the end of one stops the program too. Both are slow, for testing only.
 
-[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows them in use, and the
+[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows them in use, and the
 [Arena reference](../reference/arena.html) lists every member.

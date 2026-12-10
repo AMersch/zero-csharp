@@ -2,6 +2,7 @@
 """Build the documentation site from the Markdown pages in docs/ (see docs/README.md)."""
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -21,6 +22,7 @@ EXAMPLES_PROJECT = ROOT / '.livedocs/examples/Examples.fsproj'
 # Everything else in docs/ (plans, specs, notes) stays out of the site.
 SECTIONS = {
     'get-started': 'Get started',
+    'from-dotnet': 'From .NET',
     'tutorial': 'Tutorial',
     'concepts': 'Concepts',
     'how-to': 'Task guides',
@@ -254,6 +256,21 @@ def finish(pages):
     missing = [page for page in pages if not (OUTPUT / page).is_file()]
     if missing:
         raise SystemExit('Pages missing from the site: ' + ', '.join(missing))
+    # Pages that moved (docs/redirects.txt): a page at each old address sends the reader on.
+    for line in (DOCS / 'redirects.txt').read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.startswith('#'):
+            continue
+        old, new = line.split()
+        page = OUTPUT / old
+        if page.exists():
+            raise SystemExit(f'docs/redirects.txt: {old} is a page again; drop its line')
+        target = os.path.relpath(OUTPUT / new, page.parent).replace(os.sep, '/')
+        page.parent.mkdir(parents=True, exist_ok=True)
+        page.write_text('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+                        f'<meta http-equiv="refresh" content="0; url={target}">'
+                        f'<link rel="canonical" href="{SITE_URL}{new}"><title>Moved</title></head>'
+                        f'<body><a href="{target}">This page has moved.</a></body></html>\n',
+                        encoding='utf-8')
     print(f'Built {len(pages)} pages.', flush=True)
 
 

@@ -114,7 +114,7 @@ the mark. The [Arena reference](../reference/arena.html) shows those sections.
 
 F# has no `unsafe` block. An F# function that calls an `unsafe` member is marked with
 `[<Safety "...">]` and the reason instead, and the build warns where the mark is missing
-([Write a program in F#](../how-to/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
+([Write a program in F#](../how-to/fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
 
 ## What the rules don't do
 
@@ -130,5 +130,5 @@ wrong claim compiles. Three tools in `lib/` catch some wrong claims at run time:
   allocation. They are slower, and need a system that protects pages (Linux, macOS, Windows,
   Android, iOS): run tests with them.
 
-[Catch arena mistakes](../how-to/catch-arena-mistakes.html) shows them. They only catch the mistakes
+[Catch arena mistakes](../how-to/memory/catch-arena-mistakes.html) shows them. They only catch the mistakes
 a run reaches, so the comment remains the main defense.

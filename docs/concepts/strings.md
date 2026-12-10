@@ -90,7 +90,7 @@ runs for the program's life should either work on spans (`s.AsSpan().Trim()`,
 
 Parsing works on spans too. `int.Parse`, `double.TryParse` and the other numbers' `Parse` and
 `TryParse` take a `ReadOnlySpan<char>` as well as a string, and read what .NET reads in the invariant
-culture (see [Read input](../how-to/read-input.html#parse-numbers)). `Str.TryParse` is a stricter
+culture (see [Read input](../how-to/text/read-input.html#parse-numbers)). `Str.TryParse` is a stricter
 version for `int`, `long`, `ulong` and `double`, with no surrounding whitespace (call `Trim()` first)
 and no thousands separators, and `Str.TryParseHex` reads hex. Both are correctly rounded for `double`.
 Parsing from a span is how the tutorial's quiz reads an answer without allocating anything: the line
@@ -145,7 +145,7 @@ as UTF-8 and hands each line to `write()` in one call (`Console.Write` shows wha
 .NET). In C#, `Console.WriteLine($"...")` uses a custom interpolated string handler, so every hole is
 formatted straight into the output buffer and no string is built. F#'s `printf` formats in a small
 buffer of its own that it takes back as it returns ([what printf leaves
-behind](../how-to/write-fsharp.html#what-printf-leaves-behind)):
+behind](../how-to/fsharp/write-fsharp.html#what-printf-leaves-behind)):
 
 <!-- sample: samples/Strings.cs table -->
 ```csharp
@@ -165,7 +165,7 @@ printfn "%-8s|%5d|%9.2f" "melon" 12 0.5
 
 Holes take every number type, `bool`, `char`, strings and spans, with an optional alignment
 (`{x,8}`, `{x,-8}`) and one of .NET's format strings (`{x:X4}`, `{x:F2}`, `{x:N0}`), with .NET's
-output. [Format text](../how-to/format-text.html) covers the details. `printf`'s specifiers take
+output. [Format text](../how-to/text/format-text.html) covers the details. `printf`'s specifiers take
 the same widths: `%-8s`, `%5d`, `%9.2f`.
 
 ## Strings in an arena
@@ -287,7 +287,7 @@ let remember a b (answer: int64) =
 
 `StrDict` is the exception: it copies each new key into its own arena, so it doesn't depend on where its
 keys came from, and looking up a span that was just read allocates nothing.
-[Keep a string](../how-to/keep-a-string.html) walks through the choices.
+[Keep a string](../how-to/memory/keep-a-string.html) walks through the choices.
 
 ## Characters and encodings
 
@@ -787,7 +787,7 @@ values.
 
 `"n=" + 5`, `ToString("F2")`, `string.Format` and a plain `$"..."` work, with .NET's format strings
 (see
-[Format text](../how-to/format-text.html#nets-format-strings-tostring-string.format-and-tryformat)),
+[Format text](../how-to/text/format-text.html#nets-format-strings-tostring-string.format-and-tryformat)),
 but each allocates a new string with calloc that is never freed: fine once, not in a loop. There,
 write `Str.Format(arena, $"n={5}")`, or `TryFormat` into a span. In F#, `sprintf` and an interpolated
 string are the same: a string on the heap for good; `arena.Sprintf` puts it in an arena instead.

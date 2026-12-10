@@ -123,7 +123,7 @@ mistakes, with `keep.Destroy()`, or call `Reset()` to reuse the memory for the n
 the mistakes afterwards. In C# that's an `unsafe { }` block with a comment; in F#, a `[<Safety
 "...">]` attribute on the function that calls it ([the memory safety
 rules](../concepts/safety-rules.html), [Write a program in
-F#](../how-to/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
+F#](../how-to/fsharp/write-fsharp.html#say-why-an-unsafe-call-is-safe)).
 
 ## Run it
 
@@ -149,6 +149,6 @@ Mistakes:
 
 - [Memory without a garbage collector](../concepts/memory.html) explains arenas and lifetimes,
   including how to free temporary work inside a longer-lived arena.
-- [Keep a string](../how-to/keep-a-string.html) and [choose a collection](../how-to/choose-a-collection.html)
+- [Keep a string](../how-to/memory/keep-a-string.html) and [choose a collection](../how-to/memory/choose-a-collection.html)
   cover the other ways to hold on to text.
 - The [reference](../reference/index.html) lists everything in `In`, `Out`, `Arena` and `RefList`.

@@ -60,12 +60,12 @@ let parseNeverBetween (input: int) =
 // The same chain over an array: the requirement is about an index.
 // rates holds levels 0..5; only 3..5 are priced.
 let price (rates: int[]) (level: int) =
-    requires (rates.Length = 6)
+    requires (match rates with null -> false | r -> r.Length = 6)  // F# passes null arrays too
     requires (level >= 3 && level <= 5)
     rates.[level]
 
 let priceOf (rates: int[]) (input: int) =
-    requires (rates.Length = 6)
+    requires (match rates with null -> false | r -> r.Length = 6)
     if input >= 3 && input <= 5 then price rates input else -1
 
 // Any table: rates.[5] may not be there.

@@ -42,7 +42,7 @@ status=0
 ran=0
 # Every name asked for must be a variant: a typo beside a good name would
 # otherwise check less than asked, and pass.
-known=" host llp64 wasm dos c64 arm cx16 "
+known=" host llp64 wasm dos c64 arm cx16 fsharp "
 for v in ${PROVE_VARIANTS:-}; do
     case "$known" in *" $v "*) ;; *) echo "FAIL no variant named $v" >&2; exit 1 ;; esac
 done

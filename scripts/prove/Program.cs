@@ -821,7 +821,7 @@ sealed class Proof(World world, int nativeWidth)
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 _spanInputs.Add((name, slot.ElemBytes));
                 args[i] = new("span", 0, null, Span: new(_regions.Count - 1, Smt.Const(0, 64), len, slot.ElemBytes),
-                    Null: slot.Type == "array" && !m.IsFSharp ? NullInput(name) : null);
+                    Null: slot.Type == "array" ? NullInput(name) : null);  // F# passes null arrays too
                 continue;
             }
             if (slot.Kind == 'r' && slot.Type is not null)
@@ -831,8 +831,14 @@ sealed class Proof(World world, int nativeWidth)
                 Layout l = LayoutOf(slot.Type);
                 _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
+                // Two inputs that could be one object (the caller passes it
+                // twice) would need memory shared between them: not modeled.
+                foreach (var (other, otherType) in _objectTypes)
+                    if (otherType == slot.Type || !Sealed(otherType) || !Sealed(slot.Type))
+                        throw new Unsupported($"inputs {other[3..]} and {name[3..]} may be one object");
+                _objectTypes.Add((name, slot.Type));
                 _objectInputs.Add((name, l));
-                bool mayBeNull = !(instance && i == 0) && (!m.IsFSharp || AllowsNull(slot.Type));
+                bool mayBeNull = !(instance && i == 0) && !NeverNullInFSharp(m, slot.Type);
                 args[i] = new("object", 0, null, Ref: new(_regions.Count - 1, Smt.Const(0, 64)), Null: mayBeNull ? NullInput(name) : null);
                 continue;
             }
@@ -1171,7 +1177,10 @@ sealed class Proof(World world, int nativeWidth)
             return known;
         if (depth > MaxDepth)
             return true;
-        _writes[method] = false; // a recursive call adds nothing new
+        // Reached again while working it out (recursion): say yes, and keep
+        // no answer worked out from that guess.
+        if (!_writing.Add(method))
+            return true;
         Module m = method.M;
         var md = m.R.GetMethodDefinition(method.H);
         bool writes = md.RelativeVirtualAddress == 0;
@@ -1191,11 +1200,14 @@ sealed class Proof(World world, int nativeWidth)
                         or ILOpCode.Stind_i8 or ILOpCode.Stind_r4 or ILOpCode.Stind_r8 or ILOpCode.Stind_ref
                         or ILOpCode.Stelem or ILOpCode.Stelem_i or ILOpCode.Stelem_i1 or ILOpCode.Stelem_i2
                         or ILOpCode.Stelem_i4 or ILOpCode.Stelem_i8 or ILOpCode.Stelem_r4 or ILOpCode.Stelem_r8
-                        or ILOpCode.Stelem_ref or ILOpCode.Stfld or ILOpCode.Callvirt or ILOpCode.Calli:
+                        or ILOpCode.Stelem_ref or ILOpCode.Stfld or ILOpCode.Callvirt or ILOpCode.Calli
+                        or ILOpCode.Initobj or ILOpCode.Cpobj:
                         writes = true;
                         continue;
-                    case ILOpCode.Call:
+                    case ILOpCode.Call or ILOpCode.Newobj:
                     {
+                        // A constructor writes its new object, which is no
+                        // one else's, and maybe statics: followed like a call.
                         var callee = world.Resolve(m, MetadataTokens.EntityHandle(il.ReadInt32()));
                         if (callee.Key.StartsWith(ContractType, StringComparison.Ordinal)
                             || callee.Key.StartsWith("System.Diagnostics.Debug::", StringComparison.Ordinal)
@@ -1214,8 +1226,12 @@ sealed class Proof(World world, int nativeWidth)
                 il.Offset += OperandSize(code);
             }
         }
-        return _writes[method] = writes;
+        _writing.Remove(method);
+        if (_writing.Count == 0 || writes)
+            _writes[method] = writes;
+        return writes;
     }
+    readonly HashSet<MethodRef> _writing = new();
 
     // Memory after a call that may have written it: anything, but literals.
     int _havocs;
@@ -1234,7 +1250,10 @@ sealed class Proof(World world, int nativeWidth)
     {
         if (type == "Void" || TrySlotOf(type) is not { Kind: 's' } slot)
             return null;
-        return _s.Resize(_s.Fresh($"result{_results++}", slot.Bits), slot.StackWidth, slot.Signed);
+        Val v = _s.Fresh($"result{_results++}", slot.Bits);
+        if (Primitive(type) == "Boolean")
+            _s.Defs.Append($"(assert (bvule {v.Smt} (_ bv1 8)))\n"); // 0 or 1, as bool inputs
+        return _s.Resize(v, slot.StackWidth, slot.Signed);
     }
 
     // The methods whose contracts a proof took on trust (it called them).
@@ -1274,6 +1293,9 @@ sealed class Proof(World world, int nativeWidth)
                     // Checked where it is called, against what the caller knows.
                     if (st.Path.K != false && c.K != true)
                         _obligations.Add(new(st.Path, c, $"breaks the Requires of {Short(f.Method.Key)}" + (text.Length > 0 ? ": " + text : ""), pass.CallSite));
+                    // Reported once: the Requires after it may rely on it,
+                    // as the callee's own proof does.
+                    st.Path = _s.And(st.Path, c);
                 }
                 else
                     st.Path = _s.And(st.Path, c);  // the method's own Requires
@@ -1314,9 +1336,6 @@ sealed class Proof(World world, int nativeWidth)
         }
         throw new Unsupported("Contract." + name);
     }
-
-    string ReturnType(MethodRef method)
-        => method.M.R.GetMethodDefinition(method.H).DecodeSignature(new TypeText(method.M), null).ReturnType;
 
     // The arguments and locals a ldarga or ldloca names.
     static List<(bool IsArg, int Index)> AddressTaken(BlobReader il)
@@ -1564,10 +1583,17 @@ sealed class Proof(World world, int nativeWidth)
         return _s.FreshBool(name + "_null");
     }
 
-    // An F# class marked [<AllowNullLiteral>] can be null in F# code too.
-    bool AllowsNull(string type)
+    readonly List<(string Name, string Type)> _objectTypes = new();
+    bool Sealed(string type)
         => world.Types.TryGetValue(type, out var def) && def is var (dm, dh)
-           && dm.Has(dm.R.GetTypeDefinition(dh).GetCustomAttributes(), "AllowNullLiteralAttribute");
+           && (dm.R.GetTypeDefinition(dh).Attributes & System.Reflection.TypeAttributes.Sealed) != 0;
+
+    // F# code can't make null of a type F# defined (a record, union or
+    // class) unless it is marked [<AllowNullLiteral>]; arrays and types from
+    // C# it can.
+    bool NeverNullInFSharp(Module m, string type)
+        => m.IsFSharp && world.Types.TryGetValue(type, out var def) && def is var (dm, dh) && dm.IsFSharp
+           && !dm.Has(dm.R.GetTypeDefinition(dh).GetCustomAttributes(), "AllowNullLiteralAttribute");
 
     // The field a ldfld, stfld or ldflda names: its layout and place.
     (Layout Of, int Offset, Slot Slot) Field(Module m, int token)
@@ -1618,7 +1644,9 @@ sealed class Proof(World world, int nativeWidth)
         "Int64" or "UInt64" or "Double" => 8,
         "IntPtr" or "UIntPtr" => nativeWidth / 8,
         var t when t.EndsWith('*') => nativeWidth / 8,
-        var t => SlotOf(t) is { Kind: 's' } slot ? slot.Bits / 8 : throw new Unsupported("the size of " + t),
+        // Not a struct: its layout here has no padding, so its size isn't
+        // the CLR's (an (int, bool) is 8 bytes there, 5 here).
+        var t => throw new Unsupported("the size of " + t),
     };
 
     Slot ScalarSlot(string type) => type switch
@@ -1646,9 +1674,10 @@ sealed class Proof(World world, int nativeWidth)
 
     static string Short(string key) => key.IndexOf('(') is >= 0 and int i ? key[..i] : key;
 
+    int _quiet;
     void Oblige(State st, Cond prop, string what, MethodRef m, int pc)
     {
-        if (prop.K == true || st.Path.K == false)
+        if (prop.K == true || st.Path.K == false || _quiet > 0)
             return;
         _obligations.Add(new(st.Path, prop, what, Where(m, pc)));
     }
@@ -1847,7 +1876,10 @@ sealed class Proof(World world, int nativeWidth)
                 // block before (Requires), the memory it may change, the
                 // block after (Ensures).
                 Relies.Add(callee.Def.Key);
-                var pass = new Pass { CallSite = Where(method, pc), Result = FreshResult(Subst(callee.Sig.ReturnType, methodArgs)) };
+                string returns = Subst(callee.Sig.ReturnType, methodArgs);
+                var pass = new Pass { CallSite = Where(method, pc), Result = FreshResult(returns) };
+                if (pass.Result is null && returns != "Void")
+                    throw new Unsupported($"the result of {Short(callee.Def.Key)}, which has a contract, of type {returns}");
                 var before = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem, pass);
                 if (before.Count == 0)
                 {
@@ -1857,7 +1889,12 @@ sealed class Proof(World world, int nativeWidth)
                 Cond path = before.Aggregate(Cond.False, (c, b) => _s.Or(c, b.Path));
                 var mem0 = before.Skip(1).Aggregate(before[0].Mem, (mm, b) => MergeMem(b.Path, b.Mem, mm));
                 pass.After = true;
-                crets = Run(callee.Def, cargs, methodArgs, path, WritesMemory(callee.Def) ? Havoc(mem0) : mem0, pass);
+                // The block again, for its Ensures: what fails inside it is
+                // the callee's to answer (its own proof checks the block), not
+                // this caller's, so it isn't asked here.
+                _quiet++;
+                try { crets = Run(callee.Def, cargs, methodArgs, path, WritesMemory(callee.Def) ? Havoc(mem0) : mem0, pass); }
+                finally { _quiet--; }
             }
             else
                 crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem);
@@ -2224,7 +2261,9 @@ sealed class Proof(World world, int nativeWidth)
                     Val self = Pop();
                     if (code == ILOpCode.Callvirt && !NotNull(self, "calls " + Short(key)[(Short(key).IndexOf("::") + 2)..]))
                         return;
-                    cargs[0] = self.Ref is { } at ? new("this", 0, null, Ref: at) : throw new Unsupported("a call on something not an object");
+                    // call (not callvirt) doesn't check: `this` may stay null.
+                    cargs[0] = self.Ref is { } at ? new("this", 0, null, Ref: at, Null: code == ILOpCode.Call ? self.Null : null)
+                        : throw new Unsupported("a call on something not an object");
                 }
                 if (!Invoke(callee, cargs, methodArgs, out Val result))
                     return;

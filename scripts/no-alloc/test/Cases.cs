@@ -55,6 +55,12 @@ public static class Cases
     [NoAlloc] public static int Unboxes<T>(T value) where T : struct => value is int i ? i : (int)(object)value;
     [NoAlloc] public static bool TestsOnly<T>(T value) where T : struct { bool b = value is int; return b; }
 
+    // Bad: unbox.any to a T that may be a class (object) keeps the box.
+    [NoAlloc] public static T BoxAs<T>(int x) => (T)(object)x;
+
+    // Fine: a T constrained to a class from another assembly.
+    [NoAlloc] public static object ExceptionAsObject<T>(T value) where T : Exception => value;
+
     // Fine: a T that is a class (the class constraint).
     [NoAlloc] public static bool IsNull<T>(T value) where T : class => value is null;
 

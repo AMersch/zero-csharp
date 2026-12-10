@@ -1,6 +1,7 @@
 Cases::AllocatesBeforeBranch: allocates: new System.Int32[]
 Cases::AllocatesBeforeLoop: allocates: new System.Int32[]
 Cases::AllocatesInCatchingTry: allocates: new Object
+Cases::BoxAs: allocates: box System.Int32
 Cases::Boxes: allocates: box System.Int32
 Cases::CallsDelegate: allocates: calls Func`1::Invoke, a delegate, code the check can't see
 Cases::CatchesThrow: allocates: new Action

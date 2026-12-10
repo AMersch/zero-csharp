@@ -221,7 +221,7 @@ sealed partial class NoAlloc
 
     // Whether box of this type keeps the reference it has: a type parameter
     // with the class constraint, or one constrained to a class.
-    static bool BoxesReference(Module m, MethodDefinitionHandle h, int token)
+    bool BoxesReference(Module m, MethodDefinitionHandle h, int token)
     {
         EntityHandle handle = MetadataTokens.EntityHandle(token);
         if (handle.Kind != HandleKind.TypeSpecification)
@@ -241,18 +241,38 @@ sealed partial class NoAlloc
         GenericParameter parameter = r.GetGenericParameter(parameters[number]);
         if ((parameter.Attributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0)
             return true;
+        if ((parameter.Attributes & GenericParameterAttributes.NotNullableValueTypeConstraint) != 0)
+            return false;
         foreach (GenericParameterConstraintHandle c in parameter.GetConstraints())
-        {
-            EntityHandle type = r.GetGenericParameterConstraint(c).Type;
-            if (type.Kind == HandleKind.TypeDefinition)
-            {
-                TypeDefinition definition = r.GetTypeDefinition((TypeDefinitionHandle)type);
-                if ((definition.Attributes & TypeAttributes.Interface) == 0 && !definition.BaseType.IsNil
-                    && m.TypeName(definition.BaseType) is not ("System.ValueType" or "System.Enum"))
-                    return true;
-            }
-        }
+            if (IsClass(m, r.GetGenericParameterConstraint(c).Type) == true)
+                return true;
         return false;
+    }
+
+    // Whether a type is a class (not an interface, a struct, an enum,
+    // System.ValueType or System.Enum), from its definition in any module;
+    // null when it is neither found nor a plain definition or reference.
+    bool? IsClass(Module m, EntityHandle type)
+    {
+        if (type.Kind is not (HandleKind.TypeDefinition or HandleKind.TypeReference))
+            return null;
+        string name = m.TypeName(type);
+        Module owner = m;
+        TypeDefinitionHandle handle;
+        if (type.Kind == HandleKind.TypeDefinition)
+            handle = (TypeDefinitionHandle)type;
+        else if (_world.Type(name) is var (tm, th))
+            (owner, handle) = (tm, th);
+        else
+            return null;
+        if (name is "System.ValueType" or "System.Enum")
+            return false;
+        TypeDefinition definition = owner.Reader.GetTypeDefinition(handle);
+        if ((definition.Attributes & TypeAttributes.Interface) != 0)
+            return false;
+        if (definition.BaseType.IsNil)
+            return name == "System.Object";
+        return owner.TypeName(definition.BaseType) is not ("System.ValueType" or "System.Enum");
     }
 
     // A fixed point: a method does it if it does directly, or a callee does.
@@ -385,8 +405,14 @@ sealed partial class NoAlloc
                     // (`default(T) is int`: isinst, then only a branch or a
                     // compare with null): the compiler folds the box away.
                     // Not `value is IFormattable f`, which keeps the box.
-                    if (n + 1 < il.Length && (il[n + 1].Op == 0xA5
-                        || il[n + 1].Op == 0x75 && n + 2 < il.Length && (il[n + 2].Op is 0x2C or 0x2D or 0x39 or 0x3A or 0xA5
+                    // unbox.any only to the boxed type or a value type: to
+                    // a class it is castclass and keeps the box (`(T)(object)x`
+                    // with T object).
+                    bool Unboxes(Instruction unbox) => unbox.Op == 0xA5
+                        && (unbox.Token == i.Token || IsClass(m, MetadataTokens.EntityHandle(unbox.Token)) == false);
+                    if (n + 1 < il.Length && (Unboxes(il[n + 1])
+                        || il[n + 1].Op == 0x75 && n + 2 < il.Length && (il[n + 2].Op is 0x2C or 0x2D or 0x39 or 0x3A
+                            || Unboxes(il[n + 2])
                             || il[n + 2].Op == 0x14 && n + 3 < il.Length && il[n + 3].Op is 0xFE01 or 0xFE03)))
                         continue;
                     // A type parameter that is always a class (`where T :

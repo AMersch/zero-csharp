@@ -374,3 +374,123 @@ static class ContractSides
         return true;
     }
 }
+
+// A caller may pass one object, one array or overlapping spans twice: each
+// spec is proved for every way its inputs can be one another, and a
+// counterexample says which way it was.
+interface IMarked { }
+sealed class Plain { public int X; }
+
+// Its constructor promises the node it's given is left as it was: true,
+// as the new node is never that one.
+sealed class Node
+{
+    public int V;
+    public Node(Node other)
+    {
+        Contract.Requires(other != null);
+        Contract.Ensures(other.V == Contract.OldValue(other.V));
+        V = other.V + 1;
+    }
+}
+
+static class Aliasing
+{
+    // Not one array: the runtime can't see a bool[] as a byte[].
+    [Prove]
+    static bool BoolsAreNotBytes(bool[] a, byte[] b)
+    {
+        if (a is null || b is null || a.Length == 0 || b.Length == 0)
+            return true;
+        b[0] = 2;
+        a[0] = true;
+        return b[0] == 2;
+    }
+
+    // An int[] can be a uint[] (one array seen as the other).
+    [ProveFails("when b is a")]
+    static bool IntsMayBeUInts(int[] a, uint[] b)
+    {
+        if (a is null || b is null || a.Length == 0 || b.Length == 0)
+            return true;
+        b[0] = 2;
+        a[0] = 3;
+        return b[0] == 2;
+    }
+
+    // A sealed class that doesn't implement the interface can't be it.
+    [Prove]
+    static bool SealedIsNotOtherInterface(Plain a, IMarked b) => a == null || b == null || (object)a != b;
+
+    // A constructor's object is new: never one of its arguments.
+    [Prove]
+    static bool NewIsNotTheArgument(Node a)
+    {
+        if (a == null)
+            return true;
+        int v = a.V;
+        _ = new Node(a);
+        return a.V == v;
+    }
+
+    static void Move(Account from, Account to, int amount)
+    {
+        from.Balance -= amount;
+        to.Balance += amount;
+    }
+
+    // Moving money keeps the total, also from an account to itself.
+    [Prove]
+    static bool MoveKeepsTotal(Account a, Account b, int amount)
+    {
+        if (a == null || b == null)
+            return true;
+        int before = a.Balance + b.Balance;
+        Move(a, b, amount);
+        return a.Balance + b.Balance == before;
+    }
+
+    // Wrong when a is b.
+    [ProveFails]
+    static bool OtherAccountUnchanged(Account a, Account b)
+    {
+        if (a == null || b == null)
+            return true;
+        int keep = b.Balance;
+        a.Balance = keep + 1;
+        return b.Balance == keep;
+    }
+
+    // Wrong when a is b.
+    [ProveFails]
+    static bool OtherArrayUnchanged(int[] a, int[] b)
+    {
+        if (a == null || b == null || a.Length == 0 || b.Length == 0)
+            return true;
+        b[0] = 2;
+        a[0] = 1;
+        return b[0] == 2;
+    }
+
+    // Wrong when the spans overlap.
+    [ProveFails]
+    static bool OtherSpanUnchanged(Span<int> a, ReadOnlySpan<int> b)
+    {
+        if (a.Length == 0 || b.Length == 0)
+            return true;
+        int keep = b[0];
+        a[0] = keep + 1;
+        return b[0] == keep;
+    }
+
+    // What a span holds after a write to it, whatever the other is over.
+    [Prove]
+    static bool WrittenStays(Span<int> a, ReadOnlySpan<int> b)
+    {
+        if (a.Length == 0)
+            return true;
+        a[0] = 5;
+        int seen = b.Length > 0 ? b[0] : 0;
+        return a[0] == 5;
+    }
+}

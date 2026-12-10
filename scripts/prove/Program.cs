@@ -82,6 +82,16 @@
 // but with Unchecked.defaultof), but for [<AllowNullLiteral>] classes;
 // arrays may be (F# passes null arrays too). `this` is never null.
 //
+// Inputs that can be one another: a caller may pass one object twice (or
+// an object as its base type), one array twice, or spans over the same
+// memory. A spec is proved once for each way they can coincide (the inputs
+// of a block are one object, one array, or spans at any offsets in one
+// memory), and a counterexample says which way it was ("when b is a").
+// Spans and arrays only read are taken as separate: two memories give every
+// value one could. [SeparateInputs] on a spec takes them as separate also
+// when it writes: for an API that requires it (Base64); a call to a method
+// with a contract and that mark must pass separate spans.
+//
 // Structs and classes (records too, C#'s and F#'s) whose fields hold
 // numbers, bools, chars, enums and structs of those: a struct's value is
 // its bytes as one bit-vector, an object is memory of its own with its
@@ -132,20 +142,36 @@ void Prove(Module m, MethodDefinitionHandle h, int width)
     bool mustFail = m.Attribute(h, "ProveFailsAttribute", out string reason);
     var sw = Stopwatch.StartNew();
     string result;
+    // Once for each way its inputs can be one another (the same object
+    // twice, spans over one memory): proved only if every way is. The first
+    // way that fails is the answer, named.
     var proof = new Proof(world, width);
+    var relies = new HashSet<MethodRef>();
+    int? bounded = null;
     try
     {
-        proof.RunSpec(m, h, z3);
-        result = proof.Check(z3);
-        if (result == "proved" && proof.Bound is int bound)
+        result = "proved";
+        for (int c = 0; c < proof.AliasCases && result == "proved"; c++)
+        {
+            if (c > 0)
+                proof = new Proof(world, width) { AliasCase = c };
+            proof.RunSpec(m, h, z3);
+            result = proof.Check(z3);
+            relies.UnionWith(proof.Relies);
+            if (proof.Bound is int b)
+                bounded = Math.Min(bounded ?? int.MaxValue, b);
+            if (result != "proved" && proof.AliasNote is string note)
+                result += $" (when {note})";
+        }
+        if (result == "proved" && bounded is int bound)
             result = $"proved for spans up to {bound} items";
     }
     catch (Unsupported e)
     {
-        result = "skipped: " + e.Message;
+        result = "skipped: " + e.Message + (proof.AliasNote is string note ? $" (when {note})" : "");
     }
     string name = m.R.GetString(m.R.GetMethodDefinition(h).Name);
-    done.Add((name, width, world.Resolve(m, h).Def, mustFail, reason, proof.Refuted, result, proof.Relies, sw.ElapsedMilliseconds));
+    done.Add((name, width, world.Resolve(m, h).Def, mustFail, reason, proof.Refuted, result, relies, sw.ElapsedMilliseconds));
 }
 // Finding a contract reads only the calls to Contract (one the check
 // can't resolve is no such call). Should reading the method fail anyway,
@@ -533,6 +559,7 @@ sealed record Slot(int StackWidth, int Bits, bool Signed, char Kind = 's', int E
     // The struct, class or enum it holds, by name (fields and names in
     // counterexamples); a class's slot is a ref ('r') to its object.
     public string Type { get; init; }
+    public string Elem { get; init; }  // an array's element type
 }
 
 // A struct's or a class's fields: each at its byte offset, as the slot it
@@ -793,8 +820,7 @@ sealed class Proof(World world, int nativeWidth)
     readonly List<(string Name, Slot Slot, int Bits)> _inputs = new();
     readonly Stack<string> _calls = new();
     readonly List<Region> _regions = new();
-    readonly List<(string Name, int ElemBytes)> _spanInputs = new();
-    string _spanOnly;  // the first span input that isn't an array
+    readonly List<(string Name, int ElemBytes, string Mem, string Start)> _spanInputs = new();
     readonly List<(string Name, Layout Layout)> _objectInputs = new();
     string _z3;
 
@@ -822,26 +848,87 @@ sealed class Proof(World world, int nativeWidth)
             names.Insert(0, "this");
         var args = new Val[sig.ParameterTypes.Length + (instance ? 1 : 0)];
         var mem = ImmutableDictionary<int, string>.Empty;
+        var slots = new Slot[args.Length];
+        var inNames = new string[args.Length];
         for (int i = 0; i < args.Length; i++)
         {
-            Slot slot = instance && i == 0 ? new Slot(0, 0, false, 'r') { Type = owner } : SlotOf(sig.ParameterTypes[i - (instance ? 1 : 0)]);
-            string name = i < names.Count ? names[i] : "a" + i;
+            slots[i] = instance && i == 0 ? new Slot(0, 0, false, 'r') { Type = owner } : SlotOf(sig.ParameterTypes[i - (instance ? 1 : 0)]);
             // In SMT the inputs are in_<name>: a spec's parameter could be called
             // t0 (a name made here) or "and".
-            name = "in_" + name;
+            inNames[i] = "in_" + (i < names.Count ? names[i] : "a" + i);
+        }
+        // Inputs that a caller could make one: the same object twice, one
+        // array twice, spans over the same memory. This run proves one way
+        // they can coincide (AliasCase); the driver runs every way.
+        int[] block = AliasBlocks(m, h, self, slots);
+        var blockRegion = new Dictionary<int, (int Region, Val Size, Val OwnerLen, Cond OwnerNull)>();
+        bool Shared(int i) => block[i] >= 0 && block.Count(b => b == block[i]) > 1;
+        int First(int i) => Array.IndexOf(block, block[i]);
+        // What the cases don't model yet: a span over an object's field, and
+        // a struct (a struct method's `this`) inside another input.
+        var objects = Enumerable.Range(0, args.Length).Where(k => slots[k].Kind == 'r' && slots[k].Type is not null).ToList();
+        int spanOnly = Array.FindIndex(slots, sl => sl.Kind == 'S' && sl.Type != "array");
+        if (spanOnly >= 0 && objects.Count > 0 && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
+            throw new Unsupported($"span {inNames[spanOnly][3..]} may be over a field of {inNames[objects[0]][3..]}: mark the spec [SeparateInputs] if what it calls requires it isn't");
+        foreach (int x in objects)
+            foreach (int y in objects)
+                if (x < y && (block[x] < 0 || block[x] != block[y])
+                    && (Holds(LayoutOf(slots[x].Type), slots[y].Type) || Holds(LayoutOf(slots[y].Type), slots[x].Type)))
+                    throw new Unsupported($"input {inNames[x][3..]} or {inNames[y][3..]} may be a struct inside the other");
+        for (int i = 0; i < args.Length; i++)
+        {
+            Slot slot = slots[i];
+            string name = inNames[i];
+            if (slot.Kind == 'S' && Shared(i))
+            {
+                // Spans and arrays in one memory: an array of the block owns
+                // it (from 0, its length); a span is any part of it. With no
+                // array, the memory is of any size.
+                int b = block[i];
+                int ownerIndex = Enumerable.Range(0, args.Length).FirstOrDefault(k => block[k] == b && slots[k].Type == "array", -1);
+                if (!blockRegion.TryGetValue(b, out var shared))
+                {
+                    string first = inNames[First(i)];
+                    Val size, ownerLen = null;
+                    Cond ownerNull = null;
+                    if (ownerIndex >= 0)
+                    {
+                        string on = inNames[ownerIndex];
+                        ownerLen = _s.Fresh(on + "_len", 32);
+                        _s.Defs.Append($"(assert (bvsge {ownerLen.Smt} (_ bv0 32)))\n");
+                        size = _s.Binary("bvmul", _s.Resize(ownerLen, 64, false), Smt.Const((ulong)slots[ownerIndex].ElemBytes, 64));
+                        ownerNull = NullInput(on);
+                    }
+                    else
+                        size = _s.Fresh(first + "_size", 64);
+                    if (nativeWidth < 64)
+                        _s.Defs.Append($"(assert (bvult {size.Smt} (_ bv{1UL << nativeWidth} 64)))\n");
+                    _regions.Add(new(first, size));
+                    mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(first + "_mem"));
+                    blockRegion[b] = shared = (_regions.Count - 1, size, ownerLen, ownerNull);
+                    if (ownerIndex >= 0)
+                        _spanInputs.Add((inNames[ownerIndex], slots[ownerIndex].ElemBytes, first + "_mem", null));
+                }
+                if (slot.Type == "array")
+                {
+                    // One array: the same length, the same null.
+                    if (i != ownerIndex)
+                        _aliases.Add($"{name[3..]} is {inNames[ownerIndex][3..]}");
+                    args[i] = new("span", 0, null, Span: new(shared.Region, Smt.Const(0, 64), shared.OwnerLen, slot.ElemBytes), Null: shared.OwnerNull);
+                    continue;
+                }
+                Val start = _s.Fresh(name + "_start", 64), len = _s.Fresh(name + "_len", 32);
+                _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
+                Val bytes = _s.Binary("bvmul", _s.Resize(len, 64, false), Smt.Const((ulong)slot.ElemBytes, 64));
+                _s.Defs.Append($"(assert (and (bvule {start.Smt} {shared.Size.Smt}) (bvule {bytes.Smt} (bvsub {shared.Size.Smt} {start.Smt}))))\n");
+                _spanInputs.Add((name, slot.ElemBytes, inNames[First(i)] + "_mem", start.Smt));
+                if (First(i) != i)
+                    _aliases.Add($"{name[3..]} shares memory with {inNames[First(i)][3..]}");
+                args[i] = new("span", 0, null, Span: new(shared.Region, start, len, slot.ElemBytes));
+                continue;
+            }
             if (slot.Kind == 'S')
             {
-                // Two spans or arrays that could share memory (the caller
-                // passes one array twice, or overlapping slices) would need
-                // that memory modeled: a spec that writes takes them as
-                // separate only when it says so.
-                if (_spanInputs.Count > 0 && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
-                    throw new Unsupported($"inputs {_spanInputs[0].Name[3..]} and {name[3..]} may share memory: mark the spec [SeparateInputs] if what it calls requires they don't");
-                // A span (not an array) can be over an object's field.
-                if (slot.Type != "array" && _objectInputs.Count > 0 && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
-                    throw new Unsupported($"span {name[3..]} may be over a field of {_objectInputs[0].Name[3..]}: mark the spec [SeparateInputs] if what it calls requires it isn't");
-                if (slot.Type != "array")
-                    _spanOnly ??= name;
                 // Any length, any contents; an array may be null.
                 Val len = _s.Fresh(name + "_len", 32);
                 _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
@@ -853,7 +940,7 @@ sealed class Proof(World world, int nativeWidth)
                     _s.Defs.Append($"(assert (bvult {size.Smt} (_ bv{1UL << nativeWidth} 64)))\n");
                 _regions.Add(new(name, size));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
-                _spanInputs.Add((name, slot.ElemBytes));
+                _spanInputs.Add((name, slot.ElemBytes, name + "_mem", null));
                 args[i] = new("span", 0, null, Span: new(_regions.Count - 1, Smt.Const(0, 64), len, slot.ElemBytes),
                     Null: slot.Type == "array" ? NullInput(name) : null);  // F# passes null arrays too
                 continue;
@@ -863,6 +950,28 @@ sealed class Proof(World world, int nativeWidth)
                 // An object: any fields, in memory of its own; null too, but
                 // `this` and F# code's own types.
                 Layout l = LayoutOf(slot.Type);
+                bool mayBeNull = !(instance && i == 0) && !NeverNullInFSharp(m, slot.Type);
+                if (Shared(i) && First(i) != i)
+                {
+                    // One object with an input before it: its memory, laid
+                    // out as the more derived of the two types; null only
+                    // if both may be.
+                    int j = First(i);
+                    int region = args[j].Ref.Mem;
+                    int at = _objectInputs.FindIndex(o => o.Name == inNames[j]);
+                    if (l.Size > _objectInputs[at].Layout.Size)
+                    {
+                        _regions[region] = _regions[region] with { Size = Smt.Const((ulong)l.Size, 64), Fields = l };
+                        _objectInputs[at] = (inNames[j], l);
+                    }
+                    if (!mayBeNull)
+                        for (int k = 0; k < i; k++)
+                            if (block[k] == block[i])
+                                args[k] = args[k] with { Null = null };
+                    args[i] = args[j];
+                    _aliases.Add($"{name[3..]} is {inNames[j][3..]}");
+                    continue;
+                }
                 _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true, Logical: true, Fields: l));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 // A class's constructor runs on the object new just made: its
@@ -870,19 +979,7 @@ sealed class Proof(World world, int nativeWidth)
                 if (instance && i == 0 && !l.IsValueType && m.R.GetString(md.Name) == ".ctor")
                     for (int k = 0; k < l.Size; k++)
                         _s.Defs.Append($"(assert (= ({name}_mem (_ bv{k} 64)) #x00))\n");
-                // Two inputs that could be one object (the caller passes it
-                // twice) would need memory shared between them: not modeled.
-                foreach (var (other, otherType) in _objectTypes)
-                    if (otherType == slot.Type || !Sealed(otherType) || !Sealed(slot.Type))
-                        throw new Unsupported($"inputs {other[3..]} and {name[3..]} may be one object");
-                    // A struct's `this` can be a field inside the other.
-                    else if (Holds(LayoutOf(otherType), slot.Type) || Holds(l, otherType))
-                        throw new Unsupported($"input {other[3..]} or {name[3..]} may be a struct inside the other");
-                if (_spanOnly is not null && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
-                    throw new Unsupported($"span {_spanOnly[3..]} may be over a field of {name[3..]}: mark the spec [SeparateInputs] if what it calls requires it isn't");
-                _objectTypes.Add((name, slot.Type));
                 _objectInputs.Add((name, l));
-                bool mayBeNull = !(instance && i == 0) && !NeverNullInFSharp(m, slot.Type);
                 args[i] = new("object", 0, null, Ref: new(_regions.Count - 1, Smt.Const(0, 64)), Null: mayBeNull ? NullInput(name) : null);
                 continue;
             }
@@ -1976,10 +2073,143 @@ sealed class Proof(World world, int nativeWidth)
         return _s.FreshBool(name + "_null");
     }
 
-    readonly List<(string Name, string Type)> _objectTypes = new();
-    bool Sealed(string type)
-        => world.Types.TryGetValue(type, out var def) && def is var (dm, dh)
-           && (dm.R.GetTypeDefinition(dh).Attributes & System.Reflection.TypeAttributes.Sealed) != 0;
+    // Which inputs this run makes one (AliasCase of the ways they can be):
+    // for each input its block, -1 for one that can't be another; inputs of
+    // a block are one object, one array, or spans over one memory.
+    public int AliasCase;
+    public int AliasCases { get; private set; } = 1;
+    public string AliasNote => _aliases.Count == 0 ? null : string.Join(", ", _aliases);
+    readonly List<string> _aliases = new();
+
+    int[] AliasBlocks(Module m, MethodDefinitionHandle h, MethodRef self, Slot[] slots)
+    {
+        int n = slots.Length;
+        var none = Enumerable.Repeat(-1, n).ToArray();
+        // Objects of class types, and spans and arrays. Spans and arrays that
+        // are only read may be taken as separate: every value one memory
+        // could give, two give too. ([SeparateInputs]: the spec's API
+        // requires them separate.)
+        bool spans = WritesMemory(self) && !m.HasAttribute(h, "SeparateInputsAttribute");
+        // A class constructor's object is new: none of its arguments.
+        var md = m.R.GetMethodDefinition(h);
+        bool newThis = !md.Attributes.HasFlag(MethodAttributes.Static) && m.R.GetString(md.Name) == ".ctor";
+        var candidates = Enumerable.Range(0, n).Where(i => !(newThis && i == 0) && (
+            slots[i].Kind == 'r' && slots[i].Type is not null && !LayoutOf(slots[i].Type).IsValueType
+            || slots[i].Kind == 'S' && spans)).ToList();
+        bool CanBeOne(int a, int b)
+        {
+            Slot x = slots[a], y = slots[b];
+            if (x.Kind != y.Kind)
+                return false;
+            if (x.Kind == 'S')
+                // Arrays are one only as the runtime lets one array be seen
+                // as the other: the same element type, or integers of one
+                // size (int[] and uint[], an enum's and its underlying type's);
+                // not bool[] and byte[]. A span can be over anything.
+                return x.Type != "array" || y.Type != "array" || ArrayElem(x.Elem) == ArrayElem(y.Elem);
+            return x.Type == y.Type || Related(x.Type, y.Type) || Related(y.Type, x.Type);
+        }
+        // Every way to split the candidates into blocks of inputs that can
+        // be one (restricted growth strings), in a fixed order: case 0 is
+        // all separate.
+        var cases = new List<int[]>();
+        var assign = new int[candidates.Count];
+        void Split(int k, int blocks)
+        {
+            if (cases.Count > 64)
+                throw new Unsupported("inputs that can be one another in more than 64 ways");
+            if (k == candidates.Count)
+            {
+                var c = (int[])none.Clone();
+                for (int t = 0; t < k; t++)
+                    c[candidates[t]] = assign[t];
+                cases.Add(c);
+                return;
+            }
+            for (int b = 0; b <= blocks; b++)
+            {
+                bool fits = true;
+                for (int t = 0; t < k && fits; t++)
+                    if (assign[t] == b && !CanBeOne(candidates[t], candidates[k]))
+                        fits = false;
+                if (!fits)
+                    continue;
+                assign[k] = b;
+                Split(k + 1, Math.Max(blocks, b + 1));
+            }
+        }
+        Split(0, 0);
+        AliasCases = cases.Count;
+        return cases[AliasCase];
+    }
+
+    // An array element type as the runtime matches arrays: signed and
+    // unsigned integers of one size alike, an enum as its underlying type.
+    string ArrayElem(string elem)
+    {
+        if (world.Enums.TryGetValue(elem, out string underlying))
+            elem = Primitive(underlying);
+        return elem switch { "SByte" => "Byte", "Int16" => "UInt16", "Int32" => "UInt32", "Int64" => "UInt64", "IntPtr" => "UIntPtr", _ => elem };
+    }
+
+    // Can a value of type `type` be one of type `of`: the same class, a
+    // class derived from it, object, or an interface that a class of the
+    // other type implements or could (a type not read: yes).
+    bool Related(string type, string of)
+    {
+        if (of == "System.Object" || !world.Types.TryGetValue(of, out var od) || od is not var (om, oh))
+            return true;
+        bool ofInterface = (om.R.GetTypeDefinition(oh).Attributes & TypeAttributes.Interface) != 0;
+        if (!world.Types.TryGetValue(type, out var td0) || td0 is not var (tm0, th0))
+            return true;
+        bool typeInterface = (tm0.R.GetTypeDefinition(th0).Attributes & TypeAttributes.Interface) != 0;
+        if (ofInterface && typeInterface)
+            return true;  // a class can implement both
+        // An interface and a class: the class (or one derived from it, if
+        // it isn't sealed) implements it.
+        if (ofInterface)
+            return !IsSealed(type) || Implements(type, of);
+        if (typeInterface)
+            return !IsSealed(of) || Implements(of, type);
+        for (string t = type; t is not null;)
+        {
+            if (t == of)
+                return true;
+            if (!world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
+                return true;
+            var bt = dm.R.GetTypeDefinition(dh).BaseType;
+            t = bt.IsNil ? null : dm.TypeName(bt);
+        }
+        return false;
+    }
+
+    bool IsSealed(string type)
+        => world.Types.TryGetValue(type, out var d) && d is var (dm, dh)
+           && (dm.R.GetTypeDefinition(dh).Attributes & TypeAttributes.Sealed) != 0;
+
+    // Does this class (or a base) implement the interface, directly or
+    // through another interface? A type not read: yes.
+    bool Implements(string type, string iface, int depth = 0)
+    {
+        if (depth > 32)
+            return true;
+        for (string t = type; t is not null;)
+        {
+            if (t == iface)
+                return true;
+            if (!world.Types.TryGetValue(t, out var d) || d is not var (dm, dh))
+                return true;
+            var td = dm.R.GetTypeDefinition(dh);
+            foreach (var ih in td.GetInterfaceImplementations())
+            {
+                string name = dm.TypeName(dm.R.GetInterfaceImplementation(ih).Interface);
+                if (name == iface || name.Contains('<') || Implements(name, iface, depth + 1))
+                    return true;
+            }
+            t = td.BaseType.IsNil ? null : dm.TypeName(td.BaseType);
+        }
+        return false;
+    }
 
     // A struct (not a number, bool or enum): its bytes are laid out by
     // LayoutOf, with no padding.
@@ -2018,7 +2248,7 @@ sealed class Proof(World world, int nativeWidth)
         // A one-dimensional array of numbers: kept as a span is (an input
         // may be null: its Val carries that).
         if (type.EndsWith("[]", StringComparison.Ordinal) && !type.EndsWith("[][]", StringComparison.Ordinal))
-            return new Slot(0, 0, false, 'S', SizeOf(type[..^2])) { Type = "array" };
+            return new Slot(0, 0, false, 'S', SizeOf(type[..^2])) { Type = "array", Elem = Primitive(type[..^2]) };
         if (type.StartsWith("System.Span`1<", StringComparison.Ordinal) || type.StartsWith("System.ReadOnlySpan`1<", StringComparison.Ordinal))
             return new(0, 0, false, 'S', SizeOf(type[(type.IndexOf('<') + 1)..^1]));
         if (world.Enums.TryGetValue(type, out string underlying))
@@ -3070,7 +3300,7 @@ sealed class Proof(World world, int nativeWidth)
         sb.Append(_s.Defs);
         // Span arguments: their length and first bytes.
         string inputs = string.Join(" ", _inputs.Select(i => i.Name).Concat(_spanInputs.SelectMany(sp =>
-            new[] { sp.Name + "_len" }.Concat(Enumerable.Range(0, 16).Select(k => $"({sp.Name}_mem (_ bv{k} 64))"))))
+            new[] { sp.Name + "_len" }.Concat(sp.Start is null ? [] : [sp.Start]).Concat(Enumerable.Range(0, 16).Select(k => SpanByte(sp, k)))))
             .Concat(_objectInputs.SelectMany(o => Enumerable.Range(0, o.Layout.Size).Select(k => $"({o.Name}_mem (_ bv{k} 64))")))
             .Concat(_nullInputs.Select(n => n + "_null")));
         for (int i = 0; i < _obligations.Count; i++)
@@ -3166,7 +3396,7 @@ sealed class Proof(World world, int nativeWidth)
             }
             parts.Add($"{name[3..]} = {Shown(v, new Slot(0, 8 * layout.Size, false) { Type = layout.Type })}");
         }
-        foreach (var (name, elem) in _spanInputs)
+        foreach (var (name, elem, spanMem, spanStart) in _spanInputs)
         {
             if (nulls.Contains(name))
                 continue;
@@ -3177,13 +3407,23 @@ sealed class Proof(World world, int nativeWidth)
             long total = (long)n * elem;
             for (int k = 0; k < Math.Min(total, 16); k++)
             {
-                var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem (?:\(_ bv{k} 64\)|#x{k:x16})\) #x([0-9a-f]+)\)"); // z3 writes the index either way
+                var b = spanStart is null
+                    ? System.Text.RegularExpressions.Regex.Match(model, $@"\(\({spanMem} (?:\(_ bv{k} 64\)|#x{k:x16})\) #x([0-9a-f]+)\)") // z3 writes the index either way
+                    : System.Text.RegularExpressions.Regex.Match(model, System.Text.RegularExpressions.Regex.Escape(SpanByte((name, elem, spanMem, spanStart), k)).Replace(@"\ ", @"\s+") + @"\s+#x([0-9a-f]+)\)");
                 bytes.Add(b.Success ? b.Groups[1].Value.ToUpperInvariant() : "??");
             }
-            parts.Add($"{name[3..]} = {n} items [{string.Join(" ", bytes)}{(total > 16 ? " ..." : "")}]");
+            string from = "";
+            if (spanStart is not null && System.Text.RegularExpressions.Regex.Match(model, $@"\({spanStart} #x([0-9a-f]+)\)") is { Success: true } st)
+                from = $" from byte {Convert.ToUInt64(st.Groups[1].Value, 16)} of {spanMem[3..^4]}'s memory";
+            parts.Add($"{name[3..]} = {n} items{from} [{string.Join(" ", bytes)}{(total > 16 ? " ..." : "")}]");
         }
         return parts.Count == 0 ? model.Trim() : string.Join(", ", parts);
     }
+
+    // A span input's k-th byte as SMT: in its own memory, or from its start
+    // in memory it shares.
+    static string SpanByte((string Name, int ElemBytes, string Mem, string Start) sp, int k)
+        => sp.Start is null ? $"({sp.Mem} (_ bv{k} 64))" : $"({sp.Mem} (bvadd {sp.Start} (_ bv{k} 64)))";
 
     // A field as its code names it: C#'s <Total>k__BackingField and F#'s
     // Total@ are Total.

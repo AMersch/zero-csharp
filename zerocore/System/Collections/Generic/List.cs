@@ -31,7 +31,7 @@ namespace System.Collections.Generic
         internal T[] _items;     // null until the first item, or capacity 0
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
-        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _reading;    // the array a Sort or a parallel query reads, kept until it ends
         internal int _size;
         internal int _version;

@@ -14,7 +14,7 @@ namespace System.Collections
         private int m_length;
         private System.Collections.Generic.CollectionHome _home = System.Collections.Generic.CollectionHome.Here();
 
-        void System.Collections.Generic.IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
+        void System.Collections.Generic.IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
         public BitArray(int length) : this(length, false) { }
 

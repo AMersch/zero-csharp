@@ -39,7 +39,7 @@ namespace ZeroCollections
     }
 
     // Arena.CopyOut's hook; on .NET's heap nothing moves.
-    internal interface IHasCollectionHome { void MoveHomeFrom(nint arena); }
+    internal interface IHasCollectionHome { void Copied(nint arena); }
 
     internal static class CollectionMemory
     {

@@ -20,7 +20,7 @@ namespace System.Collections.Generic
 
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
-        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _array; // null until the first item, or capacity 0
         private int _head;  // the first item
         private int _tail;  // where the next item goes
@@ -323,7 +323,7 @@ namespace System.Collections.Generic
 
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
-        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _array; // null until the first item, or capacity 0
         private int _size;
         private int _version;

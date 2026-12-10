@@ -78,13 +78,16 @@ namespace System.Collections.Generic
         }
     }
 
-    // A collection with a home. Arena.CopyOut moves a copy's home out of the
-    // arena it copies from, so the copy grows where it lives now and not in
-    // an arena that is about to be emptied. A home is two pointers that
-    // aren't object references, so the copy can't find it on its own.
+    // A collection Arena.CopyOut tells, once the whole copy is done, that it
+    // is a copy of one in the arena given. Its home moves out of that arena,
+    // so the copy grows where it lives now and not in an arena about to be
+    // emptied (a home is two pointers that aren't object references, so the
+    // copy can't find it on its own). Dictionary and HashSet also hash their
+    // keys again: the copies are new objects, and an object's default hash
+    // is its address.
     internal interface IHasCollectionHome
     {
-        void MoveHomeFrom(nint arena);
+        void Copied(nint arena);
     }
 
     // For CollectionMemory.CallUnderMark: a call it can make, whatever the

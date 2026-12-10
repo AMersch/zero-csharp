@@ -26,7 +26,27 @@ namespace System.Collections.Generic
 
         private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
 
-        void IHasCollectionHome.MoveHomeFrom(nint arena) => _home = _home.MovedFrom(arena);
+        void IHasCollectionHome.Copied(nint arena)
+        {
+            _home = _home.MovedFrom(arena);
+            if (_buckets == null)
+                return;
+            // The same buckets, refilled from hashes taken again (as
+            // Dictionary's).
+            new Span<int>(_buckets).Clear();
+            Entry[] entries = _entries;
+            for (int i = 0; i < _count; i++)
+            {
+                if (entries[i].Next >= -1)
+                {
+                    uint hashCode = entries[i].Value == null ? 0 : (uint)_comparer.GetHashCode(entries[i].Value);
+                    entries[i].HashCode = hashCode;
+                    ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                    entries[i].Next = bucket - 1;
+                    bucket = i + 1;
+                }
+            }
+        }
         private int[] _buckets;
         private Entry[] _entries;
         private int _count;

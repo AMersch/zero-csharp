@@ -8,6 +8,7 @@ Structs with references: True
 Boxed long and double: 1234567890123, 3.25; string: text 9; null: True
 List: 102 items, [a, b, x99]; dictionary: 120 keys, w7 = 7, more99 = 99
 Copies grow where they are: True
+Identity keys: 50 of 50 found after the copy, null kept: True, no duplicate: True
 Closure: 105
 Model: 50 cards, sum 148, 10 boards of undo, undo sum 147
 Memory stayed bounded: True

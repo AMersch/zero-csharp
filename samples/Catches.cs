@@ -726,6 +726,56 @@ public static class Program
         // (Not with Arena.GuardPages on, which never hands an address out twice.)
         Check(e != null && (ScratchStart() == before || Arena.GuardPages), "scratch memory from the calls jumped out of is freed");
 
+        // Arena.CopyOut keeps a caught exception's stack trace (crash
+        // tracing keeps it after the exception's fields).
+        Arena copySource = Arena.Create();
+        Arena copyTarget = Arena.Create();
+        Exception caughtError, copiedError;
+        Arena.ObjectScope copyScope;
+        // SAFETY: what is made in copySource is copied out before any Reset.
+        unsafe { copyScope = copySource.AllocateObjectsHere(); }
+        using (copyScope)
+            caughtError = Catch.Run(static () => throw new InvalidOperationException("traced"));
+        // SAFETY: the copy lives in copyTarget, which outlives this method's use.
+        unsafe { copyScope = copyTarget.AllocateObjectsHere(); }
+        using (copyScope)
+            copiedError = copySource.CopyOut(caughtError);
+        Check(copiedError is InvalidOperationException && copiedError.Message == "traced" && copiedError.StackTrace == caughtError.StackTrace,
+            "Arena.CopyOut of a caught exception keeps its stack trace");
+
+        // A copy that runs out of memory under Catch.Run is reported; Run
+        // frees the copy's own bookkeeping, which the throw jumped past.
+        List<int>[] copyLists;
+        // SAFETY: as above.
+        unsafe { copyScope = copySource.AllocateObjectsHere(); }
+        using (copyScope)
+        {
+            copyLists = new List<int>[200];
+            for (int i = 0; i < copyLists.Length; i++)
+                copyLists[i] = new List<int> { i };
+        }
+        Arena copySmall = Arena.Create(256, "small", throwOnOutOfMemory: true, maxCapacity: 512);
+        int copyFailures = 0;
+        for (int round = 0; round < 100; round++)
+        {
+            e = Catch.Run(() =>
+            {
+                Arena.ObjectScope copyInto;
+                // SAFETY: nothing made in copySmall is kept; it is reset below.
+                unsafe { copyInto = copySmall.AllocateObjectsHere(); }
+                using (copyInto)
+                    copySource.CopyOut(copyLists);
+            });
+            if (e is OutOfMemoryException)
+                copyFailures++;
+            unsafe { copySmall.Reset(); } // SAFETY: as above.
+        }
+#if ZERO_DOTNET
+        copyFailures = 100; // CopyOut returns the value itself on .NET: nothing to run out of
+#endif
+        Check(copyFailures == 100, "a CopyOut that runs out of memory under Catch.Run is reported, every time");
+        unsafe { copySource.Destroy(); copyTarget.Destroy(); copySmall.Destroy(); } // SAFETY: nothing from them is used after this
+
         // The object allocator is put back.
         // (The exception itself was made inside the scope, so it's in the arena.)
         Arena arena = Arena.Create();

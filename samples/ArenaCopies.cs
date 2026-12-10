@@ -125,6 +125,7 @@ public static class Program
         OutsideIsShared();
         Arrays();
         Collections();
+        IdentityKeys();
         Closure();
         Model();
         Edges();
@@ -239,6 +240,39 @@ public static class Program
         unsafe { s_first.Reset(); }
         Console.WriteLine($"List: {list.Count} items, [{list[0]}, {list[1]}, {list[101]}]; dictionary: {counts.Count} keys, w7 = {counts["w7"]}, more99 = {counts["more99"]}");
         Console.WriteLine($"Copies grow where they are: {grewElsewhere}");
+    }
+
+    // Keys hashed by identity: an object's default hash is its address, so
+    // a copied Dictionary or HashSet must hash its copied keys again.
+    static void IdentityKeys()
+    {
+        Dictionary<Node, int> byNode;
+        HashSet<Node> nodes;
+        object[] both;
+        using (Into(s_first))
+        {
+            byNode = new Dictionary<Node, int>();
+            nodes = new HashSet<Node> { null };
+            for (int i = 0; i < 50; i++)
+            {
+                Node node = new Node { Value = i };
+                byNode[node] = i;
+                nodes.Add(node);
+            }
+            both = new object[] { byNode, nodes };
+        }
+        both = Move(ref s_first, ref s_second, both);
+        byNode = (Dictionary<Node, int>)both[0];
+        nodes = (HashSet<Node>)both[1];
+        int found = 0;
+        Node any = null;
+        foreach (KeyValuePair<Node, int> pair in byNode)
+        {
+            if (byNode.TryGetValue(pair.Key, out int value) && value == pair.Value && nodes.Contains(pair.Key))
+                found++;
+            any = pair.Key;
+        }
+        Console.WriteLine($"Identity keys: {found} of {byNode.Count} found after the copy, null kept: {nodes.Contains(null)}, no duplicate: {!nodes.Add(any)}");
     }
 
     static void Closure()

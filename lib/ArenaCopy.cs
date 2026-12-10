@@ -100,6 +100,7 @@ public partial struct Arena
             }
             nint result = copy.Translate(address);
             copy.Run();
+            copy.Finish();
             copy.Dispose();
             return Unsafe.As<nint, T>(ref result);
         }
@@ -107,33 +108,58 @@ public partial struct Arena
     }
 
 #if !ZERO_DOTNET
-    // The copy's bookkeeping, in memory of its own (not in either arena):
-    // which objects are copied already, and the copies whose references
-    // still point into the old arena. A list, not recursion, so a list of a
-    // million items doesn't need a million frames of stack.
+    // The copy's bookkeeping, in one block of memory of its own (not in
+    // either arena): which objects are copied already, the copies whose
+    // references still point into the old arena (a list, not recursion, so
+    // a list of a million items doesn't need a million frames of stack),
+    // and the collections copied. A throw out of the copy (an allocation
+    // failing under Catch.Run, a key's GetHashCode) skips Dispose: the
+    // block is registered with Catch, whose Run frees it then.
+    struct Tables
+    {
+        public nint* Slots;   // open addressing: Slots[i] == 0 is empty; the copy at Slots[capacity + i]
+        public nuint Mask;    // capacity - 1, a power of two
+        public nuint Count;
+        public nint* Pending; // copies whose fields to translate
+        public nuint PendingCount, PendingCapacity;
+        public nint* Collections; // copies implementing IHasCollectionHome
+        public nuint CollectionCount, CollectionCapacity;
+    }
+
     struct GraphCopy
     {
         readonly Arena _source;
-        nint* _from;      // open addressing: _from[i] == 0 is empty
-        nint* _to;
-        nuint _mask;      // capacity - 1, a power of two
-        nuint _count;
-        nint* _pending;   // copies whose fields to translate
-        nuint _pendingCount, _pendingCapacity;
+        readonly Tables* _t;
+        readonly Catch.Ticket _ticket;
 
         public GraphCopy(Arena source)
         {
             unsafe
             {
-                // SAFETY: the tables are this copy's own, sized as allocated.
+                // SAFETY: the block and its tables are this copy's own, sized
+                // as allocated; each pointer is stored as soon as it exists,
+                // so Free finds whatever was made before a failure.
                 _source = source;
-                _mask = 63;
-                _count = 0;
-                _from = (nint*)NativeMemory.AllocZeroed((_mask + 1) * (nuint)sizeof(nint));
-                _to = (nint*)NativeMemory.Alloc((_mask + 1) * (nuint)sizeof(nint));
-                _pendingCapacity = 64;
-                _pendingCount = 0;
-                _pending = (nint*)NativeMemory.Alloc(_pendingCapacity * (nuint)sizeof(nint));
+                _t = (Tables*)NativeMemory.AllocZeroed((nuint)sizeof(Tables));
+                _ticket = Catch.Opened((nint)_t, &Free);
+                _t->Mask = 63;
+                _t->Slots = (nint*)NativeMemory.AllocZeroed(2 * (_t->Mask + 1) * (nuint)sizeof(nint));
+                _t->PendingCapacity = 64;
+                _t->Pending = (nint*)NativeMemory.Alloc(_t->PendingCapacity * (nuint)sizeof(nint));
+            }
+        }
+
+        static void Free(nint block)
+        {
+            unsafe
+            {
+                // SAFETY: block is a Tables from the constructor, freed once
+                // (by Dispose, or by the Catch.Run a throw reached).
+                Tables* t = (Tables*)block;
+                NativeMemory.Free(t->Slots);
+                NativeMemory.Free(t->Pending);
+                NativeMemory.Free(t->Collections);
+                NativeMemory.Free(t);
             }
         }
 
@@ -141,17 +167,22 @@ public partial struct Arena
         {
             unsafe
             {
-                // SAFETY: the tables were allocated by the constructor and Grow.
-                NativeMemory.Free(_from);
-                NativeMemory.Free(_to);
-                NativeMemory.Free(_pending);
+                // SAFETY: Closing says whether the block is still ours to free.
+                if (Catch.Closing(_ticket))
+                    Free((nint)_t);
             }
         }
 
         // Fibonacci hashing of the address; objects are 4-byte aligned at
         // least, so the low bits say little.
         readonly nuint Slot(nint address)
-            => (nuint)(((ulong)address >> 2) * 0x9E3779B97F4A7C15UL >> 32) & _mask;
+        {
+            unsafe
+            {
+                // SAFETY: _t is this copy's block.
+                return (nuint)(((ulong)address >> 2) * 0x9E3779B97F4A7C15UL >> 32) & _t->Mask;
+            }
+        }
 
         // The copy of the object at address: made now if it is in the source
         // arena and not copied yet, the object itself if it isn't there.
@@ -162,18 +193,23 @@ public partial struct Arena
                 // SAFETY: addresses are live objects or zero; the tables are this copy's own.
                 if (address == 0 || !_source.IsLive((void*)address))
                     return address;
+                nint* slots = _t->Slots;
+                nuint mask = _t->Mask;
                 nuint slot = Slot(address);
-                while (_from[slot] != 0)
+                while (slots[slot] != 0)
                 {
-                    if (_from[slot] == address)
-                        return _to[slot];
-                    slot = (slot + 1) & _mask;
+                    if (slots[slot] == address)
+                        return slots[mask + 1 + slot];
+                    slot = (slot + 1) & mask;
                 }
 
-                nint copy = CopyObject(address, (nint)_source._state);
+                nint copy = CopyObject(address);
                 Remember(address, copy);
-                if (((MethodTable*)*(nint*)copy)->HasPointers)
-                    Push(copy);
+                MethodTable* type = *(MethodTable**)copy;
+                if (type->HasPointers)
+                    Append(&_t->Pending, &_t->PendingCount, &_t->PendingCapacity, copy);
+                if (Unsafe.As<nint, object>(ref copy) is System.Collections.Generic.IHasCollectionHome)
+                    Append(&_t->Collections, &_t->CollectionCount, &_t->CollectionCapacity, copy);
                 return copy;
             }
         }
@@ -184,8 +220,9 @@ public partial struct Arena
             unsafe
             {
                 // SAFETY: the tables are this copy's own, sized as allocated.
-                for (nuint slot = Slot(address); _from[slot] != 0; slot = (slot + 1) & _mask)
-                    if (_from[slot] == address)
+                nint* slots = _t->Slots;
+                for (nuint slot = Slot(address); slots[slot] != 0; slot = (slot + 1) & _t->Mask)
+                    if (slots[slot] == address)
                         return true;
                 return false;
             }
@@ -198,40 +235,59 @@ public partial struct Arena
             {
                 // SAFETY: the tables are this copy's own, sized as allocated;
                 // at most half full, so a free slot is always found.
+                nint* slots = _t->Slots;
+                nuint mask = _t->Mask;
                 nuint slot = Slot(from);
-                while (_from[slot] != 0)
-                    slot = (slot + 1) & _mask;
-                _from[slot] = from;
-                _to[slot] = to;
-                if (++_count * 2 > _mask)
+                while (slots[slot] != 0)
+                    slot = (slot + 1) & mask;
+                slots[slot] = from;
+                slots[mask + 1 + slot] = to;
+                if (++_t->Count * 2 > mask)
                     Grow();
             }
         }
 
-        // An object whose fields are still to be walked.
-        void Push(nint address)
+        // One more entry in a list of the block's, grown as needed.
+        static unsafe void Append(nint** list, nuint* count, nuint* capacity, nint value)
         {
             unsafe
             {
-                // SAFETY: the stack is this copy's own, sized as allocated.
-                if (_pendingCount == _pendingCapacity)
+                // SAFETY: the list is the block's own; the new pointer is
+                // stored before anything else can fail.
+                if (*count == *capacity)
                 {
-                    _pendingCapacity *= 2;
-                    _pending = (nint*)NativeMemory.Realloc(_pending, _pendingCapacity * (nuint)sizeof(nint));
+                    *capacity = *capacity == 0 ? 16 : *capacity * 2;
+                    *list = (nint*)NativeMemory.Realloc(*list, *capacity * (nuint)sizeof(nint));
                 }
-                _pending[_pendingCount++] = address;
+                (*list)[(*count)++] = value;
             }
         }
 
         // The copies' references, until none points into the source.
         public void Run()
         {
-            while (_pendingCount > 0)
+            unsafe
             {
-                nint copy;
-                // SAFETY: _pendingCount counts the entries written.
-                unsafe { copy = _pending[--_pendingCount]; }
-                Fields(copy, translate: true);
+                // SAFETY: PendingCount counts the entries written.
+                while (_t->PendingCount > 0)
+                    Fields(_t->Pending[--_t->PendingCount], translate: true);
+            }
+        }
+
+        // Once every reference is translated: each copied collection grows
+        // in its new arena from now on, and Dictionary and HashSet hash
+        // their copied keys again (an object's default hash is its address).
+        public void Finish()
+        {
+            unsafe
+            {
+                nint source = (nint)_source._state;
+                // SAFETY: the list holds copies of collections, made above.
+                for (nuint i = 0; i < _t->CollectionCount; i++)
+                {
+                    nint copy = _t->Collections[i];
+                    ((System.Collections.Generic.IHasCollectionHome)Unsafe.As<nint, object>(ref copy)).Copied(source);
+                }
             }
         }
 
@@ -241,17 +297,16 @@ public partial struct Arena
         // seen, so each object is looked at once and cycles end.
         public bool OutsideReachesSource(nint address)
         {
-            Remember(address, address);
-            Push(address);
-            while (_pendingCount > 0)
+            unsafe
             {
-                nint next;
-                // SAFETY: _pendingCount counts the entries written.
-                unsafe { next = _pending[--_pendingCount]; }
-                if (Fields(next, translate: false))
-                    return true;
+                // SAFETY: PendingCount counts the entries written.
+                Remember(address, address);
+                Append(&_t->Pending, &_t->PendingCount, &_t->PendingCapacity, address);
+                while (_t->PendingCount > 0)
+                    if (Fields(_t->Pending[--_t->PendingCount], translate: false))
+                        return true;
+                return false;
             }
-            return false;
         }
 
         // Each reference field of the object at address: translated to its
@@ -319,7 +374,7 @@ public partial struct Arena
                 if (!Seen(value))
                 {
                     Remember(value, value);
-                    Push(value);
+                    Append(&_t->Pending, &_t->PendingCount, &_t->PendingCapacity, value);
                 }
                 return false;
             }
@@ -329,24 +384,25 @@ public partial struct Arena
         {
             unsafe
             {
-                // SAFETY: the tables are this copy's own, sized as allocated.
-                nint* oldFrom = _from, oldTo = _to;
-                nuint oldCapacity = _mask + 1;
-                _mask = oldCapacity * 2 - 1;
-                _from = (nint*)NativeMemory.AllocZeroed((_mask + 1) * (nuint)sizeof(nint));
-                _to = (nint*)NativeMemory.Alloc((_mask + 1) * (nuint)sizeof(nint));
+                // SAFETY: the tables are this copy's own, sized as allocated;
+                // the new one is a single block, stored before the old is freed.
+                nint* old = _t->Slots;
+                nuint oldCapacity = _t->Mask + 1;
+                nuint mask = oldCapacity * 2 - 1;
+                nint* slots = (nint*)NativeMemory.AllocZeroed(2 * (mask + 1) * (nuint)sizeof(nint));
                 for (nuint i = 0; i < oldCapacity; i++)
                 {
-                    if (oldFrom[i] == 0)
+                    if (old[i] == 0)
                         continue;
-                    nuint slot = Slot(oldFrom[i]);
-                    while (_from[slot] != 0)
-                        slot = (slot + 1) & _mask;
-                    _from[slot] = oldFrom[i];
-                    _to[slot] = oldTo[i];
+                    nuint slot = (nuint)(((ulong)old[i] >> 2) * 0x9E3779B97F4A7C15UL >> 32) & mask;
+                    while (slots[slot] != 0)
+                        slot = (slot + 1) & mask;
+                    slots[slot] = old[i];
+                    slots[mask + 1 + slot] = old[oldCapacity + i];
                 }
-                NativeMemory.Free(oldFrom);
-                NativeMemory.Free(oldTo);
+                _t->Slots = slots;
+                _t->Mask = mask;
+                NativeMemory.Free(old);
             }
         }
 
@@ -368,12 +424,10 @@ public partial struct Arena
 
         // A new object of the same type, allocated as the compiler would have
         // (so a boxed long stays aligned on 32-bit targets), with the same
-        // bytes after the method table pointer: fields, or length and elements.
-        //
-        // A collection's home (where its arrays come from) moves with it:
-        // left pointing at the source, it would grow into an arena about to
-        // be emptied.
-        static nint CopyObject(nint address, nint source)
+        // bytes after the method table pointer: fields, or length and
+        // elements, and an exception's recorded stack trace, which crash
+        // tracing keeps after its fields (ExceptionTrace.AllocationSize).
+        static nint CopyObject(nint address)
         {
             unsafe
             {
@@ -385,10 +439,15 @@ public partial struct Arena
                         ? RuntimeExports.RhpNewFastMisalign(type)
                         : RuntimeExports.RhpNewFast(type);
                 nint copy = Unsafe.As<object, nint>(ref made);
-                nuint bytes = SizeOf(address, type) - 2 * (nuint)sizeof(nint);
+                // The fields end a pointer before SizeOf (its header slot);
+                // an exception's trace starts at BaseSize and fills the rest
+                // of what AllocationSize made room for.
+                nuint traced = type->ComponentSize == 0 && ExceptionTrace.Supported
+                    ? ExceptionTrace.AllocationSize(type) : type->BaseSize;
+                nuint bytes = traced != type->BaseSize
+                    ? traced - (nuint)sizeof(nint)
+                    : SizeOf(address, type) - 2 * (nuint)sizeof(nint);
                 NativeMemory.Copy((void*)(address + sizeof(nint)), (void*)(copy + sizeof(nint)), bytes);
-                if (made is System.Collections.Generic.IHasCollectionHome collection)
-                    collection.MoveHomeFrom(source);
                 return copy;
             }
         }

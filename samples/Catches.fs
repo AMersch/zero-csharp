@@ -176,12 +176,13 @@ check "while MinValue + 1 gives MaxValue" (abs (minValue + 1) = Int32.MaxValue
 
 // list.[i], with FSharp.Core's errors: a negative index on a non-empty list
 // is "must be non-negative", anything past the end (even negative, on an
-// empty list) is out of range; the parameter is "n" in both.
+// empty list) is out of range; the parameter is "n" in both, at the end of
+// the message as .NET puts it.
 let mutable items = [ 10; 20; 30 ]
 let mutable noItems: int list = []
 let indexError (l: int list) i =
     match Catch.result (fun () -> l.[i] |> ignore) with
-    | Error (:? ArgumentException as e) when e.ParamName = "n" ->
+    | Error (:? ArgumentException as e) when e.Message.EndsWith("(Parameter 'n')") ->
         if e.Message.StartsWith("The input must be non-negative.") then "negative"
         elif e.Message.StartsWith("The index was outside the range") then "range"
         else e.Message

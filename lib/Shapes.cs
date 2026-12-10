@@ -35,6 +35,9 @@ using System.Runtime.CompilerServices;
 /// <summary>
 /// Asks the generator (sdk/ZeroCSharp.Shapes) for the shape of a type, and of
 /// every type it reaches, as structs nested in the partial class it is on.
+/// The shapes take their types' names, so the attribute, seen from inside
+/// the class, finds the shape: in a class nested in a generic type, name the
+/// type in full (<c>typeof(global::App.Person)</c>).
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
 public sealed class ShapeAttribute : Attribute
@@ -139,7 +142,7 @@ public static class Shapes
     {
         public void Accept<V>(ref V visitor) where V : IShapeVisitor
         {
-            if (value == null)
+            if (value is null)
                 visitor.Null();
             else
                 visitor.String(value);
@@ -289,7 +292,15 @@ public static class Shape
         public void Boolean(bool value) => Add(value ? 1 : 2);
         public void Integer(long value) => Add(value);
         public void Unsigned(ulong value) => Add(unchecked((long)value));
-        public void Double(double value) => Add(BitConverter.DoubleToInt64Bits(value));
+        // Equal values hash alike: -0.0 as 0.0, every NaN as one NaN.
+        public void Double(double value)
+        {
+            if (value == 0)
+                value = 0;
+            else if (value != value)
+                value = double.NaN;
+            Add(BitConverter.DoubleToInt64Bits(value));
+        }
         public void Char(char value) => Add(value);
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -157,8 +157,12 @@ namespace ZeroCSharp.Shapes
                     scopes.Insert(0, t);
                 foreach (INamedTypeSymbol scope in scopes)
                 {
-                    string keyword = scope.IsValueType ? "partial struct" : (scope.IsStatic ? "static partial class" : "partial class");
-                    Line(text, depth++, $"{keyword} {scope.Name}");
+                    // Reopened as declared: a record stays a record, Outer<T> keeps its T.
+                    string keyword = scope.IsRecord
+                        ? (scope.IsValueType ? "partial record struct" : "partial record")
+                        : scope.IsValueType ? "partial struct" : scope.IsStatic ? "static partial class" : "partial class";
+                    string parameters = scope.TypeParameters.Length == 0 ? "" : "<" + string.Join(", ", scope.TypeParameters.Select(p => Id(p.Name))) + ">";
+                    Line(text, depth++, $"{keyword} {Id(scope.Name)}{parameters}");
                     Line(text, depth - 1, "{");
                 }
                 // Each witness can add the witnesses of the types it reaches.
@@ -219,6 +223,13 @@ namespace ZeroCSharp.Shapes
                 }
                 else if (type is INamedTypeSymbol { IsGenericType: false } && type.TypeKind is TypeKind.Enum or TypeKind.Class or TypeKind.Struct)
                 {
+                    if (type.IsRefLikeType || type.IsStatic)
+                    {
+                        // A shape holds the value in a field: a ref struct can't be one,
+                        // and a static class has no values.
+                        Diagnostics.Add(Diagnostic.Create(Unsupported, _where, where, $"{type.ToDisplayString()} is a {(type.IsStatic ? "static class" : "ref struct")}, which a shape can't hold"));
+                        return null;
+                    }
                     if (!_compilation.IsSymbolAccessibleWithin(type, _owner))
                     {
                         Diagnostics.Add(Diagnostic.Create(Unsupported, _where, where, $"{type.ToDisplayString()} can't be seen from {_owner.ToDisplayString()}"));
@@ -231,10 +242,21 @@ namespace ZeroCSharp.Shapes
                     Diagnostics.Add(Diagnostic.Create(Unsupported, _where, where, $"{type.ToDisplayString()} has no shape yet"));
                     return null;
                 }
+                if (_names.Count == 0)
+                {
+                    // Names a shape can't take: its own method and type parameter,
+                    // the owner, and what the owner already declares.
+                    _names.Add("Accept");
+                    _names.Add("V");
+                    for (INamedTypeSymbol? t = _owner; t != null; t = t.ContainingType)
+                        _names.Add(t.Name);
+                    foreach (ISymbol member in _owner.GetMembers())
+                        _names.Add(member.Name);
+                }
                 string unique = own;
                 for (int n = 2; !_names.Add(unique); n++)
                     unique = own + n;
-                string name = Full(_owner) + "." + unique;
+                string name = Full(_owner) + "." + Id(unique);
                 _witnesses[type] = name;
                 _order.Add(type);
                 return name;
@@ -243,9 +265,11 @@ namespace ZeroCSharp.Shapes
             static bool IsSystem(ITypeSymbol type)
             {
                 INamespaceSymbol? ns = type.ContainingNamespace;
-                while (ns != null && !ns.ContainingNamespace.IsGlobalNamespace)
+                if (ns == null || ns.IsGlobalNamespace)
+                    return false;
+                while (!ns.ContainingNamespace.IsGlobalNamespace)
                     ns = ns.ContainingNamespace;
-                return ns != null && !ns.IsGlobalNamespace && ns.Name == "System";
+                return ns.Name == "System";
             }
 
             static bool IsNullable(ITypeSymbol type) => type is INamedTypeSymbol { IsGenericType: true } named
@@ -307,7 +331,7 @@ namespace ZeroCSharp.Shapes
                 ITypeSymbol? inner = Inner(type);
                 if (type.IsReferenceType)
                 {
-                    Line(text, body, "if (value == null)");
+                    Line(text, body, "if (value is null)");
                     Line(text, body, "{");
                     Line(text, body + 1, "visitor.Null();");
                     Line(text, body + 1, "return;");
@@ -356,7 +380,12 @@ namespace ZeroCSharp.Shapes
                         ITypeSymbol memberType = member is IFieldSymbol f ? f.Type : ((IPropertySymbol)member).Type;
                         string? witness = Witness(memberType, type.ToDisplayString() + "." + member.Name);
                         if (witness != null)
-                            Line(text, body, $"visitor.Member(\"{member.Name}\", new {witness}(value.{Id(member.Name)}));");
+                        {
+                            // An inherited member through its own type: a member of the same
+                            // name in a derived type (a static one, say) can't capture value.X.
+                            string target = SymbolEqualityComparer.Default.Equals(member.ContainingType, type) ? "value" : $"(({Full(member.ContainingType)})value)";
+                            Line(text, body, $"visitor.Member(\"{member.Name}\", new {witness}({target}.{Id(member.Name)}));");
+                        }
                     }
                     Line(text, body, "visitor.EndObject();");
                 }

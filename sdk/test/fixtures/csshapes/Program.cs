@@ -24,6 +24,7 @@ public static class Program
     {
         var hand = new Hand { Player = "Ann", Score = 2.5f, Cards = new List<Card> { new(Suit.Hearts, 12), new(Suit.Spades, 1) } };
         Shape.Line(new GameShapes.Hand(hand));
+        Edges.Check.Run();
         return 0;
     }
 }

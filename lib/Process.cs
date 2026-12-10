@@ -1004,6 +1004,7 @@ public class Process : IDisposable
     // A growing byte buffer, for what a program writes.
     struct Bytes
     {
+        [ScopeSafe("a local output buffer of one ReadToEnd-style call (Process.cs: `var output = new Bytes()`), passed by ref and gone when it returns", nameof(Append))]
         byte[]? _data;
         int _count;
 

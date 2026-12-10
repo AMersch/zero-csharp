@@ -145,6 +145,7 @@ Fiber.Run()
 check "scratch per fiber" (List.sort intact.Value = [ 1; 2 ])
 
 // task { } runs on the same fibers. Each step's line goes to the log.
+[<ScopeSafe("the sample's log, which no object scope fills", "twice")>]
 let mutable steps = ""
 
 // docs:order

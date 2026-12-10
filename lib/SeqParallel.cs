@@ -203,6 +203,7 @@ public struct SlotSource<T, TSlots> : ISeqSource<T> where TSlots : struct, ISeqS
     readonly bool _whole; // every slot, so the count is the table's
     int _index;
     int _read;
+    [ScopeSafe("the enumerator's current item, which TryGet hands back from the source; the enumerator lives for the enumeration that made it", nameof(MoveNext))]
     T _current;
 
     internal SlotSource(TSlots slots, int start, int end)

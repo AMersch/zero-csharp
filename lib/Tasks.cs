@@ -977,7 +977,10 @@ namespace System.Threading.Tasks
         // Task.Delay with a token: removed once the delay is over.
         internal CancellationTokenRegistration Registration;
 
-        [ThreadStatic] static DelayTimer? t_first, t_last;
+        [ScopeSafe("this thread's list of pending Task.Delay timers: work the program started, which must finish inside the object scope that made it, as above; it empties as the timers fire", nameof(Schedule), nameof(Unlink))]
+        [ThreadStatic] static DelayTimer? t_first;
+        [ScopeSafe("this thread's list of pending Task.Delay timers: work the program started, which must finish inside the object scope that made it, as above; it empties as the timers fire", nameof(Schedule), nameof(Unlink))]
+        [ThreadStatic] static DelayTimer? t_last;
         [ThreadStatic] static bool t_fiber;
         // The fiber is in its own sleep, until the first is due: not in one
         // a Due callback went into, which mustn't be cut short.
@@ -1142,6 +1145,7 @@ namespace System.Threading.Tasks
     // Task.Delay on a TimeProvider's timer, which it disposes once done.
     sealed class ProviderDelay : Task
     {
+        [ScopeSafe("Start runs in the Task.Delay call that makes the ProviderDelay", nameof(Start))]
         ITimer? _timer;
         CancellationTokenRegistration _registration;
 
@@ -1523,6 +1527,7 @@ namespace System.Runtime.CompilerServices
     /// <summary>Runs `async Task` methods (the C# compiler calls it).</summary>
     public struct AsyncTaskMethodBuilder
     {
+        [ScopeSafe("the async method's task, made during the call that started the method (its first await, or its end if it never waits), in the caller's scope like the method's own state", nameof(SetException), nameof(Task))]
         Task? _task;
 
         public static AsyncTaskMethodBuilder Create() => default;
@@ -1562,6 +1567,7 @@ namespace System.Runtime.CompilerServices
     /// <summary>Runs `async Task&lt;T&gt;` methods (the C# compiler calls it).</summary>
     public struct AsyncTaskMethodBuilder<TResult>
     {
+        [ScopeSafe("the async method's task, made during the call that started the method (its first await, or its end if it never waits), in the caller's scope like the method's own state", nameof(SetException), nameof(SetResult), nameof(Task))]
         Task<TResult>? _task;
 
         public static AsyncTaskMethodBuilder<TResult> Create() => default;
@@ -1600,6 +1606,7 @@ namespace System.Runtime.CompilerServices
     /// <summary>Runs `async void` methods (the C# compiler calls it). Nothing can wait for one.</summary>
     public struct AsyncVoidMethodBuilder
     {
+        [ScopeSafe("the async method's task, made during the call that started the method (its first await, or its end if it never waits), in the caller's scope like the method's own state", nameof(AwaitOnCompleted), nameof(AwaitUnsafeOnCompleted))]
         Task? _task;
 
         public static AsyncVoidMethodBuilder Create() => default;
@@ -1671,6 +1678,7 @@ namespace System.Runtime.CompilerServices
     /// </summary>
     public struct OwnFiberMethodBuilder
     {
+        [ScopeSafe("the async method's task, made during the call that started the method (its first await, or its end if it never waits), in the caller's scope like the method's own state", nameof(SetException), nameof(Task))]
         Task? _task;
 
         public static OwnFiberMethodBuilder Create() => default;
@@ -1709,6 +1717,7 @@ namespace System.Runtime.CompilerServices
     /// <summary>OwnFiberMethodBuilder for an `async Task&lt;T&gt;` method.</summary>
     public struct OwnFiberMethodBuilder<TResult>
     {
+        [ScopeSafe("the async method's task, made during the call that started the method (its first await, or its end if it never waits), in the caller's scope like the method's own state", nameof(SetException), nameof(SetResult), nameof(Task))]
         Task<TResult>? _task;
 
         public static OwnFiberMethodBuilder<TResult> Create() => default;
@@ -1772,7 +1781,14 @@ namespace System.Runtime.CompilerServices
 
         // Continuations ready to run, and those that awaited Task.Yield, which
         // run after the other fibers have had a turn.
-        [ThreadStatic] static Continuation? t_readyHead, t_readyTail, t_yieldedHead, t_yieldedTail;
+        [ScopeSafe("the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs", nameof(Dispatch), nameof(Ready))]
+        [ThreadStatic] static Continuation? t_readyHead;
+        [ScopeSafe("the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs", nameof(Ready))]
+        [ThreadStatic] static Continuation? t_readyTail;
+        [ScopeSafe("the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs", nameof(Dispatch), nameof(Suspend))]
+        [ThreadStatic] static Continuation? t_yieldedHead;
+        [ScopeSafe("the queue of async methods ready or waiting to run on this thread: it holds work the program started, which must finish inside the object scope that made it (lib/Arena.cs: nothing made in a scope may outlive it), and it empties as it runs", nameof(Dispatch), nameof(Suspend))]
+        [ThreadStatic] static Continuation? t_yieldedTail;
         [ThreadStatic] static bool t_starting; // a dispatcher spawned, not yet running
 
         // An await found its awaiter not done. The compiler's code has stored

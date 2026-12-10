@@ -28,6 +28,7 @@ namespace System.Net.Security;
 /// <summary>Builds handshake messages: big-endian numbers and length-prefixed vectors.</summary>
 internal sealed class TlsWriter
 {
+    [ScopeSafe("a TlsWriter builds one handshake message inside the call that made it (TlsHandshake.cs: `new TlsWriter()`)", nameof(Room))]
     byte[] _data = new byte[512];
     int _length;
 
@@ -163,16 +164,28 @@ internal sealed class TlsClientHandshake
     Bytes32 _privateKey;          // X25519
     Bytes32 _p256PrivateKey;      // P-256, after a HelloRetryRequest
     int _group = X25519Group;     // the key share's group
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _random;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _sessionId;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _clientHello;
     TlsSuite _suite;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     IncrementalHash _transcript;
-    byte[] _handshakeSecret, _clientSecret, _serverSecret;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
+    byte[] _handshakeSecret;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
+    byte[] _clientSecret;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
+    byte[] _serverSecret;
     SslApplicationProtocol _alpn;
     bool _certificateRequested;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     int[] _offeredExtensions;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _requestContext;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(ReadCertificate))]
     X509Certificate2[] _certificates;
 
     // The RFC 8446 4.1.3 marker of a HelloRetryRequest: SHA-256("HelloRetryRequest").

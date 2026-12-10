@@ -57,8 +57,9 @@
 // MoveNext calls: one that is ever given a new object is taken to hold it.
 // It doesn't follow calls otherwise, so a call result may be an object that
 // already existed. It can't tell an owner that lives for one call from one
-// that lives for good: allowed-fields.txt says which, one line each, with
-// the reason after " # ".
+// that lives for good: [ScopeSafe("why", nameof(Method))] on the field says
+// which (Program.cs), and allowed-fields.txt lists the known bugs, one line
+// each, with the reason after " # ".
 
 using System.Collections.Immutable;
 using System.Reflection.Metadata;

@@ -69,6 +69,9 @@ public class ZeroFSharpNative : Task
     /// that the assembly is checked, and skips it until it changes; one with
     /// warnings is checked, and warned about, in every build.</summary>
     [Output] public bool Clean { get; set; }
+    /// <summary>Check the IL for statics filled outside a static constructor
+    /// (ZERO025), for C# and F# alike, instead of writing C#.</summary>
+    public bool CheckStatics { get; set; }
     public bool Library { get; set; }
     /// <summary>Windows libraries: where to write the .def file.</summary>
     public string DefFile { get; set; }
@@ -206,6 +209,17 @@ public class ZeroFSharpNative : Task
         }
         _pe = File.ReadAllBytes(Assembly);
         int cli = ReadHeaders();
+        if (CheckStatics)
+        {
+            Clean = true;
+            try { CheckStaticStores(); }
+            catch (Exception e)
+            {
+                // A warning the build can do without, as ZERO007.
+                Log.LogMessage(MessageImportance.Low, "ZeroCSharp.Sdk: the check for statics filled on first use (ZERO025) was skipped: " + e.Message);
+            }
+            return true;
+        }
         if (Check)
         {
             bool ok = CheckScratchStates();
@@ -1173,6 +1187,396 @@ public class ZeroFSharpNative : Task
                     + " [<Safety \"why this use is correct\">], or [<RequiresUnsafe>] to make it unsafe to call in turn.");
             }
         }
+    }
+
+    // ---- Check: statics filled outside a static constructor (ZERO025) ----
+    //
+    // Inside an object scope (Arena.AllocateObjectsHere, OpenObjectScope)
+    // every `new` goes to the scope's arena. A static that a method fills
+    // the first time it's needed, a cache, keeps what it made for the rest of
+    // the program: if that first time is inside a scope, the static is left
+    // pointing at memory the scope frees. Static constructors are safe, and
+    // so is F#'s module initialization; elsewhere the store must be under
+    // `using (ObjectAllocator.Lasting())` (any call to Lasting in the method
+    // counts), or the field marked [ScopeSafe("why", nameof(Method))] for the
+    // methods named. Stores of null, a string literal or another static's
+    // value are fine, and so are the compiler's own caches of lambdas, which
+    // the user can't move (Arena.DebugChecks finds those at run time).
+    // The same mistake in scripts/static-stores, which checks zerocore and lib/.
+    private void CheckStaticStores()
+    {
+        int methods = _rows[MethodDef], fields = _rows[Field];
+        if (_methodOwner == null) _methodOwner = Owners(5, methods);
+        if (_fieldOwner == null) _fieldOwner = Owners(4, fields);
+        if (_enclosing == null)
+        {
+            _enclosing = new int[_rows[TypeDef] + 1];
+            for (int row = 1; row <= _rows[NestedClass]; row++)
+                _enclosing[Cell(NestedClass, row, 0)] = Cell(NestedClass, row, 1);
+        }
+
+        // [ScopeSafe(why, methods)]: the method names, per field.
+        var scopeSafe = new Dictionary<int, string[]>();
+        for (int row = 1; row <= _rows[CustomAttribute]; row++)
+        {
+            int parent = Cell(CustomAttribute, row, 0);
+            if ((parent & 31) != 1) continue;    // not on a Field
+            if ((Cell(Field, parent >> 5, 0) & 0x10) == 0) continue;    // an instance field's: scripts/static-stores checks those
+            int typeToken = AttributeType(Cell(CustomAttribute, row, 1));
+            int table = typeToken >> 24, typeRow = typeToken & 0xFFFFFF;
+            if ((table != TypeRef && table != TypeDef) || Str(Cell(table, typeRow, 1)) != "ScopeSafeAttribute") continue;
+            int length = CompressedLength(_blobs + Cell(CustomAttribute, row, 2), out int p);
+            string why = length >= 3 && U16(p) == 1 ? SerStringAt(p + 2, out p) : null;
+            var named = new List<string>();
+            if (why != null && why.Trim().Length > 0)
+            {
+                int count = U32(p);
+                p += 4;
+                for (int k = 0; k < count && count > 0; k++) named.Add(SerStringAt(p, out p));
+            }
+            scopeSafe[parent >> 5] = named.ToArray();
+        }
+
+        // Every store to a static of this assembly, every call to a method of
+        // it, and which methods call ObjectAllocator.Lasting.
+        var stores = new List<int[]>();    // method, field, IL offset
+        var callers = new Dictionary<int, List<int[]>>();    // callee -> (caller, IL offset, the opcode before the call)
+        var lasting = new bool[methods + 1];
+        HashSet<int> readOnly = null;    // what has [IsReadOnly], when an ldsflda first needs it
+        for (int m = 1; m <= methods; m++)
+        {
+            int rva = Cell(MethodDef, m, 0);
+            if (rva == 0) continue;
+            int p = FileOffset(rva), end;
+            if ((_pe[p] & 3) == 2) { end = p + 1 + (_pe[p] >> 2); p++; }
+            else { int size = U32(p + 4); p += (U16(p) >> 12) * 4; end = p + size; }
+            // Decoded first: an ldsflda's store is found by what follows it.
+            int code = p;
+            var ops = new List<int[]>();    // IL offset, opcode, token (0 if none)
+            while (p < end)
+            {
+                int offset = p - code;
+                int op = _pe[p++];
+                if (op == 0xFE) op = 0xFE00 | _pe[p++];
+                int operand = OperandSize(op, p);
+                ops.Add(new[] { offset, op, HasToken(op) ? U32(p) : 0 });
+                p += operand;
+            }
+            for (int n = 0; n < ops.Count; n++)
+            {
+                int offset = ops[n][0], op = ops[n][1], token = ops[n][2];
+                int previous = n > 0 ? ops[n - 1][1] : -1;
+                if (token == 0) continue;
+                int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+                if (op == 0x80 || op == 0x7F)
+                {
+                    // A field of a generic type of this assembly: a MemberRef.
+                    int field = table == Field ? row : table == MemberRef ? MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 4, Field) : 0;
+                    if (field == 0) continue;
+                    if (op == 0x80 && previous != 0x14 && previous != 0x72 && previous != 0x7E)
+                        stores.Add(new[] { m, field, offset });    // stsfld, but not ldnull, ldstr or ldsfld before it
+                    // ldsflda of a field a static constructor doesn't own alone,
+                    // written through (Interlocked.CompareExchange, a struct's
+                    // field, a ref passed on).
+                    else if (op == 0x7F && (Cell(Field, field, 0) & 0x20) == 0 && WritesThrough(ops, n, ref readOnly))
+                        stores.Add(new[] { m, field, offset });
+                }
+                if (op == 0x28 || op == 0x6F)
+                {
+                    if (table == MethodSpec) { int coded = Cell(MethodSpec, row, 0); table = MethodDefOrRef[coded % 2]; row = coded >> 1; }
+                    // A generic type's own method (an auto-property's setter): a MemberRef.
+                    if (table == MemberRef && MemberNamed(MemberRefOwnType(row), Str(Cell(MemberRef, row, 1)), 5, MethodDef) is int own && own != 0)
+                    {
+                        table = MethodDef;
+                        row = own;
+                    }
+                    if (table == MethodDef)
+                    {
+                        if (!callers.TryGetValue(row, out List<int[]> sites)) callers[row] = sites = new List<int[]>();
+                        sites.Add(new[] { m, offset, previous });    // what the argument was, for a setter
+                    }
+                    else if (table == MemberRef && Str(Cell(MemberRef, row, 1)) == "Lasting")
+                    {
+                        int parent = Cell(MemberRef, row, 0);
+                        int parentTable = MemberRefParent[parent % 8], parentRow = parent >> 3;
+                        if ((parentTable == TypeRef || parentTable == TypeDef) && Str(Cell(parentTable, parentRow, 1)) == "ObjectAllocator")
+                            lasting[m] = true;
+                    }
+                }
+            }
+        }
+
+        var used = new HashSet<string>();
+        var reported = new HashSet<string>();
+        Pdb pdb = null;
+        foreach (int[] store in stores)
+        {
+            int method = store[0], field = store[1];
+            if ((Cell(Field, field, 0) & 0x10) == 0 || !HoldsReference(field)) continue;    // not static, or a value
+            string fieldName = Str(Cell(Field, field, 1));
+            int fieldType = _fieldOwner[field];
+            string typeName = Str(Cell(TypeDef, fieldType, 1));
+            // The compiler's lambda and method group caches (C# <>c, <>O; F# closures' @_instance).
+            if (fieldName.StartsWith("<>9") || typeName == "<>c" || typeName == "<>O" || fieldName == "@_instance") continue;
+            // A property's generated setter (C# auto-property, F# module `let mutable`):
+            // the stores are its callers'.
+            List<int[]> sites;
+            if (MethodName(method).StartsWith("set_") && (fieldName.EndsWith("k__BackingField") || fieldName.IndexOf('@') > 0))
+                sites = callers.TryGetValue(method, out List<int[]> c) ? c : new List<int[]>();
+            else
+                sites = new List<int[]> { new[] { method, store[2] } };
+            string display = StaticDisplayName(fieldType, fieldName);
+            foreach (int[] site in sites)
+            {
+                int m = site[0];
+                if (site.Length > 2 && (site[2] == 0x14 || site[2] == 0x72 || site[2] == 0x7E)) continue;    // a setter given null, a literal or a static
+                string name = MethodName(m);
+                if (name == ".cctor" || lasting[m] || Str(Cell(TypeDef, _methodOwner[m], 2)).StartsWith("<StartupCode$")) continue;
+                // A lambda's, closure's or state machine's store is its function's.
+                string plain = FunctionOf(m, out int functionType);
+                if (plain == null) continue;    // F# top-level code's closure: module initialization
+                if (scopeSafe.TryGetValue(field, out string[] named) && Array.IndexOf(named, plain) >= 0)
+                {
+                    used.Add(field + " " + plain);
+                    continue;
+                }
+                if (!reported.Add(m + " " + field)) continue;
+                if (pdb == null) pdb = Pdb.Read(Path.ChangeExtension(Assembly, ".pdb"));
+                string file;
+                int line, column;
+                if (!pdb.Locate(m, site[1], out file, out line, out column)) { file = Assembly; line = column = 0; }
+                Clean = false;
+                Log.LogWarning(null, "ZERO025", null, file, line, column, 0, 0,
+                    DisplayName(RuntimeTypeName(functionType).Replace("+", "."), plain)
+                    + (functionType == _methodOwner[m] && plain == name ? "" : " (in a lambda, closure or async method)")
+                    + " fills the static " + display + " outside a static constructor. If that first happens"
+                    + " inside an object scope (Arena.AllocateObjectsHere, OpenObjectScope), what it stores is in the scope's"
+                    + " arena, and the static keeps pointing at it after the scope frees it. Fill it in a static constructor,"
+                    + " or under `using (ObjectAllocator.Lasting())`; or, if what it stores can't come from a scope, mark the field"
+                    + " [ScopeSafe(\"why\", nameof(" + plain + "))].");
+            }
+        }
+        foreach (KeyValuePair<int, string[]> safe in scopeSafe)
+        {
+            string display = StaticDisplayName(_fieldOwner[safe.Key], Str(Cell(Field, safe.Key, 1)));
+            if (safe.Value.Length == 0)
+            {
+                Clean = false;
+                Log.LogWarning(null, "ZERO025", null, Assembly, 0, 0, 0, 0,
+                    "[ScopeSafe] on " + display + " needs the reason, and the methods whose stores it covers: [ScopeSafe(\"why\", nameof(Method))].");
+                continue;
+            }
+            foreach (string name in safe.Value)
+                if (!used.Contains(safe.Key + " " + name))
+                {
+                    Clean = false;
+                    Log.LogWarning(null, "ZERO025", null, Assembly, 0, 0, 0, 0,
+                        "[ScopeSafe] on " + display + " names " + name + ", which doesn't store to it outside a static constructor.");
+                }
+        }
+    }
+
+    // The function a method's code is written in, by name (a property's
+    // accessor by the property's), and the type that declares it: for C#'s
+    // lambdas (<>c, <F>b__0_0), local functions (<F>g__L|0_0) and state
+    // machines (<F>d__0), and F#'s closures (f@12, a task's), the function
+    // around them. Null for F#'s top-level code (main@ closures).
+    private string FunctionOf(int method, out int type)
+    {
+        string name = MethodName(method);
+        if (name.StartsWith("<") && name.IndexOf('>') > 1) name = name.Substring(1, name.IndexOf('>') - 1);
+        type = _methodOwner[method];
+        while (type != 0)
+        {
+            string typeName = Str(Cell(TypeDef, type, 1));
+            int at = typeName.IndexOf('@');
+            if (typeName.StartsWith("<"))
+            {
+                int close = typeName.IndexOf('>');
+                if (close > 1) name = typeName.Substring(1, close - 1);
+            }
+            else if (at > 0) name = typeName.Substring(0, at);
+            else break;
+            if (_enclosing[type] == 0) break;
+            type = _enclosing[type];
+        }
+        if (name == "main" && Str(Cell(TypeDef, _methodOwner[method], 1)).StartsWith("main@")) return null;
+        return name.StartsWith("set_") || name.StartsWith("get_") ? name.Substring(4) : name;
+    }
+
+    // Lib.units for F#'s <StartupCode$App>.$Lib::units@3, Cache.Name for a
+    // C# auto-property's <Name>k__BackingField, Cache.s_table otherwise.
+    private string StaticDisplayName(int type, string field)
+    {
+        int at = field.IndexOf('@');
+        if (at > 0) field = field.Substring(0, at);
+        if (field.StartsWith("<") && field.EndsWith(">k__BackingField")) field = field.Substring(1, field.Length - 17);
+        string typeName = Str(Cell(TypeDef, type, 1));
+        if (Str(Cell(TypeDef, type, 2)).StartsWith("<StartupCode$")) return typeName.TrimStart('$') + "." + field;
+        return RuntimeTypeName(type).Replace("+", ".").Split('`')[0] + "." + field;
+    }
+
+    // Whether a field's type holds a reference: a class, string, object,
+    // array or type parameter, or a struct with one in its fields or its
+    // type arguments. A struct of another assembly counts by its type
+    // arguments only: its fields aren't read here.
+    private bool HoldsReference(int field)
+    {
+        CompressedLength(_blobs + Cell(Field, field, 2), out int p);
+        p++;    // FIELD
+        return TypeHoldsReference(ref p, 0);
+    }
+
+    private Dictionary<int, bool> _structHolds;
+
+    // The type at p (a signature's), and p moved past it while the answer is
+    // false (once true, where p ends doesn't matter).
+    private bool TypeHoldsReference(ref int p, int depth)
+    {
+        while (_pe[p] == 0x1F || _pe[p] == 0x20) { p++; CompressedInt(ref p); }    // modreq, modopt
+        int type = _pe[p++];
+        if ((type >= 0x02 && type <= 0x0D) || type == 0x18 || type == 0x19) return false;    // bool ... double, nint, nuint
+        if (type == 0x0F) { TypeHoldsReference(ref p, depth); return false; }    // a pointer
+        if (type == 0x1B) return false;    // a function pointer
+        if (type == 0x11)    // VALUETYPE
+        {
+            int coded = CompressedInt(ref p);
+            return TypeDefOrRef[coded % 4] == TypeDef && StructHoldsReference(coded >> 2, depth);
+        }
+        if (type == 0x15)    // GENERICINST
+        {
+            int kind = _pe[p++];
+            int coded = CompressedInt(ref p), count = CompressedInt(ref p);
+            if (kind == 0x12) return true;
+            for (int k = 0; k < count; k++)
+                if (TypeHoldsReference(ref p, depth)) return true;
+            return TypeDefOrRef[coded % 4] == TypeDef && StructHoldsReference(coded >> 2, depth);
+        }
+        return true;    // class, string, object, arrays, type parameters, refs
+    }
+
+    private bool StructHoldsReference(int type, int depth)
+    {
+        if (depth > 16) return false;
+        if (_structHolds == null) _structHolds = new Dictionary<int, bool>();
+        if (_structHolds.TryGetValue(type, out bool known)) return known;
+        _structHolds[type] = false;    // a struct can't contain itself
+        int fields = _rows[Field];
+        int first = Cell(TypeDef, type, 4), next = type < _rows[TypeDef] ? Cell(TypeDef, type + 1, 4) : fields + 1;
+        bool any = false;
+        for (int f = first; f < next && f <= fields && !any; f++)
+        {
+            if ((Cell(Field, f, 0) & 0x10) != 0) continue;    // static
+            CompressedLength(_blobs + Cell(Field, f, 2), out int p);
+            p++;
+            any = TypeHoldsReference(ref p, depth + 1);
+        }
+        _structHolds[type] = any;
+        return any;
+    }
+
+    // A MemberRef's parent when it is a type of this assembly (a generic
+    // one's instance, GENERICINST TypeDef ...): the TypeDef, or 0.
+    private int MemberRefOwnType(int memberRef)
+    {
+        int parent = Cell(MemberRef, memberRef, 0);
+        int parentTable = MemberRefParent[parent % 8], parentRow = parent >> 3;
+        if (parentTable == TypeSpec)
+        {
+            int q = _blobs + Cell(TypeSpec, parentRow, 0);
+            CompressedLength(q, out q);
+            if (_pe[q] != 0x15) return 0;
+            q += 2;
+            int coded = CompressedInt(ref q);
+            parentTable = TypeDefOrRef[coded % 4];
+            parentRow = coded >> 2;
+        }
+        return parentTable == TypeDef ? parentRow : 0;
+    }
+
+    // The type's only field (column 4, table Field) or method (column 5,
+    // MethodDef) of this name; 0 if none, or several (overloads).
+    private int MemberNamed(int type, string name, int column, int table)
+    {
+        if (type == 0) return 0;
+        int rows = _rows[table];
+        int first = Cell(TypeDef, type, column), next = type < _rows[TypeDef] ? Cell(TypeDef, type + 1, column) : rows + 1;
+        int found = 0;
+        for (int row = first; row < next && row <= rows; row++)
+            if (Str(Cell(table, row, table == Field ? 1 : 3)) == name)
+            {
+                if (found != 0) return 0;
+                found = row;
+            }
+        return found;
+    }
+
+    // After an ldsflda: does something within a few instructions write a
+    // reference through the address, or pass it to a call that may? As
+    // scripts/static-stores does, but a field that holds no reference (a
+    // count beside an array), a getter and a readonly member are reads.
+    private bool WritesThrough(List<int[]> ops, int at, ref HashSet<int> readOnly)
+    {
+        for (int n = at + 1; n < ops.Count && n <= at + 8; n++)
+            switch (ops[n][1])
+            {
+                case 0x7D:                                     // stfld
+                    return StoredFieldHoldsReference(ops[n][2]);
+                case 0x81: case 0x51: case 0xDF:               // stobj, stind.ref, stind.i
+                case 0xFE15:                                   // initobj
+                    return true;
+                case 0x28: case 0x6F:                          // call, callvirt
+                {
+                    int token = ops[n][2], table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+                    if (table == MethodSpec) { int coded = Cell(MethodSpec, row, 0); table = MethodDefOrRef[coded % 2]; row = coded >> 1; }
+                    string name = Str(Cell(table == MethodDef ? MethodDef : MemberRef, row, table == MethodDef ? 3 : 1));
+                    if (name.StartsWith("get_")) return false;
+                    if (table == MethodDef)
+                    {
+                        if (readOnly == null) readOnly = AttributeParents("IsReadOnlyAttribute");
+                        if (IsMarked(row, readOnly) || readOnly.Contains(_methodOwner[row] << 5 | 3)) return false;
+                    }
+                    return true;
+                }
+                case 0x7B: case 0x7C: case 0x71:               // ldfld, ldflda, ldobj: a read
+                    return false;
+            }
+        return false;
+    }
+
+    // Whether the field an stfld names holds a reference: this assembly's
+    // field, or a MemberRef's (a generic type's field typed by its
+    // argument, as ValueTuple's Item2, is the argument's type).
+    private bool StoredFieldHoldsReference(int token)
+    {
+        int table = (int)((uint)token >> 24), row = token & 0xFFFFFF;
+        if (table == Field) return HoldsReference(row);
+        if (table != MemberRef) return true;
+        CompressedLength(_blobs + Cell(MemberRef, row, 2), out int p);
+        p++;    // FIELD
+        while (_pe[p] == 0x1F || _pe[p] == 0x20) { p++; CompressedInt(ref p); }
+        if (_pe[p] != 0x13) return TypeHoldsReference(ref p, 0);
+        p++;
+        int index = CompressedInt(ref p);
+        int parent = Cell(MemberRef, row, 0);
+        if (MemberRefParent[parent % 8] != TypeSpec) return true;
+        int q = _blobs + Cell(TypeSpec, parent >> 3, 0);
+        CompressedLength(q, out q);
+        if (_pe[q] != 0x15) return true;
+        q += 2;
+        CompressedInt(ref q);    // the generic type
+        int count = CompressedInt(ref q);
+        if (index >= count) return true;
+        for (int k = 0; k < index; k++) SkipType(ref q);
+        return TypeHoldsReference(ref q, 0);
+    }
+
+    // A SerString at p (null for 0xFF), and where the next value starts.
+    private string SerStringAt(int p, out int next)
+    {
+        string text = SerString(ref p);
+        next = p;
+        return text;
     }
 
     private static KeyValuePair<string, int> Call(string member, int offset) => new KeyValuePair<string, int>(member, offset);

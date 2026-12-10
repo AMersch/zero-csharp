@@ -80,6 +80,7 @@ internal abstract class SocketOperation<TResult> : Fiber.IoWaiter
     bool _quiet;
     NetworkStream? _stream;
     protected SocketError Error;
+    [ScopeSafe("the accepted socket is the operation's result, handed to the AcceptAsync caller, which keeps it like any return value", nameof(Attempt))]
     protected TResult Result = default!;
 
     protected SocketOperation(Socket socket, short events)

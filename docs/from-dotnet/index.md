@@ -18,7 +18,7 @@ first day:
    lambda that captures, all allocate memory that nothing gives back. A program that runs once and
    ends doesn't care. A loop that runs for hours does, and that is where arenas come in: a block of
    memory you free all at once. You add them where the program grows, not everywhere, and the
-   Debug build's leak report tells you where that is.
+   allocation report (`ZeroAllocationReport`) tells you where that is.
 2. **A `catch` block doesn't run.** `throw` works, and so do .NET's exceptions, but the code that
    gets them back is `Catch.Run`, which returns the exception as a value. Without one, a `throw`
    prints its message and ends the program.
@@ -38,11 +38,18 @@ first day:
 
 ## Where to go
 
-- [What to use instead](what-to-use-instead.html): the .NET types and habits you know, each with
-  what to use here and the page that explains it, and what compiles as in .NET but behaves
-  differently.
-- [Port a .NET program](port-a-dotnet-program.html): move an existing program in steps, with a
-  working program at each one: NativeAOT first, then one library at a time.
+Read these in order:
+
+1. [Your first port](first-port.html): a small .NET program built as it is, then given an object
+   scope for its loop and `Catch.Run` for its errors, each step a working program.
+2. [Port a .NET program](port-a-dotnet-program.html): move a bigger program in steps, with a
+   working program at each one: NativeAOT first, then one library at a time.
+3. [What to use instead](what-to-use-instead.html): the .NET types and habits you know, each with
+   what to use here and the page that explains it, and what compiles as in .NET but behaves
+   differently.
+
+And when you need them:
+
 - [Memory without a GC](../concepts/memory.html): why arenas, and how to give memory a lifetime.
 - [Recover from errors](../how-to/errors/recover-from-errors.html): `Catch.Run` where you would
   write `try`/`catch`.

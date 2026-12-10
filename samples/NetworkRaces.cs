@@ -91,35 +91,44 @@ public static class Program
 
     // ---- 0. Arena.GuardPages: set up once, whichever threads turn it on ----
 
-    static int s_setUps, s_otherOn, s_otherFinishedFirst;
+    static int s_setUps, s_otherWaiting, s_otherWaitedInSetUp;
     static Task s_otherThread;
 
     // In the setup, on the thread running it: a second thread turns guard
     // pages on now. It must wait for this setup, not run one of its own: two
     // at once each made a list of freed ranges, and the slower one put its
     // empty list in place of the one the other threads had filled and grown
-    // (#482: Threads' arena per part, under ZERO_GUARD_OVERRUNS).
+    // (#482: Threads' arena per part, under ZERO_GUARD_OVERRUNS). The setup
+    // goes on only once the other thread says it's waiting (or after 5
+    // seconds, which fails the check).
     static void InGuardSetUp()
     {
         if (Interlocked.Increment(ref s_setUps) != 1)
             return;
-        s_otherThread = Task.RunOnThread(static () =>
-        {
-            Arena.GuardPages = true;
-            Raise(ref s_otherOn);
-        });
-        if (WaitFor(ref s_otherOn, 200))
-            Raise(ref s_otherFinishedFirst);
+        s_otherThread = Task.RunOnThread(static () => Arena.GuardPages = true);
+        if (WaitFor(ref s_otherWaiting, 5000))
+            Raise(ref s_otherWaitedInSetUp);
     }
+
+    static void WaitingForSetUp() => Raise(ref s_otherWaiting);
 
     static void GuardPagesSetUpOnce()
     {
-        unsafe { ArenaTestHooks.InGuardSetUp = &InGuardSetUp; } // SAFETY: a static method
+        unsafe
+        {
+            // SAFETY: static methods
+            ArenaTestHooks.InGuardSetUp = &InGuardSetUp;
+            ArenaTestHooks.WaitingForSetUp = &WaitingForSetUp;
+        }
         Arena.GuardPages = true;
-        unsafe { ArenaTestHooks.InGuardSetUp = null; }
         s_otherThread.Wait();
+        unsafe
+        {
+            ArenaTestHooks.InGuardSetUp = null;
+            ArenaTestHooks.WaitingForSetUp = null;
+        }
         Check("the setup ran once", Volatile.Read(ref s_setUps) == 1);
-        Check("the other thread waited for it", !Flag(ref s_otherFinishedFirst));
+        Check("the other thread waited for it", Flag(ref s_otherWaitedInSetUp));
         Check("guard pages are on", Arena.GuardPages);
         Arena.GuardPages = false;
         Section("Guard pages set up once, two threads turning them on");

@@ -170,7 +170,14 @@ public partial struct Arena
             {
                 int was;
                 while ((was = Interlocked.CompareExchange(ref GuardSetUp.s_state, SettingUp, NotSetUp)) == SettingUp)
+                {
+#if ZERO_TEST_HOOKS
+                    // SAFETY: a static method a test set.
+                    if (ArenaTestHooks.WaitingForSetUp != null)
+                        ArenaTestHooks.WaitingForSetUp();
+#endif
                     sched_yield(); // another thread is setting up (mmap, sigaction): wait for it
+                }
                 if (was == NotSetUp)
                 {
                     // A machine that can't protect pages can't later either:
@@ -232,7 +239,7 @@ public partial struct Arena
                 return false;
             byte* previous = ranges + page;
             s_guardPage = page;
-            s_ranges = (FreedRange*)ranges;
+            s_ranges = (nint)ranges;
             s_rangeRoom = (int)(page / (nuint)sizeof(FreedRange));
             s_previousActions = previous;
             s_passedOn = system == SystemKind.Windows;
@@ -310,7 +317,9 @@ public partial struct Arena
         public int What;    // a Freed* constant
     }
 
-    static FreedRange* s_ranges;
+    // The list, a FreedRange*. An nint so the fault handler can read it with
+    // Volatile: GrowRanges replaces it with a release, after the copy.
+    static nint s_ranges;
     static int s_rangeCount;
     static int s_rangeRoom;
     static int s_rangeLock;
@@ -325,7 +334,7 @@ public partial struct Arena
         {
             // SAFETY: s_ranges holds s_rangeRoom entries, s_rangeCount of
             // them filled; only the lock's holder writes them.
-            FreedRange* last = s_rangeCount > 0 ? s_ranges + (s_rangeCount - 1) : null;
+            FreedRange* last = s_rangeCount > 0 ? (FreedRange*)s_ranges + (s_rangeCount - 1) : null;
             if (last != null && last->Name == name && last->What == what && last->From == to)
             {
                 last->From = from;
@@ -338,7 +347,7 @@ public partial struct Arena
             {
                 if (s_rangeCount == s_rangeRoom)
                     GrowRanges();
-                FreedRange* range = s_ranges + s_rangeCount;
+                FreedRange* range = (FreedRange*)s_ranges + s_rangeCount;
                 range->From = from;
                 range->To = to;
                 range->Name = name;
@@ -364,8 +373,10 @@ public partial struct Arena
         {
             // SAFETY: both hold at least s_rangeCount entries.
             for (int i = 0; i < s_rangeCount; i++)
-                bigger[i] = s_ranges[i];
-            s_ranges = bigger;
+                bigger[i] = ((FreedRange*)s_ranges)[i];
+            // A release: the fault handler, which may read the new list
+            // with an older count, sees the copied entries in it.
+            Volatile.Write(ref s_ranges, (nint)bigger);
             s_rangeRoom = (int)(oldSize * 2 / (nuint)sizeof(FreedRange));
         }
     }
@@ -450,12 +461,13 @@ public partial struct Arena
         {
             // SAFETY: the system passes its siginfo_t. The list is read
             // without the lock: the thread that faulted may hold it, and an
-            // entry only ever grows. The count first (an acquire), then the
-            // list: that one or a newer copy, which holds at least as many
-            // entries, as old lists stay mapped (GrowRanges).
+            // entry only ever grows. The count first, then the list, both
+            // acquires: the list is the one the count was published with or
+            // a newer copy, whose entries GrowRanges copied before it
+            // published the copy; old lists stay mapped.
             byte* address = *(byte**)(information + s_addressOffset);
             int count = Volatile.Read(ref s_rangeCount);
-            FreedRange* ranges = s_ranges;
+            FreedRange* ranges = (FreedRange*)Volatile.Read(ref s_ranges);
             for (int i = count - 1; i >= 0; i--)
             {
                 if (address >= ranges[i].From && address < ranges[i].To)
@@ -499,5 +511,9 @@ public static class ArenaTestHooks
     // Arena.GuardPages' setup, as it starts, on the one thread that runs it:
     // another thread turning guard pages on now must wait for it.
     public static delegate*<void> InGuardSetUp;
+
+    // Arena.GuardPages, on a thread waiting for another's setup to finish:
+    // each time round its wait.
+    public static delegate*<void> WaitingForSetUp;
 }
 #endif

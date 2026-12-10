@@ -21,10 +21,14 @@ public static class WebUtility
     {
         if (string.IsNullOrEmpty(value))
             return value;
-        int length = EncodedLength(value);
-        if (length == value.Length && !HasSurrogate(value))
+        long counted = EncodedLength(value);
+        if (counted == value.Length && !HasSurrogate(value))
             return value;
-        var output = new char[length];
+        if (counted > int.MaxValue)
+            throw new OutOfMemoryException();
+        int length = (int)counted;
+        // Short text is encoded on the stack, so only the string is left behind.
+        Span<char> output = length <= 256 ? stackalloc char[length] : new char[length];
         int at = 0;
         for (int i = 0; i < value.Length; i++)
         {
@@ -52,13 +56,14 @@ public static class WebUtility
                     break;
             }
         }
-        return new string(output, 0, at);
+        return new string(output.Slice(0, at));
     }
 
-    // The encoded length, counted the way HtmlEncode writes.
-    private static int EncodedLength(string value)
+    // The encoded length, counted the way HtmlEncode writes; a long, as six
+    // characters for each of a long string's can pass int.MaxValue.
+    private static long EncodedLength(string value)
     {
-        int length = 0;
+        long length = 0;
         for (int i = 0; i < value.Length; i++)
         {
             char c = value[i];
@@ -106,14 +111,14 @@ public static class WebUtility
         return 0xFFFD;
     }
 
-    private static int Put(char[] output, int at, string text)
+    private static int Put(Span<char> output, int at, string text)
     {
         foreach (char c in text)
             output[at++] = c;
         return at;
     }
 
-    private static int PutNumber(char[] output, int at, int number)
+    private static int PutNumber(Span<char> output, int at, int number)
     {
         output[at++] = '&';
         output[at++] = '#';

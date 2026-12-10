@@ -33,8 +33,9 @@
          numbers, RSA, ECDSA, certificates and TLS. .NET's are the platform's,
          and a program on .NET should get those. X25519 stays: .NET has no
          type by that name. TlsBridge.cs runs .NET's SslStream over lib/'s
-         sockets. -->
-    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs" />
+         sockets. Nor WebUtility: lib/'s has only HtmlEncode, and .NET's
+         has the rest. -->
+    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs;../../lib/WebUtility.cs" />
     <Compile Include="../../lib/CryptoX25519.cs" />
     <Compile Include="../ZeroCompat/Shims.cs;../ZeroCompat/Fibers.cs;../ZeroCompat/Additions.cs" />
     <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->

@@ -31,8 +31,8 @@ type Html =
 let mutable inputs =
     [| "plain text"
        "<b>Tom & Jerry's \"show\"</b>"
-       "café   ÿ Ā"
-       "smile 😀 end"
+       "caf\u00e9 \u00a0 \u00ff \u0100"
+       "smile \ud83d\ude00 end"
        "lone \ud83d high"
        "lone \ude00 low"
        "\ude00\ud83d swapped"

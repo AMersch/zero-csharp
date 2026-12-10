@@ -342,7 +342,8 @@ namespace System.Runtime
         // the parameters from 32 (an access violation's address is the
         // second). Returns EXCEPTION_CONTINUE_EXECUTION (-1) when the thread
         // is to call a thrower, EXCEPTION_CONTINUE_SEARCH (0) otherwise.
-        [UnmanagedCallersOnly]
+        // A signal handler: it may run in the middle of malloc, or of a lock's holder.
+        [UnmanagedCallersOnly, NoAlloc, NoLock]
         private static int OnException(void* pointers)
         {
             byte* record = *(byte**)pointers;
@@ -482,7 +483,8 @@ namespace System.Runtime
                 sigaction(signal, PreviousOf(signal), null);
         }
 
-        [UnmanagedCallersOnly]
+        // A signal handler: it may run in the middle of malloc, or of a lock's holder.
+        [UnmanagedCallersOnly, NoAlloc, NoLock]
         private static void OnSignal(int signal, byte* information, byte* context)
         {
             if (!Take(signal, information, context))

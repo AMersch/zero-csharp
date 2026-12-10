@@ -72,9 +72,15 @@ var found = new NoAlloc(world).Run();
 
 int failures = 0;
 // A line ending in "..." allows every report that starts with what's before
-// it (the chain through zerocore differs between its builds).
+// it (the chain through zerocore differs between its builds). A line
+// starting with "? " is about code only some of zerocore's builds have (the
+// desktops', not the microcontrollers'): a build without the report is fine.
 bool Allows(string line, string report)
-    => line.EndsWith("...", StringComparison.Ordinal) ? report.StartsWith(line[..^3], StringComparison.Ordinal) : line == report;
+{
+    if (line.StartsWith("? ", StringComparison.Ordinal))
+        line = line[2..];
+    return line.EndsWith("...", StringComparison.Ordinal) ? report.StartsWith(line[..^3], StringComparison.Ordinal) : line == report;
+}
 foreach (string report in found)
 {
     if (allowed.Keys.Any(line => Allows(line, report)))
@@ -83,7 +89,7 @@ foreach (string report in found)
     failures++;
 }
 foreach (string line in allowed.Keys)
-    if (!found.Any(report => Allows(line, report)))
+    if (!line.StartsWith("? ", StringComparison.Ordinal) && !found.Any(report => Allows(line, report)))
     {
         Console.WriteLine($"allowed.txt lists a report that no longer happens: {line}");
         failures++;

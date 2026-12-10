@@ -179,10 +179,13 @@ for (bool changed = true; changed;)
         var d = done[i];
         if (!d.Result.StartsWith("proved"))
             continue;
-        var broken = d.Relies.FirstOrDefault(k => done.Any(o => o.Key == k && o.Width == d.Width && !o.Result.StartsWith("proved")));
-        if (broken is null)
+        // Proved only for spans up to some length is not proved: a caller
+        // may pass a longer one.
+        int b = done.FindIndex(o => o.Width == d.Width && o.Result != "proved" && d.Relies.Contains(o.Key));
+        if (b < 0)
             continue;
-        done[i] = d with { Result = $"relies on the contract of {broken[..broken.IndexOf('(')]}, which is not proved" };
+        var broken = done[b];
+        done[i] = d with { Result = $"relies on the contract of {broken.Key[..broken.Key.IndexOf('(')]}, which is {(broken.Result.StartsWith("proved") ? broken.Result : "not proved")}" };
         changed = true;
     }
 }
@@ -503,7 +506,10 @@ sealed record HeldV(bool IsArg, int Index);
 
 // Memory: a region's bytes are a function from a 64-bit offset to a byte,
 // one function per version (Smt.MemFn); Size is how many bytes it holds.
-sealed record Region(string Name, Val Size, bool IsObject = false);
+// Logical: an object's or struct's fields, laid out one after another with
+// no padding (LayoutOf), not as the target lays them out: what reads it by
+// field is right, what reads it by address (Unsafe) would not be.
+sealed record Region(string Name, Val Size, bool IsObject = false, bool Logical = false);
 
 sealed record Cond(string Smt, bool? K)
 {
@@ -612,13 +618,13 @@ sealed class Smt
             // picked by a condition): kept, but unusable as a span; a read
             // through it is unsupported there, not here.
             if (a.Span is null || b.Span is null || a.Span.Mem != b.Span.Mem || a.Span.ElemBytes != b.Span.ElemBytes)
-                return Mixed;
+                return Mixed with { Null = nul };
             return new("span", 0, null, Span: new(a.Span.Mem, Ite(c, a.Span.Start, b.Span.Start), Ite(c, a.Span.Length, b.Span.Length), a.Span.ElemBytes), Null: nul);
         }
         if (a.Ref is not null || b.Ref is not null)
         {
             if (a.Ref is null || b.Ref is null || a.Ref.Mem != b.Ref.Mem)
-                return Mixed;
+                return Mixed with { Null = nul };
             return new("ref", 0, null, Ref: new(a.Ref.Mem, Ite(c, a.Ref.Offset, b.Ref.Offset)), Null: nul);
         }
         if (a.Held is not null || b.Held is not null)
@@ -808,6 +814,12 @@ sealed class Proof(World world, int nativeWidth)
             name = "in_" + name;
             if (slot.Kind == 'S')
             {
+                // Two spans or arrays that could share memory (the caller
+                // passes one array twice, or overlapping slices) would need
+                // that memory modeled: a spec that writes takes them as
+                // separate only when it says so.
+                if (_spanInputs.Count > 0 && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
+                    throw new Unsupported($"inputs {_spanInputs[0].Name[3..]} and {name[3..]} may share memory: mark the spec [SeparateInputs] if what it calls requires they don't");
                 // Any length, any contents; an array may be null.
                 Val len = _s.Fresh(name + "_len", 32);
                 _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
@@ -829,7 +841,7 @@ sealed class Proof(World world, int nativeWidth)
                 // An object: any fields, in memory of its own; null too, but
                 // `this` and F# code's own types.
                 Layout l = LayoutOf(slot.Type);
-                _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true));
+                _regions.Add(new(name, Smt.Const((ulong)l.Size, 64), IsObject: true, Logical: true));
                 mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
                 // Two inputs that could be one object (the caller passes it
                 // twice) would need memory shared between them: not modeled.
@@ -961,7 +973,13 @@ sealed class Proof(World world, int nativeWidth)
                 _obligations.Add(new(st.Path, Cond.False, $"a loop still runs after {Limit} rounds", Where(method, pc)));
                 continue;
             }
-            Step(m, f, st, Add, rets);
+            // A contract pass doesn't answer for what fails in the part of
+            // the block that speaks of the other side of the body.
+            bool quiet = f.Pass is not null && QuietAt(method, f.Pass.After, pc);
+            if (quiet)
+                _quiet++;
+            try { Step(m, f, st, Add, rets); }
+            finally { if (quiet) _quiet--; }
         }
         _calls.Pop();
         return rets;
@@ -1139,6 +1157,131 @@ sealed class Proof(World world, int nativeWidth)
         }
         return _contracts[method] = result;
     }
+
+    // Where a contract pass leaves failures unreported. The block runs once
+    // before the body and once after it, and each part of it speaks of one
+    // side: a Requires of the memory before (so after the body it isn't
+    // asked again: `D == 1` may divide by a D the body has since zeroed),
+    // an Ensures of the memory after, but for its OldValue operands, which
+    // speak of before. The pass before skips each Ensures but those
+    // operands; the pass after skips each Requires and those operands.
+    readonly Dictionary<MethodRef, (List<(int From, int To)> Before, List<(int From, int To)> After, string Problem)> _contractParts = new();
+    bool QuietAt(MethodRef method, bool after, int pc)
+    {
+        var parts = ContractParts(method);
+        if (parts.Problem is not null)
+            throw new Unsupported(parts.Problem);
+        return (after ? parts.After : parts.Before).Any(r => pc >= r.From && pc < r.To);
+    }
+
+    (List<(int From, int To)> Before, List<(int From, int To)> After, string Problem) ContractParts(MethodRef method)
+    {
+        if (_contractParts.TryGetValue(method, out var known))
+            return known;
+        var before = new List<(int, int)>();
+        var after = new List<(int, int)>();
+        string problem = null;
+        Module m = method.M;
+        var md = m.R.GetMethodDefinition(method.H);
+        int blockEnd = Contracts(method).BlockEnd;
+        // The block's instructions: where each starts, its stack effect, the
+        // contract member it calls, the branch targets it has.
+        var ins = new List<(int Start, int End, int Pops, int Pushes, string Contract, int[] Targets)>();
+        if (md.RelativeVirtualAddress != 0)
+        {
+            var il = m.Pe.GetMethodBody(md.RelativeVirtualAddress).GetILReader();
+            while (il.RemainingBytes > 0 && il.Offset < blockEnd)
+            {
+                int start = il.Offset;
+                int op = il.ReadByte();
+                if (op == 0xFE)
+                    op = 0xFE00 | il.ReadByte();
+                var code = (ILOpCode)op;
+                int[] targets = [];
+                string contract = null;
+                var emit = EmitCodes[unchecked((short)op)];
+                int pops = Count(emit.StackBehaviourPop.ToString(), "Pop"), pushes = Count(emit.StackBehaviourPush.ToString(), "Push");
+                if (code is ILOpCode.Call or ILOpCode.Callvirt or ILOpCode.Newobj)
+                {
+                    var callee = world.Resolve(m, MetadataTokens.EntityHandle(il.ReadInt32()));
+                    pops = callee.Sig.ParameterTypes.Length + (callee.HasThis && code != ILOpCode.Newobj ? 1 : 0);
+                    pushes = code == ILOpCode.Newobj || callee.Sig.ReturnType != "Void" ? 1 : 0;
+                    if (callee.Key.StartsWith(ContractType, StringComparison.Ordinal))
+                        contract = Short(callee.Key)[ContractType.Length..];
+                }
+                else if (code == ILOpCode.Switch)
+                {
+                    int n = (int)il.ReadUInt32();
+                    int baseAt = il.Offset + 4 * n;
+                    targets = Enumerable.Range(0, n).Select(_ => baseAt + il.ReadInt32()).ToArray();
+                }
+                else if (code.IsBranch())
+                {
+                    int delta = code.GetBranchOperandSize() == 1 ? il.ReadSByte() : il.ReadInt32();
+                    targets = [il.Offset + delta];
+                }
+                else
+                    il.Offset += OperandSize(code);
+                if (pops < 0 || pushes < 0)
+                    problem ??= $"a contract block with {code}, whose stack effect isn't known";
+                ins.Add((start, il.Offset, pops, pushes, contract, targets));
+            }
+        }
+        // Each statement of the block ends with a call to Contract: the
+        // part since the one before is that call's argument.
+        int from = 0;
+        for (int k = 0; k < ins.Count; k++)
+        {
+            string c = ins[k].Contract;
+            if (c is "Requires")
+                after.Add((from, ins[k].End));
+            if (c is "Ensures")
+            {
+                // The operands of its OldValue calls, found by their stack
+                // effect, back from each call: one value made.
+                var operands = new List<(int, int)>();
+                for (int j = k - 1; j >= 0 && ins[j].Start >= from; j--)
+                {
+                    if (ins[j].Contract != "OldValue")
+                        continue;
+                    int need = 1, s = j - 1;
+                    for (; s >= 0 && ins[s].Start >= from; s--)
+                    {
+                        need += ins[s].Pops - ins[s].Pushes;
+                        if (need <= 0)
+                            break;
+                    }
+                    int opFrom = s >= 0 ? ins[s].Start : 0, opTo = ins[j].Start;
+                    // A branch into or inside it makes the reading back wrong.
+                    if (need != 0 || ins.Any(x => (x.Start >= opFrom && x.Start < opTo && x.Targets.Length > 0)
+                                                  || x.Targets.Any(t => t > opFrom && t <= opTo)))
+                        problem ??= "a Contract.OldValue of an expression with branches";
+                    operands.Add((opFrom, opTo));
+                }
+                after.AddRange(operands);
+                // The pass before: the statement but its operands.
+                int at = from;
+                foreach (var (oFrom, oTo) in operands.OrderBy(o => o.Item1))
+                {
+                    if (oFrom > at)
+                        before.Add((at, oFrom));
+                    at = Math.Max(at, oTo);
+                }
+                before.Add((at, ins[k].End));
+            }
+            if (c is "Requires" or "Ensures" or "EndContractBlock" or "Assert" or "Assume")
+                from = ins[k].End;
+        }
+        return _contractParts[method] = (before, after, problem);
+
+        static int Count(string behaviour, string word)
+            => behaviour.StartsWith("Var", StringComparison.Ordinal) ? -1
+               : behaviour.EndsWith('0') ? 0 : behaviour.Split('_').Length;
+    }
+
+    static readonly Dictionary<short, System.Reflection.Emit.OpCode> EmitCodes =
+        typeof(System.Reflection.Emit.OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
+            .Select(fi => (System.Reflection.Emit.OpCode)fi.GetValue(null)).ToDictionary(o => o.Value);
 
     // Each call and newobj in a method's IL: the callee's key, the offset after it.
     IEnumerable<(string Key, int End)> Calls(Module m, BlobReader il)
@@ -1374,8 +1517,8 @@ sealed class Proof(World world, int nativeWidth)
         return code switch
         {
             ILOpCode.Ldarg_s or ILOpCode.Starg_s or ILOpCode.Ldloc_s or ILOpCode.Stloc_s or ILOpCode.Ldc_i4_s
-                or ILOpCode.Unaligned => 1,
-            ILOpCode.Ldarg or ILOpCode.Starg or ILOpCode.Ldloc or ILOpCode.Stloc => 2,
+                or ILOpCode.Ldarga_s or ILOpCode.Ldloca_s or ILOpCode.Unaligned => 1,
+            ILOpCode.Ldarg or ILOpCode.Starg or ILOpCode.Ldloc or ILOpCode.Stloc or ILOpCode.Ldarga or ILOpCode.Ldloca => 2,
             ILOpCode.Ldc_i8 or ILOpCode.Ldc_r8 => 8,
             ILOpCode.Ldc_i4 or ILOpCode.Ldc_r4 or ILOpCode.Jmp or ILOpCode.Call or ILOpCode.Calli or ILOpCode.Callvirt
                 or ILOpCode.Cpobj or ILOpCode.Ldobj or ILOpCode.Ldstr or ILOpCode.Newobj or ILOpCode.Castclass
@@ -1602,9 +1745,11 @@ sealed class Proof(World world, int nativeWidth)
         int at = full.LastIndexOf("::", StringComparison.Ordinal);
         Layout l = LayoutOf(full[..at]);
         string name = full[(at + 2)..];
-        foreach (var fl in l.Fields)
-            if (fl.Name == name)
-                return (l, fl.Offset, fl.Slot);
+        // The class's own fields come after its bases': searched first, so
+        // a field that hides a base's of the same name is its own.
+        for (int i = l.Fields.Count - 1; i >= 0; i--)
+            if (l.Fields[i].Name == name)
+                return (l, l.Fields[i].Offset, l.Fields[i].Slot);
         throw new Unsupported("field " + full);
     }
 
@@ -1724,6 +1869,8 @@ sealed class Proof(World world, int nativeWidth)
             Val b = Pop(), a = Pop();
             if (a.Ref is not null || b.Ref is not null)
             {
+                if (_regions[(a.Ref ?? b.Ref).Mem].Logical || b.Ref is not null && _regions[b.Ref.Mem].Logical)
+                    throw new Unsupported("arithmetic on a ref into an object's or struct's fields, laid out here as no target does");
                 if (op == "bvadd" && a.Ref is not null && b.Width > 0)
                     return new("ref", 0, null, Ref: new(a.Ref.Mem, Wrap(_s.Binary("bvadd", a.Ref.Offset, _s.Resize(b, 64, true)))));
                 if (op == "bvadd" && b.Ref is not null && a.Width > 0)
@@ -1784,6 +1931,10 @@ sealed class Proof(World world, int nativeWidth)
                 bool Object(RefV r) => r.Mem == empty || _regions[r.Mem].IsObject && r.Offset.K == 0;
                 if (a.Ref.Mem != b.Ref.Mem && !(Object(a.Ref) && Object(b.Ref)))
                     throw new Unsupported("comparing refs into different memory (they can be the same address)");
+                // Which of two fields comes first is the target's layout's
+                // to say (a class's fields may be reordered), not this one's.
+                if (op != "=" && a.Ref.Mem == b.Ref.Mem && _regions[a.Ref.Mem].Logical && !(na.K == true || nb.K == true))
+                    throw new Unsupported("ordering refs into an object's or struct's fields");
                 if (na.K == false && nb.K == false)
                     return a.Ref.Mem == b.Ref.Mem ? _s.Compare(op, a.Ref.Offset, b.Ref.Offset)
                         : op == "=" ? Cond.False : throw new Unsupported("comparing references by " + op);
@@ -1796,6 +1947,11 @@ sealed class Proof(World world, int nativeWidth)
                     _ => throw new Unsupported("comparing references by " + op),
                 };
             }
+            // Arrays and spans are compared by reference only with null
+            // (above); a reference that is one of two (Mixed) or one against
+            // a number has no SMT to compare.
+            if (a.Span is not null || b.Span is not null || a.Ref is not null || b.Ref is not null || a.Smt == "mixed" || b.Smt == "mixed")
+                throw new Unsupported("comparing an array, span or a reference that is one of two by " + op);
             (a, b) = Same(a, b);
             return _s.Compare(op, a, b);
         }
@@ -1876,6 +2032,21 @@ sealed class Proof(World world, int nativeWidth)
                 // block before (Requires), the memory it may change, the
                 // block after (Ensures).
                 Relies.Add(callee.Def.Key);
+                // Proved for spans in separate memory: they must be.
+                if (callee.Def.M.HasAttribute(callee.Def.H, "SeparateInputsAttribute"))
+                {
+                    if (cargs.Any(a => a.Smt == "mixed"))
+                        throw new Unsupported($"a span passed to {Short(callee.Def.Key)} that is one of two");
+                    var spans = cargs.Where(a => a.Span is not null).Select(a => a.Span).ToList();
+                    for (int i = 0; i < spans.Count; i++)
+                        for (int j = i + 1; j < spans.Count; j++)
+                            if (spans[i].Mem == spans[j].Mem)
+                            {
+                                Val End(SpanV sp) => _s.Binary("bvadd", sp.Start, _s.Binary("bvmul", _s.Resize(sp.Length, 64, false), Smt.Const((ulong)sp.ElemBytes, 64)));
+                                Oblige(st, _s.Or(_s.Compare("bvule", End(spans[i]), spans[j].Start), _s.Compare("bvule", End(spans[j]), spans[i].Start)),
+                                    $"passes {Short(callee.Def.Key)} spans that share memory", method, pc);
+                            }
+                }
                 string returns = Subst(callee.Sig.ReturnType, methodArgs);
                 var pass = new Pass { CallSite = Where(method, pc), Result = FreshResult(returns) };
                 if (pass.Result is null && returns != "Void")
@@ -2229,7 +2400,7 @@ sealed class Proof(World world, int nativeWidth)
                 string type = key[..key.IndexOf("::", StringComparison.Ordinal)];
                 Layout l = LayoutOf(type);
                 var cargs = PopArgs(callee, [], 1);
-                _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64), IsObject: !l.IsValueType));
+                _regions.Add(new($"new {type} at {Where(method, pc)}", Smt.Const((ulong)l.Size, 64), IsObject: !l.IsValueType, Logical: true));
                 int region = _regions.Count - 1;
                 st.Mem = st.Mem.SetItem(region, ZeroMem());
                 cargs[0] = new("object", 0, null, Ref: new(region, Smt.Const(0, 64)));
@@ -2328,11 +2499,11 @@ sealed class Proof(World world, int nativeWidth)
         if (v.IsNullLiteral && slot.Kind == 'r' && slot.Type is not null)
             return new("null", 0, null, Ref: new(EmptyRegion(), Smt.Const(0, 64)), Null: Cond.True);
         if (slot.Kind == 'S')
-            return v.Span is not null || v == Smt.Mixed ? v : throw new Unsupported("a span from something else");
+            return v.Span is not null || v.Smt == "mixed" ? v : throw new Unsupported("a span from something else");
         if (slot.Kind == 'r')
-            return v.Ref is not null || v == Smt.Mixed ? v : throw new Unsupported("a ref from something else");
+            return v.Ref is not null || v.Smt == "mixed" ? v : throw new Unsupported("a ref from something else");
         if (slot.Kind == 't')
-            return v.Span is not null || v == Smt.Mixed || v.Smt == "null" ? v : throw new Unsupported("a string from something else");
+            return v.Span is not null || v.Smt == "mixed" || v.Smt == "null" ? v : throw new Unsupported("a string from something else");
         if (v.Span is not null || v.Ref is not null || v.Held is not null)
             throw new Unsupported("a span or ref kept as a number");
         if (slot.StackWidth < 0)
@@ -2426,7 +2597,10 @@ sealed class Proof(World world, int nativeWidth)
             return SpanMember(callee, name, typeArgs, st, f, pc);
         if (key.StartsWith("System.Runtime.InteropServices.MemoryMarshal::GetReference(", StringComparison.Ordinal))
         {
-            SpanV span = Pop().Span ?? throw new Unsupported("GetReference of something not a span");
+            Val of = Pop();
+            SpanV span = of.Span ?? throw new Unsupported("GetReference of something not a span");
+            if (Smt.NullOf(of).K != false)
+                throw new Unsupported("GetReference of a span of an array that may be null");
             stack.Add(new("ref", 0, null, Ref: new(span.Mem, span.Start)));
             return true;
         }
@@ -2451,10 +2625,15 @@ sealed class Proof(World world, int nativeWidth)
         var args = new Val[callee.Sig.ParameterTypes.Length];
         for (int i = args.Length - 1; i >= 0; i--) args[i] = Pop();
         SpanV span;
+        // A span of an array that may be null (see op_Implicit below): its
+        // slices are too.
+        Cond spanNull = Cond.False;
         if (callee.HasThis)
         {
             Val self = Pop();
-            span = self.Held is HeldV h ? (h.IsArg ? st.Args[h.Index] : st.Locals[h.Index]).Span : self.Span;
+            Val of = self.Held is HeldV h ? (h.IsArg ? st.Args[h.Index] : st.Locals[h.Index]) : self;
+            span = of.Span;
+            spanNull = Smt.NullOf(of);
         }
         else if (args.Length == 1 && args[0].IsNullLiteral)
             span = new(EmptyRegion(), Smt.Const(0, 64), Smt.Const(0, 32), elem);  // (Span<T>)(T[])null
@@ -2477,13 +2656,13 @@ sealed class Proof(World world, int nativeWidth)
                 return true;
             case "Slice" when args.Length == 1:
                 Oblige(st, _s.Compare("bvule", args[0], span.Length), "slices a span out of range", f.Method, pc);
-                stack.Add(new("span", 0, null, Span: new(span.Mem, ElemOffset(args[0]), _s.Binary("bvsub", span.Length, args[0]), elem)));
+                stack.Add(new("span", 0, null, Span: new(span.Mem, ElemOffset(args[0]), _s.Binary("bvsub", span.Length, args[0]), elem), Null: spanNull.K == false ? null : spanNull));
                 return true;
             case "Slice" when args.Length == 2:
             {
                 Val end = _s.Binary("bvadd", _s.Resize(args[0], 64, false), _s.Resize(args[1], 64, false));
                 Oblige(st, _s.Compare("bvule", end, _s.Resize(span.Length, 64, false)), "slices a span out of range", f.Method, pc);
-                stack.Add(new("span", 0, null, Span: new(span.Mem, ElemOffset(args[0]), args[1], elem)));
+                stack.Add(new("span", 0, null, Span: new(span.Mem, ElemOffset(args[0]), args[1], elem), Null: spanNull.K == false ? null : spanNull));
                 return true;
             }
             case "op_Implicit" when callee.Sig.ParameterTypes[0].StartsWith("System.Span`1", StringComparison.Ordinal):
@@ -2491,10 +2670,12 @@ sealed class Proof(World world, int nativeWidth)
                 return true;
             case "op_Implicit" when callee.Sig.ParameterTypes[0].EndsWith("[]", StringComparison.Ordinal):
             {
-                // A null array makes an empty span.
+                // A null array makes an empty span. Its memory is still the
+                // array's, so the span keeps the null condition: a ref taken
+                // from it (GetReference) is refused while it may be null.
                 Cond isNull = Smt.NullOf(args[0]);
                 stack.Add(isNull.K == false ? args[0] with { Null = null } : new("span", 0, null,
-                    Span: new(span.Mem, span.Start, _s.Ite(isNull, Smt.Const(0, 32), span.Length), elem)));
+                    Span: new(span.Mem, span.Start, _s.Ite(isNull, Smt.Const(0, 32), span.Length), elem), Null: isNull));
                 return true;
             }
         }
@@ -2510,7 +2691,15 @@ sealed class Proof(World world, int nativeWidth)
         Val Pop() { Val v = stack[^1]; stack.RemoveAt(stack.Count - 1); return v; }
         var types = callee.Sig.ParameterTypes;
         Val Offset(Val v, string type) => _s.Resize(v, 64, type != "UIntPtr" && type != "UInt32");
-        RefV RefOf(Val v) => v.Ref ?? throw new Unsupported($"Unsafe.{name} on something not a ref");
+        RefV RefOf(Val v)
+        {
+            RefV r = v.Ref ?? throw new Unsupported($"Unsafe.{name} on something not a ref");
+            // Into an object's or struct's fields: their offsets here aren't
+            // the target's, so arithmetic or another type over them is.
+            if (name is not ("AsRef" or "AreSame") && _regions[r.Mem].Logical)
+                throw new Unsupported($"Unsafe.{name} on a ref into an object's or struct's fields, laid out here as no target does");
+            return r;
+        }
         switch (name)
         {
             case "Add" or "Subtract" when types.Length == 2 && types[0].EndsWith('&'):

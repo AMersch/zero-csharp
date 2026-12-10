@@ -25,6 +25,13 @@ sealed class ProveFailsAttribute(string reason = null) : Attribute
     public string Reason { get; } = reason;
 }
 
+// Its span and array inputs are in separate memory: what it calls requires
+// that (Base64's source and destination may not overlap). Without it, a
+// spec that writes memory can't take two, as they could be one. A call to
+// a method with a contract and this mark must pass it separate spans.
+[AttributeUsage(AttributeTargets.Method)]
+sealed class SeparateInputsAttribute : Attribute;
+
 static class Prove
 {
     // A precondition: the proof covers only inputs where c holds.
@@ -299,7 +306,7 @@ static class Specs
     // Unsafe.Add, whose comment says "the callers keep index below
     // span.Length". The output span may be any length, the input any bytes.
 
-    [Prove]
+    [Prove, SeparateInputs]
     static bool DecodeStaysInside(ReadOnlySpan<byte> text, Span<byte> data, bool final)
     {
         Prove.UpTo(text.Length, 9);
@@ -307,7 +314,7 @@ static class Specs
         return consumed >= 0 && consumed <= text.Length && written >= 0 && written <= data.Length;
     }
 
-    [Prove]
+    [Prove, SeparateInputs]
     static bool EncodeStaysInside(ReadOnlySpan<byte> data, Span<byte> text, bool final)
     {
         Prove.UpTo(data.Length, 7);
@@ -316,7 +323,7 @@ static class Specs
     }
 
     // Decoding what was encoded gives the bytes back.
-    [Prove]
+    [Prove, SeparateInputs]
     static bool RoundTrip(ReadOnlySpan<byte> data, Span<byte> text, Span<byte> back)
     {
         Prove.UpTo(data.Length, 4);

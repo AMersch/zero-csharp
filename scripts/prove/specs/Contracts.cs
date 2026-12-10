@@ -6,6 +6,7 @@
 // know that, from its own Requires or from a check, all the way up to the
 // code that reads the input.
 
+using System;
 using System.Diagnostics.Contracts;
 
 static class Rates
@@ -137,5 +138,33 @@ static class Table
     {
         var a = new byte[n];
         return a.Length == n;
+    }
+}
+
+// A contract proved for spans in separate memory ([SeparateInputs]): a
+// caller must pass separate ones, as Base64's callers must.
+static class Copying
+{
+    [SeparateInputs]
+    static void CopyFirst(Span<int> to, ReadOnlySpan<int> from)
+    {
+        Contract.Requires(to.Length >= 1 && from.Length >= 1);
+        Contract.Ensures(to[0] == from[0]);
+        to[0] = from[0];
+    }
+
+    [Prove]
+    static void CopyHalves(int[] a)
+    {
+        Prove.Assume(a != null && a.Length >= 2);
+        Span<int> s = a;
+        CopyFirst(s.Slice(0, 1), s.Slice(1, 1));
+    }
+
+    [ProveFails("passes Copying::CopyFirst spans that share memory")]
+    static void CopyOntoItself(int[] a)
+    {
+        Prove.Assume(a != null && a.Length >= 1);
+        CopyFirst(a, a);
     }
 }

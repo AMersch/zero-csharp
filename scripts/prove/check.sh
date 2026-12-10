@@ -46,8 +46,19 @@ known=" host llp64 wasm dos c64 arm cx16 fsharp "
 for v in ${PROVE_VARIANTS:-}; do
     case "$known" in *" $v "*) ;; *) echo "FAIL no variant named $v" >&2; exit 1 ;; esac
 done
+# One spec by name: run only where it is written (C# or F#), so the other
+# side doesn't fail for not having it; a name in neither fails.
+csharp=1
+if [ -n "${1:-}" ]; then
+    grep -qw -- "$1" "$here"/specs/*.cs || csharp=
+    if [ -z "$csharp" ] && ! grep -qw -- "$1" "$here"/specs-fs/*.fs; then
+        echo "FAIL no spec named $1" >&2
+        exit 1
+    fi
+fi
 while read -r variant defines widths; do
     case " ${PROVE_VARIANTS:-$variant} " in *" $variant "*) ;; *) continue ;; esac
+    [ -n "$csharp" ] || continue
     [ "$defines" = - ] && defines=
     out=$work/$variant
     dotnet build "$here/specs/Specs.csproj" -o "$out" -v quiet -nologo \
@@ -100,7 +111,7 @@ fi
 dotnet build "$here/specs/Specs.csproj" -v quiet -nologo > /dev/null 2>&1 || true
 # A misspelled PROVE_VARIANTS must not pass by checking nothing.
 if [ "$ran" = 0 ]; then
-    echo "FAIL no variant named ${PROVE_VARIANTS}" >&2
+    echo "FAIL nothing checked: no variant named ${PROVE_VARIANTS:-} has ${1:-a spec}" >&2
     exit 1
 fi
 exit $status

@@ -162,3 +162,46 @@ static class NullChecks
     [Prove] static bool RecordIsNot(Order o) => o is not null ? o.Total == o.Total : true;
     [Prove] static bool RecordNeResult(Order o) { Prove.Assume(o == null); return !(o != null); }
 }
+
+// A contract block runs before the body and again after it, and each part
+// is asked on its own side: the Requires and OldValue's operand speak of D
+// before the body zeroes it, so the pass after doesn't divide by it again.
+sealed class Divisor
+{
+    public int D;
+
+    public void Clear()
+    {
+        Contract.Requires(D == 1 && 10 / D == 10);
+        Contract.Ensures(Contract.OldValue(1 / D) == 1);
+        Contract.Ensures(D == 0);
+        D = 0;
+    }
+}
+
+class Shape
+{
+    public int X;
+}
+
+// Its own X hides Shape's: two fields, in two places.
+sealed class Square : Shape
+{
+    public new int X;
+}
+
+static class Objects
+{
+    [Prove] static bool HiddenFieldIsItsOwn(Square s) { if (s == null) return true; s.X = 1; ((Shape)s).X = 2; return s.X == 1; }
+
+    // A local that is null on one path and a new object on the other may
+    // still be null after they meet.
+    [ProveFails]
+    static bool MaybeMadeIsNotNull(bool make)
+    {
+        Account a = null;
+        if (make)
+            a = new Account();
+        return a != null;
+    }
+}

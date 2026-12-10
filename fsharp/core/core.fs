@@ -1029,6 +1029,20 @@ namespace Microsoft.FSharp.Collections
         member l.Tail = match l with _ :: b -> b | [] -> raise (InvalidOperationException("The input list was empty."))
         [<CompilationRepresentation(CompilationRepresentationFlags.Instance)>]
         member l.IsEmpty = match l with [] -> true | _ -> false
+        // list.[i], with FSharp.Core's two errors in its order (its
+        // PrivateListHelpers.nth): an empty list is out of range even for a
+        // negative index; the parameter is "n".
+        [<CompilationRepresentation(CompilationRepresentationFlags.Instance)>]
+        member l.Item
+            with get (index: int) =
+                let rec nth (l: 'T list) n =
+                    match l with
+                    | [] -> raise (ArgumentException("The index was outside the range of elements in the list.", "n"))
+                    | h :: t ->
+                        if n < 0 then raise (ArgumentException("The input must be non-negative.", "n"))
+                        elif n = 0 then h
+                        else nth t (n - 1)
+                nth l index
         static member Empty : 'T list = []
         static member Cons(head,tail) : 'T list = head :: tail
 

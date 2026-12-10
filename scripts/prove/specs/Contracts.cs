@@ -168,3 +168,51 @@ static class Copying
         CopyFirst(a, a);
     }
 }
+
+// [NoAlloc] across contracts: a path that allocates fails, but one its
+// Requires rules out isn't taken, and a contracted callee counts as
+// allocating unless it is [NoAlloc] too.
+static class NoAllocs
+{
+    [NoAlloc]
+    static int Doubled(int n)
+    {
+        Contract.Requires(n >= 0 && n <= 1000);
+        Contract.Ensures(Contract.Result<int>() == 2 * n);
+        return 2 * n;
+    }
+
+    static int Halved(int n)
+    {
+        Contract.Requires(n >= 0);
+        Contract.Ensures(Contract.Result<int>() == n / 2);
+        return n / 2;
+    }
+
+    // The array only for counts its Requires rules out.
+    [NoAlloc]
+    static int Small(int count)
+    {
+        Contract.Requires(count >= 0 && count <= 8);
+        Contract.Ensures(Contract.Result<int>() == 2 * count);
+        if (count > 8)
+            return new int[count].Length;
+        return Doubled(count);
+    }
+
+    [NoAlloc]
+    [ProveFails("allocates: new array")]
+    static bool Buffered(int count)
+    {
+        Prove.Assume(count >= 0 && count <= 8);
+        return new int[count].Length == count;
+    }
+
+    [NoAlloc]
+    [ProveFails("allocates: calls NoAllocs::Halved")]
+    static bool CallsUnmarked(int n)
+    {
+        Prove.Assume(n >= 0 && n <= 1000);
+        return Halved(n) <= n;
+    }
+}

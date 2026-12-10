@@ -861,6 +861,9 @@ sealed class Proof(World world, int nativeWidth)
                 foreach (var (other, otherType) in _objectTypes)
                     if (otherType == slot.Type || !Sealed(otherType) || !Sealed(slot.Type))
                         throw new Unsupported($"inputs {other[3..]} and {name[3..]} may be one object");
+                    // A struct's `this` can be a field inside the other.
+                    else if (Holds(LayoutOf(otherType), slot.Type) || Holds(l, otherType))
+                        throw new Unsupported($"input {other[3..]} or {name[3..]} may be a struct inside the other");
                 if (_spanOnly is not null && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
                     throw new Unsupported($"span {_spanOnly[3..]} may be over a field of {name[3..]}: mark the spec [SeparateInputs] if what it calls requires it isn't");
                 _objectTypes.Add((name, slot.Type));
@@ -1344,6 +1347,18 @@ sealed class Proof(World world, int nativeWidth)
                     problem ??= $"a contract block that sets local {l} beside an Ensures, where it would be set after the body (IL_{at:x4}): use Contract.OldValue";
             }
         }
+        // A branch from one statement of the block into another would be
+        // cut when a pass skips one of them: the guard of an Ensures lost,
+        // its check skipped.
+        {
+            var ends = ins.Where(x => x.Contract is "Requires" or "Ensures" or "EndContractBlock" or "Assert" or "Assume")
+                .Select(x => x.End).ToList();
+            int PartOf(int offset) => ends.Count(e => e <= offset);
+            foreach (var x in ins)
+                foreach (int t in x.Targets)
+                    if (PartOf(t) != PartOf(x.Start))
+                        problem ??= $"a contract block with a branch from one statement into another (IL_{x.Start:x4} to IL_{t:x4})";
+        }
         // Each statement of the block ends with a call to Contract: the
         // part since the one before is that call's argument.
         int from = 0;
@@ -1764,6 +1779,10 @@ sealed class Proof(World world, int nativeWidth)
         }
         return false;
     }
+
+    // Does this layout hold a struct of that type, at any depth?
+    bool Holds(Layout l, string type) =>
+        l.Fields.Any(fl => IsStruct(fl.Slot) && (fl.Slot.Type == type || Holds(LayoutOf(fl.Slot.Type), type)));
 
     string StructOf(Slot slot) => IsStruct(slot) ? slot.Type : null;
 

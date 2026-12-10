@@ -587,8 +587,9 @@ test_wasm_target() {
 }
 
 # The tutorial's project (docs/how-to/make-web-components.md): web/Kanban
-# copied next to the page's .csproj builds, and its output folder is the
-# site, which tests/web-kanban.mjs tests as the repository's build.
+# copied next to the page's .csproj builds, the prerender project writes the
+# page with the board in it, and the output folder is the site, which
+# tests/web-kanban.mjs tests as the repository's build.
 test_web_tutorial() {
     local name="web components tutorial" dir out
     can_build "$name" || return
@@ -601,12 +602,17 @@ test_web_tutorial() {
     dir=$(fixture kanban)
     cp "$ROOT"/web/Kanban/*.cs "$dir/"
     cp -R "$ROOT/web/Kanban/wwwroot" "$dir/"
+    cp "$ROOT"/web/Kanban/prerender/*.cs "$dir/prerender/"
     if ! run_in "$dir" kanban build; then fail "$name" "dotnet build failed"; return; fi
     out=$dir/bin/Debug/$TFM/wasm
     for f in Kanban.wasm zero-dom.js index.html kanban.js board.js; do
         if [ ! -s "$out/$f" ]; then fail "$name" "no $f in $out"; return; fi
     done
     if ! grep -q "serve .*wasm/" "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
+    # Prerendered: the starting board is in the page.
+    if ! grep -q 'shadowrootmode="open"' "$out/index.html" || ! grep -q '>Ship it</span>' "$out/index.html"; then
+        fail "$name" "the page wasn't prerendered"; return
+    fi
     if command -v node > /dev/null 2>&1; then
         if ! node "$ROOT/tests/web-kanban.mjs" "$out" > "$WORK/kanban-node.log" 2>&1; then
             fail "$name" "tests/web-kanban.mjs failed on the project's output (see $WORK/kanban-node.log)"; return

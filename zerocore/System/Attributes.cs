@@ -262,6 +262,15 @@ namespace System.Runtime.CompilerServices
         public ScopeSafeAttribute(string why, params string[] methods) { }
     }
 
+    // A method that must not allocate (malloc, new, box), or wait for a lock,
+    // through anything it calls: one an interrupt or a signal can run in the
+    // middle of malloc or of a lock's holder. scripts/no-alloc checks it.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class NoAllocAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class NoLockAttribute : Attribute { }
+
     public sealed class FixedBufferAttribute : Attribute
     {
         public FixedBufferAttribute(Type elementType, int length) { }

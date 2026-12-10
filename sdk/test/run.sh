@@ -278,7 +278,7 @@ test_payload_complete() {
     # start: a program's entry point; library: a native library's startup
     # (NativeLib=Shared); runtime: what both share.
     for f in ref/System.Private.CoreLib.dll ref/BflatLib.dll \
-             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll \
+             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc-summary.txt \
              native/linux-x64/zerocore.o native/linux-x64/library.o \
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
@@ -3419,6 +3419,45 @@ test_statics_filled_on_first_use() {
     pass "$name"
 }
 
+# ZERO027: an interrupt handler (Board.StartTicks here), or a method marked
+# [NoAlloc] or [NoLock], that allocates or may wait for a lock, directly or
+# through lib/ (the package's no-alloc-summary.txt), in programs for the
+# Pico 2 and in a library built for the host. Each fixture line
+# marked "// warns" warns, and nothing else. Only the IL (ZeroBuildsNative=false): the check runs
+# after CoreCompile, and the pico2 link needs Docker on a Mac.
+test_handlers_that_allocate() {
+    local name="handlers that allocate or wait" fixture file dir want got
+    can_build "$name" || return
+    for fixture in cshandlers:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
+        file=${fixture#*:}
+        dir=$(fixture "${fixture%%:*}")
+        want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
+        if ! run_in "$dir" "${fixture%%:*}" build -p:ZeroBuildsNative=false; then fail "$name" "dotnet build of ${fixture%%:*} failed: $(grep -m1 'error' "$LOG")"; return; fi
+        got=$(tr -d '\r' < "$LOG" | sed -n "s/.*${file//./\\.}(\([0-9]*\),[0-9]*): warning ZERO027.*/\1/p" | sort -un | tr '\n' ' ')
+        if [ "$got" != "$want" ]; then fail "$name" "${fixture%%:*} warned for lines $got, not $want: $(grep -m3 'warning ZERO027' "$LOG")"; return; fi
+        if grep 'warning ZERO027' "$LOG" | grep -v "$file(" | grep -q .; then
+            fail "$name" "${fixture%%:*}: a ZERO027 warning without a line: $(grep -m1 'warning ZERO027' "$LOG" | grep -v "$file(")"; return
+        fi
+    done
+    if ! grep -q 'warning ZERO027: Handlers.Prints runs in an interrupt and allocates: Int32.ToString: System.Number::FormatInt64' "$WORK/cshandlers.log"; then
+        fail "$name" "a call into lib/ isn't followed through the summary"; return
+    fi
+    if ! grep -q 'warning ZERO027: Handlers.Locks runs in an interrupt and may wait for a lock' "$WORK/cshandlers.log" \
+        || ! grep -q 'warning ZERO027: Program.locks is marked \[NoLock\] and may wait for a lock' "$WORK/fshandlers.log"; then
+        fail "$name" "a lock isn't reported as a wait"; return
+    fi
+    if ! grep -q 'warning ZERO027: Handlers.MarkedMalloc is marked \[NoAlloc\] and allocates' "$WORK/cshandlers.log"; then
+        fail "$name" "the program's own P/Invoke of malloc isn't reported"; return
+    fi
+    if ! grep -q "warning ZERO027: Handlers.CallsDelegate runs in an interrupt and calls code the check can't see" "$WORK/cshandlers.log"; then
+        fail "$name" "a delegate's call isn't reported"; return
+    fi
+    # ZeroHandlersCheck=false turns it off.
+    if ! run_in "$WORK/cshandlers" cshandlers-off build -p:ZeroBuildsNative=false -p:ZeroHandlersCheck=false --no-incremental; then fail "$name" "the build with ZeroHandlersCheck=false failed"; return; fi
+    if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "ZeroHandlersCheck=false still warned"; return; fi
+    pass "$name"
+}
+
 # ZERO007 across libraries: a C# zero library's own `unsafe` method, and an
 # F# library's [<RequiresUnsafe>] function, are unsafe to call from F#; an F#
 # library's function with [<Safety>] is not, and the library itself builds
@@ -3730,7 +3769,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates

@@ -23,7 +23,7 @@ trap 'rm -rf "$work"' EXIT
 
 # Built outside the repository: its Directory.Build.props makes every
 # project a zero-mode one.
-cp "$here"/*.cs "$work/"
+cp "$here"/*.cs "$here"/../il-engine/*.cs "$work/"
 cat > "$work/Exclusivity.csproj" <<'PROJ'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>

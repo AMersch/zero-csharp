@@ -1723,6 +1723,33 @@
       <FileWrites Include="$(IntermediateOutputPath)zero-statics-check.stamp" />
     </ItemGroup>
   </Target>
+  <!--
+    C# and F#: the warning ZERO027 for an interrupt handler (a method passed
+    to Interrupts.Attach, Board.StartTicks or Pin.OnChange), or a method
+    marked [NoAlloc] or [NoLock], that allocates or may wait for a lock,
+    in its own code or through what it calls in zerocore, lib/ and the F#
+    libraries (payload/no-alloc-summary.txt, from scripts/no-alloc).
+    Sdk/ZeroFSharpNative.cs.txt, CheckHandlers. For the microcontrollers
+    (pico2, r4), whose zerocore the summary is, and for libraries (whatever
+    their ZeroTarget: a library's code can end up in a microcontroller
+    program, and a program checks only its own code, not a library's).
+    Not for other programs: their zerocore allocates and locks elsewhere
+    (scripts/no-alloc checks zerocore's and lib/'s signal handlers on the
+    desktops' build). ZeroHandlersCheck=false turns it off.
+  -->
+  <Target Name="ZeroHandlersCheck" AfterTargets="CoreCompile"
+          Condition="('$(ZeroTarget)' == 'pico2' or '$(ZeroTarget)' == 'r4' or ('$(OutputType)' == 'Library' and '$(ZeroTarget)' != 'dotnet')) and '$(ZeroHandlersCheck)' != 'false' and Exists('$(ZeroSdkRoot)payload/no-alloc-summary.txt')"
+          Inputs="@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)zero-handlers-check.stamp">
+    <ZeroFSharpNative Assembly="@(IntermediateAssembly->'%(FullPath)')" HandlerSummary="$(ZeroSdkRoot)payload/no-alloc-summary.txt">
+      <Output TaskParameter="Clean" PropertyName="_ZeroHandlersCheckClean" />
+    </ZeroFSharpNative>
+    <!-- As ZeroFSharpCheck: noted as checked only if nothing was reported. -->
+    <Touch Files="$(IntermediateOutputPath)zero-handlers-check.stamp" AlwaysCreate="true" Condition="'$(_ZeroHandlersCheckClean)' == 'true'" />
+    <Delete Files="$(IntermediateOutputPath)zero-handlers-check.stamp" Condition="'$(_ZeroHandlersCheckClean)' != 'true'" />
+    <ItemGroup>
+      <FileWrites Include="$(IntermediateOutputPath)zero-handlers-check.stamp" />
+    </ItemGroup>
+  </Target>
   <UsingTask TaskName="ZeroFSharpNative" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
     <Task>
       <Code Type="Class" Language="cs" Source="$(MSBuildThisFileDirectory)ZeroFSharpNative.cs.txt" />

@@ -97,6 +97,7 @@ public partial struct Arena
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
         public bool Guard;         // GuardPages was on when the arena was created
         public bool Overruns;      // and GuardOverruns: an allocation per block, a guard page after each
+        public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
@@ -439,7 +440,10 @@ public partial struct Arena
 #if !ZERO_DOTNET
         // Listed until Destroy, for the report of what Main left behind.
         if (System.Runtime.LeakReport.Enabled)
+        {
             unsafe { System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); } // SAFETY: only keeps the address
+            unsafe { state->Watched = true; } // SAFETY: Create's own state, live
+        }
 #endif
         return new Arena { _state = state };
     }
@@ -453,6 +457,19 @@ public partial struct Arena
 #if !ZERO_DOTNET
         if (System.Runtime.LeakReport.Enabled)
             unsafe { System.Runtime.LeakReport.Remove(memory); } // SAFETY: only forgets the address
+#endif
+    }
+
+    // The same for one of lib's arenas, which its Restores and Resets then
+    // don't report to the growth watch either.
+    internal static void KeptForGood(Arena arena)
+    {
+#if !ZERO_DOTNET
+        if (System.Runtime.LeakReport.Enabled && arena._state != null)
+        {
+            unsafe { arena._state->Watched = false; } // SAFETY: a live arena's state
+            unsafe { KeptForGood((void*)arena._state); } // SAFETY: only forgets the address
+        }
 #endif
     }
 
@@ -1034,6 +1051,11 @@ public partial struct Arena
             state->Used = mark.Used;
             state->LastNormal = mark.LastNormal;
             state->PrevNormal = mark.PrevNormal;
+#if !ZERO_DOTNET
+            // Tells the growth watch the level this arena went back to.
+            if (System.Runtime.LeakReport.Enabled && state->Watched)
+                System.Runtime.LeakReport.Restored(state, state->Used);
+#endif
         }
     }
 
@@ -1684,6 +1706,10 @@ public partial struct Arena
                 state->BeforeFree(state, null, false);
             state->Used = 0;
             state->Generation++;
+#if !ZERO_DOTNET
+            if (System.Runtime.LeakReport.Enabled && state->Watched)
+                System.Runtime.LeakReport.Restored(state, 0);
+#endif
 
             // With guard pages the block is never used again: the arena gets
             // new pages below.

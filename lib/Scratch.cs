@@ -863,7 +863,7 @@ public partial struct Arena
         // instead cost every program with a scratch arena 400 bytes on the C64.
         Arena arena = Create(ScratchBlockSize, "scratch", throwOnOutOfMemory: true,
             maxCapacity: ScratchMaxCapacity);
-        unsafe { KeptForGood(arena._state); } // SAFETY: only reads the address
+        KeptForGood(arena);
         ScratchThread* thread = NewScratchThread(arena);
         // For Catch.Run: see ScratchForCatch.
         ScratchForCatch.s_instance = ArenaScratchForCatch.Instance;

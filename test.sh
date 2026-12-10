@@ -809,7 +809,8 @@ run_all() {
 
     # Leaks' report names where each leak was made: first, the program's
     # method that called Arena.Create, AllocateObjectsHere, NativeMemory.Alloc
-    # or Marshal.AllocHGlobal (name-trace leaves the library's frames out).
+    # or Marshal.AllocHGlobal (name-trace leaves the library's frames out);
+    # the growth watch's, the method whose scope's end restored the arena.
     if [[ " ${samples[*]} " == *" Leaks "* ]] && [ -n "$symbols" ]; then
         local leaks_symbols=${symbols/Guards/Leaks}
         status=0
@@ -820,10 +821,11 @@ run_all() {
             && [[ "$out" == *"arenas never destroyed (\"request\"), made at:"$'\n'"   at Leaks_LeaksSample_Program__HandleRequest +0x"* ]] \
             && [[ "$out" == *"object scopes never disposed, opened at:"$'\n'"   at Leaks_LeaksSample_Program__OpenAndForget +0x"* ]] \
             && [[ "$out" == *"(160 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Parse +0x"* ]] \
-            && [[ "$out" == *"(48 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Interop +0x"* ]]; then
+            && [[ "$out" == *"(48 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Interop +0x"* ]] \
+            && [[ "$out" == *"Restores, restored at:"$'\n'"   at Leaks_LeaksSample_Program__Grow +0x"* ]]; then
             echo "ok   Leaks names where each leak was made"
         else
-            echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse and Interop (exit code $status)"
+            echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse, Interop and Grow (exit code $status)"
             echo "$out" | tail -12 | sed 's/^/       /'
             failures=$((failures + 1))
         fi

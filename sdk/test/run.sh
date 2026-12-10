@@ -327,6 +327,7 @@ test_payload_complete() {
              native/llp64/System.Private.CoreLib.dll \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
              native/cx16/System.Private.CoreLib.dll native/cx16/runtime.c native/cx16/math.c \
+             native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/zero-dom.js \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
@@ -534,6 +535,47 @@ test_c64_target() {
     if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
     if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
     pass "$name"
+}
+
+# ZeroTarget=wasm: a WASI program, which dotnet run runs with wasmtime, and a
+# module for a web page (ZeroWasmModule=page): samples/ZeroCounter.cs, checked
+# by tests/web-counter.mjs against the zero-dom.js the build put next to it.
+# NativeAOT-LLVM runs on Linux and Windows x64; a Mac runs it in Docker.
+test_wasm_target() {
+    local name="wasm target" dir wasm page
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|linux-arm64|win-x64) ;;
+        osx-arm64)
+            if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
+        *) skip "$name" "not a host for WebAssembly"; return ;;
+    esac
+    dir=$(fixture native wasm)
+    if ! run_in "$dir" wasm build -p:ZeroTarget=wasm; then fail "$name" "dotnet build failed"; return; fi
+    wasm=$dir/bin/Debug/$TFM/wasm/native.wasm
+    if [ ! -s "$wasm" ]; then fail "$name" "no $wasm"; return; fi
+    if [ "$(head -c 4 "$wasm" | od -An -tx1 | tr -d ' \n')" != 0061736d ]; then fail "$name" "native.wasm isn't a WebAssembly module"; return; fi
+    # A second build has nothing to do.
+    if ! run_in "$dir" wasm-again build -p:ZeroTarget=wasm -v:n; then fail "$name" "the second build failed"; return; fi
+    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
+    if ! run_in "$dir" wasm-run run -p:ZeroTarget=wasm; then fail "$name" "dotnet run failed"; return; fi
+    if ! grep -qx "hi" "$LOG"; then fail "$name" "dotnet run didn't print hi"; return; fi
+    page=$(fixture wasmpage)
+    cp "$ROOT/samples/ZeroCounter.cs" "$page/"
+    if ! run_in "$page" wasm-page build; then fail "$name" "the page module's build failed"; return; fi
+    wasm=$page/bin/Debug/$TFM/wasm/wasmpage.wasm
+    if [ ! -s "$wasm" ] || [ ! -s "$page/bin/Debug/$TFM/wasm/zero-dom.js" ]; then fail "$name" "no wasmpage.wasm and zero-dom.js"; return; fi
+    if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
+    if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
+    if command -v node > /dev/null 2>&1; then
+        sed "s|'../web/zero-dom.js'|'./bin/Debug/$TFM/wasm/zero-dom.js'|" "$ROOT/tests/web-counter.mjs" > "$page/web-counter.mjs"
+        if ! (cd "$page" && node web-counter.mjs "$wasm") > "$WORK/wasm-page-node.log" 2>&1; then
+            fail "$name" "tests/web-counter.mjs failed on the page module (see $WORK/wasm-page-node.log)"; return
+        fi
+        pass "$name"
+    else
+        pass "$name (page module not run: no node)"
+    fi
 }
 
 # ZeroTarget=cx16, the Commander X16: built as for the C64, by the same hosts. A
@@ -3804,7 +3846,7 @@ test_fsharp_native_library_errors() {
 }
 
 ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    native_hello_runs cross_targets android_target c64_target cx16_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    native_hello_runs cross_targets android_target c64_target cx16_target wasm_target arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
     custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild

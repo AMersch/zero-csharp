@@ -1,0 +1,9 @@
+<Project Sdk="ZeroCSharp.Sdk/@ZERO_SDK_VERSION@">
+  <!-- A module for a web page: test_wasm_target puts samples/ZeroCounter.cs
+       here and runs it through tests/web-counter.mjs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ZeroTarget>wasm</ZeroTarget>
+    <ZeroWasmModule>page</ZeroWasmModule>
+  </PropertyGroup>
+</Project>

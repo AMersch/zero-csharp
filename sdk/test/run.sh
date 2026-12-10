@@ -3368,6 +3368,57 @@ test_fsharp_unsafe_calls() {
     pass "$name"
 }
 
+# ZERO025: a static filled outside a static constructor, in C# and F#. Each
+# fixture marks the lines that must warn with `// warns`; the stores under
+# ObjectAllocator.Lasting(), of null, of a literal, in a static constructor or
+# F# module initialization, the [ScopeSafe] one and the compiler's lambda
+# caches must not. Built with and without Optimize; the programs still run.
+test_statics_filled_on_first_use() {
+    local name="statics filled on first use" fixture file dir want got opt exe cs_dir
+    can_build "$name" || return
+    for fixture in csstatics:Program.cs fsstatics:Caches.fs; do
+        file=${fixture#*:}
+        dir=$(fixture "${fixture%%:*}")
+        [ "${fixture%%:*}" = csstatics ] && cs_dir=$dir
+        want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
+        for opt in true false; do
+            rm -rf "$dir/bin" "$dir/obj"
+            if ! run_in "$dir" "${fixture%%:*}" build -p:Optimize=$opt; then fail "$name" "dotnet build of ${fixture%%:*} failed (Optimize=$opt)"; return; fi
+            got=$(tr -d '\r' < "$LOG" | sed -n "s/.*${file//./\\.}(\([0-9]*\),[0-9]*): warning ZERO025.*/\1/p" | sort -un | tr '\n' ' ')
+            if [ "$got" != "$want" ]; then fail "$name" "${fixture%%:*} warned for lines $got, not $want (Optimize=$opt)"; return; fi
+            if grep 'warning ZERO025' "$LOG" | grep -v "$file(" | grep -q .; then
+                fail "$name" "${fixture%%:*}: a ZERO025 warning without a line: $(grep -m1 'warning ZERO025' "$LOG" | grep -v "$file(")"; return
+            fi
+            exe=$(exe "$dir/bin/Debug/$TFM/${fixture%%:*}")
+            "$exe" > "$WORK/${fixture%%:*}.out" 2>&1
+            if ! same_output "$WORK/${fixture%%:*}.out" "$dir/expected.txt" "$WORK/${fixture%%:*}.diff"; then
+                fail "$name" "${fixture%%:*} printed (Optimize=$opt): $(head -c 300 "$WORK/${fixture%%:*}.diff")"; return
+            fi
+        done
+    done
+    if ! grep -q 'warning ZERO025: Caches.Get fills the static Caches.Instance outside a static constructor' "$WORK/csstatics.log"; then
+        fail "$name" "an auto-property's store isn't named by the property"; return
+    fi
+    if ! grep -q 'warning ZERO025: Caches.AddAll (in a lambda, closure or async method) fills the static Caches.s_trail' "$WORK/csstatics.log" \
+        || ! grep -q 'warning ZERO025: Caches.addAll (in a lambda, closure or async method) fills the static Caches.trail' "$WORK/fsstatics.log"; then
+        fail "$name" "a lambda's store isn't named by the function around it"; return
+    fi
+    if ! grep -q 'warning ZERO025: Caches.unitOf fills the static Caches.units outside a static constructor' "$WORK/fsstatics.log"; then
+        fail "$name" "a module's let mutable isn't named as the module's value"; return
+    fi
+    # Warned again in a build with nothing changed (the project the loop
+    # built, not a fresh copy); as an error, every build fails.
+    dir=$cs_dir
+    if ! run_in "$dir" csstatics-again build; then fail "$name" "the second build failed"; return; fi
+    if ! grep -q 'warning ZERO025' "$LOG"; then fail "$name" "a build with nothing changed didn't warn again"; return; fi
+    if run_in "$dir" csstatics-error build -p:WarningsAsErrors=ZERO025; then fail "$name" "built with WarningsAsErrors=ZERO025"; return; fi
+    if run_in "$dir" csstatics-error-again build -p:WarningsAsErrors=ZERO025; then fail "$name" "the second build with WarningsAsErrors=ZERO025 passed"; return; fi
+    # ZeroStaticsCheck=false turns it off.
+    if ! run_in "$dir" csstatics-off build -p:ZeroStaticsCheck=false --no-incremental; then fail "$name" "the build with ZeroStaticsCheck=false failed"; return; fi
+    if grep -q 'warning ZERO025' "$LOG"; then fail "$name" "ZeroStaticsCheck=false still warned"; return; fi
+    pass "$name"
+}
+
 # ZERO007 across libraries: a C# zero library's own `unsafe` method, and an
 # F# library's [<RequiresUnsafe>] function, are unsafe to call from F#; an F#
 # library's function with [<Safety>] is not, and the library itself builds
@@ -3700,7 +3751,7 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 

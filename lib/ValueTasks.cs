@@ -267,6 +267,7 @@ namespace System.Runtime.CompilerServices
     /// <summary>Runs `async ValueTask` methods (the C# compiler calls it). One that doesn't wait allocates nothing.</summary>
     public struct AsyncValueTaskMethodBuilder
     {
+        [ScopeSafe("the async method's task, made during the call that started the method (its first await, or its end if it never waits), in the caller's scope like the method's own state", nameof(AwaitOnCompleted), nameof(AwaitUnsafeOnCompleted), nameof(SetException))]
         Task? _task;
 
         public static AsyncValueTaskMethodBuilder Create() => default;
@@ -299,6 +300,7 @@ namespace System.Runtime.CompilerServices
     /// <summary>Runs `async ValueTask&lt;T&gt;` methods (the C# compiler calls it). One that doesn't wait allocates nothing.</summary>
     public struct AsyncValueTaskMethodBuilder<TResult>
     {
+        [ScopeSafe("the async method's task, made during the call that started the method (its first await, or its end if it never waits), in the caller's scope like the method's own state", nameof(AwaitOnCompleted), nameof(AwaitUnsafeOnCompleted), nameof(SetException))]
         Task<TResult>? _task;
         TResult _result;
 

@@ -1,4 +1,5 @@
-// Proves properties of zerocore's integer code with Z3, for every input.
+// Proves properties of zerocore's integer and span code with Z3, for every
+// input.
 //
 // Why: the fuzz harnesses (scripts/*-check, *-fuzz) compare zerocore with
 // .NET on a sample of inputs. Bit tricks, overflow guards and fast paths fail
@@ -17,21 +18,38 @@
 //   throw or call FailFast        a path the spec's inputs shouldn't reach
 //   divide by zero or overflow    div/rem with 0, MinValue / -1
 //   shift by the width or more    IL leaves the result unspecified
+//   index a span out of range     its indexer and Slice, as .NET throws
+//   read or write outside memory  any load or store through a ref, also
+//                                 one made by Unsafe.Add, ReadUnaligned or
+//                                 MemoryMarshal.GetReference, which nothing
+//                                 checks at run time
 //
 // Prove.Assume(c) in a spec limits its inputs (a precondition). A method
 // marked [ProveFails] instead must fail: those keep the check honest.
 // X.IsSupported of hardware intrinsics is false: the proof covers the
 // software path, the one the 8-, 16- and 32-bit targets run. Each spec is
-// proved twice, with 32- and 64-bit native ints.
+// proved for each native int width in PROVE_WIDTHS (check.sh sets them per
+// zerocore build).
 //
 // Loops unroll, up to Limit visits of each instruction in the whole spec
 // (nested loops count together): a loop with a constant bound within that
 // runs exactly; one that runs on past it is reported unless Z3 proves it
 // can't.
 //
-// What it doesn't do: floats, structs, arrays, spans, fields, instance
-// methods, generics. A spec that reaches one is reported as skipped, with
-// what stopped it.
+// Spans: a span argument of a spec is any length and any contents, in
+// memory of its own: two span arguments never overlap. A loop over a span
+// unrolls, so a spec that has one bounds the length with Prove.UpTo, and its
+// result says "proved for spans up to N items": nothing longer is proved.
+// A span's own members (indexer, Slice, Length), MemoryMarshal.GetReference
+// and Unsafe's are modelled as .NET defines them, not read from zerocore:
+// what is proved is the code that uses them. Memory is bytes, little-
+// endian, as on every target: a region per span argument and per local
+// whose address is taken (an out argument), each with its size, so a read
+// through a ref is checked against the memory it points into.
+//
+// What it doesn't do: floats, structs (but spans), arrays, fields, instance
+// methods (but a span's own), generic types (but Span<T>). A spec that
+// reaches one is reported as skipped, with what stopped it.
 //
 // Usage: dotnet Prove.dll <z3> <assembly.dll> ...   (the last one holds the
 // specs). Exit code 1 if a spec fails or is skipped.
@@ -59,7 +77,7 @@ string only = Environment.GetEnvironmentVariable("PROVE_ONLY");
 int failures = 0, ran = 0;
 foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
 {
-    bool mustFail = specs.HasAttribute(h, "ProveFailsAttribute");
+    bool mustFail = specs.Attribute(h, "ProveFailsAttribute", out string reason);
     if (!mustFail && !specs.HasAttribute(h, "ProveAttribute"))
         continue;
     string name = specs.R.GetString(specs.R.GetMethodDefinition(h).Name);
@@ -73,16 +91,24 @@ foreach (MethodDefinitionHandle h in specs.R.MethodDefinitions)
         var proof = new Proof(world, width);
         try
         {
-            proof.RunSpec(specs, h);
+            proof.RunSpec(specs, h, z3);
             result = proof.Check(z3);
+            if (result == "proved" && proof.Bound is int bound)
+                result = $"proved for spans up to {bound} items";
         }
         catch (Unsupported e)
         {
             result = "skipped: " + e.Message;
         }
         // A [ProveFails] spec checks the check: Z3 must find its counterexample
-        // (a timeout or a z3 that didn't run doesn't count).
-        bool ok = mustFail ? proof.Refuted : result == "proved";
+        // (a timeout or a z3 that didn't run doesn't count). With a reason,
+        // every problem found must be for that reason (or one of "a|b"):
+        // another failure beside it is a failure of its own.
+        // No question may go unanswered either: "z3 says unknown" beside the
+        // expected failure isn't a counterexample.
+        bool ok = mustFail ? proof.Refuted && !result.Contains("z3 says unknown")
+                && (reason is null || result.Split("\n       ").All(p => reason.Split('|').Any(p.Contains)))
+            : result.StartsWith("proved");
         if (mustFail)
             result = ok ? "fails, as it must: " + result : "should fail but " + result;
         if (!ok)
@@ -119,7 +145,7 @@ sealed class Module
     {
         HandleKind.TypeDefinition => DefName((TypeDefinitionHandle)h),
         HandleKind.TypeReference => RefName((TypeReferenceHandle)h),
-        HandleKind.TypeSpecification => "spec",
+        HandleKind.TypeSpecification => R.GetTypeSpecification((TypeSpecificationHandle)h).DecodeSignature(new TypeText(this), null),
         _ => "?",
     };
 
@@ -144,7 +170,13 @@ sealed class Module
     }
 
     public bool HasAttribute(MethodDefinitionHandle h, string attributeName)
+        => Attribute(h, attributeName, out _);
+
+    // Whether the method has the attribute, and its first argument if that
+    // is a string ([ProveFails("calls FailFast")]).
+    public bool Attribute(MethodDefinitionHandle h, string attributeName, out string text)
     {
+        text = null;
         foreach (var ca in R.GetMethodDefinition(h).GetCustomAttributes())
         {
             var a = R.GetCustomAttribute(ca);
@@ -153,7 +185,13 @@ sealed class Module
                 : R.GetMethodDefinition((MethodDefinitionHandle)a.Constructor).GetDeclaringType();
             string n = TypeName(type);
             if (n == attributeName || n.EndsWith("." + attributeName, StringComparison.Ordinal) || n.EndsWith("/" + attributeName, StringComparison.Ordinal))
+            {
+                // Blob: prolog 0x0001, then a SerString (0xFF for null).
+                var blob = R.GetBlobReader(a.Value);
+                if (blob.Length > 2 && blob.ReadUInt16() == 1 && blob.RemainingBytes > 0)
+                    text = blob.ReadSerializedString();
                 return true;
+            }
         }
         return false;
     }
@@ -189,9 +227,37 @@ sealed class World
     readonly HashSet<string> _ambiguous = new();
     public readonly List<Module> Modules;
 
+    // Static fields some method may write, by name ("Type::field"): a store
+    // from another assembly names the field through a MemberReference.
+    public readonly HashSet<string> StoredStatics = new();
+
+    // Enum types by name, with their underlying type ("Int32").
+    public readonly Dictionary<string, string> Enums = new();
+
     public World(List<Module> modules)
     {
         Modules = modules;
+        foreach (Module m in modules)
+            foreach (var th in m.R.TypeDefinitions)
+            {
+                var td = m.R.GetTypeDefinition(th);
+                if (td.BaseType.IsNil || m.TypeName(td.BaseType) != "System.Enum")
+                    continue;
+                foreach (var fh in td.GetFields())
+                {
+                    var fd = m.R.GetFieldDefinition(fh);
+                    if (m.R.GetString(fd.Name) == "value__")
+                        Enums.TryAdd(m.TypeName(th), fd.DecodeSignature(new TypeText(m), null));
+                }
+            }
+        foreach (Module m in modules)
+            foreach (var h in m.R.MethodDefinitions)
+            {
+                var body0 = m.R.GetMethodDefinition(h).RelativeVirtualAddress;
+                if (body0 != 0)
+                    foreach (string field in Proof.StoredStatics(m, m.Pe.GetMethodBody(body0).GetILReader()))
+                        StoredStatics.Add(field);
+            }
         foreach (Module m in modules)
             foreach (var h in m.R.MethodDefinitions)
             {
@@ -207,40 +273,100 @@ sealed class World
         => $"{type}::{name}({string.Join(",", sig.ParameterTypes)}){sig.ReturnType}"
            + (sig.GenericParameterCount > 0 ? "`" + sig.GenericParameterCount : "");
 
-    // The callee of a call token, and its key (for the ones handled by name).
-    public (MethodRef Def, string Key) Resolve(Module m, EntityHandle token)
+    // The callee of a call token: its definition (if in the assemblies given),
+    // its key (for the calls handled by name), the type arguments of its
+    // generic type (Span<T>'s T) and its own (Unsafe.Add<T>'s T), as written
+    // at the call: they may name the caller's own (!!0).
+    public Callee Resolve(Module m, EntityHandle token)
     {
-        string key;
+        string[] methodArgs = [];
+        if (token.Kind == HandleKind.MethodSpecification)
+        {
+            var spec = m.R.GetMethodSpecification((MethodSpecificationHandle)token);
+            methodArgs = spec.DecodeSignature(new TypeText(m), null).ToArray();
+            token = spec.Method;
+        }
+        string type, name;
+        MethodSignature<string> sig;
+        MethodDefinitionHandle? local = null;
         if (token.Kind == HandleKind.MethodDefinition)
         {
             // A method of this assembly: that one, whatever others define.
-            var h = (MethodDefinitionHandle)token;
-            var md = m.R.GetMethodDefinition(h);
-            key = Key(m.TypeName(md.GetDeclaringType()), m.R.GetString(md.Name), md.DecodeSignature(new TypeText(m), null));
-            return (new MethodRef(m, h, key), key);
+            local = (MethodDefinitionHandle)token;
+            var md = m.R.GetMethodDefinition(local.Value);
+            type = m.TypeName(md.GetDeclaringType());
+            name = m.R.GetString(md.Name);
+            sig = md.DecodeSignature(new TypeText(m), null);
         }
-        if (token.Kind == HandleKind.MemberReference)
+        else if (token.Kind == HandleKind.MemberReference)
         {
             var mr = m.R.GetMemberReference((MemberReferenceHandle)token);
-            key = Key(m.TypeName(mr.Parent), m.R.GetString(mr.Name), mr.DecodeMethodSignature(new TypeText(m), null));
+            type = m.TypeName(mr.Parent);
+            name = m.R.GetString(mr.Name);
+            sig = mr.DecodeMethodSignature(new TypeText(m), null);
         }
         else
-            throw new Unsupported("a call to a generic method instance");
+            throw new Unsupported("a call through " + token.Kind);
+        // A member of a generic type instance (Span`1<Byte>): the key names
+        // the generic type, as its definition does.
+        string[] typeArgs = [];
+        if (type.IndexOf('<') is >= 0 and int lt)
+        {
+            typeArgs = SplitArgs(type[(lt + 1)..^1]);
+            type = type[..lt];
+        }
+        string key = Key(type, name, sig);
+        if (local is { } own)
+            return new(new MethodRef(m, own, key), key, typeArgs, methodArgs, sig, sig.Header.IsInstance);
         if (_ambiguous.Contains(key))
             throw new Unsupported("a call to " + key + ", which more than one assembly defines");
-        return (_byKey.GetValueOrDefault(key), key);
+        return new(_byKey.GetValueOrDefault(key), key, typeArgs, methodArgs, sig, sig.Header.IsInstance);
+    }
+
+    // "Byte,System.Span`1<Char>" -> ["Byte", "System.Span`1<Char>"]
+    public static string[] SplitArgs(string list)
+    {
+        var parts = new List<string>();
+        int depth = 0, start = 0;
+        for (int i = 0; i < list.Length; i++)
+        {
+            if (list[i] == '<') depth++;
+            else if (list[i] == '>') depth--;
+            else if (list[i] == ',' && depth == 0) { parts.Add(list[start..i]); start = i + 1; }
+        }
+        parts.Add(list[start..]);
+        return parts.ToArray();
     }
 }
+
+sealed record Callee(MethodRef Def, string Key, string[] TypeArgs, string[] MethodArgs, MethodSignature<string> Sig, bool HasThis);
 
 // ---------------------------------------------------------------- terms
 
 // A bit-vector value of Width bits (32, 64 or the native width), as SMT-LIB
 // text, with its value when it is a constant. Bool is set for the 0/1 that a
 // comparison pushes, so a branch on it tests the comparison itself.
-sealed record Val(string Smt, int Width, ulong? K, Cond Bool = null)
+//
+// A span, a ref or a span held by address (the receiver of a span's own
+// member) has Width 0 and its parts in Span, Ref or Held.
+sealed record Val(string Smt, int Width, ulong? K, Cond Bool = null, SpanV Span = null, RefV Ref = null, HeldV Held = null)
 {
     public override string ToString() => Smt;
 }
+
+// A span: a region of memory, where it starts in it (bytes, 64 bits), its
+// length (elements, 32 bits) and the size of an element.
+sealed record SpanV(int Mem, Val Start, Val Length, int ElemBytes);
+
+// A ref (managed pointer): a region and a byte offset in it (64 bits).
+sealed record RefV(int Mem, Val Offset);
+
+// The address of an argument or local that holds a span.
+sealed record HeldV(bool IsArg, int Index);
+
+// Memory: a region's bytes are a function from a 64-bit offset to a byte,
+// one function per version (Smt.MemFn); Size is how many bytes it holds.
+sealed record Region(string Name, Val Size);
 
 sealed record Cond(string Smt, bool? K)
 {
@@ -249,8 +375,12 @@ sealed record Cond(string Smt, bool? K)
 }
 
 // How a local or an argument of this type is kept: its width on the IL stack
-// and the bits it holds there.
-sealed record Slot(int StackWidth, int Bits, bool Signed);
+// and the bits it holds there. Kind 'S' is a span (of ElemBytes elements),
+// 'r' a ref; both have StackWidth 0.
+sealed record Slot(int StackWidth, int Bits, bool Signed, char Kind = 's', int ElemBytes = 0)
+{
+    public string Why { get; init; }   // the type, for a slot the check can't model
+}
 
 sealed class Smt
 {
@@ -278,6 +408,20 @@ sealed class Smt
         return new(n, null);
     }
 
+    // A version of a region's memory: a function of the offset `a`.
+    public string MemFn(string body)
+    {
+        string n = "m" + _next++;
+        Defs.Append($"(define-fun {n} ((a (_ BitVec 64))) (_ BitVec 8) {body})\n");
+        return n;
+    }
+
+    public string FreshMem(string name)
+    {
+        Defs.Append($"(declare-fun {name} ((_ BitVec 64)) (_ BitVec 8))\n");
+        return name;
+    }
+
     public Val Fresh(string name, int w)
     {
         Defs.Append($"(declare-const {name} (_ BitVec {w}))\n");
@@ -292,12 +436,32 @@ sealed class Smt
 
     public Cond Not(Cond a) => a.K is bool k ? (k ? Cond.False : Cond.True) : Name($"(not {a.Smt})");
 
+    // A span, string or ref that is one of two in different memory.
+    public static readonly Val Mixed = new("mixed", 0, null);
+
     public Val Ite(Cond c, Val a, Val b)
     {
         if (c.K is bool k)
             return k ? a : b;
-        if (a.Smt == b.Smt)
+        if (a.Smt == b.Smt && a.Span is null && a.Ref is null && a.Held is null && b.Held is null)
             return a;
+        if (a.Span is not null || b.Span is not null)
+        {
+            // Spans or strings of different memory (two literals, a message
+            // picked by a condition): kept, but unusable as a span; a read
+            // through it is unsupported there, not here.
+            if (a.Span is null || b.Span is null || a.Span.Mem != b.Span.Mem || a.Span.ElemBytes != b.Span.ElemBytes)
+                return Mixed;
+            return new("span", 0, null, Span: new(a.Span.Mem, Ite(c, a.Span.Start, b.Span.Start), Ite(c, a.Span.Length, b.Span.Length), a.Span.ElemBytes));
+        }
+        if (a.Ref is not null || b.Ref is not null)
+        {
+            if (a.Ref is null || b.Ref is null || a.Ref.Mem != b.Ref.Mem)
+                return Mixed;
+            return new("ref", 0, null, Ref: new(a.Ref.Mem, Ite(c, a.Ref.Offset, b.Ref.Offset)));
+        }
+        if (a.Held is not null || b.Held is not null)
+            return a.Held == b.Held ? a : throw new Unsupported("addresses of different spans meet");
         if (a.Width != b.Width)
             throw new Unsupported("values of different widths meet");
         return Name($"(ite {c.Smt} {a.Smt} {b.Smt})", a.Width);
@@ -393,12 +557,27 @@ sealed class State
     public Val[] Args;
     public Val[] Locals;
     public List<Val> Stack;
+    public ImmutableDictionary<int, string> Mem;   // region -> its memory's current version
 
     public State Fork(int pc, Cond path) => new()
     {
-        Pc = pc, Path = path, Args = (Val[])Args.Clone(), Locals = (Val[])Locals.Clone(), Stack = new(Stack),
+        Pc = pc, Path = path, Args = (Val[])Args.Clone(), Locals = (Val[])Locals.Clone(), Stack = new(Stack), Mem = Mem,
     };
 }
+
+// One run of a method: its IL, how its arguments and locals are kept, the
+// region of each whose address is taken (-1 for none) and its generic
+// method's type arguments.
+sealed class Frame
+{
+    public MethodRef Method;
+    public BlobReader Il;
+    public Slot[] ArgSlots, LocalSlots;
+    public int[] ArgRegion, LocalRegion;
+    public string[] TypeArgs;
+}
+
+sealed record Return(Cond Path, Val Value, ImmutableDictionary<int, string> Mem);
 
 sealed record Obligation(Cond Path, Cond Prop, string What, string Where);
 
@@ -410,9 +589,13 @@ sealed class Proof(World world, int nativeWidth)
     readonly List<Obligation> _obligations = new();
     readonly List<(string Name, Slot Slot, int Bits)> _inputs = new();
     readonly Stack<string> _calls = new();
+    readonly List<Region> _regions = new();
+    readonly List<(string Name, int ElemBytes)> _spanInputs = new();
+    string _z3;
 
-    public void RunSpec(Module m, MethodDefinitionHandle h)
+    public void RunSpec(Module m, MethodDefinitionHandle h, string z3)
     {
+        _z3 = z3;
         var md = m.R.GetMethodDefinition(h);
         if (!md.Attributes.HasFlag(MethodAttributes.Static))
             throw new Unsupported("a spec must be static");
@@ -422,6 +605,7 @@ sealed class Proof(World world, int nativeWidth)
         var names = md.GetParameters().Select(p => m.R.GetParameter(p)).Where(p => p.SequenceNumber > 0)
             .OrderBy(p => p.SequenceNumber).Select(p => m.R.GetString(p.Name)).ToList();
         var args = new Val[sig.ParameterTypes.Length];
+        var mem = ImmutableDictionary<int, string>.Empty;
         for (int i = 0; i < args.Length; i++)
         {
             Slot slot = SlotOf(sig.ParameterTypes[i]);
@@ -429,6 +613,25 @@ sealed class Proof(World world, int nativeWidth)
             // In SMT the inputs are in_<name>: a spec's parameter could be called
             // t0 (a name made here) or "and".
             name = "in_" + name;
+            if (slot.Kind == 'S')
+            {
+                // Any length, any contents.
+                Val len = _s.Fresh(name + "_len", 32);
+                _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
+                Val size = _s.Binary("bvmul", _s.Resize(len, 64, false), Smt.Const((ulong)slot.ElemBytes, 64));
+                // On a 32-bit target a span (over native memory too) fits in
+                // the address space: a bigger one would have two indexes at
+                // one address, which can't happen.
+                if (nativeWidth < 64)
+                    _s.Defs.Append($"(assert (bvult {size.Smt} (_ bv{1UL << nativeWidth} 64)))\n");
+                _regions.Add(new(name, size));
+                mem = mem.SetItem(_regions.Count - 1, _s.FreshMem(name + "_mem"));
+                _spanInputs.Add((name, slot.ElemBytes));
+                args[i] = new("span", 0, null, Span: new(_regions.Count - 1, Smt.Const(0, 64), len, slot.ElemBytes));
+                continue;
+            }
+            if (slot.Kind != 's')
+                throw new Unsupported("a spec argument of type " + sig.ParameterTypes[i]);
             Val v;
             if (sig.ParameterTypes[i] == "Boolean")
             {
@@ -445,14 +648,14 @@ sealed class Proof(World world, int nativeWidth)
             args[i] = v;
         }
         string where = m.TypeName(md.GetDeclaringType()) + "::" + m.R.GetString(md.Name);
-        var rets = Run(new MethodRef(m, h, where), args, Cond.True);
-        foreach (var (path, v) in rets)
-            _obligations.Add(new(path, _s.NonZero(v), "returns false", where));
+        var rets = Run(new MethodRef(m, h, where), args, [], Cond.True, mem);
+        foreach (var ret in rets)
+            _obligations.Add(new(ret.Path, _s.NonZero(ret.Value), "returns false", where));
     }
 
-    // Runs a method on these arguments, under this path; returns each way it
-    // returns.
-    List<(Cond Path, Val Value)> Run(MethodRef method, Val[] args, Cond entry)
+    // Runs a method on these arguments, under this path and memory; returns
+    // each way it returns.
+    List<Return> Run(MethodRef method, Val[] args, string[] typeArgs, Cond entry, ImmutableDictionary<int, string> mem)
     {
         if (_calls.Count > MaxDepth)
             throw new Unsupported("calls nest too deep (recursion?) in " + method.Key);
@@ -468,15 +671,32 @@ sealed class Proof(World world, int nativeWidth)
         var body = m.Pe.GetMethodBody(md.RelativeVirtualAddress);
         if (body.ExceptionRegions.Length > 0)
             throw new Unsupported("try blocks in " + method.Key);
-        BlobReader il = body.GetILReader();
-        Slot[] locals = body.LocalSignature.IsNil ? []
+        var f = new Frame { Method = method, Il = body.GetILReader(), TypeArgs = typeArgs };
+        f.LocalSlots = body.LocalSignature.IsNil ? []
             : m.R.GetStandaloneSignature(body.LocalSignature).DecodeLocalSignature(new TypeText(m), null)
-                .Select(t => TrySlotOf(t) ?? new Slot(-1, -1, false)).ToArray();
+                .Select(t => TrySlotOf(Subst(t, typeArgs)) ?? new Slot(-1, -1, false, 'x') { Why = Subst(t, typeArgs) }).ToArray();
         var sig = md.DecodeSignature(new TypeText(m), null);
-        Slot[] argSlots = sig.ParameterTypes.Select(SlotOf).ToArray();
+        f.ArgSlots = sig.ParameterTypes.Select(t => SlotOf(Subst(t, typeArgs))).ToArray();
+
+        // Arguments and locals whose address is taken live in memory of their own.
+        f.ArgRegion = Enumerable.Repeat(-1, f.ArgSlots.Length).ToArray();
+        f.LocalRegion = Enumerable.Repeat(-1, f.LocalSlots.Length).ToArray();
+        var locals = f.LocalSlots.Select(l => l.StackWidth < 0 ? new Val("unsupported: " + l.Why, -1, null) : Zero(l)).ToArray();
+        foreach (var (isArg, index) in AddressTaken(f.Il))
+        {
+            Slot slot = isArg ? f.ArgSlots[index] : f.LocalSlots[index];
+            if (slot.Kind != 's' || (isArg ? f.ArgRegion : f.LocalRegion)[index] >= 0)
+                continue; // a span's address is only the receiver of its own members
+            _regions.Add(new($"{Short(method.Key)} {(isArg ? "argument" : "local")} {index}", Smt.Const((ulong)slot.Bits / 8, 64)));
+            int region = _regions.Count - 1;
+            (isArg ? f.ArgRegion : f.LocalRegion)[index] = region;
+            mem = mem.SetItem(region, ZeroMem());
+            if (isArg)
+                mem = StoreMem(mem, region, Smt.Const(0, 64), args[index], slot.Bits / 8);
+        }
 
         _calls.Push(method.Key);
-        var rets = new List<(Cond, Val)>();
+        var rets = new List<Return>();
         var pending = new SortedDictionary<int, List<State>>();
         var visits = new Dictionary<int, int>();
         void Add(State st)
@@ -487,12 +707,7 @@ sealed class Proof(World world, int nativeWidth)
                 pending[st.Pc] = list = new();
             list.Add(st);
         }
-        Add(new State
-        {
-            Pc = 0, Path = entry, Args = args,
-            Locals = locals.Select(l => l.StackWidth < 0 ? new Val("unsupported", -1, null) : Smt.Const(0, l.StackWidth)).ToArray(),
-            Stack = new(),
-        });
+        Add(new State { Pc = 0, Path = entry, Args = args, Locals = locals, Stack = new(), Mem = mem });
 
         while (pending.Count > 0)
         {
@@ -500,16 +715,224 @@ sealed class Proof(World world, int nativeWidth)
             pending.Remove(pc);
             State st = Merge(states);
             int n = visits[pc] = visits.GetValueOrDefault(pc) + 1;
+            // A loop bounded by a symbolic value (a span's length under an
+            // Assume) unrolls on paths Z3 can rule out: ask now and then.
+            // At every instruction, not only at loops' heads: a loop of a
+            // few rounds never reaches 16 there, and without the pruning
+            // Base64's RoundTrip grows past what Z3 answers.
+            if (n % 16 == 0 && !Feasible(st.Path))
+                continue;
             if (n > Limit)
             {
                 _obligations.Add(new(st.Path, Cond.False, $"a loop still runs after {Limit} rounds", Where(method, pc)));
                 continue;
             }
-            Step(m, method, il, st, argSlots, locals, Add, rets);
+            Step(m, f, st, Add, rets);
         }
         _calls.Pop();
         return rets;
     }
+
+    Val Zero(Slot l) => l.Kind switch
+    {
+        's' => Smt.Const(0, l.StackWidth),
+        'S' or 't' => new("span", 0, null, Span: new(EmptyRegion(), Smt.Const(0, 64), Smt.Const(0, 32), Math.Max(l.ElemBytes, 1))),
+        _ => new("null ref", 0, null, Ref: new(EmptyRegion(), Smt.Const(0, 64))),
+    };
+
+    // default(Span<T>) and a null ref point into a region of no bytes.
+    int _empty = -1;
+    int EmptyRegion()
+    {
+        if (_empty < 0)
+        {
+            _regions.Add(new("nothing", Smt.Const(0, 64)));
+            _empty = _regions.Count - 1;
+        }
+        return _empty;
+    }
+
+    // A string literal: its UTF-16 code units in memory of their own.
+    readonly Dictionary<(Module, int), Val> _strings = new();
+    Val StringConstant(Module m, int token)
+    {
+        if (_strings.TryGetValue((m, token), out Val v))
+            return v;
+        string text = m.R.GetUserString(MetadataTokens.UserStringHandle(token & 0xFFFFFF));
+        _regions.Add(new($"\"{(text.Length > 20 ? text[..20] + "..." : text)}\"", Smt.Const((ulong)text.Length * 2, 64)));
+        int region = _regions.Count - 1;
+        string body = "#x00";
+        for (int i = text.Length - 1; i >= 0; i--)
+        {
+            body = $"(ite (= a (_ bv{2 * i} 64)) (_ bv{text[i] & 0xFF} 8) {body})";
+            if (text[i] > 0xFF)
+                body = $"(ite (= a (_ bv{2 * i + 1} 64)) (_ bv{text[i] >> 8} 8) {body})";
+        }
+        _constantMem[region] = _s.MemFn(body);
+        v = new("string", 0, null, Span: new(region, Smt.Const(0, 64), Smt.Const((ulong)text.Length, 32), 2));
+        _strings[(m, token)] = v;
+        return v;
+    }
+
+    // Memory that never changes (string literals), in every state.
+    readonly Dictionary<int, string> _constantMem = new();
+
+    string _zeroMem;
+    string ZeroMem() => _zeroMem ??= _s.MemFn("#x00");
+
+    // A region's contents before anything stores to it.
+    string Initial(int region) => _constantMem.TryGetValue(region, out string m) ? m : ZeroMem();
+
+    // The static fields a method may store to: by stsfld, or through their
+    // address (ldsflda), unless the next instruction only reads through it
+    // (ldind, ldobj, Volatile.Read). "Type::field", as FieldName gives it.
+    public static List<string> StoredStatics(Module m, BlobReader il)
+    {
+        var found = new List<string>();
+        while (il.RemainingBytes > 0)
+        {
+            int op = il.ReadByte();
+            if (op == 0xFE)
+                op = 0xFE00 | il.ReadByte();
+            var code = (ILOpCode)op;
+            if (code == ILOpCode.Stsfld)
+                found.Add(FieldName(m, il.ReadInt32()));
+            else if (code == ILOpCode.Ldsflda)
+            {
+                string field = FieldName(m, il.ReadInt32());
+                if (!OnlyReads(m, il))
+                    found.Add(field);
+            }
+            else if (code == ILOpCode.Switch)
+            {
+                int targets = (int)il.ReadUInt32();  // before Offset is read: see AddressTaken
+                il.Offset += 4 * targets;
+            }
+            else
+                il.Offset += code is ILOpCode.Ldarga_s or ILOpCode.Ldloca_s ? 1 : code is ILOpCode.Ldarga or ILOpCode.Ldloca ? 2 : OperandSize(code);
+        }
+        return found;
+    }
+
+    // Whether the instruction at il only reads through the address before it.
+    static bool OnlyReads(Module m, BlobReader il)
+    {
+        if (il.RemainingBytes == 0)
+            return false;
+        var code = (ILOpCode)il.ReadByte();
+        if (code is >= ILOpCode.Ldind_i1 and <= ILOpCode.Ldind_ref || code == ILOpCode.Ldobj)
+            return true;
+        if (code != ILOpCode.Call || il.RemainingBytes < 4)
+            return false;
+        var h = MetadataTokens.EntityHandle(il.ReadInt32());
+        if (h.Kind == HandleKind.MethodSpecification)
+            h = m.R.GetMethodSpecification((MethodSpecificationHandle)h).Method;
+        (string type, string name) = h.Kind switch
+        {
+            HandleKind.MethodDefinition => (m.TypeName(m.R.GetMethodDefinition((MethodDefinitionHandle)h).GetDeclaringType()),
+                m.R.GetString(m.R.GetMethodDefinition((MethodDefinitionHandle)h).Name)),
+            HandleKind.MemberReference => (m.TypeName(m.R.GetMemberReference((MemberReferenceHandle)h).Parent),
+                m.R.GetString(m.R.GetMemberReference((MemberReferenceHandle)h).Name)),
+            _ => ("", ""),
+        };
+        return type == "System.Threading.Volatile" && name == "Read";
+    }
+
+    // "Type::field" for a field token, defined here or referenced.
+    public static string FieldName(Module m, int token)
+    {
+        var h = MetadataTokens.EntityHandle(token);
+        if (h.Kind == HandleKind.FieldDefinition)
+        {
+            var fd = m.R.GetFieldDefinition((FieldDefinitionHandle)h);
+            return m.TypeName(fd.GetDeclaringType()) + "::" + m.R.GetString(fd.Name);
+        }
+        if (h.Kind == HandleKind.MemberReference)
+        {
+            var mr = m.R.GetMemberReference((MemberReferenceHandle)h);
+            return m.TypeName(mr.Parent) + "::" + m.R.GetString(mr.Name);
+        }
+        return "?";
+    }
+
+    // A static field no method stores to: its default value, zero. Its
+    // address points into memory of its own, zero too.
+    readonly Dictionary<(Module, int), int> _staticRegions = new();
+    Slot StaticField(Module m, int token, out string name)
+    {
+        var h = MetadataTokens.EntityHandle(token);
+        if (h.Kind != HandleKind.FieldDefinition)
+            throw new Unsupported("a static field of another assembly");
+        var fd = m.R.GetFieldDefinition((FieldDefinitionHandle)h);
+        name = FieldName(m, token);
+        // Its type's static constructor runs at the first read and could
+        // throw; it isn't modeled (as in Run).
+        var owner = m.R.GetTypeDefinition(fd.GetDeclaringType());
+        if (owner.GetMethods().Any(c => m.R.GetString(m.R.GetMethodDefinition(c).Name) == ".cctor"))
+            throw new Unsupported("the static constructor of " + m.TypeName(fd.GetDeclaringType()));
+        if (world.StoredStatics.Contains(name))
+            throw new Unsupported("static field " + name + ", which a method may set");
+        // Data the binary carries (a table): not zero.
+        if ((fd.Attributes & FieldAttributes.HasFieldRVA) != 0)
+            throw new Unsupported("static field " + name + ", which has initial data");
+        return SlotOf(fd.DecodeSignature(new TypeText(m), null));
+    }
+
+    // The arguments and locals a ldarga or ldloca names.
+    static List<(bool IsArg, int Index)> AddressTaken(BlobReader il)
+    {
+        var found = new List<(bool, int)>();
+        il.Offset = 0;
+        while (il.RemainingBytes > 0)
+        {
+            int op = il.ReadByte();
+            if (op == 0xFE)
+                op = 0xFE00 | il.ReadByte();
+            var code = (ILOpCode)op;
+            switch (code)
+            {
+                case ILOpCode.Ldarga_s: found.Add((true, il.ReadByte())); continue;
+                case ILOpCode.Ldloca_s: found.Add((false, il.ReadByte())); continue;
+                case ILOpCode.Ldarga: found.Add((true, il.ReadUInt16())); continue;
+                case ILOpCode.Ldloca: found.Add((false, il.ReadUInt16())); continue;
+                case ILOpCode.Switch:
+                {
+                    // Count first: `Offset += 4 * ReadUInt32()` would read Offset before the read moves it.
+                    int targets = (int)il.ReadUInt32();
+                    il.Offset += 4 * targets;
+                    continue;
+                }
+            }
+            il.Offset += OperandSize(code);
+        }
+        return found;
+    }
+
+    static int OperandSize(ILOpCode code)
+    {
+        if (code.IsBranch())
+            return code.GetBranchOperandSize();
+        return code switch
+        {
+            ILOpCode.Ldarg_s or ILOpCode.Starg_s or ILOpCode.Ldloc_s or ILOpCode.Stloc_s or ILOpCode.Ldc_i4_s
+                or ILOpCode.Unaligned => 1,
+            ILOpCode.Ldarg or ILOpCode.Starg or ILOpCode.Ldloc or ILOpCode.Stloc => 2,
+            ILOpCode.Ldc_i8 or ILOpCode.Ldc_r8 => 8,
+            ILOpCode.Ldc_i4 or ILOpCode.Ldc_r4 or ILOpCode.Jmp or ILOpCode.Call or ILOpCode.Calli or ILOpCode.Callvirt
+                or ILOpCode.Cpobj or ILOpCode.Ldobj or ILOpCode.Ldstr or ILOpCode.Newobj or ILOpCode.Castclass
+                or ILOpCode.Isinst or ILOpCode.Unbox or ILOpCode.Ldfld or ILOpCode.Ldflda or ILOpCode.Stfld
+                or ILOpCode.Ldsfld or ILOpCode.Ldsflda or ILOpCode.Stsfld or ILOpCode.Stobj or ILOpCode.Box
+                or ILOpCode.Newarr or ILOpCode.Ldelema or ILOpCode.Ldelem or ILOpCode.Stelem or ILOpCode.Unbox_any
+                or ILOpCode.Refanyval or ILOpCode.Mkrefany or ILOpCode.Ldtoken or ILOpCode.Ldftn
+                or ILOpCode.Ldvirtftn or ILOpCode.Initobj or ILOpCode.Constrained or ILOpCode.Sizeof => 4,
+            _ => 0,
+        };
+    }
+
+    // !!0 in a generic method's types, by its type arguments.
+    static string Subst(string type, string[] typeArgs)
+        => typeArgs.Length == 0 || !type.Contains("!!") ? type
+            : System.Text.RegularExpressions.Regex.Replace(type, @"!!(\d+)", mm => typeArgs[int.Parse(mm.Groups[1].Value)]);
 
     State Merge(List<State> states)
     {
@@ -525,9 +948,108 @@ sealed class Proof(World world, int nativeWidth)
             for (int j = 0; j < r.Args.Length; j++) r.Args[j] = _s.Ite(c, o.Args[j], r.Args[j]);
             for (int j = 0; j < r.Locals.Length; j++) r.Locals[j] = _s.Ite(c, o.Locals[j], r.Locals[j]);
             for (int j = 0; j < r.Stack.Count; j++) r.Stack[j] = MergeVal(c, o.Stack[j], r.Stack[j]);
+            r.Mem = MergeMem(c, o.Mem, r.Mem);
             r.Path = _s.Or(r.Path, o.Path);
         }
         return r;
+    }
+
+    ImmutableDictionary<int, string> MergeMem(Cond c, ImmutableDictionary<int, string> a, ImmutableDictionary<int, string> b)
+    {
+        // A region only one side has written still has its first contents on
+        // the other: a literal's characters, a static field's zero. (A
+        // callee's own local, gone with it, can take zero: nothing reads it.)
+        var r = b;
+        foreach (int region in a.Keys.Union(b.Keys))
+        {
+            string fa = a.TryGetValue(region, out string x) ? x : Initial(region);
+            string fb = b.TryGetValue(region, out string y) ? y : Initial(region);
+            if (fa != fb)
+                r = r.SetItem(region, c.K is bool k ? (k ? fa : fb) : _s.MemFn($"(ite {c.Smt} ({fa} a) ({fb} a))"));
+            else
+                r = r.SetItem(region, fa);
+        }
+        return r;
+    }
+
+    // ------------------------------------------------------------ memory
+
+    // Is [offset, offset + bytes) inside the region?
+    Cond InBounds(RefV at, int bytes)
+    {
+        Val size = _regions[at.Mem].Size;
+        Val n = Smt.Const((ulong)bytes, 64);
+        return _s.And(_s.Compare("bvule", n, size), _s.Compare("bvule", at.Offset, _s.Binary("bvsub", size, n)));
+    }
+
+    Val LoadMem(ImmutableDictionary<int, string> mem, RefV at, int bytes)
+    {
+        string fn = mem.TryGetValue(at.Mem, out string m) ? m : _constantMem.TryGetValue(at.Mem, out m) ? m : ZeroMem();
+        var parts = Enumerable.Range(0, bytes).Reverse()
+            .Select(i => $"({fn} {_s.Binary("bvadd", at.Offset, Smt.Const((ulong)i, 64)).Smt})").ToList();
+        return _s.Name(parts.Count == 1 ? parts[0] : $"(concat {string.Join(" ", parts)})", 8 * bytes);
+    }
+
+    ImmutableDictionary<int, string> StoreMem(ImmutableDictionary<int, string> mem, int region, Val offset, Val v, int bytes)
+    {
+        string prev = mem.TryGetValue(region, out string m) ? m : _constantMem.TryGetValue(region, out m) ? m : ZeroMem();
+        string body = $"({prev} a)";
+        Val bits = _s.Resize(v, Math.Max(v.Width, 8 * bytes), false);
+        for (int i = 0; i < bytes; i++)
+        {
+            Val b = _s.Name($"((_ extract {8 * i + 7} {8 * i}) {bits.Smt})", 8);
+            body = $"(ite (= a {_s.Binary("bvadd", offset, Smt.Const((ulong)i, 64)).Smt}) {b.Smt} {body})";
+        }
+        return mem.SetItem(region, _s.MemFn(body));
+    }
+
+    // A load through a ref, checked; the value as the slot keeps it.
+    Val Load(State st, RefV at, Slot slot, Frame f, int pc)
+    {
+        int bytes = slot.Bits / 8;
+        if (slot.Kind != 's' || bytes <= 0)
+            throw new Unsupported("reading something not a number through a ref");
+        Oblige(st, InBounds(at, bytes), "reads outside its memory", f.Method, pc);
+        Val raw = LoadMem(st.Mem, at, bytes);
+        return _s.Resize(raw, slot.StackWidth, slot.Signed);
+    }
+
+    void Store(State st, RefV at, Val v, int bytes, Frame f, int pc)
+    {
+        if (bytes <= 0 || v.Span is not null || v.Ref is not null)
+            throw new Unsupported("writing something not a number through a ref");
+        Oblige(st, InBounds(at, bytes), "writes outside its memory", f.Method, pc);
+        st.Mem = StoreMem(st.Mem, at.Mem, at.Offset, v, bytes);
+    }
+
+    // Is the path still possible? Asked of Z3 while a loop unrolls.
+    bool Feasible(Cond path)
+    {
+        if (path.K is bool k)
+            return k;
+        // A minute at most: no answer only keeps the path.
+        int seconds = Math.Min(60, int.TryParse(Environment.GetEnvironmentVariable("PROVE_TIMEOUT"), out int t) ? t : 60);
+        string tmp = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".smt2");
+        try
+        {
+            File.WriteAllText(tmp, $"(set-option :timeout {seconds * 1000})\n{_s.Defs}(assert {path.Smt})\n(check-sat-using (then simplify ackermannize_bv bit-blast sat))\n");
+            var psi = new ProcessStartInfo(_z3, [tmp]) { RedirectStandardOutput = true, RedirectStandardError = true };
+            using var p = Process.Start(psi)!;
+            var errors = p.StandardError.ReadToEndAsync();
+            string answer = p.StandardOutput.ReadToEnd().Trim();
+            p.WaitForExit();
+            _ = errors.Result;
+            return answer != "unsat";
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException)
+        {
+            // No answer: the path stays, and the loop limit still ends it.
+            return true;
+        }
+        finally
+        {
+            File.Delete(tmp);
+        }
     }
 
     Val MergeVal(Cond c, Val a, Val b)
@@ -544,9 +1066,37 @@ sealed class Proof(World world, int nativeWidth)
         try { return SlotOf(type); } catch (Unsupported) { return null; }
     }
 
-    Slot SlotOf(string type) => type switch
+    Slot SlotOf(string type)
     {
-        "Boolean" => new(32, 32, false),
+        if (type.EndsWith('&'))
+            return new(0, 0, false, 'r');
+        if (type is "String" or "System.String")
+            return new(0, 0, false, 't', 2);
+        if (type.StartsWith("System.Span`1<", StringComparison.Ordinal) || type.StartsWith("System.ReadOnlySpan`1<", StringComparison.Ordinal))
+            return new(0, 0, false, 'S', SizeOf(type[(type.IndexOf('<') + 1)..^1]));
+        if (world.Enums.TryGetValue(type, out string underlying))
+            type = underlying;
+        return ScalarSlot(Primitive(type));
+    }
+
+    // "System.Int32" (a type token) and "Int32" (a signature) alike.
+    static string Primitive(string type)
+        => type.StartsWith("System.", StringComparison.Ordinal) && type.IndexOf('.', 7) < 0 && type.IndexOf('`') < 0 ? type[7..] : type;
+
+    int SizeOf(string type) => Primitive(type) switch
+    {
+        "Boolean" or "Byte" or "SByte" => 1,
+        "Char" or "Int16" or "UInt16" => 2,
+        "Int32" or "UInt32" or "Single" => 4,
+        "Int64" or "UInt64" or "Double" => 8,
+        "IntPtr" or "UIntPtr" => nativeWidth / 8,
+        var t when t.EndsWith('*') => nativeWidth / 8,
+        var t => throw new Unsupported("the size of " + t),
+    };
+
+    Slot ScalarSlot(string type) => type switch
+    {
+        "Boolean" => new(32, 8, false),   // 1 byte in memory, 32 bits on the stack
         "Byte" => new(32, 8, false),
         "SByte" => new(32, 8, true),
         "Char" or "UInt16" => new(32, 16, false),
@@ -560,6 +1110,10 @@ sealed class Proof(World world, int nativeWidth)
         _ when type.EndsWith('*') => new(nativeWidth, nativeWidth, false),
         _ => throw new Unsupported("a value of type " + type),
     };
+
+    // A ref's byte offset after arithmetic: addresses are native-width, so on
+    // a 32-bit target it wraps at 2^32, as the pointer would.
+    Val Wrap(Val offset) => nativeWidth >= 64 ? offset : _s.Resize(_s.Resize(offset, nativeWidth, false), 64, false);
 
     string Where(MethodRef m, int pc) => $"{Short(m.Key)} IL_{pc:x4}";
 
@@ -580,11 +1134,12 @@ sealed class Proof(World world, int nativeWidth)
         return (_s.Resize(a, w, true), _s.Resize(b, w, true));
     }
 
-    void Step(Module m, MethodRef method, BlobReader il, State st, Slot[] argSlots, Slot[] locals,
-        Action<State> add, List<(Cond, Val)> rets)
+    void Step(Module m, Frame f, State st, Action<State> add, List<Return> rets)
     {
+        MethodRef method = f.Method;
+        Slot[] argSlots = f.ArgSlots, locals = f.LocalSlots;
         int pc = st.Pc;
-        var r = il;
+        var r = f.Il;
         r.Offset = pc;
         int op = r.ReadByte();
         if (op == 0xFE)
@@ -611,6 +1166,18 @@ sealed class Proof(World world, int nativeWidth)
         Val Arith(string op, bool checkDiv, bool signed)
         {
             Val b = Pop(), a = Pop();
+            if (a.Ref is not null || b.Ref is not null)
+            {
+                if (op == "bvadd" && a.Ref is not null && b.Width > 0)
+                    return new("ref", 0, null, Ref: new(a.Ref.Mem, Wrap(_s.Binary("bvadd", a.Ref.Offset, _s.Resize(b, 64, true)))));
+                if (op == "bvadd" && b.Ref is not null && a.Width > 0)
+                    return new("ref", 0, null, Ref: new(b.Ref.Mem, Wrap(_s.Binary("bvadd", b.Ref.Offset, _s.Resize(a, 64, true)))));
+                if (op == "bvsub" && a.Ref is not null && b.Width > 0)
+                    return new("ref", 0, null, Ref: new(a.Ref.Mem, Wrap(_s.Binary("bvsub", a.Ref.Offset, _s.Resize(b, 64, true)))));
+                if (op == "bvsub" && a.Ref is not null && b.Ref is not null && a.Ref.Mem == b.Ref.Mem)
+                    return _s.Resize(_s.Binary("bvsub", a.Ref.Offset, b.Ref.Offset), nativeWidth, true);
+                throw new Unsupported("arithmetic on refs of " + op);
+            }
             (a, b) = Same(a, b);
             if (checkDiv)
             {
@@ -633,7 +1200,56 @@ sealed class Proof(World world, int nativeWidth)
             return _s.Binary(op, a, count);
         }
 
-        Cond Cmp(string op) { Val b = Pop(), a = Pop(); (a, b) = Same(a, b); return _s.Compare(op, a, b); }
+        Cond Cmp(string op)
+        {
+            Val b = Pop(), a = Pop();
+            if (a.Ref is not null && b.Ref is not null)
+                return a.Ref.Mem == b.Ref.Mem ? _s.Compare(op, a.Ref.Offset, b.Ref.Offset)
+                    : throw new Unsupported("comparing refs into different memory (they can be the same address)");
+            (a, b) = Same(a, b);
+            return _s.Compare(op, a, b);
+        }
+
+        Val LoadSlot(bool isArg, int i)
+        {
+            int region = (isArg ? f.ArgRegion : f.LocalRegion)[i];
+            if (region < 0)
+                return isArg ? st.Args[i] : Use(st.Locals[i]);
+            Slot slot = isArg ? argSlots[i] : locals[i];
+            return _s.Resize(LoadMem(st.Mem, new(region, Smt.Const(0, 64)), slot.Bits / 8), slot.StackWidth, slot.Signed);
+        }
+
+        void StoreSlot(bool isArg, int i, Val v)
+        {
+            Slot slot = isArg ? argSlots[i] : locals[i];
+            v = StoreTo(v, slot);
+            int region = (isArg ? f.ArgRegion : f.LocalRegion)[i];
+            if (region >= 0)
+                st.Mem = StoreMem(st.Mem, region, Smt.Const(0, 64), v, slot.Bits / 8);
+            else if (isArg)
+                st.Args[i] = v;
+            else
+                st.Locals[i] = v;
+        }
+
+        Val AddressOf(bool isArg, int i)
+        {
+            Slot slot = isArg ? argSlots[i] : locals[i];
+            if (slot.Kind == 'S')
+                return new("held span", 0, null, Held: new(isArg, i));
+            int region = (isArg ? f.ArgRegion : f.LocalRegion)[i];
+            if (region < 0)
+                throw new Unsupported("the address of a " + (slot.Kind switch { 'r' => "ref or object", 't' => "string", _ => slot.Why ?? "local of this type" }));
+            return new("ref", 0, null, Ref: new(region, Smt.Const(0, 64)));
+        }
+
+        RefV PopRef()
+        {
+            Val v = Pop();
+            return v.Ref ?? throw new Unsupported("a load or store through something not a ref");
+        }
+
+        Slot TypeSlot(int token) => SlotOf(Subst(m.TypeName(MetadataTokens.EntityHandle(token)), f.TypeArgs));
 
         Val Conv(int bits, bool signed, int stackWidth, bool fromUnsigned = false)
         {
@@ -647,28 +1263,91 @@ sealed class Proof(World world, int nativeWidth)
 
         switch (code)
         {
-            case ILOpCode.Nop: Next(); return;
+            case ILOpCode.Nop: case ILOpCode.Volatile: Next(); return;
+            case ILOpCode.Ldsfld:
+            {
+                Slot slot = StaticField(m, r.ReadInt32(), out _);
+                Push(slot.Kind == 's' ? Smt.Const(0, slot.StackWidth) : throw new Unsupported("a static field that isn't a number"));
+                Next(); return;
+            }
+            case ILOpCode.Ldsflda:
+            {
+                int token = r.ReadInt32();
+                Slot slot = StaticField(m, token, out string name);
+                if (slot.Kind != 's')
+                    throw new Unsupported("the address of a static field that isn't a number");
+                if (!_staticRegions.TryGetValue((m, token), out int region))
+                {
+                    _regions.Add(new(name, Smt.Const((ulong)slot.Bits / 8, 64)));
+                    _staticRegions[(m, token)] = region = _regions.Count - 1;
+                    _constantMem[region] = ZeroMem();
+                }
+                Push(new("ref", 0, null, Ref: new(region, Smt.Const(0, 64))));
+                Next(); return;
+            }
             case ILOpCode.Ldarg_0: case ILOpCode.Ldarg_1: case ILOpCode.Ldarg_2: case ILOpCode.Ldarg_3:
-                Push(st.Args[op - (int)ILOpCode.Ldarg_0]); Next(); return;
-            case ILOpCode.Ldarg_s: Push(st.Args[r.ReadByte()]); Next(); return;
-            case ILOpCode.Ldarg: Push(st.Args[r.ReadUInt16()]); Next(); return;
-            case ILOpCode.Starg_s: { int i = r.ReadByte(); st.Args[i] = StoreTo(Pop(), argSlots[i]); Next(); return; }
-            case ILOpCode.Starg: { int i = r.ReadUInt16(); st.Args[i] = StoreTo(Pop(), argSlots[i]); Next(); return; }
+                Push(LoadSlot(true, op - (int)ILOpCode.Ldarg_0)); Next(); return;
+            case ILOpCode.Ldarg_s: Push(LoadSlot(true, r.ReadByte())); Next(); return;
+            case ILOpCode.Ldarg: Push(LoadSlot(true, r.ReadUInt16())); Next(); return;
+            case ILOpCode.Starg_s: StoreSlot(true, r.ReadByte(), Pop()); Next(); return;
+            case ILOpCode.Starg: StoreSlot(true, r.ReadUInt16(), Pop()); Next(); return;
             case ILOpCode.Ldloc_0: case ILOpCode.Ldloc_1: case ILOpCode.Ldloc_2: case ILOpCode.Ldloc_3:
-                Push(Use(st.Locals[op - (int)ILOpCode.Ldloc_0])); Next(); return;
-            case ILOpCode.Ldloc_s: Push(Use(st.Locals[r.ReadByte()])); Next(); return;
-            case ILOpCode.Ldloc: Push(Use(st.Locals[r.ReadUInt16()])); Next(); return;
+                Push(LoadSlot(false, op - (int)ILOpCode.Ldloc_0)); Next(); return;
+            case ILOpCode.Ldloc_s: Push(LoadSlot(false, r.ReadByte())); Next(); return;
+            case ILOpCode.Ldloc: Push(LoadSlot(false, r.ReadUInt16())); Next(); return;
             case ILOpCode.Stloc_0: case ILOpCode.Stloc_1: case ILOpCode.Stloc_2: case ILOpCode.Stloc_3:
-                { int i = op - (int)ILOpCode.Stloc_0; st.Locals[i] = StoreTo(Pop(), locals[i]); Next(); return; }
-            case ILOpCode.Stloc_s: { int i = r.ReadByte(); st.Locals[i] = StoreTo(Pop(), locals[i]); Next(); return; }
-            case ILOpCode.Stloc: { int i = r.ReadUInt16(); st.Locals[i] = StoreTo(Pop(), locals[i]); Next(); return; }
+                StoreSlot(false, op - (int)ILOpCode.Stloc_0, Pop()); Next(); return;
+            case ILOpCode.Stloc_s: StoreSlot(false, r.ReadByte(), Pop()); Next(); return;
+            case ILOpCode.Stloc: StoreSlot(false, r.ReadUInt16(), Pop()); Next(); return;
+            case ILOpCode.Ldarga_s: Push(AddressOf(true, r.ReadByte())); Next(); return;
+            case ILOpCode.Ldarga: Push(AddressOf(true, r.ReadUInt16())); Next(); return;
+            case ILOpCode.Ldloca_s: Push(AddressOf(false, r.ReadByte())); Next(); return;
+            case ILOpCode.Ldloca: Push(AddressOf(false, r.ReadUInt16())); Next(); return;
+            case ILOpCode.Ldind_i1: Push(Load(st, PopRef(), new(32, 8, true), f, pc)); Next(); return;
+            case ILOpCode.Ldind_u1: Push(Load(st, PopRef(), new(32, 8, false), f, pc)); Next(); return;
+            case ILOpCode.Ldind_i2: Push(Load(st, PopRef(), new(32, 16, true), f, pc)); Next(); return;
+            case ILOpCode.Ldind_u2: Push(Load(st, PopRef(), new(32, 16, false), f, pc)); Next(); return;
+            case ILOpCode.Ldind_i4: case ILOpCode.Ldind_u4: Push(Load(st, PopRef(), new(32, 32, true), f, pc)); Next(); return;
+            case ILOpCode.Ldind_i8: Push(Load(st, PopRef(), new(64, 64, true), f, pc)); Next(); return;
+            case ILOpCode.Ldind_i: Push(Load(st, PopRef(), new(nativeWidth, nativeWidth, true), f, pc)); Next(); return;
+            case ILOpCode.Stind_i1: case ILOpCode.Stind_i2: case ILOpCode.Stind_i4: case ILOpCode.Stind_i8: case ILOpCode.Stind_i:
+            {
+                Val v = Pop();
+                RefV at = PopRef();
+                int bytes = code switch { ILOpCode.Stind_i1 => 1, ILOpCode.Stind_i2 => 2, ILOpCode.Stind_i4 => 4, ILOpCode.Stind_i8 => 8, _ => nativeWidth / 8 };
+                Store(st, at, v, bytes, f, pc);
+                Next(); return;
+            }
+            case ILOpCode.Ldobj: { Slot t = TypeSlot(r.ReadInt32()); Push(Load(st, PopRef(), t, f, pc)); Next(); return; }
+            case ILOpCode.Stobj:
+            {
+                Slot t = TypeSlot(r.ReadInt32());
+                Val v = Pop();
+                Store(st, PopRef(), v, t.Bits / 8, f, pc);
+                Next(); return;
+            }
+            case ILOpCode.Initobj:
+            {
+                int token = r.ReadInt32();
+                if (stack[^1].Held is HeldV held)
+                {
+                    // default(Span<T>) into a span local or argument.
+                    Pop();
+                    Slot spanSlot = held.IsArg ? argSlots[held.Index] : locals[held.Index];
+                    StoreSlot(held.IsArg, held.Index, Zero(spanSlot));
+                    Next(); return;
+                }
+                Slot t = TypeSlot(token);
+                Store(st, PopRef(), Smt.Const(0, Math.Max(t.Bits, 8)), t.Bits / 8, f, pc);
+                Next(); return;
+            }
             case ILOpCode.Ldc_i4_m1: Push(Smt.Const(ulong.MaxValue, 32)); Next(); return;
             case >= ILOpCode.Ldc_i4_0 and <= ILOpCode.Ldc_i4_8:
                 Push(Smt.Const((ulong)(op - (int)ILOpCode.Ldc_i4_0), 32)); Next(); return;
             case ILOpCode.Ldc_i4_s: Push(Smt.Const((ulong)(long)r.ReadSByte(), 32)); Next(); return;
             case ILOpCode.Ldc_i4: Push(Smt.Const((ulong)(long)r.ReadInt32(), 32)); Next(); return;
             case ILOpCode.Ldc_i8: Push(Smt.Const((ulong)r.ReadInt64(), 64)); Next(); return;
-            case ILOpCode.Ldstr: r.ReadInt32(); Push(new Val("str", 0, null)); Next(); return;
+            case ILOpCode.Ldstr: Push(StringConstant(m, r.ReadInt32())); Next(); return;
             case ILOpCode.Ldnull: Push(new Val("null", 0, null)); Next(); return;
             case ILOpCode.Dup: Push(stack[^1]); Next(); return;
             case ILOpCode.Pop: Pop(); Next(); return;
@@ -678,12 +1357,7 @@ sealed class Proof(World world, int nativeWidth)
                 string n = t.Kind == HandleKind.TypeSpecification
                     ? m.R.GetTypeSpecification((TypeSpecificationHandle)t).DecodeSignature(new TypeText(m), null)
                     : m.TypeName(t);
-                Push(Smt.Const(n switch
-                {
-                    "System.IntPtr" or "System.UIntPtr" => (ulong)nativeWidth / 8,
-                    _ when n.EndsWith('*') => (ulong)nativeWidth / 8,
-                    _ => throw new Unsupported("sizeof " + n),
-                }, 32));
+                Push(Smt.Const((ulong)SizeOf(Subst(n, f.TypeArgs)), 32));
                 Next(); return;
             }
             case ILOpCode.Add: Push(Arith("bvadd", false, false)); Next(); return;
@@ -786,55 +1460,82 @@ sealed class Proof(World world, int nativeWidth)
                 return;
             }
             case ILOpCode.Ret:
-                rets.Add((st.Path, stack.Count > 0 ? Pop() : null));
+            {
+                Val result = stack.Count > 0 ? Pop() : null;
+                // The frame's own locals and arguments end here: a ref or
+                // span into them would dangle in the caller.
+                int into = result?.Ref?.Mem ?? result?.Span?.Mem ?? -1;
+                if (into >= 0 && (Array.IndexOf(f.ArgRegion, into) >= 0 || Array.IndexOf(f.LocalRegion, into) >= 0))
+                    throw new Unsupported("returning a ref into its own local or argument");
+                rets.Add(new(st.Path, result, st.Mem));
                 return;
+            }
             case ILOpCode.Throw:
                 Oblige(st, Cond.False, "throws", method, pc);
                 return;
             case ILOpCode.Newobj:
             {
-                var (def, key) = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
+                var callee = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
+                string key = callee.Key;
                 // Only an exception thrown at once: that path fails whatever its
                 // constructor does. Constructors aren't run, so any other
                 // object (or exception kept for later) isn't modeled.
                 var peek = r;
                 if (!key.Contains("Exception::.ctor") || peek.RemainingBytes == 0 || peek.ReadByte() != (byte)ILOpCode.Throw)
                     throw new Unsupported("new " + Short(key));
-                int argc = ArgCount(key);
+                int argc = callee.Sig.ParameterTypes.Length;
                 for (int i = 0; i < argc; i++) Pop();
                 Push(new Val("exception", 0, null));
                 Next(); return;
             }
-            case ILOpCode.Call:
+            case ILOpCode.Callvirt:
             {
-                var (def, key) = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
-                if (Special(key, st, method, pc, out bool dies))
+                // Only a string's own members, which Special handles.
+                var callee = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
+                if (Special(callee, [], [], st, f, pc, out bool dies))
                 {
                     if (!dies) Next();
                     return;
                 }
-                if (def is null)
+                throw new Unsupported("a virtual call to " + Short(callee.Key));
+            }
+            case ILOpCode.Call:
+            {
+                var callee = world.Resolve(m, MetadataTokens.EntityHandle(r.ReadInt32()));
+                string[] typeArgs = callee.TypeArgs.Select(t => Subst(t, f.TypeArgs)).ToArray();
+                string[] methodArgs = callee.MethodArgs.Select(t => Subst(t, f.TypeArgs)).ToArray();
+                if (Special(callee, typeArgs, methodArgs, st, f, pc, out bool dies))
+                {
+                    if (!dies) Next();
+                    return;
+                }
+                string key = callee.Key;
+                if (callee.Def is null)
                     throw new Unsupported("a call to " + key + ", not in the assemblies given");
-                var cd = def.M.R.GetMethodDefinition(def.H);
-                if (!cd.Attributes.HasFlag(MethodAttributes.Static))
+                if (callee.HasThis)
                     throw new Unsupported("a call to instance method " + Short(key));
-                var csig = cd.DecodeSignature(new TypeText(def.M), null);
-                var cargs = new Val[csig.ParameterTypes.Length];
+                if (typeArgs.Length > 0)
+                    throw new Unsupported("a member of a generic type: " + Short(key));
+                var cargs = new Val[callee.Sig.ParameterTypes.Length];
                 for (int i = cargs.Length - 1; i >= 0; i--)
-                    cargs[i] = StoreTo(Pop(), SlotOf(csig.ParameterTypes[i]));
-                var crets = Run(def, cargs, st.Path);
+                    cargs[i] = StoreTo(Pop(), SlotOf(Subst(callee.Sig.ParameterTypes[i], methodArgs)));
+                var crets = Run(callee.Def, cargs, methodArgs, st.Path, st.Mem);
                 if (crets.Count == 0)
                     return; // every path through it fails, and is reported
                 Cond reached = Cond.False;
                 Val result = null;
-                foreach (var (p, v) in crets)
+                ImmutableDictionary<int, string> mem = null;
+                foreach (var ret in crets)
                 {
-                    reached = _s.Or(reached, p);
-                    result = result is null || v is null ? v : MergeVal(p, v, result);
+                    reached = _s.Or(reached, ret.Path);
+                    result = result is null || ret.Value is null ? ret.Value : MergeVal(ret.Path, ret.Value, result);
+                    mem = mem is null ? ret.Mem : MergeMem(ret.Path, ret.Mem, mem);
                 }
                 st.Path = reached;
-                if (csig.ReturnType != "Void")
-                    Push(StoreTo(result, SlotOf(csig.ReturnType)));
+                st.Mem = mem;
+                string returns = Subst(callee.Sig.ReturnType, methodArgs);
+                if (returns != "Void")
+                    Push(StoreTo(result, SlotOf(returns)));
                 Next(); return;
             }
             default:
@@ -842,7 +1543,7 @@ sealed class Proof(World world, int nativeWidth)
         }
     }
 
-    static Val Use(Val v) => v.Width < 0 ? throw new Unsupported("a local of a type the check can't model") : v;
+    static Val Use(Val v) => v.Width < 0 ? throw new Unsupported("a local of type " + v.Smt["unsupported: ".Length..]) : v;
 
     static int ArgCount(string key)
     {
@@ -850,19 +1551,33 @@ sealed class Proof(World world, int nativeWidth)
         return p.Length == 0 ? 0 : p.Split(',').Length;
     }
 
-    Val StoreTo(Val v, Slot slot)
+    Val StoreTo(Val v, Slot slot, string type = null)
     {
-        if (slot.StackWidth < 0 || v.Width < 0)
-            throw new Unsupported("a local of a type the check can't model");
+        if (slot.Kind == 'S')
+            return v.Span is not null || v == Smt.Mixed ? v : throw new Unsupported("a span from something else");
+        if (slot.Kind == 'r')
+            return v.Ref is not null || v == Smt.Mixed ? v : throw new Unsupported("a ref from something else");
+        if (slot.Kind == 't')
+            return v.Span is not null || v == Smt.Mixed || v.Smt == "null" ? v : throw new Unsupported("a string from something else");
+        if (v.Span is not null || v.Ref is not null || v.Held is not null)
+            throw new Unsupported("a span or ref kept as a number");
+        if (slot.StackWidth < 0)
+            throw new Unsupported("a local of type " + slot.Why);
+        if (v.Width < 0)
+            throw new Unsupported("a local of type " + v.Smt["unsupported: ".Length..]);
         if (v.Width == 0)
             throw new Unsupported("a string or object as a value");
         Val r = _s.Resize(v, slot.StackWidth, slot.Signed);
         return slot.Bits < slot.StackWidth ? _s.Narrow(r, slot.Bits, slot.Signed, slot.StackWidth) : r;
     }
 
+    public int? Bound;
+
     // Calls handled by name. Returns false for an ordinary call.
-    bool Special(string key, State st, MethodRef method, int pc, out bool dies)
+    bool Special(Callee callee, string[] typeArgs, string[] methodArgs, State st, Frame f, int pc, out bool dies)
     {
+        string key = callee.Key;
+        MethodRef method = f.Method;
         dies = false;
         var stack = st.Stack;
         Val Pop() { Val v = stack[^1]; stack.RemoveAt(stack.Count - 1); return v; }
@@ -893,7 +1608,161 @@ sealed class Proof(World world, int nativeWidth)
             st.Path = _s.And(st.Path, _s.NonZero(Pop()));
             return true;
         }
+        if (key == "Prove::UpTo(Int32,Int32)Void")
+        {
+            // A length bound, shown with the result: proved up to it only.
+            Val max = Pop(), length = Pop();
+            if (max.K is not ulong k)
+                throw new Unsupported("Prove.UpTo with a bound that isn't a constant");
+            Bound = Math.Min(Bound ?? int.MaxValue, (int)k);  // the weakest claim made
+            st.Path = _s.And(st.Path, _s.Compare("bvsle", length, max));
+            return true;
+        }
+        if (key is "System.String::get_Length()Int32" or "System.String::get_Chars(Int32)Char")
+        {
+            Val index = key.Contains("get_Chars") ? Pop() : null;
+            SpanV text = Pop().Span ?? throw new Unsupported("a string member on something not a string");
+            if (index is null)
+                stack.Add(text.Length);
+            else
+            {
+                Oblige(st, _s.Compare("bvult", index, text.Length), "indexes a string out of range", method, pc);
+                var at = new RefV(text.Mem, _s.Binary("bvadd", text.Start, _s.Binary("bvmul", _s.Resize(index, 64, false), Smt.Const(2, 64))));
+                stack.Add(_s.Resize(LoadMem(st.Mem, at, 2), 32, false));
+            }
+            return true;
+        }
+        string name = Short(key)[(key.IndexOf("::", StringComparison.Ordinal) + 2)..];
+        if (key.StartsWith("System.Span`1::", StringComparison.Ordinal) || key.StartsWith("System.ReadOnlySpan`1::", StringComparison.Ordinal))
+            return SpanMember(callee, name, typeArgs, st, f, pc);
+        if (key.StartsWith("System.Runtime.InteropServices.MemoryMarshal::GetReference(", StringComparison.Ordinal))
+        {
+            SpanV span = Pop().Span ?? throw new Unsupported("GetReference of something not a span");
+            stack.Add(new("ref", 0, null, Ref: new(span.Mem, span.Start)));
+            return true;
+        }
+        if (key.StartsWith("System.Threading.Volatile::Read(", StringComparison.Ordinal) && callee.Sig.ParameterTypes[0].EndsWith('&'))
+        {
+            RefV at = Pop().Ref ?? throw new Unsupported("Volatile.Read of something not a ref");
+            stack.Add(Load(st, at, SlotOf(callee.Sig.ReturnType == "!!0" ? methodArgs[0] : callee.Sig.ReturnType), f, pc));
+            return true;
+        }
+        if (key.StartsWith("System.Runtime.CompilerServices.Unsafe::", StringComparison.Ordinal))
+            return UnsafeMember(callee, name, methodArgs, st, f, pc);
         return false;
+    }
+
+    // A span's own members, as .NET defines them: modelled, not read from
+    // zerocore's Span<T>.
+    bool SpanMember(Callee callee, string name, string[] typeArgs, State st, Frame f, int pc)
+    {
+        var stack = st.Stack;
+        Val Pop() { Val v = stack[^1]; stack.RemoveAt(stack.Count - 1); return v; }
+        int elem = SizeOf(typeArgs[0]);
+        var args = new Val[callee.Sig.ParameterTypes.Length];
+        for (int i = args.Length - 1; i >= 0; i--) args[i] = Pop();
+        SpanV span;
+        if (callee.HasThis)
+        {
+            Val self = Pop();
+            span = self.Held is HeldV h ? (h.IsArg ? st.Args[h.Index] : st.Locals[h.Index]).Span : self.Span;
+        }
+        else
+            span = args.Length == 1 ? args[0].Span : null;
+        if (span is null)
+            throw new Unsupported($"Span member {name} on something not a span");
+        Val ElemOffset(Val index) => Wrap(_s.Binary("bvadd", span.Start, _s.Binary("bvmul", _s.Resize(index, 64, false), Smt.Const((ulong)elem, 64))));
+        switch (name)
+        {
+            case "get_Length":
+                stack.Add(span.Length);
+                return true;
+            case "get_IsEmpty":
+                stack.Add(_s.FromCond(_s.Compare("=", span.Length, Smt.Const(0, 32))));
+                return true;
+            case "get_Item":
+                Oblige(st, _s.Compare("bvult", args[0], span.Length), "indexes a span out of range", f.Method, pc);
+                stack.Add(new("ref", 0, null, Ref: new(span.Mem, ElemOffset(args[0]))));
+                return true;
+            case "Slice" when args.Length == 1:
+                Oblige(st, _s.Compare("bvule", args[0], span.Length), "slices a span out of range", f.Method, pc);
+                stack.Add(new("span", 0, null, Span: new(span.Mem, ElemOffset(args[0]), _s.Binary("bvsub", span.Length, args[0]), elem)));
+                return true;
+            case "Slice" when args.Length == 2:
+            {
+                Val end = _s.Binary("bvadd", _s.Resize(args[0], 64, false), _s.Resize(args[1], 64, false));
+                Oblige(st, _s.Compare("bvule", end, _s.Resize(span.Length, 64, false)), "slices a span out of range", f.Method, pc);
+                stack.Add(new("span", 0, null, Span: new(span.Mem, ElemOffset(args[0]), args[1], elem)));
+                return true;
+            }
+            case "op_Implicit" when callee.Sig.ParameterTypes[0].StartsWith("System.Span`1", StringComparison.Ordinal):
+                stack.Add(args[0]);
+                return true;
+        }
+        throw new Unsupported("Span member " + name);
+    }
+
+    // Unsafe's members: ref arithmetic and unaligned access. Nothing checks
+    // them at run time; every load and store through the ref they make is
+    // checked here.
+    bool UnsafeMember(Callee callee, string name, string[] methodArgs, State st, Frame f, int pc)
+    {
+        var stack = st.Stack;
+        Val Pop() { Val v = stack[^1]; stack.RemoveAt(stack.Count - 1); return v; }
+        var types = callee.Sig.ParameterTypes;
+        Val Offset(Val v, string type) => _s.Resize(v, 64, type != "UIntPtr" && type != "UInt32");
+        RefV RefOf(Val v) => v.Ref ?? throw new Unsupported($"Unsafe.{name} on something not a ref");
+        switch (name)
+        {
+            case "Add" or "Subtract" when types.Length == 2 && types[0].EndsWith('&'):
+            {
+                Val n = Offset(Pop(), types[1]);
+                RefV at = RefOf(Pop());
+                Val bytes = _s.Binary("bvmul", n, Smt.Const((ulong)SizeOf(methodArgs[0]), 64));
+                stack.Add(new("ref", 0, null, Ref: new(at.Mem, Wrap(_s.Binary(name == "Add" ? "bvadd" : "bvsub", at.Offset, bytes)))));
+                return true;
+            }
+            case "AddByteOffset" or "SubtractByteOffset" when types.Length == 2:
+            {
+                Val n = Offset(Pop(), types[1]);
+                RefV at = RefOf(Pop());
+                stack.Add(new("ref", 0, null, Ref: new(at.Mem, Wrap(_s.Binary(name == "AddByteOffset" ? "bvadd" : "bvsub", at.Offset, n)))));
+                return true;
+            }
+            case "As" when types.Length == 1 && types[0].EndsWith('&'):
+            case "AsRef" when types.Length == 1 && types[0].EndsWith('&'):
+                stack.Add(new("ref", 0, null, Ref: RefOf(Pop())));
+                return true;
+            case "ReadUnaligned" when types[0] == "Byte&":
+                stack.Add(Load(st, RefOf(Pop()), SlotOf(methodArgs[0]), f, pc));
+                return true;
+            case "WriteUnaligned" when types[0] == "Byte&":
+            {
+                Val v = Pop();
+                Store(st, RefOf(Pop()), v, SizeOf(methodArgs[0]), f, pc);
+                return true;
+            }
+            case "SizeOf":
+                stack.Add(Smt.Const((ulong)SizeOf(methodArgs[0]), 32));
+                return true;
+            case "AreSame":
+            {
+                RefV b = RefOf(Pop()), a = RefOf(Pop());
+                if (a.Mem != b.Mem)
+                    throw new Unsupported("Unsafe.AreSame on refs into different memory (they can be the same address)");
+                stack.Add(_s.FromCond(_s.Compare("=", a.Offset, b.Offset)));
+                return true;
+            }
+            case "ByteOffset":
+            {
+                RefV target = RefOf(Pop()), origin = RefOf(Pop());
+                if (target.Mem != origin.Mem)
+                    throw new Unsupported("Unsafe.ByteOffset between different memory");
+                stack.Add(_s.Resize(_s.Binary("bvsub", target.Offset, origin.Offset), nativeWidth, true));
+                return true;
+            }
+        }
+        throw new Unsupported("Unsafe." + name);
     }
 
     // ------------------------------------------------------------ Z3
@@ -910,11 +1779,13 @@ sealed class Proof(World world, int nativeWidth)
         int seconds = int.TryParse(Environment.GetEnvironmentVariable("PROVE_TIMEOUT"), out int t) ? t : 300;
         sb.Append($"(set-option :produce-models true)\n(set-option :timeout {seconds * 1000})\n");
         sb.Append(_s.Defs);
-        string inputs = string.Join(" ", _inputs.Select(i => i.Name));
+        // Span arguments: their length and first bytes.
+        string inputs = string.Join(" ", _inputs.Select(i => i.Name).Concat(_spanInputs.SelectMany(sp =>
+            new[] { sp.Name + "_len" }.Concat(Enumerable.Range(0, 16).Select(k => $"({sp.Name}_mem (_ bv{k} 64))")))));
         for (int i = 0; i < _obligations.Count; i++)
         {
             var o = _obligations[i];
-            sb.Append($"(push)\n(assert (and {o.Path.Smt} (not {o.Prop.Smt})))\n(echo \"#{i}\")\n(check-sat-using (then simplify bit-blast sat))\n");
+            sb.Append($"(push)\n(assert (and {o.Path.Smt} (not {o.Prop.Smt})))\n(echo \"#{i}\")\n(check-sat-using (then simplify ackermannize_bv bit-blast sat))\n");
             if (inputs.Length > 0)
                 sb.Append($"(get-value ({inputs}))\n");
             sb.Append("(pop)\n");
@@ -992,6 +1863,20 @@ sealed class Proof(World world, int nativeWidth)
             else { parts.Add($"{name[3..]} = {lit}"); continue; }
             string dec = slot.Signed ? Smt.Sx(k, bits).ToString() : k.ToString();
             parts.Add($"{name[3..]} = {dec} (0x{k:X})");
+        }
+        foreach (var (name, elem) in _spanInputs)
+        {
+            var len = System.Text.RegularExpressions.Regex.Match(model, $@"\({name}_len #x([0-9a-f]+)\)");
+            if (!len.Success) continue;
+            int n = Convert.ToInt32(len.Groups[1].Value, 16);
+            var bytes = new List<string>();
+            long total = (long)n * elem;
+            for (int k = 0; k < Math.Min(total, 16); k++)
+            {
+                var b = System.Text.RegularExpressions.Regex.Match(model, $@"\(\({name}_mem \(_ bv{k} 64\)\) #x([0-9a-f]+)\)");
+                bytes.Add(b.Success ? b.Groups[1].Value.ToUpperInvariant() : "??");
+            }
+            parts.Add($"{name[3..]} = {n} items [{string.Join(" ", bytes)}{(total > 16 ? " ..." : "")}]");
         }
         return parts.Count == 0 ? model.Trim() : string.Join(", ", parts);
     }

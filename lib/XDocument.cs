@@ -1396,9 +1396,11 @@ namespace System.Xml.Linq
             private NamespaceCache _eCache;
             private NamespaceCache _aCache;
             private readonly IXmlLineInfo? _lineInfo;
+            [ScopeSafe("a ContentReader is made for one Add/ReadContentFrom call (XDocument.cs: `new ContentReader(this, ...)`) and ends with it", nameof(ReadContentFrom), nameof(ReadContentFromContainer))]
             private XContainer _currentContainer;
             private string? _baseUri;
             private string? _textValue;
+            [ScopeSafe("a ContentReader is made for one Add/ReadContentFrom call and ends with it", nameof(BufferText))]
             private StringBuilder? _textBuffer;
 
             public ContentReader(XContainer rootContainer)
@@ -3090,6 +3092,7 @@ namespace System.Xml.Linq
     {
         private readonly XContainer _parent;
         private XNode? _previous;
+        [ScopeSafe("Inserter is a struct made for one Add call (XDocument.cs: `new Inserter(...).Add(content)`); the text it gathers goes into the tree through the stores listed for XContainer", nameof(AddString))]
         private string? _text;
 
         public Inserter(XContainer parent, XNode? anchor)
@@ -3252,6 +3255,7 @@ namespace System.Xml.Linq
 
     internal struct NamespaceCache
     {
+        [ScopeSafe("XNamespace.Get returns the shared namespace from XNamespace's own table; the cache only remembers which one", nameof(Get))]
         private XNamespace _ns;
         private string _namespaceName;
 
@@ -3415,6 +3419,7 @@ namespace System.Xml.Linq
         }
 
         private int _scope;
+        [ScopeSafe("the resolver is a field of ElementWriter, a struct that lives for one XNode Save/WriteTo call", nameof(Add), nameof(AddFirst))]
         private NamespaceDeclaration? _declaration;
         private NamespaceDeclaration? _rover;
 

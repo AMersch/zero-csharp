@@ -598,7 +598,7 @@ sockets that were opened inside it.
 
 Inside `async { }` and `task { }` they work as in .NET: the builders run their pieces under
 `Catch.Run`, so `with` gets what's thrown and `finally` runs either way
-([Wait without blocking](../fsharp/write-fsharp.html#wait-without-blocking-task-async-and-agents)).
+([F# async, tasks and agents](../fsharp/fsharp-async-and-agents.html)).
 
 ## Null references and division by zero
 

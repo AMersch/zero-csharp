@@ -2642,13 +2642,14 @@ case "$TARGET" in
         run dos-link "$@"
         objdump=$(dirname "$DOS_CLANG")/llvm-objdump
         [ -x "$objdump" ] || objdump=$(command -v llvm-objdump || true)
-        if [ -n "$objdump" ]; then
-            plain_bsf "$objdump" "$@"
-            check_386 "$objdump" "$@"
-            echo "[dos]   checked: no instruction newer than a 386/387"
-        else
-            echo "[dos]   (not checked for instructions newer than a 386: no llvm-objdump found)"
+        # Needed, not only for the check: plain_bsf makes LLVM's code 386 code.
+        if [ -z "$objdump" ]; then
+            echo "Error: no llvm-objdump next to $DOS_CLANG or on PATH: needed to make the programs 386 code. Run ./setup.sh --dos" >&2
+            exit 1
         fi
+        plain_bsf "$objdump" "$@"
+        check_386 "$objdump" "$@"
+        echo "[dos]   checked: no instruction newer than a 386/387"
         ;;
     c64)
         check_c64

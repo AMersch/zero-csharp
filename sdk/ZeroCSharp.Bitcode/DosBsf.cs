@@ -15,6 +15,8 @@
 
 using System.Reflection.PortableExecutable;
 
+namespace ZeroBitcode;
+
 static class DosBsf
 {
     public static void Run(string program, string[] addresses)
@@ -26,9 +28,10 @@ static class DosBsf
         ulong imageBase = headers.PEHeader!.ImageBase;
         foreach (string text in addresses)
         {
-            ulong address = Convert.ToUInt64(text.TrimEnd(':'), 16);
+            if (!ulong.TryParse(text.TrimEnd(':'), System.Globalization.NumberStyles.HexNumber, null, out ulong address))
+                throw new ToolFailure("dos-bsf", $"{text} isn't a hexadecimal address");
             int offset = FileOffset(headers, address - imageBase)
-                ?? throw new InvalidOperationException($"dos-bsf: {text} isn't in a section of {program}");
+                ?? throw new ToolFailure("dos-bsf", $"{text} isn't in a section of {program}");
             // rep bsf, with a 16-bit operand's prefix before or after the rep.
             if (Is(bytes, offset, 0xF3, 0x0F, 0xBC) || Is(bytes, offset, 0xF3, 0x66, 0x0F, 0xBC))
                 bytes[offset] = 0x90;                       // nop, then [66] 0F BC: bsf
@@ -38,7 +41,9 @@ static class DosBsf
                 bytes[offset + 1] = 0x66;
             }
             else
-                throw new InvalidOperationException($"dos-bsf: no rep bsf at {text} in {program}");
+                throw new ToolFailure("dos-bsf", $"no rep bsf at {text} in {program}");
+            // Each one named: a decode of bytes that aren't code would show here.
+            Console.WriteLine($"[dos]   {Path.GetFileName(program)}: rep bsf at {text.TrimEnd(':')} made bsf");
         }
         File.WriteAllBytes(program, bytes);
     }

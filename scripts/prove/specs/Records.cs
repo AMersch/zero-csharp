@@ -274,6 +274,17 @@ static class ContractSides
         return m.Count == before + 2;
     }
 
+    // A string met with null: its Length may be of null.
+    [ProveFails("reads the Length of null")]
+    static bool LengthOfMaybeNull(bool c) => (c ? "abc" : null).Length == 3;
+
+    [Prove]
+    static bool LengthChecked(bool c)
+    {
+        string s = c ? "abc" : null;
+        return s is null || s.Length == 3;
+    }
+
     // A null test on one of two arrays.
     [Prove]
     static bool PickedIsNotNull(bool c)

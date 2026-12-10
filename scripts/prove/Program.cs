@@ -787,6 +787,7 @@ sealed class Proof(World world, int nativeWidth)
     readonly Stack<string> _calls = new();
     readonly List<Region> _regions = new();
     readonly List<(string Name, int ElemBytes)> _spanInputs = new();
+    string _spanOnly;  // the first span input that isn't an array
     readonly List<(string Name, Layout Layout)> _objectInputs = new();
     string _z3;
 
@@ -827,6 +828,11 @@ sealed class Proof(World world, int nativeWidth)
                 // separate only when it says so.
                 if (_spanInputs.Count > 0 && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
                     throw new Unsupported($"inputs {_spanInputs[0].Name[3..]} and {name[3..]} may share memory: mark the spec [SeparateInputs] if what it calls requires they don't");
+                // A span (not an array) can be over an object's field.
+                if (slot.Type != "array" && _objectInputs.Count > 0 && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
+                    throw new Unsupported($"span {name[3..]} may be over a field of {_objectInputs[0].Name[3..]}: mark the spec [SeparateInputs] if what it calls requires it isn't");
+                if (slot.Type != "array")
+                    _spanOnly ??= name;
                 // Any length, any contents; an array may be null.
                 Val len = _s.Fresh(name + "_len", 32);
                 _s.Defs.Append($"(assert (bvsge {len.Smt} (_ bv0 32)))\n");
@@ -855,6 +861,8 @@ sealed class Proof(World world, int nativeWidth)
                 foreach (var (other, otherType) in _objectTypes)
                     if (otherType == slot.Type || !Sealed(otherType) || !Sealed(slot.Type))
                         throw new Unsupported($"inputs {other[3..]} and {name[3..]} may be one object");
+                if (_spanOnly is not null && !m.HasAttribute(h, "SeparateInputsAttribute") && WritesMemory(self))
+                    throw new Unsupported($"span {_spanOnly[3..]} may be over a field of {name[3..]}: mark the spec [SeparateInputs] if what it calls requires it isn't");
                 _objectTypes.Add((name, slot.Type));
                 _objectInputs.Add((name, l));
                 bool mayBeNull = !(instance && i == 0) && !NeverNullInFSharp(m, slot.Type);
@@ -1712,49 +1720,56 @@ sealed class Proof(World world, int nativeWidth)
     }
 
     // A load through a ref, checked; the value as the slot keeps it.
-    // Into an object's or struct's fields a raw access must be one field (or
-    // the whole struct): their layout here has no padding, so bytes across
-    // fields aren't the target's.
-    void OneField(RefV at, int bytes)
+    // Into an object's or struct's fields a raw access must be one field, or
+    // a whole struct read or written as that struct (ldobj, stobj, initobj
+    // of its type): their layout here has no padding, so bytes across fields
+    // aren't the target's. `type` is the access's struct, null for a number.
+    void OneField(RefV at, int bytes, string type)
     {
         Layout l = _regions[at.Mem].Fields;
         if (l is null)
             return;
-        if (at.Offset.K is not ulong off || !FieldAt(l, off, bytes))
+        if (at.Offset.K is not ulong off || !FieldAt(l, off, bytes, type))
             throw new Unsupported("a raw access into an object's or struct's fields that isn't one field");
     }
 
-    bool FieldAt(Layout l, ulong off, int bytes)
+    bool FieldAt(Layout l, ulong off, int bytes, string type)
     {
-        if (off == 0 && bytes == l.Size)
+        if (off == 0 && l.IsValueType && type == l.Type)
             return true;
         foreach (var fl in l.Fields)
         {
             int size = fl.Slot.Bits / 8;
-            if ((ulong)fl.Offset == off && size == bytes)
+            if (IsStruct(fl.Slot))
+            {
+                if (off >= (ulong)fl.Offset && off < (ulong)(fl.Offset + size))
+                    return FieldAt(LayoutOf(fl.Slot.Type), off - (ulong)fl.Offset, bytes, type);
+            }
+            else if ((ulong)fl.Offset == off && size == bytes && type is null)
                 return true;
-            if (IsStruct(fl.Slot) && off >= (ulong)fl.Offset && off < (ulong)(fl.Offset + size))
-                return FieldAt(LayoutOf(fl.Slot.Type), off - (ulong)fl.Offset, bytes);
         }
         return false;
     }
+
+    string StructOf(Slot slot) => IsStruct(slot) ? slot.Type : null;
 
     Val Load(State st, RefV at, Slot slot, Frame f, int pc)
     {
         int bytes = slot.Bits / 8;
         if (slot.Kind != 's' || bytes <= 0)
             throw new Unsupported("reading something not a number through a ref");
-        OneField(at, bytes);
+        OneField(at, bytes, StructOf(slot));
         Oblige(st, InBounds(at, bytes), "reads outside its memory", f.Method, pc);
         Val raw = LoadMem(st.Mem, at, bytes);
         return _s.Resize(raw, slot.StackWidth, slot.Signed);
     }
 
-    void Store(State st, RefV at, Val v, int bytes, Frame f, int pc)
+    // `type` is the slot written as, when it says more than its size.
+    void Store(State st, RefV at, Val v, int bytes, Frame f, int pc, Slot type = null)
     {
         if (bytes <= 0 || v.Span is not null || v.Ref is not null)
             throw new Unsupported("writing something not a number through a ref");
-        OneField(at, bytes);
+        OneField(at, bytes, type is null ? null : StructOf(type));
         Oblige(st, InBounds(at, bytes), "writes outside its memory", f.Method, pc);
         st.Mem = StoreMem(st.Mem, at.Mem, at.Offset, v, bytes);
     }
@@ -2386,7 +2401,7 @@ sealed class Proof(World world, int nativeWidth)
             {
                 Slot t = TypeSlot(r.ReadInt32());
                 Val v = Pop();
-                Store(st, PopRef(), v, t.Bits / 8, f, pc);
+                Store(st, PopRef(), v, t.Bits / 8, f, pc, t);
                 Next(); return;
             }
             case ILOpCode.Initobj:
@@ -2401,7 +2416,7 @@ sealed class Proof(World world, int nativeWidth)
                     Next(); return;
                 }
                 Slot t = TypeSlot(token);
-                Store(st, PopRef(), Smt.Const(0, Math.Max(t.Bits, 8)), t.Bits / 8, f, pc);
+                Store(st, PopRef(), Smt.Const(0, Math.Max(t.Bits, 8)), t.Bits / 8, f, pc, t);
                 Next(); return;
             }
             case ILOpCode.Ldc_i4_m1: Push(Smt.Const(ulong.MaxValue, 32)); Next(); return;
@@ -2622,7 +2637,7 @@ sealed class Proof(World world, int nativeWidth)
                 else if (code == ILOpCode.Ldfld)
                     Push(Load(st, field, slot, f, pc));
                 else
-                    Store(st, field, v, slot.Bits / 8, f, pc);
+                    Store(st, field, v, slot.Bits / 8, f, pc, slot);
                 Next(); return;
             }
             default:
@@ -2738,7 +2753,20 @@ sealed class Proof(World world, int nativeWidth)
         if (key is "System.String::get_Length()Int32" or "System.String::get_Chars(Int32)Char")
         {
             Val index = key.Contains("get_Chars") ? Pop() : null;
-            SpanV text = Pop().Span ?? throw new Unsupported("a string member on something not a string");
+            Val str = Pop();
+            // callvirt's null check, also of a string met with null.
+            Cond isNull = Smt.NullOf(str);
+            if (isNull.K != false)
+            {
+                Oblige(st, _s.Not(isNull), (index is null ? "reads the Length" : "reads a char") + " of null", method, pc);
+                if (isNull.K == true)
+                {
+                    dies = true;
+                    return true;
+                }
+                st.Path = _s.And(st.Path, _s.Not(isNull));
+            }
+            SpanV text = str.Span ?? throw new Unsupported("a string member on something not a string");
             if (index is null)
                 stack.Add(text.Length);
             else
@@ -2884,7 +2912,7 @@ sealed class Proof(World world, int nativeWidth)
             case "WriteUnaligned" when types[0] == "Byte&":
             {
                 Val v = Pop();
-                Store(st, RefOf(Pop()), v, SizeOf(methodArgs[0]), f, pc);
+                Store(st, RefOf(Pop()), v, SizeOf(methodArgs[0]), f, pc, SlotOf(methodArgs[0]));
                 return true;
             }
             case "SizeOf":

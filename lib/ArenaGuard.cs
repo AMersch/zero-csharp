@@ -123,7 +123,7 @@ public partial struct Arena
     {
         get
         {
-            unsafe { return s_guardMap != null; }
+            return Volatile.Read(ref GuardSetUp.s_new) != 0;
         }
         set
         {
@@ -155,37 +155,101 @@ public partial struct Arena
             {
 #if !ZERO_GUARD_PAGES   // built to have them on throughout (build.sh)
                 // Arenas made so far stay guarded; new ones aren't.
-                s_guardMap = null;
+                Volatile.Write(ref GuardSetUp.s_new, 0);
 #endif
                 return;
             }
-            if (s_guardMap != null)
-                return;
-            if (s_guardRetire == null)
+            // Set up once. Threads can make the program's first arenas at
+            // the same time (a Parallel.For whose parts each make one, in
+            // a build with guard pages on from the start): one sets up and
+            // the others wait for it. Two setting up at once would each
+            // start a list of freed ranges, and the slower one would put
+            // its empty list in place of the one the other threads had
+            // filled and grown since.
+            if (Volatile.Read(ref GuardSetUp.s_state) != SetUp)
             {
-                SystemKind system = (SystemKind)ZeroSystem();
-                s_mapAnonymous = system == SystemKind.MacOS ? 0x1000 : 0x20;
-                // A machine that can't protect pages reports small ones
-                // (see lib/Fibers.cs), or has no mmap that works.
-                nuint page = (nuint)getpagesize();
-                if (page < 4096)
+                int was;
+                while ((was = Interlocked.CompareExchange(ref GuardSetUp.s_state, SettingUp, NotSetUp)) == SettingUp)
+                {
+#if ZERO_TEST_HOOKS
+                    // SAFETY: a static method a test set.
+                    if (ArenaTestHooks.WaitingForSetUp != null)
+                        ArenaTestHooks.WaitingForSetUp();
+#endif
+                    sched_yield(); // another thread is setting up (mmap, sigaction): wait for it
+                }
+                if (was == NotSetUp)
+                {
+                    // A machine that can't protect pages can't later either:
+                    // asked once, not on every Create.
+                    was = SetUpGuardPages() ? SetUp : Unavailable;
+                    Volatile.Write(ref GuardSetUp.s_state, was);
+                }
+                if (was == Unavailable)
                     return;
-                byte* ranges = MapPages(page);
-                byte* previous = MapPages(page);
-                if (ranges == null || previous == null)
-                    return;
-                s_guardPage = page;
-                s_ranges = (FreedRange*)ranges;
-                s_rangeRoom = (int)(page / (nuint)sizeof(FreedRange));
-                s_previousActions = previous;
-                s_passedOn = system == SystemKind.Windows;
-                ReportFaults(system);
-                s_guardRetire = &Retire;
             }
-            s_guardMap = &MapPages;
+            // Last, with a release: Create reads it with an acquire, so the
+            // setup's writes are seen by any thread that sees it set.
+            Volatile.Write(ref GuardSetUp.s_new, 1);
         }
 #endif
     }
+
+    // Whether new arenas get guard pages (GuardPages), and whether
+    // SetUpGuardPages has run: NotSetUp, SettingUp (by one thread; the
+    // others wait), SetUp, or Unavailable (it found no page protection). In
+    // a class of its own, so only programs that can turn guard pages on lay
+    // it out (on the C64 statics sit in front of the heap).
+    static class GuardSetUp
+    {
+        internal static int s_new;
+        internal static int s_state;
+    }
+
+#if !ZERO_DOTNET
+    const int NotSetUp = 0, SettingUp = 1, SetUp = 2, Unavailable = 3;
+
+    // The fault handler and the list of freed ranges, once (GuardSetUp).
+    // False on a machine that can't protect pages: nothing is changed then.
+    static bool SetUpGuardPages()
+    {
+#if ZERO_TEST_HOOKS
+        unsafe
+        {
+            // SAFETY: a static method a test set.
+            if (ArenaTestHooks.InGuardSetUp != null)
+                ArenaTestHooks.InGuardSetUp();
+        }
+#endif
+        unsafe
+        {
+            // SAFETY: the pointer is to this file's function; the pages
+            // MapPages returns are this file's to use.
+            SystemKind system = (SystemKind)ZeroSystem();
+            s_mapAnonymous = system == SystemKind.MacOS ? 0x1000 : 0x20;
+            // A machine that can't protect pages reports small ones
+            // (see lib/Fibers.cs), or has no mmap that works.
+            nuint page = (nuint)getpagesize();
+            if (page < 4096)
+                return false;
+            // The list's first page and the saved sigactions, in one call:
+            // nothing to give back if it fails.
+            byte* ranges = MapPages(page * 2);
+            if (ranges == null)
+                return false;
+            byte* previous = ranges + page;
+            s_guardPage = page;
+            s_ranges = (nint)ranges;
+            s_rangeRoom = (int)(page / (nuint)sizeof(FreedRange));
+            s_previousActions = previous;
+            s_passedOn = system == SystemKind.Windows;
+            ReportFaults(system);
+            s_guardRetire = &Retire;
+            s_guardMap = &MapPages;
+            return true;
+        }
+    }
+#endif
 
     [DllImport("libc")]
     static unsafe extern void* mmap(void* address, nuint length, int protection, int flags, int file, long offset);
@@ -253,7 +317,9 @@ public partial struct Arena
         public int What;    // a Freed* constant
     }
 
-    static FreedRange* s_ranges;
+    // The list, a FreedRange*. An nint so the fault handler can read it with
+    // Volatile: GrowRanges replaces it with a release, after the copy.
+    static nint s_ranges;
     static int s_rangeCount;
     static int s_rangeRoom;
     static int s_rangeLock;
@@ -268,7 +334,7 @@ public partial struct Arena
         {
             // SAFETY: s_ranges holds s_rangeRoom entries, s_rangeCount of
             // them filled; only the lock's holder writes them.
-            FreedRange* last = s_rangeCount > 0 ? s_ranges + (s_rangeCount - 1) : null;
+            FreedRange* last = s_rangeCount > 0 ? (FreedRange*)s_ranges + (s_rangeCount - 1) : null;
             if (last != null && last->Name == name && last->What == what && last->From == to)
             {
                 last->From = from;
@@ -281,18 +347,22 @@ public partial struct Arena
             {
                 if (s_rangeCount == s_rangeRoom)
                     GrowRanges();
-                FreedRange* range = s_ranges + s_rangeCount;
+                FreedRange* range = (FreedRange*)s_ranges + s_rangeCount;
                 range->From = from;
                 range->To = to;
                 range->Name = name;
                 range->What = what;
-                s_rangeCount++;
+                // A release: OnFault, reading without the lock, sees the
+                // entry (and the list it's in) once it sees the count.
+                Volatile.Write(ref s_rangeCount, s_rangeCount + 1);
             }
         }
         Volatile.Write(ref s_rangeLock, 0);
     }
 
-    // Twice the room, in new pages. The old ones go the way of freed memory.
+    // Twice the room, in new pages. The old ones stay as they are, never
+    // used again: OnFault, which doesn't take the lock, may be reading
+    // them on another thread. Together they're smaller than the new list.
     static unsafe void GrowRanges()
     {
         nuint oldSize = GuardPageUp((nuint)s_rangeRoom * (nuint)sizeof(FreedRange));
@@ -303,11 +373,11 @@ public partial struct Arena
         {
             // SAFETY: both hold at least s_rangeCount entries.
             for (int i = 0; i < s_rangeCount; i++)
-                bigger[i] = s_ranges[i];
-            FreedRange* old = s_ranges;
-            s_ranges = bigger;
+                bigger[i] = ((FreedRange*)s_ranges)[i];
+            // A release: the fault handler, which may read the new list
+            // with an older count, sees the copied entries in it.
+            Volatile.Write(ref s_ranges, (nint)bigger);
             s_rangeRoom = (int)(oldSize * 2 / (nuint)sizeof(FreedRange));
-            TakeAway((byte*)old, (byte*)old + oldSize);
         }
     }
 
@@ -392,10 +462,14 @@ public partial struct Arena
         {
             // SAFETY: the system passes its siginfo_t. The list is read
             // without the lock: the thread that faulted may hold it, and an
-            // entry only ever grows.
+            // entry only ever grows. The count first, then the list, both
+            // acquires: the list is the one the count was published with or
+            // a newer copy, whose entries GrowRanges copied before it
+            // published the copy; old lists stay mapped.
             byte* address = *(byte**)(information + s_addressOffset);
-            FreedRange* ranges = s_ranges;
-            for (int i = s_rangeCount - 1; i >= 0; i--)
+            int count = Volatile.Read(ref s_rangeCount);
+            FreedRange* ranges = (FreedRange*)Volatile.Read(ref s_ranges);
+            for (int i = count - 1; i >= 0; i--)
             {
                 if (address >= ranges[i].From && address < ranges[i].To)
                     FreedMemoryUsed(ranges[i].Name, ranges[i].What);
@@ -429,3 +503,18 @@ public partial struct Arena
         });
     }
 }
+
+#if ZERO_TEST_HOOKS
+// Test-only (ZERO_TEST_HOOKS, see lib/TestHooks.cs). samples/NetworkRaces.cs
+// uses it.
+public static class ArenaTestHooks
+{
+    // Arena.GuardPages' setup, as it starts, on the one thread that runs it:
+    // another thread turning guard pages on now must wait for it.
+    public static delegate*<void> InGuardSetUp;
+
+    // Arena.GuardPages, on a thread waiting for another's setup to finish:
+    // each time round its wait.
+    public static delegate*<void> WaitingForSetUp;
+}
+#endif

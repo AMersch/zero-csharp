@@ -291,7 +291,11 @@ public partial struct Arena
     // Guard pages (ArenaGuard.cs). The GuardPages setter fills these in, so a
     // program that never turns them on links none of that file's code:
     // - s_guardMap returns that many bytes of new, zeroed pages (the size is
-    //   a multiple of s_guardPage), or null;
+    //   a multiple of s_guardPage), or null. Set once and never cleared:
+    //   arenas made with guard pages keep using it after they're turned off;
+    // - GuardSetUp.s_new (ArenaGuard.cs): whether new arenas get guard pages
+    //   (GuardPages). Written last and read with Volatile, so a thread that
+    //   sees it set sees the rest set up too;
     // - s_guardRetire takes the pages in [from, to) away for good: any later
     //   access stops the program, and the addresses are never handed out
     //   again. `what` says who freed them (the Freed* constants).
@@ -393,8 +397,9 @@ public partial struct Arena
         State* state;
         unsafe
         {
-            // SAFETY: s_guardMap, when set, is ArenaGuard.cs's MapPages.
-            guard = sizeof(nuint) == 8 && s_guardMap != null;
+            // SAFETY: s_guardMap is ArenaGuard.cs's MapPages once
+            // GuardSetUp.s_new is set.
+            guard = sizeof(nuint) == 8 && Volatile.Read(ref GuardSetUp.s_new) != 0;
             state = guard ? (State*)s_guardMap(GuardPageUp((nuint)sizeof(State))) : (State*)malloc((nuint)sizeof(State));
         }
         if (state == null)

@@ -3601,14 +3601,14 @@ test_statics_filled_on_first_use() {
 
 # ZERO027: an interrupt handler (Board.StartTicks here), or a method marked
 # [NoAlloc] or [NoLock], that allocates or may wait for a lock, directly or
-# through lib/ (the package's no-alloc/*.txt), in programs for the Pico 2
-# and the host, and in a library built for the host. Each fixture line
+# through lib/ (the package's no-alloc/*.txt), in programs for the Pico 2,
+# the host and Windows, and in a library built for the host. Each fixture line
 # marked "// warns" warns, and nothing else. Only the IL (ZeroBuildsNative=false): the check runs
 # after CoreCompile, and the pico2 link needs Docker on a Mac.
 test_handlers_that_allocate() {
     local name="handlers that allocate or wait" fixture file dir want got
     can_build "$name" || return
-    for fixture in cshandlers:Program.cs cshandlershost:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
+    for fixture in cshandlers:Program.cs cshandlershost:Program.cs cshandlerswin:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
         file=${fixture#*:}
         dir=$(fixture "${fixture%%:*}")
         want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
@@ -3637,6 +3637,18 @@ test_handlers_that_allocate() {
     # the microcontrollers' summary.
     if ! run_in "$WORK/cshandlershost" cshandlershost-pico2 build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2; then fail "$name" "the Pico 2 build of cshandlershost failed"; return; fi
     if ! grep -q 'warning ZERO027: Program.Locks' "$LOG"; then fail "$name" "the Pico 2 build after the host's wasn't checked"; return; fi
+    # A clean check leaves a stamp, so the next build skips it; one stamp
+    # per target, or the host's would keep the Pico 2 build from being
+    # checked at all. (The Pico 2 build's IncrementalClean then removes the
+    # host's: a host build after it checks again.)
+    dir=$(fixture cshandlersclean)
+    if ! run_in "$dir" cshandlersclean build -p:ZeroBuildsNative=false; then fail "$name" "the host build of cshandlersclean failed"; return; fi
+    if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "cshandlersclean warned: $(grep -m1 'warning ZERO027' "$LOG")"; return; fi
+    local stamps
+    stamps=$(find "$dir/obj" -name 'zero-handlers-check.*stamp' | wc -l | tr -d ' ')
+    if [ "$stamps" != 1 ]; then fail "$name" "the clean host build left $stamps stamps, not 1"; return; fi
+    if ! run_in "$dir" cshandlersclean-pico2 build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2; then fail "$name" "the Pico 2 build of cshandlersclean failed"; return; fi
+    if [ -z "$(find "$dir/obj" -name 'zero-handlers-check.pico2.stamp')" ]; then fail "$name" "the clean Pico 2 build after the host's wasn't checked (no stamp of its own)"; return; fi
     # ZeroHandlersCheck=false turns it off.
     if ! run_in "$WORK/cshandlers" cshandlers-off build -p:ZeroBuildsNative=false -p:ZeroHandlersCheck=false --no-incremental; then fail "$name" "the build with ZeroHandlersCheck=false failed"; return; fi
     if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "ZeroHandlersCheck=false still warned"; return; fi

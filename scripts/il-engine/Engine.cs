@@ -632,10 +632,22 @@ sealed partial class Module
             else if (i.Op is 0x2A or 0x7A or 0xDC or 0xFE1A)
                 starts.Add(i.Next);
         }
+        // Not a throw inside a try that has a catch (caught: the try ranges,
+        // end exclusive): the method may catch it and go on, so what runs
+        // before it isn't on the way out.
+        bool Caught(int offset)
+        {
+            if (caught is null)
+                return false;
+            foreach (var (start, end) in caught)
+                if (offset >= start && offset < end)
+                    return true;
+            return false;
+        }
         var on = new bool[il.Length];
         for (int n = 0; n < il.Length; n++)
         {
-            if (!endsInThrow(n))
+            if (!endsInThrow(n) || Caught(il[n].Offset))
                 continue;
             for (int k = n; k >= 0 && !on[k]; k--)
             {
@@ -650,9 +662,11 @@ sealed partial class Module
         // throws. Not one that returns, leaves a finally or loops back
         // forever. Only a throw or rethrow starts it, not a call that never
         // returns: a method with no ret may be an endless loop, and the
-        // code before it runs every time. And not inside a try that has a
-        // catch (caught: the try ranges, end exclusive): the method may
-        // catch the throw and go on.
+        // code before it runs every time; so not a block with such a call
+        // before its throw either (`Spin(); throw ...`). And not inside a
+        // try that has a catch: the method may catch the throw and go on,
+        // so such a block starts nothing either, or a block before the try
+        // that only leads into it would count as a throw's.
         var blocks = new List<(int First, int Last)>();
         for (int n = 0; n < il.Length; n++)
             if (n == 0 || starts.Contains(il[n].Offset))
@@ -662,9 +676,6 @@ sealed partial class Module
         var blockAt = new Dictionary<int, int>(blocks.Count);
         for (int b = 0; b < blocks.Count; b++)
             blockAt[il[blocks[b].First].Offset] = b;
-        var thrown = new bool[blocks.Count];
-        for (int b = 0; b < blocks.Count; b++)
-            thrown[b] = il[blocks[b].Last].Op is 0x7A or 0xFE1A;
         bool InCatchingTry(int b)
         {
             if (caught is null)
@@ -673,6 +684,21 @@ sealed partial class Module
                 if (il[blocks[b].First].Offset < end && il[blocks[b].Last].Offset >= start)
                     return true;
             return false;
+        }
+        // A call in the block that never returns, which may loop forever.
+        bool Stops(int b)
+        {
+            for (int k = blocks[b].First; k <= blocks[b].Last; k++)
+                if (il[k].Op is not (0x7A or 0xFE1A) && endsInThrow(k))
+                    return true;
+            return false;
+        }
+        var thrown = new bool[blocks.Count];
+        var excluded = new bool[blocks.Count];
+        for (int b = 0; b < blocks.Count; b++)
+        {
+            excluded[b] = InCatchingTry(b) || Stops(b);
+            thrown[b] = !excluded[b] && il[blocks[b].Last].Op is 0x7A or 0xFE1A;
         }
         List<int> Successors(int b)
         {
@@ -709,7 +735,7 @@ sealed partial class Module
             changed = false;
             for (int b = 0; b < blocks.Count; b++)
             {
-                if (thrown[b] || InCatchingTry(b))
+                if (thrown[b] || excluded[b])
                     continue;
                 List<int> next = Successors(b);
                 if (next is null || next.Count == 0 || !next.All(t => thrown[t]))

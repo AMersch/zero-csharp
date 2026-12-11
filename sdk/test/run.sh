@@ -3643,6 +3643,30 @@ test_handlers_that_allocate() {
     pass "$name"
 }
 
+# ZERO028: an arena, ArenaList or Dict shared between threads, in C# and F#
+# (scripts/thread-capture's rules, run by zero-bitcode thread-capture): each
+# line marked "// warns" warns, at that line, and no other; one through a
+# helper of the program's and one through lib/'s StrDict, whose code the
+# check follows. ZeroThreadCaptureCheck=false turns it off.
+test_threads_shared() {
+    local name="arenas and collections shared between threads" fixture file dir want got
+    can_build "$name" || return
+    for fixture in cssharedthreads:Program.cs fssharedthreads:Program.fs; do
+        file=${fixture#*:}
+        dir=$(fixture "${fixture%%:*}")
+        want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
+        if ! run_in "$dir" "${fixture%%:*}" build -p:ZeroBuildsNative=false; then fail "$name" "dotnet build of ${fixture%%:*} failed: $(grep -m1 'error' "$LOG")"; return; fi
+        got=$(tr -d '\r' < "$LOG" | sed -n "s/.*${file//./\\.}(\([0-9]*\),[0-9]*): warning ZERO028.*/\1/p" | sort -un | tr '\n' ' ')
+        if [ "$got" != "$want" ]; then fail "$name" "${fixture%%:*} warned for lines $got, not $want: $(grep -m3 'warning ZERO028' "$LOG")"; return; fi
+    done
+    if ! grep -q 'warning ZERO028: Program.AddsThroughStrDict the body given to Parallel.For changes state (StrDict`1::Set -> ' "$WORK/cssharedthreads.log"; then
+        fail "$name" "a change through lib/'s StrDict isn't followed: $(grep -m1 'AddsThroughStrDict' "$WORK/cssharedthreads.log")"; return
+    fi
+    if ! run_in "$WORK/cssharedthreads" cssharedthreads-off build -p:ZeroBuildsNative=false -p:ZeroThreadCaptureCheck=false --no-incremental; then fail "$name" "the build with ZeroThreadCaptureCheck=false failed"; return; fi
+    if grep -q 'warning ZERO028' "$LOG"; then fail "$name" "ZeroThreadCaptureCheck=false still warned"; return; fi
+    pass "$name"
+}
+
 # ZERO007 across libraries: a C# zero library's own `unsafe` method, and an
 # F# library's [<RequiresUnsafe>] function, are unsafe to call from F#; an F#
 # library's function with [<Safety>] is not, and the library itself builds
@@ -3954,7 +3978,7 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(host_packages payload_complete handlers_that_allocate hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
     native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
     bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates

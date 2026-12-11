@@ -787,6 +787,10 @@ public static class Program
 
     static void SignalHandlersFull()
     {
+        // Constant false on the one-thread builds (-d WASM: microcontrollers,
+        // WebAssembly, DOS, the C64), so 64 threads cost them no flash.
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsAndroid())
+            return;
         unsafe
         {
             // SAFETY: a whole struct sigaction, in this system's layout, with

@@ -611,7 +611,8 @@ test_web_tutorial() {
     for f in Kanban.wasm zero-dom.js index.html kanban.js board.js; do
         if [ ! -s "$out/$f" ]; then fail "$name" "no $f in $out"; return; fi
     done
-    if ! grep -q "serve .*wasm/" "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
+    # wasm\ on Windows: the folder ends in the system's separator.
+    if ! grep -qE 'serve .*wasm[/\\]' "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
     # Prerendered: the starting board is in the page.
     if ! grep -q 'shadowrootmode="open"' "$out/index.html" || ! grep -q '>Ship it</span>' "$out/index.html"; then
         fail "$name" "the page wasn't prerendered"; return

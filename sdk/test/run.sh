@@ -3337,12 +3337,14 @@ test_fsharp_generated_shapes() {
         fi
     done
     # A second build with nothing changed writes nothing: fsc has no reason to run.
-    local stamp
-    stamp=$(stat -f %m "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs" 2>/dev/null || stat -c %Y "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs")
+    # GNU stat first: its -f is file-system status, which prints free-block
+    # counts that change between builds; BSD stat refuses -c and prints nothing.
+    local gen="$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs" stamp
+    stamp=$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")
     if [ -z "$stamp" ]; then fail "$name" "no obj/Debug/$TFM/zero-shapes/Shapes.g.fs"; return; fi
     sleep 1
     if ! run_in "$dir" fsshapesgen-again build -p:Optimize=false; then fail "$name" "the second build failed"; return; fi
-    if [ "$stamp" != "$(stat -f %m "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs" 2>/dev/null || stat -c %Y "$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs")" ]; then
+    if [ "$stamp" != "$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")" ]; then
         fail "$name" "a build with nothing changed wrote Shapes.g.fs again"; return
     fi
     # A shape used in the file that declares its type: F# reads files in

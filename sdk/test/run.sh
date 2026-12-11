@@ -556,8 +556,10 @@ test_wasm_target() {
     if [ ! -s "$wasm" ]; then fail "$name" "no $wasm"; return; fi
     if [ "$(head -c 4 "$wasm" | od -An -tx1 | tr -d ' \n')" != 0061736d ]; then fail "$name" "native.wasm isn't a WebAssembly module"; return; fi
     # A second build has nothing to do.
+    # The module not written again is the signal, not the log's wording.
+    touch "$WORK/wasm.stamp"
     if ! run_in "$dir" wasm-again build -p:ZeroTarget=wasm -v:n; then fail "$name" "the second build failed"; return; fi
-    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
+    if [ "$wasm" -nt "$WORK/wasm.stamp" ]; then fail "$name" "the second build compiled again"; return; fi
     if ! run_in "$dir" wasm-run run -p:ZeroTarget=wasm; then fail "$name" "dotnet run failed"; return; fi
     if ! grep -qx "hi" "$LOG"; then fail "$name" "dotnet run didn't print hi"; return; fi
     page=$(fixture wasmpage)
@@ -570,8 +572,9 @@ test_wasm_target() {
     if [ ! -s "$out/index.html" ] || [ ! -s "$out/js/page.js" ] || [ ! -s "$out/extra.css" ]; then fail "$name" "the page wasn't copied next to the module"; return; fi
     # A changed page is copied again, though the module is up to date.
     echo '<p>changed</p>' >> "$page/wwwroot/index.html"
+    touch "$WORK/wasmpage.stamp"
     if ! run_in "$page" wasm-page-again build -v:n; then fail "$name" "the page module's second build failed"; return; fi
-    if grep -q "wasm-bitcode" "$LOG"; then fail "$name" "a changed page compiled the module again"; return; fi
+    if [ "$wasm" -nt "$WORK/wasmpage.stamp" ]; then fail "$name" "a changed page compiled the module again"; return; fi
     if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
     if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
     if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
@@ -608,7 +611,8 @@ test_web_tutorial() {
     for f in Kanban.wasm zero-dom.js index.html kanban.js board.js; do
         if [ ! -s "$out/$f" ]; then fail "$name" "no $f in $out"; return; fi
     done
-    if ! grep -q "serve .*wasm/" "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
+    # wasm\ on Windows: the folder ends in the system's separator.
+    if ! grep -qE 'serve .*wasm[/\\]' "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
     # Prerendered: the starting board is in the page.
     if ! grep -q 'shadowrootmode="open"' "$out/index.html" || ! grep -q '>Ship it</span>' "$out/index.html"; then
         fail "$name" "the page wasn't prerendered"; return

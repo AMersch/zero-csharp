@@ -279,10 +279,10 @@ public static class Program
         Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
             && !(circle is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
         // ICollection<T> isn't variant, though the compiler marks it so for
-        // arrays: an iterator (an IEnumerable<string>) simply isn't one, and
-        // List<T>'s constructor, which asks, copies it item by item.
-        Check("a sequence that isn't an ICollection<T>", !(Opaque(Letters()) is ICollection<string>)
-            && new List<string>(Letters()).Count == 2);
+        // arrays: an iterator (an IEnumerable<string>) simply isn't one. This
+        // is what List<T>'s constructor asks, which then copies item by item
+        // (not done here: List<T> would grow this sample 15 KB on the R4).
+        Check("a sequence that isn't an ICollection<T>", !(Opaque(Letters()) is ICollection<string>));
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });

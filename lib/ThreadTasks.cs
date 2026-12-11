@@ -22,10 +22,15 @@
 // - it may touch only what nothing else touches meanwhile, or use
 //   Interlocked: not this thread's tasks, channels, semaphores or fibers,
 //   nor lib's collections or arenas if they're shared;
+// - on another thread, it has at least an 8 MB stack, as the main thread
+//   has on Linux and macOS (lib/Threads.cs); where the call runs here (no
+//   threads), it has this fiber's;
 // - objects it makes with new are fine (zerocore's allocator is
 //   thread-safe), and so is returning them;
 // - static constructors aren't thread-safe: touch a type's statics first.
 // A token is looked at when the call is made: a running call isn't stopped.
+// A throw in the call faults the task (awaiting it throws that again), as
+// in .NET's Task.Run.
 //
 // Where there are no threads (DOS, UEFI, microcontrollers), the call runs at
 // once, on this thread, and its task is done when RunOnThread returns.
@@ -79,28 +84,50 @@ namespace System.Threading.Tasks
     {
         void Run();
         void Done();
+        Delegate Callee { get; } // what Run calls (Arena's checks)
     }
 
-    // The worker writes only _value; the task's own state is set in Done.
+    // The worker writes only _value and _thrown; the task's own state is set
+    // in Done. A throw faults the task, as one in .NET's Task.Run does: the
+    // call runs as a Catch.Run, on whichever thread runs it.
     sealed class ThreadCall<TResult>(Func<TResult> function) : Task<TResult>, IThreadWork
     {
+        [ScopeSafe("the result of the function the program passed to RunOnThread, kept only until the awaiting caller takes it as the task's result", nameof(Run))]
         TResult _value = default!;
+        [ScopeSafe("Catch.Run makes the exception on the worker thread, which never sets an object allocator, so it is calloc'd and never freed; with no worker pool, Run runs inside the RunOnThread call that made the task, so it lands in the same scope as the task", nameof(Run))]
+        Exception? _thrown;
 
-        public void Run() => _value = function();
+        public void Run() => _thrown = Catch.Run(function, out _value);
+
+        public Delegate Callee => function;
 
         public void Done()
         {
             TResult value = _value;
             _value = default!;
-            TrySetResult(value);
+            if (_thrown != null)
+                Fail(_thrown);
+            else
+                TrySetResult(value);
         }
     }
 
     sealed class ThreadAction(Action action) : Task, IThreadWork
     {
-        public void Run() => action();
+        [ScopeSafe("Catch.Run makes the exception on the worker thread, which never sets an object allocator, so it is calloc'd and never freed; with no worker pool, Run runs inside the RunOnThread call that made the task, so it lands in the same scope as the task", nameof(Run))]
+        Exception? _thrown;
 
-        public void Done() => Complete();
+        public void Run() => _thrown = Catch.Run(action);
+
+        public Delegate Callee => action;
+
+        public void Done()
+        {
+            if (_thrown != null)
+                Fail(_thrown);
+            else
+                Complete();
+        }
     }
 }
 
@@ -110,13 +137,12 @@ namespace System.Threading.Tasks
 // with a byte into the done pipe, which Fiber.Run polls (Fiber.IoWaiter).
 // One list per worker keeps every list single-taker, so the lock-free
 // lists need no more than a compare-and-swap.
-sealed class WorkerThreads : Fiber.IoWaiter
+sealed partial class WorkerThreads : Fiber.IoWaiter
 {
     [DllImport("libc")] static unsafe extern int pipe(int* fds);
     [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
     [DllImport("libc")] static unsafe extern int poll(void* fds, nuint count, int timeout);
-    [DllImport("libc")] static unsafe extern int pthread_create(nint* thread, void* attributes, delegate* unmanaged<void*, void*> start, void* argument);
     [DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
     [DllImport("libc")] static unsafe extern void free(void* memory);
 
@@ -126,6 +152,7 @@ sealed class WorkerThreads : Fiber.IoWaiter
     struct Job
     {
         public Job* Next;
+        public Job* OutNext, OutPrev; // the calling thread's list of jobs out (Arena's checks): its alone
         public Worker* Worker;
 #if ZERO_DOTNET
         nint _work; // real .NET: a GC handle, since the GC neither sees a reference in calloc'd memory nor updates it when the object moves
@@ -167,6 +194,7 @@ sealed class WorkerThreads : Fiber.IoWaiter
 #endif
     int _out;
     bool _waiting;
+    Job* _outFirst;                     // the jobs out, for Arena's checks
 
     WorkerThreads(Shared* shared, Worker** workers)
     {
@@ -251,7 +279,7 @@ sealed class WorkerThreads : Fiber.IoWaiter
             worker->WakeWrite = fds[1];
             worker->Shared = _shared;
             nint thread = 0;
-            if (pthread_create(&thread, null, &Work, worker) != 0)
+            if (NativeThread.Start(&thread, &Work, worker) != 0)
                 return null; // the pipe and worker are kept: rare, and small
             _workers[_count++] = worker;
             return worker;
@@ -285,6 +313,11 @@ sealed class WorkerThreads : Fiber.IoWaiter
                 Environment.FailFast("Task.RunOnThread: out of memory");
             job->Worker = chosen;
             job->Work = work;
+            job->OutNext = _outFirst;
+            if (_outFirst != null)
+                _outFirst->OutPrev = job;
+            _outFirst = job;
+            Arena.QueuedWork.s_threadCalls = &CallsInto;
             chosen->Busy++;
             Push(ref chosen->Queued, job);
             byte wake = 1;
@@ -323,6 +356,12 @@ sealed class WorkerThreads : Fiber.IoWaiter
                 Job* job = done;
                 done = job->Next;
                 IThreadWork work = job->Work;
+                if (job->OutPrev != null)
+                    job->OutPrev->OutNext = job->OutNext;
+                else
+                    _outFirst = job->OutNext;
+                if (job->OutNext != null)
+                    job->OutNext->OutPrev = job->OutPrev;
                 job->Worker->Busy--;
                 job->Work = null!;
                 free(job);
@@ -332,6 +371,29 @@ sealed class WorkerThreads : Fiber.IoWaiter
         }
         if (_out > 0 && !_waiting)
             Wait();
+    }
+
+    // Arena.QueuedWork.s_threadCalls: a call of this thread's, not finished,
+    // whose task, delegate or the delegate's target is in [start, end), memory about to be freed.
+    // (A lambda's closure is made with its delegate, so in the same scope.)
+    static string CallsInto(byte* start, byte* end)
+    {
+        WorkerThreads? pool = t_pool;
+        if (pool == null)
+            return null;
+        unsafe
+        {
+            // SAFETY: the list is this thread's; a job on it isn't freed yet.
+            for (Job* job = pool._outFirst; job != null; job = job->OutNext)
+            {
+                IThreadWork work = job->Work;
+                if (System.Runtime.CompilerServices.AsyncMethods.Inside(work, start, end)
+                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee, start, end)
+                    || System.Runtime.CompilerServices.AsyncMethods.Inside(work.Callee.Target, start, end))
+                    return "a Task.RunOnThread call";
+            }
+        }
+        return null;
     }
 
     // A worker thread: waits for jobs and runs them, for the program's life.

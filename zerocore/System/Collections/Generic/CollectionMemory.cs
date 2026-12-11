@@ -1,5 +1,5 @@
-// Where List<T>, Dictionary<TKey, TValue>, HashSet<T>, Queue<T> and Stack<T>
-// keep their items.
+// Where List<T>, Dictionary<TKey, TValue>, HashSet<T>, Queue<T>, Stack<T> and
+// BitArray keep their items.
 //
 // A collection notes, when it is made, where objects come from at that moment
 // (its home): the heap (calloc), or an arena while a scope sends objects
@@ -41,6 +41,11 @@ namespace System.Collections.Generic
 
         internal bool IsHeap => _allocate == null;
 
+        // For Arena.CopyOut (lib/ArenaCopy.cs), which copies a collection out
+        // of an arena: if that arena (its state's address) was the home, the
+        // copy's home is where objects go now, where the copy was made.
+        internal CollectionHome MovedFrom(nint arena) => (nint)_context == arena ? Here() : this;
+
         // Until Dispose, this thread's objects come from here.
         internal Scope Enter()
         {
@@ -73,8 +78,63 @@ namespace System.Collections.Generic
         }
     }
 
-    internal static class CollectionMemory
+    // A collection Arena.CopyOut tells, once the whole copy is done, that it
+    // is a copy of one in the arena given. Its home moves out of that arena,
+    // so the copy grows where it lives now and not in an arena about to be
+    // emptied (a home is two pointers that aren't object references, so the
+    // copy can't find it on its own). Dictionary and HashSet also hash their
+    // keys again: the copies are new objects, and an object's default hash
+    // is its address.
+    internal interface IHasCollectionHome
     {
+        void Copied(nint arena);
+    }
+
+    // For CollectionMemory.CallUnderMark: a call it can make, whatever the
+    // collection's type parameters are.
+    internal unsafe interface ICallUnderMark
+    {
+        void Call(void* state);
+    }
+
+    internal static unsafe class CollectionMemory
+    {
+        // Runs target.Call(state), and gives back what it threw, or null, for
+        // a collection that must put its state back before the throw goes on.
+        // A throw jumps straight to lib's Catch.Run, skipping finally blocks
+        // (Runtime/Catch.cs), so this runs it under a mark of its own, as
+        // Lazy does. In a program that never called Catch.Run a throw ends
+        // it, and the call is a plain one.
+        internal static Exception CallUnderMark(ICallUnderMark target, void* state)
+        {
+            if (System.Runtime.CatchFrames.s_throw == null)
+            {
+                target.Call(state);
+                return null;
+            }
+            MarkedCall call;
+            call.Target = target;
+            call.State = state;
+            System.Runtime.CatchFrame mark;
+            mark.Saved = null;
+            mark.Handles = null;
+            mark.Inner = true;
+            System.Runtime.CatchFrames.RunInner(&mark, &RunMarked, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            return mark.Exception;
+        }
+
+        private struct MarkedCall
+        {
+            public ICallUnderMark Target;
+            public void* State;
+        }
+
+        private static void RunMarked(void* argument)
+        {
+            ref MarkedCall call = ref System.Runtime.CompilerServices.Unsafe.AsRef<MarkedCall>(argument);
+            call.Target.Call(call.State);
+        }
+
         // A new array of length items, from home.
         internal static T[] NewArray<T>(int length, CollectionHome home)
         {
@@ -88,5 +148,6 @@ namespace System.Collections.Generic
             if (home.IsHeap)
                 System.Runtime.ObjectAllocator.FreeFromHeap(array);
         }
+
     }
 }

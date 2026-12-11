@@ -29,6 +29,7 @@
 #
 # With --win, builds 64-bit Windows programs (bin/win/*.exe), with bflat and
 # a clang that has the x86 target for the small C and assembly part.
+# With --win-arm64, the same for Windows on arm64 (bin/win-arm64/*.exe).
 #
 # With --uefi, builds UEFI programs (bin/uefi/*.efi), which the firmware
 # starts without an operating system, for BFLAT_ARCH (x64 or arm64).
@@ -51,18 +52,22 @@
 # (bin/android/*), with bflat and Android's C library from its layout, no NDK;
 # ./run.sh --android runs them on a phone or emulator, through adb.
 #
-# Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
+# Usage:  ./build.sh [--wasm | --dos | --c64 | --cx16 | --pico2 | --r4 | --riscv | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi] [Sample ...]
 #         ./build.sh --gpu-air [Sample ...]  the GPU build up to AIR, without a Mac (no program)     default: all samples
 #         ./build.sh --cuda-ptx [Sample ...] experimental: the kernels as PTX for NVIDIA GPUs, checked by ptxas
 #         ./build.sh --cuda [Sample ...]     experimental: Linux programs that run them through CUDA;
 #                                            not yet run on an NVIDIA GPU (see "CUDA (experimental)")
 #         ./build.sh --sdk-payload <dir>     what the ZeroCSharp.Sdk package carries (sdk/)
 #         ./build.sh --must-not-compile      check that tests/must-not-compile/*.cs are refused
+#         ./build.sh --c64-must-not-build    check that zero-bitcode refuses tests/c64-must-not-build/*.cs for the C64
 #         ./build.sh --il                    zerocore for each kind of target and lib/, as IL only
+#         ./build.sh --generate [Sample...]  only the source generators' code (bin/gen/<Sample>.g.cs)
 # Env:    BFLAT_DIR, BFLAT_FORK, BFLAT_ARCH, WASM_TOOLS, DOS_CLANG (see env.sh),
 #         BFLAT_EXTRA_FLAGS (see bflat_flags), KEEP_SYMBOLS (see LINK_FLAGS), ZERO_PREINIT_LOG (see preinit_log),
-#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG (see CSHARP_FLAGS),
+#         ZERO_STACK_CHECK, ZERO_C64_HEAP_MARGIN, ZERO_GUARD_PAGES, ZERO_GUARD_OVERRUNS, ZERO_FIBER_WATCHDOG, ZERO_TEST_HOOKS (see CSHARP_FLAGS),
+#         ZERO_GUARDS, ZERO_LEAK_REPORT, ZERO_ALLOCATION_REPORT (1: report never-freed heap allocations; see bflat_flags),
 #         PICO2_CLOCK (12 keeps a real Pico 2 at 12 MHz instead of 150; see env.sh)
+#         ARM_DEBUG (1: --pico2, --r4 and --riscv programs carry C# lines for a debugger)
 set -euo pipefail
 cd "$(dirname "$0")"
 source ./env.sh
@@ -77,10 +82,14 @@ SMALL_SAMPLES=(
     SmallBuilders
     SmallIntegers
     SmallDoubles
+    SmallVectors
     SmallObjects
+    SmallEquality
     SmallArena
     SmallNative
+    SmallNativeSource
     SmallLists
+    SmallOrdering
     SmallDicts
     SmallStrDicts
     SmallText
@@ -95,25 +104,35 @@ SMALL_SAMPLES=(
     SmallParsing
     SmallGuids
     SmallGuidParsing
+    SmallUtf8Parsing
     SmallKeys
     SmallFibers
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallExceptionTrace
+    SmallOutOfMemory
     SmallScratchBuffer
+    SmallFormatScope
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallLayouts
+    SmallUnaligned
+    SmallTypeShapes
 )
 ALL_SAMPLES=(
     Tiny
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts
     Core
+    Atomics
+    ModuleInitializers
     Platform
     Bits
     Tables
@@ -121,7 +140,10 @@ ALL_SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
+    ScratchCatches
     Network
+    NetworkRaces
     Processes
     Directories
     Dice
@@ -130,17 +152,23 @@ ALL_SAMPLES=(
     Simd
     Kernels
     Strings
+    StringFuzz
+    WebEncode
     QuizStep1
     QuizStep2
     QuizStep3
     Quiz
     Guards
+    BuildGuards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -152,10 +180,12 @@ ALL_SAMPLES=(
     Crypto
     CryptoErrors
     Certificates
+    NameConstraints
     Https
     CryptoRandom
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -163,23 +193,41 @@ ALL_SAMPLES=(
     Locales
     Sorting
     SortingRoot
+    Leaks
+    ExceptionTraceOff
     Keys
     Tensors
     TensorsAvx
     QueriesAvx
     Avx2Ops
+    Vectors
     TensorTypes
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
+    JsonSerialization
+    JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
+    KanbanRules
+    FirstPort
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 # Samples WebAssembly can't run: the fiber samples switch stacks, which a WebAssembly
-# program has no way to do, and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions with Catch.Run,
-# which jumps back up the stack, which it can't do either. Https needs sockets. SortingRoot
+# program has no way to do, and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions with Catch.Run,
+# which jumps back up the stack, which it can't do either. Https needs sockets. Leaks needs
+# the stack walk WebAssembly doesn't have. SortingRoot
 # needs a feature switch (bflat_flags) the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors Https SortingRoot "
+# Modules for web pages rather than WASI programs: see build_wasm. A program
+# in a folder of its own under web/ is one too.
+WEB_SAMPLES=" ZeroCounter "
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization Https SortingRoot Leaks Faults FirstPort "
 # Programs with kernels for the GPU (Metal): only --gpu builds them.
 GPU_SAMPLES=(Gpu)
 # Simd and Kernels benchmark SIMD instructions, which a 386 doesn't have.
@@ -189,27 +237,36 @@ DOS_SAMPLES=(
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts
     Core
+    Atomics
+    ModuleInitializers
     Bits
     Files
     Paths
     Streams
     Catches
+    Faults
+    ScratchCatches
     Dice
     Pipe
     Env
     Strings
+    StringFuzz
     QuizStep1
     QuizStep2
     QuizStep3
     Quiz
     Guards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -226,6 +283,7 @@ DOS_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -235,9 +293,19 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    Vectors
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
+    JsonSerialization
+    JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -263,8 +331,10 @@ C64_SAMPLES=(
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
 # by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
-# CX16Demo is for the X16 only (lib/CX16.cs: the
-# screen, sprites, sound, keyboard); it checks itself, at the key tests/input types.
+# CX16Demo, Mouse, ClockSeed, ScreenModes, BitmapDemo, BitmapShapes, TileDemo, VeraFxDemo, SoundDemo,
+# PcmDemo, ColumnsDemo, Jameson, Maze, MazeFx and MazePetscii are for the X16 only (lib/CX16.cs, and CX16.Bitmap, Tiles, Affine, Fm and Pcm
+# in it); each checks itself. Those that wait for a key (CX16Demo, Mouse, BitmapDemo, TileDemo,
+# VeraFxDemo) are given the one in tests/input.
 CX16_SAMPLES=(
     Tiny
     Minimal
@@ -308,6 +378,7 @@ CX16_SAMPLES=(
     BitmapShapes
     SoundDemo
     VeraFxDemo
+    ColumnsDemo
     Jameson
     Maze
     MazeFx
@@ -320,6 +391,7 @@ CX16_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallNativeSource
 )
 # A microcontroller has no SIMD to benchmark, and Vga is a PC game. Blink is
 # for microcontrollers only (lib/Board.cs: the LED, registers, a timer), and
@@ -327,9 +399,12 @@ CX16_SAMPLES=(
 # the Uno R4: it borrows 16 KB of RAM to point them at), Interrupts (the
 # NVIC, lib/Interrupts.cs), Shared (RingBuffer, CriticalSection), Spi (the
 # SPI driver on QEMU's PL022: Pico 2 only), PioAsm (the PIO assembler: Pico
-# 2 only), and Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
-# buses, second core, PIO, DMA and USB: Pico 2 only, and run only on the
-# chip: test.sh leaves them out). The Uno R4
+# 2 only), Pins, Buses, Cores, Pio and UsbConsole (the RP2350's pins,
+# buses, second core, PIO, DMA and USB, and Power for sleeping with the
+# clocks stopped: Pico 2 only, and run only on the chip: test.sh leaves
+# them out), and PicoHardware (the examples of
+# docs/how-to/platforms/use-pico2-hardware.md, also only on the chip), and Oled (an
+# SSD1306 screen on I2C, only on the chip). The Uno R4
 # has 32 KB of RAM, for the data, the stacks and the heap: these fit.
 ARM_SAMPLES=(
     Tiny
@@ -340,11 +415,13 @@ ARM_SAMPLES=(
     VirtualTest
     Casts
     Core
+    Atomics
     Bits
     Files
     Paths
     Streams
     Catches
+    ScratchCatches
     Dice
     Pipe
     Env
@@ -355,11 +432,14 @@ ARM_SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -373,6 +453,7 @@ ARM_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -381,13 +462,23 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    Vectors
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
+    JsonSerialization
+    JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers
     Interrupts
+    Ticks
     Pins
     Spi
     Buses
@@ -396,9 +487,13 @@ ARM_SAMPLES=(
     PioAsm
     Pio
     UsbConsole
+    PicoHardware
+    Oled
+    Power
 )
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
-# Scratch, Links and Unicode need more (Arena, for one, allocates a 16 KB
+# Scratch, Links, Unicode and Equality (SmallEquality is its part for small
+# machines) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
@@ -426,14 +521,18 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    Ticks
     Shared
 )
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
 # these: Blink checks Cortex-M's SysTick registers; Interrupts and Pins use
 # Arm's interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
 # Shared and Cores use the Cortex-M's interrupt masking (CriticalSection);
-# UsbConsole attaches its handler to the NVIC.
-NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole "
+# UsbConsole and PicoHardware attach handlers to the NVIC; Power's clock
+# changes are arm/rp2350.c's. Ticks needs a
+# timer, and QEMU's empty machine has none (riscv/runtime.c: the RISC-V ticks
+# are untested until they run on a board).
+NOT_RISCV=" Blink Interrupts Pins Spi Shared Cores UsbConsole PicoHardware Ticks Power "
 RISCV_SAMPLES=()
 for name in "${ARM_SAMPLES[@]}"; do
     [[ "$NOT_RISCV" == *" $name "* ]] || RISCV_SAMPLES+=("$name")
@@ -441,7 +540,7 @@ done
 # UEFI gets every sample but these, and Vga too (lib/Uefi.cs has what it uses
 # of lib/Dos.cs). Directories needs directories, which lib/ has only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network Processes Https "
+NOT_UEFI=" Directories Network NetworkRaces Processes Https Leaks Faults "
 UEFI_SAMPLES=(Vga)
 for name in "${ALL_SAMPLES[@]}"; do
     [[ "$NOT_UEFI" == *" $name "* ]] || UEFI_SAMPLES+=("$name")
@@ -464,6 +563,10 @@ CSHARP_FLAGS=(--langversion preview --compiler-feature updated-memory-safety-rul
 # from the start: a fiber (or an async method) that keeps its thread longer
 # without yielding stops the program (lib/Fibers.cs).
 [ -z "${ZERO_FIBER_WATCHDOG:-}" ] || CSHARP_FLAGS+=(-d ZERO_FIBER_WATCHDOG)
+# ZERO_TEST_HOOKS=1 builds lib/ with the hooks that samples/NetworkRaces.cs
+# uses to force one interleaving of two threads at a time (lib/TestHooks.cs).
+# Without it the hooks are not in lib/, and NetworkRaces only says so.
+[ -z "${ZERO_TEST_HOOKS:-}" ] || CSHARP_FLAGS+=(-d ZERO_TEST_HOOKS)
 
 # ZERO_STACK_CHECK=1 builds the C64's, DOS's and the microcontrollers'
 # runtimes to fill their stacks with a pattern before Main and see at exit how
@@ -524,6 +627,19 @@ LIB=bin/BflatLib.dll
 NATIVE_FLAGS=(--no-reflection -i libc -i libm.so.6)
 
 check_sample() {
+    # Web samples build only as modules for a page (--wasm). A program in a
+    # folder of its own under web/ (see sample_sources, sample_refs) builds
+    # natively too, to be checked there first; only build_native and
+    # build_wasm know its references.
+    if [ "${TARGET:-}" = wasm ] && [[ "$WEB_SAMPLES" == *" $1 "* ]]; then
+        return 0
+    fi
+    if [ -d "web/$1" ]; then
+        case "${TARGET:-native}" in
+            native|wasm) return 0 ;;
+            *) echo "web/$1 builds only natively or with --wasm" >&2; return 1 ;;
+        esac
+    fi
     case " ${ALL_SAMPLES[*]} " in
         *" $1 "*) ;;
         *) echo "Unknown sample: $1 (known: ${ALL_SAMPLES[*]})" >&2; return 1 ;;
@@ -534,8 +650,19 @@ bflat_flags() {
     # BFLAT_EXTRA_FLAGS: more flags for every sample, e.g. -O0 to test the
     # unoptimized code that the SDK's Debug builds make.
     echo ${BFLAT_EXTRA_FLAGS:-}
+    # ZERO_GUARDS=1: Arena.DebugChecks and Arena.GuardPages on from the first
+    # arena, as in the SDK's Debug builds (lib/Arena.cs, GuardsFromBuild).
+    [ -z "${ZERO_GUARDS:-}" ] || echo --feature Zero.DebugChecks=true --feature Zero.GuardPages=true
+    # ZERO_LEAK_REPORT=1: when Main returns, what it left behind more than
+    # once from the same place (zerocore's LeakReport), as in the SDK's
+    # Debug builds. Leaks always has it.
+    { [ -n "${ZERO_LEAK_REPORT:-}" ] || [ "$1" = Leaks ]; } && echo --feature Zero.LeakReport=true
+    [ "${ZERO_ALLOCATION_REPORT:-}" != 1 ] || echo --feature Zero.Diagnostics.AllocationReport=true
     case "$1" in
-        Tiny) echo -Os ;;
+        # The smallest program: no trace when it fails (Environment.FailFast).
+        Tiny) echo -Os --feature Zero.Diagnostics.CrashTrace=false ;;
+        # SmallExceptionTrace with tracing off: no buffer, StackTrace null.
+        ExceptionTraceOff) echo --feature Zero.Diagnostics.CrashTrace=false ;;
         # Sorting without the ideograph orders (zerocore's Switches).
         SortingRoot) echo --feature Zero.Globalization.IdeographOrders=false ;;
         # Zero mode has no runtime CPU detection, so SIMD extensions must be part of
@@ -563,18 +690,89 @@ fi
 # Linux programs are built as releases: without debug information and with no
 # symbol table (the linker drops it, so this works whatever the architecture),
 # and not position-independent, which leaves out the relocations ASLR needs.
-# Together that is 55 to 70% of a program. KEEP_SYMBOLS=1 keeps all three,
-# for gdb or perf.
+# Together that is 55 to 70% of a program. They also leave out the section
+# headers (about 2.5 KB: the table and the sections' names, which only tools
+# that take a program apart read; trim_elf cuts what lld leaves in their
+# place). KEEP_SYMBOLS=1 keeps all of it, for gdb or perf.
 if [ -z "${KEEP_SYMBOLS:-}" ]; then
-    LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all)
+    LINK_FLAGS+=(--no-debug-info --no-pie --ldflags --strip-all --ldflags "-z nosectionheader")
 fi
 
+# unwind_flags SAMPLE: a sample built without either diagnostic trace leaves out the
+# unwind tables too, 15 to 20% of a program: nothing else reads them
+# (sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld says why). On arm64 the traces
+# follow frame records instead (arm64.S's ZeroBacktrace), so every sample
+# leaves them out.
+unwind_flags() {
+    local flags=" $(bflat_flags "$1" | tr '\n' ' ') "
+    if [ -z "${KEEP_SYMBOLS:-}" ] && { [ "$BFLAT_ARCH" = arm64 ] || { [[ "$flags" == *" Zero.Diagnostics.CrashTrace=false "* ]] && [[ "$flags" != *" Zero.Diagnostics.AllocationReport=true "* ]]; }; }; then
+        echo --ldflags -T --ldflags sdk/ZeroCSharp.Sdk/Sdk/no-unwind-tables.ld
+    fi
+}
+
+# trim_elf FILE: cuts a 64-bit ELF program after the end of its last segment.
+# lld's -z nosectionheader leaves the space where the section headers would
+# have been, as zeros; nothing that runs the program reads past the segments.
+# Refuses a program that still has section headers, which this would cut.
+trim_elf() {
+    local file=$1 phoff phentsize phnum shoff i at offset size end=0
+    if [ "$(od -An -c -N 6 "$file" | tr -d ' ')" != '177ELF002001' ]; then
+        echo "Error: $file isn't a 64-bit little-endian ELF program" >&2
+        return 1
+    fi
+    read -r phoff < <(od -An -t u8 -j 32 -N 8 "$file")
+    read -r shoff < <(od -An -t u8 -j 40 -N 8 "$file")
+    read -r phentsize phnum < <(od -An -t u2 -j 54 -N 4 "$file")
+    if [ "$shoff" != 0 ]; then
+        echo "Error: $file still has section headers" >&2
+        return 1
+    fi
+    for ((i = 0; i < phnum; i++)); do
+        at=$((phoff + i * phentsize))
+        read -r offset < <(od -An -t u8 -j $((at + 8)) -N 8 "$file")
+        read -r size < <(od -An -t u8 -j $((at + 32)) -N 8 "$file")
+        if ((offset + size > end)); then end=$((offset + size)); fi
+    done
+    if ((end > $(wc -c < "$file"))); then
+        echo "Error: a segment of $file runs past the end of the file" >&2
+        return 1
+    fi
+    truncate -s "$end" "$file"
+}
+
+# $1: a program to link. The flags that make the linker write its map next to
+# it, in sym/<name>.map (bin/sym/Guards.map): every symbol's address, which
+# zero-bitcode name-trace names the methods in the trace a failing program
+# prints with (Environment.FailFast), though the program has no symbols.
+link_map() {
+    mkdir -p "$(dirname "$1")/sym"
+    echo --ldflags "-Map=$(dirname "$1")/sym/$(basename "$1").map"
+}
+
 # The sources of a sample: samples/<name>.cs, plus anything generated for it;
-# TensorsAvx and QueriesAvx are samples/Tensors.cs and samples/Queries.cs
-# again, built with other flags.
+# TensorsAvx, QueriesAvx and ExceptionTraceOff are samples/Tensors.cs,
+# samples/Queries.cs and samples/SmallExceptionTrace.cs again, built with
+# other flags.
 # Llama compiles its model and tokenizer in as byte literals, generated from
 # models/ into bin/gen/Stories260K.cs (scripts/llama-model-cs.sh).
+# A program's references beyond lib/: for one in web/<Name>/, the assemblies
+# its build put in bin/web/<Name>/ (F# it calls, with the FSharp.Core it was
+# compiled against, put there by the page's own build script).
+sample_refs() {
+    local ref
+    for ref in bin/web/"$1"/*.dll; do
+        [ -f "$ref" ] && echo "-r $ref"
+    done
+    return 0
+}
+
 sample_sources() {
+    # A web sample with a folder of its own (web/<Name>/): its C# files, and
+    # the assemblies in bin/web/<Name>/ (sample_refs).
+    if [ -d "web/$1" ]; then
+        echo web/"$1"/*.cs
+        return
+    fi
     if [ "$1" = TensorsAvx ]; then
         echo samples/Tensors.cs
         return
@@ -583,11 +781,85 @@ sample_sources() {
         echo samples/Queries.cs
         return
     fi
+    # The Kanban page's rules and HTML (web/Kanban), tested natively.
+    if [ "$1" = KanbanRules ]; then
+        echo samples/KanbanRules.cs web/Kanban/KanbanBoard.cs web/Kanban/KanbanHtml.cs
+        return
+    fi
+    # A page's prerender (web/<Name>/prerender/, built and run by build_wasm):
+    # its C#, and the page's C# files that export nothing to the page.
+    if [[ "$1" == *Prerender ]] && [ -d "web/${1%Prerender}/prerender" ]; then
+        echo web/"${1%Prerender}"/prerender/*.cs
+        grep -L UnmanagedCallersOnly web/"${1%Prerender}"/*.cs
+        return
+    fi
+    if [ "$1" = ExceptionTraceOff ]; then
+        echo samples/SmallExceptionTrace.cs
+        return
+    fi
     echo "samples/$1.cs"
+    # A [JsonSerializable] context's or an XmlSerializer's code, from generate_sources.
+    if needs_generators "samples/$1.cs"; then
+        echo "bin/gen/$1.g.cs"
+    fi
     if [ "$1" = Llama ]; then
         scripts/llama-model-cs.sh bin/gen/Stories260K.cs
         echo bin/gen/Stories260K.cs
     fi
+}
+
+# A sample's own C and assembly, as an SDK project's ZeroNativeSource items
+# (docs/how-to/libraries/write-c-and-assembly.md): samples/native/<Sample>/, a file for
+# each processor, named *-6502.s (the C64 and the X16) or *-arm.S (the
+# Cortex-M boards), .c, .s or .S. The builds that compile one turn on the
+# sample's feature switch; the others run its C#.
+native_feature() {
+    case "$1" in
+        SmallNativeSource) echo Samples.Bytes.NativeSum ;;
+    esac
+}
+
+# $1: processor (6502, arm); $2: sample. The sample's files for it.
+native_sources() {
+    local file
+    for file in "samples/native/$2/"*"-$1".*; do
+        case "$file" in
+            *.c | *.s | *.S) echo "$file" ;;
+        esac
+    done
+}
+
+# $1: processor; $2: sample. The ILC flag that turns the sample's switch on,
+# when it has files for the processor.
+native_ilc_flags() {
+    local feature
+    feature=$(native_feature "$2")
+    if [ -n "$feature" ] && [ -n "$(native_sources "$1" "$2")" ]; then
+        echo "--feature:$feature=true"
+    fi
+}
+
+# $1: llvm-nm; $2: the linked program; the rest: its native files. Every
+# function they define (.globl) must be in the program: if the switch didn't
+# turn on, nothing calls them, the linker drops them, and the program passes
+# its test with the C#, which isn't what it is there to test.
+check_native_linked() {
+    local nm=$1 program=$2 file symbol symbols
+    shift 2
+    # The names the program defines, one per line, read once: piping llvm-nm
+    # into grep -q, which stops at a match, would end llvm-nm with SIGPIPE,
+    # which pipefail counts as the check failing. Whole names, compared as
+    # text: a name may hold . or $, and cell.zn_x (the import's cell) is not
+    # zn_x.
+    symbols=$("$nm" --defined-only "$program" | awk '{ print $NF }')
+    for file in "$@"; do
+        for symbol in $(sed -n 's/^[[:space:]]*\.globl[[:space:]]\{1,\}\([A-Za-z_.$][A-Za-z0-9_.$]*\).*/\1/p' "$file"); do
+            if ! grep -qxF -- "$symbol" <<< "$symbols"; then
+                echo "Error: $program has no $symbol from $file: nothing calls it. Does the sample's [FeatureSwitchDefinition] name $(native_feature "$(basename "$(dirname "$file")")") (native_feature)?" >&2
+                exit 1
+            fi
+        done
+    done
 }
 
 check_bflat() {
@@ -682,14 +954,16 @@ build_native() {
         echo "[bflat] $name -> bin/$name"
         if [ -n "${ZERO_PREINIT_LOG:-}" ]; then
             # shellcheck disable=SC2046
-            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name" --verbose 2>&1 \
-                | preinit_log "$name"
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
+                $(link_map "bin/$name") -o "bin/$name" --verbose 2>&1 | preinit_log "$name"
         else
             # shellcheck disable=SC2046
-            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
-                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" -o "bin/$name"
+            "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" $(sample_refs "$name") -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
+                "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" $(unwind_flags "$name") \
+                $(link_map "bin/$name") -o "bin/$name"
         fi
+        if [ -z "${KEEP_SYMBOLS:-}" ]; then trim_elf "bin/$name"; fi
     done
 }
 
@@ -715,7 +989,8 @@ compile_bitcode() {
     rm -rf "$obj"
     mkdir -p "$obj"
 
-    "$BFLAT_DIR/bflat" build-il $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
+    # BITCODE_SOURCES: a program's files instead of the sample's.
+    "$BFLAT_DIR/bflat" build-il ${BITCODE_SOURCES:-$(sample_sources "$name")} "${LIB_REFS[@]}" -r "$CORE" -O --stdlib:none "${CSHARP_FLAGS[@]}" -o "$obj/$name.dll"
 
     # --directpinvoke binds [DllImport("libc")] and ("libm.so.6") at link time,
     # to the target's C library.
@@ -749,11 +1024,38 @@ build_wasm() {
     for name in "$@"; do
         echo "[wasm]  $name -> bin/wasm/$name.wasm"
         obj=bin/wasm/obj/$name
-        compile_bitcode "$name" "$obj" "$WASM_CORE"
+        # A module for a web page (web/zero-dom.js): its [UnmanagedCallersOnly]
+        # methods are compiled and exported for the page to call (ILC writes
+        # their names to exports.txt), and it is a WASI reactor
+        # (web/reactor.c), which stays loaded after Main returns.
+        local web=() entries=() saved_refs=("${LIB_REFS[@]}")
+        if [[ "$WEB_SAMPLES" == *" $name "* ]] || [ -d "web/$name" ]; then
+            entries=("--generateunmanagedentrypoints:$name" "--exportsfile:$obj/exports.txt" --export-unmanaged-entrypoints)
+            web=(-mexec-model=reactor web/reactor.c)
+        fi
+        # shellcheck disable=SC2207
+        LIB_REFS+=($(sample_refs "$name"))
+        compile_bitcode "$name" "$obj" "$WASM_CORE" -O "${entries[@]}"
+        LIB_REFS=("${saved_refs[@]}")
+        # The entry points the page calls, as ILC compiled them from the
+        # [UnmanagedCallersOnly(EntryPoint = ...)] attributes: one name a line.
+        if [ ${#entries[@]} -gt 0 ]; then
+            local export
+            while read -r export; do
+                [ -n "$export" ] && web+=("-Wl,--export=$export")
+            done < "$obj/exports.txt"
+        fi
 
+        # A larger unroll budget than -O2's 150: the null check on every ref
+        # into an array (#407) makes a loop look bigger than it is, so a loop
+        # over an [InlineArray(5)] stayed a loop. Unrolled, n-body in wasmtime
+        # runs 1.91 s instead of 2.40 s (Rust: 1.75 s), and the samples grow
+        # 2% in all (2000: 1.86 s, 4.6%; -O3's 300 changes nothing). Only
+        # here: the other bitcode targets favor size.
         for bc in "$obj/$name".*.bc; do
             "$WASI_SDK/bin/clang" "$bc" -c -o "${bc%.bc}.o" -target wasm32-unknown-wasip2 -O2 \
-                -mllvm -combiner-global-alias-analysis=false -mllvm -disable-lsr
+                -mllvm -combiner-global-alias-analysis=false -mllvm -disable-lsr \
+                -mllvm -unroll-threshold=500
         done
         cp "$obj/$name.bc" "$obj/$name.data.o"
 
@@ -763,9 +1065,26 @@ build_wasm() {
         # --fatal-warnings: if wasm/runtime.c's signature for a function no longer
         # matches what NativeAOT-LLVM's code calls, wasm-ld only warns and links a
         # trap; this makes it a build error instead.
-        "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c -lm -o "bin/wasm/$name.wasm" \
+        "$WASI_SDK/bin/clang" -target wasm32-wasip1 -Os "$obj"/*.o bin/wasm/simd.o wasm/runtime.c "${web[@]}" -lm -o "bin/wasm/$name.wasm" \
             -Wl,--no-stack-first -Wl,--global-base=1024 -Wl,-z,stack-size=1048576 \
             -Wl,--strip-all -Wl,--gc-sections -Wl,--fatal-warnings
+        # A page with a folder of its own and a page in it (web/<Name>/wwwroot/):
+        # the module, web/zero-dom.js and the page together in
+        # bin/wasm/<Name>/, as the SDK's build leaves them, ready to serve.
+        if [ -d "web/$name/wwwroot" ]; then
+            local page=bin/wasm/$name
+            rm -rf "$page"
+            mkdir -p "$page"
+            cp "bin/wasm/$name.wasm" web/zero-dom.js "$page/"
+            cp -R "web/$name/wwwroot/." "$page/"
+            # A prerender (web/<Name>/prerender/): a native program, built
+            # for this machine and run, that writes the page with its first
+            # state already in it.
+            if [ -d "web/$name/prerender" ]; then
+                build_native "${name}Prerender"
+                "bin/${name}Prerender" "web/$name/wwwroot" "$page"
+            fi
+        fi
     done
 }
 
@@ -786,7 +1105,7 @@ build_wasm() {
 #                       library and zerocore's native half
 
 # zero-bitcode (sdk/ZeroCSharp.Bitcode): turns NativeAOT-LLVM's output into
-# sources for DOS and the C64. A .NET program, built here on first use; it runs
+# sources for DOS and the C64 and names crash traces. A .NET program; it runs
 # on the host, not in the build container.
 build_bitcode_tool() {
     if ! command -v dotnet >/dev/null 2>&1; then
@@ -800,8 +1119,45 @@ build_bitcode_tool() {
     fi
 }
 
+build_trace_tool() {
+    if ! (build_bitcode_tool); then
+        rm -rf bin/tools/zero-bitcode
+        echo "Warning: crash traces will not be named without zero-bitcode." >&2
+    fi
+}
+
 zero_bitcode() {
     dotnet bin/tools/zero-bitcode/zero-bitcode.dll "$@"
+}
+
+# The source generators of the SDK (sdk/ZeroCSharp.Json, for [JsonSerializable]
+# contexts; sdk/ZeroCSharp.Xml, for `new XmlSerializer(typeof(T))`;
+# sdk/ZeroCSharp.Shapes, for [Shape(typeof(T))]), which
+# bflat can't run: zero-generate (sdk/ZeroCSharp.Generate) runs them on the
+# host before the build, for the samples that need them, and writes what they
+# generate to bin/gen/<sample>.g.cs (sample_sources).
+needs_generators() {
+    grep -q '\[JsonSerializable\|new XmlSerializer(\|\[Shape(' "$1"
+}
+
+generate_sources() {
+    local wanted=() name
+    for name in "$@"; do
+        if [ -f "samples/$name.cs" ] && needs_generators "samples/$name.cs"; then
+            wanted+=("samples/$name.cs")
+        fi
+    done
+    [ ${#wanted[@]} -gt 0 ] || return 0
+    if ! command -v dotnet >/dev/null 2>&1; then
+        echo "Error: the .NET SDK (10 or newer) is needed to run the source generators of ${wanted[*]} (sdk/ZeroCSharp.Generate)" >&2
+        exit 1
+    fi
+    mkdir -p bin/tools
+    if ! dotnet build sdk/ZeroCSharp.Generate -c Release -o bin/tools/zero-generate -v q -nologo > bin/tools/zero-generate.log 2>&1; then
+        cat bin/tools/zero-generate.log >&2
+        exit 1
+    fi
+    dotnet bin/tools/zero-generate/zero-generate.dll bin/gen "${wanted[@]}" -- $(find zerocore -name '*.cs' | sort) lib/*.cs || exit 1
 }
 
 DOS_CORE=bin/dos/System.Private.CoreLib.dll
@@ -889,6 +1245,19 @@ build_dos_link() {
 # its 387 coprocessor. $1: llvm-objdump; the rest: samples.
 NEWER_THAN_386='^(cmov|fcmov|fu?comip? |fisttp|bswap|cmpxchg|xadd|cpuid|rdtsc|rdmsr|wrmsr|rdpmc|invd|wbinvd|invlpg|sysenter|sysexit|ud2|prefetch|cvt|nopw|nopl|[lms]fence|pause|emms|fxsave|fxrstor|popcnt|lzcnt|tzcnt|movbe|<unknown>)|xmm|ymm|%mm[0-7]'
 
+# LLVM writes a count of trailing zeros as `rep bsf` (which disassembles as
+# tzcnt) whenever it doesn't optimize for size: on a 386 that's `nop; bsf`,
+# in place (sdk/ZeroCSharp.Bitcode/DosBsf.cs says why). $1: llvm-objdump; the
+# rest: samples.
+plain_bsf() {
+    local objdump=$1 name addresses
+    shift
+    for name in "$@"; do
+        addresses=$("$objdump" -d --no-show-raw-insn "bin/dos/$name.exe" | awk '$2 ~ /^tzcnt[lw]?$/ { print $1 }')
+        [ -z "$addresses" ] || zero_bitcode dos-bsf "bin/dos/$name.exe" $addresses
+    done
+}
+
 check_386() {
     local objdump=$1 name bad
     shift
@@ -930,13 +1299,13 @@ build_c64_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$C64_CORE" -d WASM -d C64
+    build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
     build_lib
     for name in "$@"; do
         echo "[c64]   $name -> bitcode"
         # --Os: for size, not speed. The compiler then keeps one copy of each
         # loop (for speed it makes a second one without bounds checks).
-        compile_bitcode "$name" "bin/c64/obj/$name" "$C64_CORE" --Os
+        compile_bitcode "$name" "bin/c64/obj/$name" "$C64_CORE" --Os $(native_ilc_flags 6502 "$name")
     done
 }
 
@@ -947,13 +1316,52 @@ build_c64_bitcode() {
 c64_shadow_stack() {
     case "$1" in
         SmallDoubles) echo 512 ;; # uses 96; its soft stack needs the room
-        SmallScratch | SmallFormats) echo 512 ;; # use 112, 164; their heaps need the room
+        SmallScratch | SmallFormats | SmallConsoleError | SmallCatches) echo 512 ;; # use 112, 164, 172, 200; their heaps need the room
+        SmallOrdering) echo 2048 ;; # uses 1420, also with ZERO_STACK_CHECK: Main's queries each keep their own room (1284 bytes)
         *) if [ -n "${ZERO_STACK_CHECK:-}" ]; then echo 1024; else echo 2048; fi ;;
     esac
 }
 
+# tests/c64-must-not-build/*.cs: C64 programs zero-bitcode must refuse, each
+# with a piece of the message it must give on its first line (// expect:
+# ...). The bitcode is made in the build container, the link (which refuses)
+# on the host.
+build_c64_must_not_build_bitcode() {
+    local file name
+    check_bflat
+    check_dos_ilc
+    build_core "$CORE"
+    build_core "$C64_CORE" -d WASM -d C64
+    build_lib
+    for file in tests/c64-must-not-build/*.cs; do
+        name=$(basename "$file" .cs)
+        BITCODE_SOURCES=$file compile_bitcode "$name" "bin/c64/must-not-build/$name" "$C64_CORE" --Os
+    done
+}
+
+check_c64_must_not_build() {
+    local file name expected out failures=0
+    for file in tests/c64-must-not-build/*.cs; do
+        name=$(basename "$file" .cs)
+        expected=$(sed -n '1s|^// expect: ||p' "$file")
+        if out=$(zero_bitcode c64-link "bin/c64/must-not-build/$name" "$name" c64/runtime.c "bin/c64/must-not-build/$name.prg" \
+                --llvm-mos "$LLVM_MOS" --libm efi/libm 2>&1); then
+            echo "FAIL c64-must-not-build $name: it built"
+            failures=$((failures + 1))
+        elif [ -z "$expected" ] || [[ "$out" != *"$expected"* ]]; then
+            echo "FAIL c64-must-not-build $name: not refused with \"${expected:-(no // expect: line)}\""
+            echo "$out" | tail -2 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   c64-must-not-build $name"
+        fi
+    done
+    return "$failures"
+}
+
 build_c64_programs() {
-    local name
+    local name source
+    local -a sources files
     for name in "$@"; do
         echo "[c64]   $name -> bin/c64/$name.prg"
         # zero-bitcode (sdk/ZeroCSharp.Bitcode/C64.cs): the bitcode, rewritten
@@ -961,9 +1369,17 @@ build_c64_programs() {
         # c64/runtime.c, retrying a method that runs out of the 6502's
         # registers on its own. The linker also leaves bin/c64/$name.prg.elf,
         # with the symbols: c64/run.sh looks an address up in it.
+        # --source: the sample's own 6502 files, compiled with the rest.
+        sources=()
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources 6502 "$name")
+        for source in ${files[@]+"${files[@]}"}; do
+            sources+=(--source "$source")
+        done
         zero_bitcode c64-link "bin/c64/obj/$name" "$name" c64/runtime.c "bin/c64/$name.prg" --llvm-mos "$LLVM_MOS" --libm efi/libm \
             --shadow-stack "$(c64_shadow_stack "$name")" ${C64_STACK_CHECK[@]+"${C64_STACK_CHECK[@]}"} \
-            ${C64_HEAP_MARGIN[@]+"${C64_HEAP_MARGIN[@]}"}
+            ${C64_HEAP_MARGIN[@]+"${C64_HEAP_MARGIN[@]}"} ${sources[@]+"${sources[@]}"}
+        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/c64/$name.prg.elf" ${files[@]+"${files[@]}"}
     done
 }
 
@@ -986,26 +1402,35 @@ build_cx16_bitcode() {
     check_bflat
     check_dos_ilc
     build_core "$CORE"
-    build_core "$CX16_CORE" -d WASM
+    # No [ModuleInitializer] support, as on the C64 (zerocore/Runtime/Startup.cs).
+    build_core "$CX16_CORE" -d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[cx16]  $name -> bitcode"
-        compile_bitcode "$name" "bin/cx16/obj/$name" "$CX16_CORE" --Os
+        compile_bitcode "$name" "bin/cx16/obj/$name" "$CX16_CORE" --Os $(native_ilc_flags 6502 "$name")
     done
 }
 
 build_cx16_programs() {
-    local name
+    local name source
+    local -a sources files
     for name in "$@"; do
         echo "[cx16]  $name -> bin/cx16/$name.prg"
         # SmallArena keeps an arena of 4 KB while it tries arenas with limits: it wants
         # more heap than the build leaves by itself (ZERO_CX16_HEAP, sdk/ZeroCSharp.Bitcode/X16.cs).
-        # So do the mazes, for their tables, and Refs, for its arena of 4 KB.
         local heap=
         [ "$name" = SmallArena ] && heap=8192
-        [ "$name" = Refs ] && heap=5120
+        # So do the mazes, for their tables.
         case $name in Maze*) heap=9216 ;; esac
-        ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS"
+        sources=()
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources 6502 "$name")
+        for source in ${files[@]+"${files[@]}"}; do
+            sources+=(--source "$source")
+        done
+        ZERO_CX16_HEAP=${ZERO_CX16_HEAP:-$heap} zero_bitcode cx16-link "bin/cx16/obj/$name" "$name" cx16/runtime.c "bin/cx16/$name.prg" --llvm-mos "$LLVM_MOS" \
+            ${sources[@]+"${sources[@]}"}
+        check_native_linked "$LLVM_MOS/bin/llvm-nm" "bin/cx16/$name.prg.elf" ${files[@]+"${files[@]}"}
     done
 }
 
@@ -1031,24 +1456,54 @@ check_arm() {
     fi
 }
 
+# Where build_arm_bitcode leaves the bitcode for $1 (arm or riscv): apart, as
+# a sample with native routines is compiled with its switch on for one and off
+# for the other.
+arm_bitcode_dir() {
+    case "$1" in
+        riscv) echo bin/riscv/bitcode ;;
+        *) echo bin/arm/obj ;;
+    esac
+}
+
+# $1: the processor the bitcode is for, arm (Pico 2, R4) or riscv: a sample's
+# native routines (samples/native/<Sample>/*-<processor>.*) and the switch
+# that calls them come only with its own; the rest: samples.
 build_arm_bitcode() {
-    local name
+    local processor=$1 name
+    shift
     check_bflat
     check_dos_ilc
     build_core "$CORE"
     # INTERRUPTS: Volatile.Read and Write are calls that arm-ir turns into
-    # volatile loads and stores (zerocore/System/Threading.cs).
-    build_core "$ARM_CORE" -d WASM -d INTERRUPTS
+    # volatile loads and stores (zerocore/System/Threading.cs). No
+    # [ModuleInitializer] support: its startup loop would cost every
+    # program ~270 bytes of flash (zerocore/Runtime/Startup.cs).
+    build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
     build_lib
     for name in "$@"; do
         echo "[arm]   $name -> bitcode"
-        compile_bitcode "$name" "bin/arm/obj/$name" "$ARM_CORE"
+        # ARM_DEBUG=1: C# lines and variables for a debugger (DWARF), at the
+        # cost of some flash: less is inlined.
+        compile_bitcode "$name" "$(arm_bitcode_dir "$processor")/$name" "$ARM_CORE" -O $(native_ilc_flags "$processor" "$name") ${ARM_DEBUG:+-g}
     done
+}
+
+# ARM_DEBUG=1: next to PROGRAM.elf, PROGRAM.statics.elf, which tells a debugger
+# where the static fields are (zero-bitcode debug-statics): ILC -g leaves them
+# out. Only for the debugger; nothing of it goes into the program.
+# $1: the program; $2: its assembly.
+arm_debug_statics() {
+    [ -n "${ARM_DEBUG:-}" ] || return 0
+    local libs=(bin/libs/*.dll)
+    [ -e "${libs[0]}" ] || libs=()
+    zero_bitcode debug-statics "$1" "${1%.elf}.statics.elf" "$2" "$LIB" ${libs[@]+"${libs[@]}"} "$ARM_CORE" --arm "$ARM_TOOLCHAIN"
 }
 
 # $1: the board; the rest: samples.
 build_arm_programs() {
     local board=$1 name obj out source bc
+    local -a files
     local clang=$ARM_TOOLCHAIN/bin/clang
     shift
     arm_board "$board"
@@ -1094,6 +1549,14 @@ build_arm_programs() {
             source=$out/$(basename "${bc%.bc}")
             "$clang" "${ARM_TARGET[@]}" -Wno-override-module -S -emit-llvm "$bc" -o "$source.ll"
         done
+        # The sample's own Cortex-M files, a section per function as for
+        # the runtime (zero-bitcode arm-link compiles an SDK project's so).
+        files=()
+        while IFS= read -r source; do files+=("$source"); done < <(native_sources arm "$name")
+        for source in ${files[@]+"${files[@]}"}; do
+            "$clang" "${ARM_TARGET[@]}" "${ARM_DEFINES[@]}" -Os -ffunction-sections -fdata-sections -Wall -Wextra \
+                -I"$(dirname "$source")" -c "$source" -o "$out/native-$(basename "$source").o"
+        done
         # No thread-local storage (one thread: see DOS), and volatile reads
         # and writes put back (sdk/ZeroCSharp.Bitcode/ArmIr.cs).
         zero_bitcode arm-ir "$out"/*.ll
@@ -1103,10 +1566,13 @@ build_arm_programs() {
 
         # crt0-semihost: picolibc's startup code, which gets the command line
         # from the host; libsemihost: its file functions, done by the host.
-        # --wrap=read: arm/semihost.c reads piped standard input from a file.
+        # --wrap=read: arm/semihost.c reads piped standard input from a file;
+        # --wrap=_exit: it names a shadow stack overflow after a HardFault.
         "$clang" "${ARM_TARGET[@]}" -nostartfiles -lcrt0-semihost -lsemihost \
-            -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read \
+            -T "bin/$board/obj/layout.ld" -Wl,--gc-sections -Wl,--wrap=read -Wl,--wrap=_exit \
             -o "bin/$board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/semihost.o" "$out"/*.o
+        check_native_linked "$ARM_TOOLCHAIN/bin/llvm-nm" "bin/$board/$name.elf" ${files[@]+"${files[@]}"}
+        arm_debug_statics "bin/$board/$name.elf" "$obj/$name.dll"
 
         # The real Pico 2: picolibc's crt0-hosted (the plain crt0 never returns
         # from main, so it would never exit), arm/rp2350.c for
@@ -1118,13 +1584,15 @@ build_arm_programs() {
                 -o "bin/$board/board/$name.elf" "bin/$board/obj/runtime.o" "bin/$board/obj/rp2350.o" \
                 "bin/$board/obj/rp2350-boot.o" "$out"/*.o
             zero_bitcode elf2uf2 "bin/$board/board/$name.elf" "bin/$board/board/$name.uf2"
+            arm_debug_statics "bin/$board/board/$name.elf" "$obj/$name.dll"
         fi
     done
 }
 
 # ---- 32-bit RISC-V microcontrollers ---------------------------------------------
 #
-# The Cortex-M bitcode (bin/arm/obj), compiled for RISC-V instead (see
+# The Cortex-M bitcode, built again into bin/riscv/bitcode (without the
+# Cortex-M samples' native routines), compiled for RISC-V instead (see
 # env.sh): zero-bitcode's wasm2riscv writes the data as assembly here, and
 # riscv/compile.sh does the rest in the zero-riscv-tools image, built on
 # first use: clang, picolibc and riscv/runtime.c, which shares
@@ -1144,7 +1612,7 @@ build_riscv_programs() {
     mkdir -p bin/riscv/obj
     for name in "$@"; do
         echo "[riscv] $name -> bin/riscv/$name.elf"
-        obj=bin/arm/obj/$name
+        obj=bin/riscv/bitcode/$name
         out=bin/riscv/obj/$name
         rm -rf "$out"
         mkdir -p "$out"
@@ -1179,26 +1647,49 @@ print_arm_sizes() {
     done
 }
 
-# Windows, x64 only. The same bflat compiles the samples, against zerocore
-# built with -d LLP64 (LLP64_CORE), with two Windows object files linked in:
+# Windows, x64 (--win, bin/win) or arm64 (--win-arm64, bin/win-arm64; WIN_ARCH
+# says which). The same bflat compiles the samples, against zerocore built with
+# -d LLP64 (LLP64_CORE), with two Windows object files linked in:
 #   win/start.c, win/runtime.c  the entry point; write/read/clock_gettime
 #                               on top of kernel32 (the rest of the C library
 #                               is Windows' own Universal CRT)
-#   zerocore/native/win-x64.S   x64.S for the Windows calling convention
+#   zerocore/native/win-<arch>.S  x64.S or arm64.S for the Windows calling
+#                               convention
 # clang compiles both on the host (Xcode's on macOS), like dos/runtime.c.
-WIN_OBJ=bin/win/obj
-WIN_TARGET=(-target x86_64-pc-windows-msvc)
+# Not from the environment: --win is x64, --win-arm64 / --native-win-arm64
+# choose arm64, and --sdk-payload builds both in turn.
+WIN_ARCH=x64
+win_dirs() {
+    if [ "$WIN_ARCH" = arm64 ]; then
+        WIN_BIN=bin/win-arm64
+        WIN_TARGET=(-target aarch64-pc-windows-msvc)
+    else
+        WIN_BIN=bin/win
+        WIN_TARGET=(-target x86_64-pc-windows-msvc)
+    fi
+    WIN_OBJ=$WIN_BIN/obj
+}
+win_dirs
 
 # $1: clang
 build_win_objects() {
     local clang=$1
     mkdir -p "$WIN_OBJ"
     local name
-    echo "[clang] win/{start,runtime,library}.c, zerocore/native/win-x64.S -> $WIN_OBJ"
+    echo "[clang] win/{start,runtime,library}.c, zerocore/native/win-$WIN_ARCH.S -> $WIN_OBJ"
+    # -funwind-tables: without it clang gives these functions no unwind data
+    # (.pdata), and the walk behind Environment.FailFast's trace can't step
+    # past a C function that has a frame (ZeroBacktrace's own, for one).
     for name in start runtime library; do
-        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
+        "$clang" "${WIN_TARGET[@]}" -O2 -ffreestanding -fno-builtin -funwind-tables -ffunction-sections -fdata-sections -Wall -Wextra -c "win/$name.c" -o "$WIN_OBJ/$name.obj"
     done
-    "$clang" "${WIN_TARGET[@]}" -c zerocore/native/win-x64.S -o "$WIN_OBJ/zerocore.obj"
+    "$clang" "${WIN_TARGET[@]}" -c "zerocore/native/win-$WIN_ARCH.S" -o "$WIN_OBJ/zerocore.obj"
+}
+
+build_win_arm64() {
+    WIN_ARCH=arm64
+    win_dirs
+    build_win "$@"
 }
 
 build_win() {
@@ -1208,14 +1699,16 @@ build_win() {
     build_core "$LLP64_CORE" -d LLP64
     build_lib
     for name in "$@"; do
-        echo "[bflat] $name -> bin/win/$name.exe"
+        echo "[bflat] $name -> $WIN_BIN/$name.exe"
         # /entry: bflat names __managed__Main, which expects argc and argv;
         # zero_start (win/start.c) makes them first. The later /entry wins.
+        # /stack: the main thread's 8 MB, as on Linux and macOS and as lib/'s
+        # worker threads have (lib/Threads.cs NativeThread), not 1 MB.
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch x64 $(BFLAT_ARCH=x64 bflat_flags "$name") \
-            --ldflags "/entry:zero_start /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj" -o "bin/win/$name.exe"
-        rm -f "bin/win/$name.pdb"
+            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os windows --arch "$WIN_ARCH" --feature Zero.Platform.Windows=true $(BFLAT_ARCH=$WIN_ARCH bflat_flags "$name") \
+            --ldflags "/entry:zero_start /stack:8388608 /wrap:getenv /wrap:fopen /wrap:remove /wrap:mkdir /wrap:rmdir /wrap:rename /wrap:getcwd /wrap:chdir /wrap:socket /wrap:bind /wrap:listen /wrap:accept /wrap:connect /wrap:sendto /wrap:recvfrom /wrap:shutdown /wrap:close /wrap:setsockopt /wrap:getsockopt /wrap:getsockname /wrap:getpeername /wrap:getaddrinfo /wrap:freeaddrinfo /wrap:gethostname $WIN_OBJ/start.obj $WIN_OBJ/runtime.obj $WIN_OBJ/zerocore.obj /map:$WIN_BIN/$name.map" -o "$WIN_BIN/$name.exe"
+        rm -f "$WIN_BIN/$name.pdb"
     done
 }
 
@@ -1255,13 +1748,13 @@ build_mac_link() {
     local clang=$1 name
     shift
     build_mac_runtime "$clang"
+    mkdir -p bin/mac/sym
     for name in "$@"; do
         echo "[ld]    $name -> bin/mac/$name"
         # zerocore's module list: mac/start.c copies the section's entries
         # into a table in mac-arm64.S (lld, which the SDK uses, can't -alias).
         "$clang" -arch arm64 -o "bin/mac/$name" "$MAC_OBJ/$name.o" "$MAC_OBJ/start.o" "$MAC_OBJ/runtime.o" "$MAC_OBJ/zerocore.o" \
-            -Wl,-dead_strip
-        # Stripped like the Linux programs, unless KEEP_SYMBOLS is set.
+            -Wl,-dead_strip -Xlinker -map -Xlinker "bin/mac/sym/$name.map"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/mac/$name"; fi
     done
 }
@@ -1284,7 +1777,7 @@ build_ios_link() {
     shift
     sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
     target=arm64-apple-ios$IOS_MIN-simulator
-    mkdir -p "$IOS_OBJ"
+    mkdir -p "$IOS_OBJ" bin/ios/sym
     echo "[clang] mac/start.c, mac/runtime.c, zerocore/native/mac-arm64.S -> $IOS_OBJ (iOS simulator)"
     "$clang" -target "$target" -isysroot "$sdk" -O2 -Wall -Wextra -c mac/start.c -o "$IOS_OBJ/start.o"
     "$clang" -target "$target" -isysroot "$sdk" -O2 -Wall -Wextra -c mac/runtime.c -o "$IOS_OBJ/runtime.o"
@@ -1296,7 +1789,8 @@ build_ios_link() {
         zero_bitcode macho-platform "$IOS_OBJ/$name.o" ios-simulator "$IOS_MIN"
         echo "[ld]    $name -> bin/ios/$name"
         "$clang" -target "$target" -isysroot "$sdk" -o "bin/ios/$name" \
-            "$IOS_OBJ/$name.o" "$IOS_OBJ/start.o" "$IOS_OBJ/runtime.o" "$IOS_OBJ/zerocore.o" -Wl,-dead_strip
+            "$IOS_OBJ/$name.o" "$IOS_OBJ/start.o" "$IOS_OBJ/runtime.o" "$IOS_OBJ/zerocore.o" \
+            -Wl,-dead_strip -Xlinker -map -Xlinker "bin/ios/sym/$name.map"
         if [ -z "${KEEP_SYMBOLS:-}" ]; then strip "bin/ios/$name"; fi
     done
 }
@@ -1324,7 +1818,7 @@ build_android() {
     BFLAT_ARCH=arm64 CORE_NATIVE=$ANDROID_OBJ/zerocore.o build_core_native
     build_lib
     # Stripped as the Linux programs are, but position-independent: Android
-    # runs nothing else.
+    # runs nothing else. A link map in bin/android/sym (link_map).
     [ -z "${KEEP_SYMBOLS:-}" ] && strip=(--no-debug-info --ldflags --strip-all)
     for name in "$@"; do
         echo "[bflat] $name -> bin/android/$name"
@@ -1334,7 +1828,7 @@ build_android() {
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none \
             "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os linux --arch arm64 --libc bionic \
             $(BFLAT_ARCH=arm64 bflat_flags "$name") "${strip[@]}" \
-            --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" -o "bin/android/$name"
+            --ldflags "$ANDROID_OBJ/zerocore.o $ANDROID_OBJ/runtime.o -z max-page-size=16384" $(link_map "bin/android/$name") -o "bin/android/$name"
     done
 }
 
@@ -1473,7 +1967,7 @@ build_uefi() {
         echo "[bflat] $name -> bin/uefi/$name.efi"
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$LLP64_CORE" --stdlib:none \
-            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" $(bflat_flags "$name") \
+            "${CSHARP_FLAGS[@]}" "${NATIVE_FLAGS[@]}" --os uefi --arch "$BFLAT_ARCH" --feature Zero.Platform.Windows=false $(bflat_flags "$name") \
             --ldflags "$UEFI_OBJ/start.obj $UEFI_OBJ/runtime.obj $UEFI_OBJ/machine.obj $UEFI_OBJ/stack.obj $UEFI_OBJ/zerocore.obj $UEFI_OBJ/libm.lib" \
             -o "bin/uefi/$name.efi"
         rm -f "bin/uefi/$name.pdb"
@@ -1494,13 +1988,13 @@ build_sdk_payload() {
     build_lib
     mkdir -p "$dir/ref"
     cp "$CORE" "$LIB" "$dir/ref/"
-    # Windows and UEFI (win-x64, uefi-x64, uefi-arm64): zerocore with -d
+    # Windows and UEFI (win-x64, win-arm64, uefi-x64, uefi-arm64): zerocore with -d
     # LLP64, which bflat compiles them against in place of ref/'s.
     build_core "$dir/native/llp64/System.Private.CoreLib.dll" -d LLP64
     # The C64: zerocore's build for bitcode targets (single-threaded, 32-bit:
     # the WebAssembly one), which NativeAOT-LLVM compiles against, and the
     # native half llvm-mos links in.
-    build_core "$dir/native/c64/System.Private.CoreLib.dll" -d WASM -d C64
+    build_core "$dir/native/c64/System.Private.CoreLib.dll" -d WASM -d C64 -d MOS6502
     cp c64/runtime.c "$dir/native/c64/"
     # musl's math functions, which the C64 link compiles beside runtime.c
     # (zero-bitcode c64-link's --libm defaults to this folder), with musl's
@@ -1508,6 +2002,13 @@ build_sdk_payload() {
     mkdir -p "$dir/native/c64/libm/include"
     cp efi/libm/*.c efi/libm/*.h efi/libm/COPYRIGHT "$dir/native/c64/libm/"
     cp efi/libm/include/*.h "$dir/native/c64/libm/include/"
+    # WebAssembly (wasm): zerocore as build.sh --wasm builds it, wasm/'s
+    # runtime and SIMD kernels, which zero-bitcode wasm-link compiles with
+    # the WASI SDK, and, for page modules, web/'s reactor start and
+    # zero-dom.js, the page's half, which the build copies next to a module.
+    mkdir -p "$dir/native/wasm"
+    build_core "$dir/native/wasm/System.Private.CoreLib.dll" -d WASM -d WASM_SIMD
+    cp wasm/runtime.c wasm/simd.c web/reactor.c web/zero-dom.js "$dir/native/wasm/"
     # The Commander X16: the same zerocore, and cx16/'s runtime with the math
     # functions zero-bitcode cx16-link compiles from next to it.
     mkdir -p "$dir/native/cx16"
@@ -1667,24 +2168,31 @@ build_cuda_link() {
         # shellcheck disable=SC2046
         "$BFLAT_DIR/bflat" build $(sample_sources "$name") "${LIB_REFS[@]}" -r "$CORE" --stdlib:none "${CSHARP_FLAGS[@]}" \
             "${NATIVE_FLAGS[@]}" --arch "$BFLAT_ARCH" $(bflat_flags "$name") "${LINK_FLAGS[@]}" \
-            --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl -o "bin/cuda/$name"
+            --ldflags "$CUDA_OBJ/$name/cuda.o" --ldflags "$CUDA_OBJ/$name/kernels.o" --ldflags -ldl $(link_map "bin/cuda/$name") -o "bin/cuda/$name"
+        if [ -z "${KEEP_SYMBOLS:-}" ]; then trim_elf "bin/cuda/$name"; fi
     done
 }
 
 # --il: zerocore as each kind of target compiles it, and lib/, as IL only:
-# what scripts/shim-coverage reads the C functions they call from.
+# what scripts/shim-coverage reads the C functions they call from, and what
+# scripts/static-stores and scripts/dead-catches read.
 #   bin/System.Private.CoreLib.dll       Linux, macOS, iOS, Android
 #   bin/llp64/System.Private.CoreLib.dll Windows, UEFI (-d LLP64)
 #   bin/wasm/System.Private.CoreLib.dll  WebAssembly (-d WASM -d WASM_SIMD)
 #   bin/dos/System.Private.CoreLib.dll   DOS, and the microcontrollers' build (-d WASM)
-#   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64)
+#   bin/c64/System.Private.CoreLib.dll   the C64 (-d WASM -d C64 -d MOS6502)
+#   bin/arm/System.Private.CoreLib.dll   the microcontrollers as --pico2/--r4 build them
+#                                        (-d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS)
+#   bin/cx16/System.Private.CoreLib.dll  the Commander X16 (-d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS)
 build_il() {
     check_bflat
     build_core "$CORE"
     build_core "$LLP64_CORE" -d LLP64
     build_core "$WASM_CORE" -d WASM -d WASM_SIMD
     build_core "$DOS_CORE" -d WASM
-    build_core "$C64_CORE" -d WASM -d C64
+    build_core "$C64_CORE" -d WASM -d C64 -d MOS6502
+    build_core "$ARM_CORE" -d WASM -d INTERRUPTS -d NO_MODULE_INITIALIZERS
+    build_core "$CX16_CORE" -d WASM -d MOS6502 -d NO_MODULE_INITIALIZERS
     build_lib
 }
 
@@ -1712,6 +2220,11 @@ fi
 if [ "${1:-}" = "--native-c64-bitcode" ]; then
     shift
     build_c64_bitcode "$@"
+    exit 0
+fi
+if [ "${1:-}" = "--native-c64-must-not-build-bitcode" ]; then
+    shift
+    build_c64_must_not_build_bitcode
     exit 0
 fi
 if [ "${1:-}" = "--native-cx16-bitcode" ]; then
@@ -1754,6 +2267,11 @@ if [ "${1:-}" = "--native-win" ]; then
     build_win "$@"
     exit 0
 fi
+if [ "${1:-}" = "--native-win-arm64" ]; then
+    shift
+    build_win_arm64 "$@"
+    exit 0
+fi
 if [ "${1:-}" = "--native-android" ]; then
     shift
     build_android "$@"
@@ -1790,6 +2308,7 @@ case "${1:-}" in
     --r4)   TARGET=r4; shift ;;
     --riscv) TARGET=riscv; shift ;;
     --win)  TARGET=win; shift ;;
+    --win-arm64) TARGET=win-arm64; WIN_ARCH=arm64; win_dirs; shift ;;
     --mac)  TARGET=mac; shift ;;
     --ios)  TARGET=ios; shift ;;
     --android) TARGET=android; shift ;;
@@ -1799,7 +2318,9 @@ case "${1:-}" in
     --cuda) TARGET=cuda; shift ;;
     --uefi) TARGET=uefi; shift ;;
     --must-not-compile) TARGET=must-not-compile; shift ;;
+    --c64-must-not-build) TARGET=c64-must-not-build; shift ;;
     --il) TARGET=il; shift ;;
+    --generate) TARGET=generate; shift ;;
     --sdk-payload)
         TARGET=sdk-payload
         PAYLOAD_DIR=${2:?--sdk-payload needs a directory, inside this one}
@@ -1882,13 +2403,17 @@ for name in "$@"; do
     fi
 done
 
+# (Not where the macos job links objects built elsewhere: they were built
+# with the generated sources already.)
+[ -n "${MAC_OBJECTS_PREBUILT:-}" ] || generate_sources "$@"
+
 case "$TARGET" in
     wasm)   output() { echo "bin/wasm/$1.wasm"; } ;;
     dos)    output() { echo "bin/dos/$1.exe"; } ;;
     c64)    output() { echo "bin/c64/$1.prg"; } ;;
     cx16)   output() { echo "bin/cx16/$1.prg"; } ;;
     pico2 | r4 | riscv) output() { echo "bin/$TARGET/$1.elf"; } ;;
-    win)    output() { echo "bin/win/$1.exe"; } ;;
+    win | win-arm64) output() { echo "$WIN_BIN/$1.exe"; } ;;
     mac)    output() { echo "bin/mac/$1"; } ;;
     android) output() { echo "bin/android/$1"; } ;;
     ios)    output() { echo "bin/ios/$1"; } ;;
@@ -1908,8 +2433,8 @@ in_container() {
         -e BFLAT_DIR=/bflat -e BFLAT_ARCH="$BFLAT_ARCH" -e ARM64_MAX_PAGE_SIZE="$ARM64_MAX_PAGE_SIZE" \
         -e WASM_TOOLS="$WASM_TOOLS" -e BFLAT_EXTRA_FLAGS="${BFLAT_EXTRA_FLAGS:-}" \
         -e KEEP_SYMBOLS="${KEEP_SYMBOLS:-}" -e ZERO_GUARD_PAGES="${ZERO_GUARD_PAGES:-}" -e ZERO_STACK_CHECK="${ZERO_STACK_CHECK:-}" -e ZERO_GUARD_OVERRUNS="${ZERO_GUARD_OVERRUNS:-}" \
-        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
-        -e PICO2_CLOCK="${PICO2_CLOCK:-}" \
+        -e ZERO_FIBER_WATCHDOG="${ZERO_FIBER_WATCHDOG:-}" -e ZERO_GUARDS="${ZERO_GUARDS:-}" -e ZERO_LEAK_REPORT="${ZERO_LEAK_REPORT:-}" -e ZERO_ALLOCATION_REPORT="${ZERO_ALLOCATION_REPORT:-}" -e ZERO_TEST_HOOKS="${ZERO_TEST_HOOKS:-}" -e ZERO_PREINIT_LOG="${ZERO_PREINIT_LOG:-}" \
+        -e PICO2_CLOCK="${PICO2_CLOCK:-}" -e ARM_DEBUG="${ARM_DEBUG:-}" \
         "$IMAGE" ./build.sh "$@"
 }
 
@@ -1930,13 +2455,23 @@ case "$TARGET" in
             exit 1
         fi
         rm -rf "$PAYLOAD_DIR"
-        mkdir -p "$PAYLOAD_DIR/native/win-x64"
+        mkdir -p "$PAYLOAD_DIR/native/win-x64" "$PAYLOAD_DIR/native/win-arm64"
         run sdk-payload "$PAYLOAD_DIR"
         # F# projects: zerocore as fsc wants it, the BCL types fsc needs, and
         # FSharp.Core. Only the .NET SDK is needed, so it runs on the host.
         fsharp/build-core.sh "$PAYLOAD_DIR/ref/System.Private.CoreLib.dll" "$PAYLOAD_DIR/ref/BflatLib.dll" "$PAYLOAD_DIR/ref/fsharp"
-        build_win_objects "$WIN_CLANG"
-        cp "$WIN_OBJ/start.obj" "$WIN_OBJ/runtime.obj" "$WIN_OBJ/library.obj" "$WIN_OBJ/zerocore.obj" "$PAYLOAD_DIR/native/win-x64/"
+        # What each public method of zerocore (each of its builds above),
+        # lib/ and FSharp.Core allocates or waits for, for the warning
+        # ZERO027 (scripts/no-alloc/Summary.cs). Also on the host.
+        scripts/no-alloc/check.sh --summary "$PAYLOAD_DIR"
+        # Windows x64 and arm64: the same win/ files, for each architecture.
+        for WIN_ARCH in x64 arm64; do
+            win_dirs
+            build_win_objects "$WIN_CLANG"
+            cp "$WIN_OBJ/start.obj" "$WIN_OBJ/runtime.obj" "$WIN_OBJ/library.obj" "$WIN_OBJ/zerocore.obj" "$PAYLOAD_DIR/native/win-$WIN_ARCH/"
+        done
+        WIN_ARCH=x64
+        win_dirs
         # macOS: Mach-O objects from the same clang (no Apple headers needed),
         # and our libSystem stub, for ld64.lld to link osx-arm64 programs.
         mkdir -p "$PAYLOAD_DIR/native/osx-arm64"
@@ -1973,14 +2508,15 @@ case "$TARGET" in
             "$PAYLOAD_DIR/dotnet/compat-net" "$PAYLOAD_DIR/dotnet/native/osx"
         cp lib/*.cs "$PAYLOAD_DIR/dotnet/lib/"
         # (As dotnet/Faithful/Faithful.csproj: lib/'s own cryptography and
-        # TLS stay out, all but X25519, which .NET has no type for.)
-        rm "$PAYLOAD_DIR"/dotnet/lib/Crypto*.cs "$PAYLOAD_DIR/dotnet/lib/SslStream.cs" "$PAYLOAD_DIR"/dotnet/lib/Tls*.cs
+        # TLS stay out, all but X25519, which .NET has no type for, and so does
+        # WebUtility: lib/ has only HtmlEncode, and would hide .NET's whole class.)
+        rm "$PAYLOAD_DIR"/dotnet/lib/Crypto*.cs "$PAYLOAD_DIR/dotnet/lib/SslStream.cs" "$PAYLOAD_DIR"/dotnet/lib/Tls*.cs "$PAYLOAD_DIR/dotnet/lib/WebUtility.cs"
         cp lib/CryptoX25519.cs "$PAYLOAD_DIR/dotnet/lib/"
         # compat/ for programs with lib/ compiled in, and compat-zero/ with
         # lib/'s own types (the default: dotnet/Faithful). With .NET's own
         # (ZeroDotnetTypes=Net) lib/ comes from the ZeroCSharp.Dotnet.Net
         # package, and a C# program compiles only compat-net/'s startup.
-        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs "$PAYLOAD_DIR/dotnet/compat/"
+        cp dotnet/ZeroCompat/Shims.cs dotnet/ZeroCompat/Fibers.cs dotnet/ZeroCompat/Additions.cs zerocore/Runtime/SignalChain.cs "$PAYLOAD_DIR/dotnet/compat/"
         cp dotnet/Faithful/CryptoBridge.cs dotnet/Faithful/TlsBridge.cs dotnet/Faithful/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-zero/"
         cp dotnet/Sample/ZeroStartup.cs "$PAYLOAD_DIR/dotnet/compat-net/"
         # The warnings these files give are theirs to answer, not the
@@ -2011,9 +2547,27 @@ case "$TARGET" in
         echo "[dotnet] sdk/ZeroCSharp.Bitcode -> $PAYLOAD_DIR/tools/zero-bitcode"
         dotnet publish sdk/ZeroCSharp.Bitcode -c Release -o "$PAYLOAD_DIR/tools/zero-bitcode" -v q -nologo
         rm -f "$PAYLOAD_DIR/tools/zero-bitcode/"*.pdb
+        # zero-fsshapes, which writes the shapes of an F# project's [<Shape>]
+        # types before fsc compiles it, with its own F# compiler service.
+        echo "[dotnet] sdk/ZeroCSharp.FSharpShapes -> $PAYLOAD_DIR/tools/zero-fsshapes"
+        dotnet publish sdk/ZeroCSharp.FSharpShapes -c Release -o "$PAYLOAD_DIR/tools/zero-fsshapes" -v q -nologo
+        rm -f "$PAYLOAD_DIR/tools/zero-fsshapes/"*.pdb
         # The [LibraryImport] generator, which the C# compiler loads.
         echo "[dotnet] sdk/ZeroCSharp.LibraryImport -> $PAYLOAD_DIR/analyzers"
         dotnet build sdk/ZeroCSharp.LibraryImport -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The [JsonSerializable] generator, for lib/'s JsonSerializer.
+        echo "[dotnet] sdk/ZeroCSharp.Json -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Json -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The XmlSerializer generator, for lib/'s XmlSerializer.
+        echo "[dotnet] sdk/ZeroCSharp.Xml -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Xml -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The [Shape] generator, for lib/Shapes.cs.
+        echo "[dotnet] sdk/ZeroCSharp.Shapes -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.Shapes -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
+        # The code that carries [ThreadStatic] fields between fibers' threads
+        # on ZeroTarget=dotnet (dotnet/ZeroCompat/Fibers.cs).
+        echo "[dotnet] sdk/ZeroCSharp.ThreadStatics -> $PAYLOAD_DIR/analyzers"
+        dotnet build sdk/ZeroCSharp.ThreadStatics -c Release -o "$PAYLOAD_DIR/analyzers" -v q -nologo
         rm -f "$PAYLOAD_DIR/analyzers/"*.pdb "$PAYLOAD_DIR/analyzers/"*.deps.json
         # UEFI: efi/'s objects for each architecture, and libm as one library.
         for arch in x64 arm64; do
@@ -2024,6 +2578,14 @@ case "$TARGET" in
                 "$PAYLOAD_DIR/native/uefi-$arch.obj/libm.lib" "$PAYLOAD_DIR/native/uefi-$arch/"
             rm -rf "$PAYLOAD_DIR/native/uefi-$arch.obj"
         done
+        # The notices programs built with the payload must pass on: zerocore's,
+        # lib/'s and the F# libraries', in one file.
+        for notices in zerocore/THIRD-PARTY-NOTICES.txt lib/THIRD-PARTY-NOTICES.txt fsharp/THIRD-PARTY-NOTICES.txt; do
+            echo "======== $notices ========"
+            echo
+            cat "$notices"
+            echo
+        done > "$PAYLOAD_DIR/THIRD-PARTY-NOTICES.txt"
         {
             echo "zero-csharp $(git rev-parse HEAD)"
             # BFLAT_COMMIT when the layouts came without their checkout (CI's cache).
@@ -2034,6 +2596,10 @@ case "$TARGET" in
     il)
         if [ "$(uname -s)" = Darwin ]; then in_container --native-il; else build_il; fi
         exit 0 ;;
+    generate)
+        # Only the generated sources (done above), for a build that runs
+        # an inner target itself (CI's mac-objects job).
+        exit 0 ;;
     must-not-compile)
         status=0
         rm -rf bin/must-not-compile
@@ -2042,12 +2608,14 @@ case "$TARGET" in
         exit "$status" ;;
     wasm)   run wasm "$@" ;;
     native)
+        build_trace_tool
         if [ "$(uname -s)" = Darwin ]; then in_container --native "$@"; else build_native "$@"; fi ;;
     mac)
         if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
             echo "Error: --mac builds on a Mac with Apple Silicon: it links with Apple's linker." >&2
             exit 1
         fi
+        build_trace_tool
         run mac-objects "$@"
         build_mac_link "${MAC_CC:-clang}" "$@"
         ;;
@@ -2095,15 +2663,17 @@ case "$TARGET" in
             run cuda-link "$@"
         fi
         ;;
-    win)
-        if ! WIN_CLANG=$(find_dos_clang); then
-            echo "Error: no clang that can compile for x86 Windows. Install clang (Xcode's works)." >&2
+    win | win-arm64)
+        build_trace_tool
+        if ! WIN_CLANG=$(find_dos_clang "${WIN_TARGET[1]}"); then
+            echo "Error: no clang that can compile for Windows. Install clang (Xcode's works)." >&2
             exit 1
         fi
         build_win_objects "$WIN_CLANG"
-        run win "$@"
+        run "$TARGET" "$@"
         ;;
     android)
+        build_trace_tool
         if ! ANDROID_CLANG=$(find_dos_clang); then
             echo "Error: no clang that can compile for arm64 Android. Install clang (Xcode's works)." >&2
             exit 1
@@ -2132,12 +2702,14 @@ case "$TARGET" in
         run dos-link "$@"
         objdump=$(dirname "$DOS_CLANG")/llvm-objdump
         [ -x "$objdump" ] || objdump=$(command -v llvm-objdump || true)
-        if [ -n "$objdump" ]; then
-            check_386 "$objdump" "$@"
-            echo "[dos]   checked: no instruction newer than a 386/387"
-        else
-            echo "[dos]   (not checked for instructions newer than a 386: no llvm-objdump found)"
+        # Needed, not only for the check: plain_bsf makes LLVM's code 386 code.
+        if [ -z "$objdump" ]; then
+            echo "Error: no llvm-objdump next to $DOS_CLANG or on PATH: needed to make the programs 386 code. Run ./setup.sh --dos" >&2
+            exit 1
         fi
+        plain_bsf "$objdump" "$@"
+        check_386 "$objdump" "$@"
+        echo "[dos]   checked: no instruction newer than a 386/387"
         ;;
     c64)
         check_c64
@@ -2145,6 +2717,12 @@ case "$TARGET" in
         run c64-bitcode "$@"
         build_c64_programs "$@"
         ;;
+    c64-must-not-build)
+        check_c64
+        build_bitcode_tool
+        run c64-must-not-build-bitcode
+        check_c64_must_not_build
+        exit $? ;;
     cx16)
         check_cx16
         build_bitcode_tool
@@ -2154,14 +2732,15 @@ case "$TARGET" in
     pico2 | r4)
         check_arm
         build_bitcode_tool
-        run arm-bitcode "$@"
+        run arm-bitcode arm "$@"
         build_arm_programs "$TARGET" "$@"
         print_arm_sizes "$TARGET" "$@"
         exit 0
         ;;
     riscv)
         build_bitcode_tool
-        run arm-bitcode "$@"
+        # No native routines for RISC-V yet: its samples keep their C#.
+        run arm-bitcode riscv "$@"
         build_riscv_programs "$@"
         print_riscv_sizes "$@"
         exit 0

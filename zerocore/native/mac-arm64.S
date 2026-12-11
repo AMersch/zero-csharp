@@ -225,6 +225,69 @@ _ZeroSystem:
     mov     w0, #3
     ret
 
+// ZeroFrameWalk(frames, max), for the leak report: as arm64.S's, the frame
+// records followed here (libSystem's backtrace costs 70 ns a call).
+    .globl _ZeroFrameWalk
+    .p2align 2
+_ZeroFrameWalk:
+    mov     w3, #0
+    cmp     w1, #0
+    b.le    2f
+    str     x30, [x0]
+    mov     w3, #1
+    mov     x2, x29
+1:  cmp     w3, w1
+    b.ge    2f
+    tst     x2, #15
+    b.ne    2f
+    ldp     x4, x5, [x2]
+    cbz     x5, 2f
+    str     x5, [x0, w3, uxtw #3]
+    add     w3, w3, #1
+    cmp     x4, x2
+    b.ls    2f
+    sub     x6, x4, x2
+    cmp     x6, #0x100000
+    b.hi    2f
+    mov     x2, x4
+    b       1b
+2:  mov     w0, w3
+    ret
+
+// For Environment.FailFast's trace (ZeroBacktrace is mac/runtime.c's):
+// ZeroImageStart and ZeroImageEnd bound this program's code (or a library's:
+// ___dso_handle is the image's own header), so the trace prints offsets into
+// it and leaves out dyld's frames.
+
+    .globl _ZeroImageStart
+    .p2align 2
+_ZeroImageStart:
+    adrp    x0, ___dso_handle@PAGE
+    add     x0, x0, ___dso_handle@PAGEOFF
+    ret
+
+    .globl _ZeroImageEnd
+    .p2align 2
+_ZeroImageEnd:
+    adrp    x0, "segment$end$__TEXT"@PAGE
+    add     x0, x0, "segment$end$__TEXT"@PAGEOFF
+    ret
+
+// For Runtime/Faults.cs: ZeroManagedCode(start, end) stores the bounds of
+// the compiled C# code, the __TEXT,__managedcode section, whose ends Mach-O
+// linkers name section$start$... and section$end$... (each program or
+// library its own).
+    .globl _ZeroManagedCode
+    .p2align 2
+_ZeroManagedCode:
+    adrp    x9, "section$start$__TEXT$__managedcode"@PAGE
+    add     x9, x9, "section$start$__TEXT$__managedcode"@PAGEOFF
+    str     x9, [x0]
+    adrp    x9, "section$end$__TEXT$__managedcode"@PAGE
+    add     x9, x9, "section$end$__TEXT$__managedcode"@PAGEOFF
+    str     x9, [x1]
+    ret
+
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:
 // the system's trusted roots one at a time. X509Chain reads macOS's
 // /etc/ssl/cert.pem itself, so here there are none: null.

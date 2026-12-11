@@ -80,17 +80,20 @@
     <ProduceReferenceAssembly Condition="'$(ZeroLanguage)' == 'FSharp'">false</ProduceReferenceAssembly>
   </PropertyGroup>
 
-  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net'">
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(ZeroFSharpGenerators)' != 'true'">
     <Compile Include="$(ZeroDotnetDir)lib/*.cs" Link="Zero/lib/%(Filename)%(Extension)" Visible="false" />
     <Compile Include="$(ZeroDotnetDir)compat/*.cs" Link="Zero/compat/%(Filename)%(Extension)" Visible="false" />
     <Compile Include="$(ZeroDotnetDir)compat-zero/*.cs" Link="Zero/compat/%(Filename)%(Extension)" Visible="false" />
+    <!-- Writes the code that carries the [ThreadStatic] fields of lib/ and of
+         the program between the threads fibers run on (compat/Fibers.cs). -->
+    <Analyzer Include="$(ZeroSdkRoot)payload/analyzers/ZeroCSharp.ThreadStatics.dll" />
   </ItemGroup>
   <!-- C# with .NET's own types: nothing of lib/ has a .NET type's name, so it
        can be an assembly here too, the one F# projects use: C# libraries,
        projects that reference them, and C# and F# zero libraries together.
        The program compiles only its startup (its own DllImports, and zero
        mode's rule for continuations on the main thread, before Main). -->
-  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' == 'Net'">
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' == 'Net' and '$(ZeroFSharpGenerators)' != 'true'">
     <Compile Include="$(ZeroDotnetDir)compat-net/ZeroStartup.cs" Link="Zero/compat/ZeroStartup.cs" Visible="false"
              Condition="'$(OutputType)' != 'Library'" />
     <PackageReference Include="ZeroCSharp.Dotnet.Net" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" />
@@ -98,8 +101,10 @@
   <!-- F#: lib/ built for .NET, from ZeroCSharp.Dotnet (ZeroCSharp.Dotnet.Net
        with ZeroDotnetTypes=Net), a package like any other: an F# library
        packed from the project lists it, so any .NET project that installs
-       the library gets it too. -->
-  <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp'">
+       the library gets it too. The C# library that runs an F# project's
+       source generators (ZeroFSharpGenerators, Sdk.targets) takes the
+       F# project's, so the two share lib/'s types. -->
+  <ItemGroup Condition="'$(ZeroLanguage)' == 'FSharp' or '$(ZeroFSharpGenerators)' == 'true'">
     <PackageReference Include="ZeroCSharp.Dotnet" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' != 'Net'" />
     <PackageReference Include="ZeroCSharp.Dotnet.Net" Version="[$(ZeroSdkVersion)]" IsImplicitlyDefined="true" Condition="'$(ZeroDotnetTypes)' == 'Net'" />
   </ItemGroup>
@@ -122,11 +127,21 @@
     </ItemGroup>
   </Target>
 
+  <!-- lib/'s JsonSerializer is the program's: its [JsonSerializable] contexts
+       get the SDK's generator (Sdk.props), not .NET's, which would write code
+       for it as if it were .NET's. -->
+  <Target Name="ZeroNoBclJsonGenerator" BeforeTargets="CoreCompile"
+          Condition="'$(ZeroDotnetTypes)' != 'Net' and '$(ZeroLanguage)' == 'CSharp'">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'System.Text.Json.SourceGeneration'" />
+    </ItemGroup>
+  </Target>
+
   <!-- .NET's own assemblies under the alias `bcl` as well: the payload's
        TlsBridge.cs reaches the .NET types lib/'s take the place of (Stream,
        SslStream) through it, to run .NET's TLS over lib/'s sockets. -->
   <Target Name="ZeroBclAlias" AfterTargets="ResolveAssemblyReferences" BeforeTargets="FindReferenceAssembliesForReferences"
-          Condition="'$(ZeroDotnetTypes)' != 'Net' and '$(ZeroLanguage)' == 'CSharp'">
+          Condition="'$(ZeroDotnetTypes)' != 'Net' and '$(ZeroLanguage)' == 'CSharp' and '$(ZeroFSharpGenerators)' != 'true'">
     <ItemGroup>
       <_ZeroBclReference Include="@(ReferencePath)" Condition="'%(ReferencePath.FrameworkReferenceName)' == 'Microsoft.NETCore.App'" />
       <ReferencePath Remove="@(_ZeroBclReference)" />
@@ -147,7 +162,7 @@
            Text="A library this project uses was built with lib/'s own Task (ZeroCSharp.Dotnet), and this project with ZeroDotnetTypes=Net: build both the same way. (A library meant for any .NET project is best built with ZeroDotnetTypes=Net.)" />
     <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'FSharp' and '$(ZeroDotnetTypes)' != 'Net' and '@(_ZeroLibNet)' != ''"
            Text="A library this project uses was built with ZeroDotnetTypes=Net (ZeroCSharp.Dotnet.Net), and this project with lib/'s own Task: build both the same way, here with -p:ZeroDotnetTypes=Net." />
-    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '@(_ZeroLibZero)@(_ZeroLibNet)' != ''"
+    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(ZeroFSharpGenerators)' != 'true' and '@(_ZeroLibZero)@(_ZeroLibNet)' != ''"
            Text="A library this project uses is built on ZeroCSharp.Dotnet(.Net), and this C# project has lib/ compiled in: it would get two of it. Build it with -p:ZeroDotnetTypes=Net (and the library too)." />
   </Target>
 
@@ -168,13 +183,26 @@
            Text="ZeroTarget=dotnet needs the .NET SDK 11.0.100 or newer (the program targets $(ZeroDotnetFramework)); this build uses $(NETCoreSdkVersion)." />
     <Error Code="ZERO016" Condition="'$(ZeroDotnetTypes)' != 'Zero' and '$(ZeroDotnetTypes)' != 'Net'"
            Text="ZeroDotnetTypes is '$(ZeroDotnetTypes)': use Zero (lib/'s own Task, streams and sockets, the default) or Net (.NET's own)." />
-    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(OutputType)' == 'Library'"
+    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '$(OutputType)' == 'Library' and '$(ZeroFSharpGenerators)' != 'true'"
            Text="ZeroTarget=dotnet builds C# programs, not C# libraries: lib/ is compiled into a C# program, and a library of its own would get a second copy of its types. (With -p:ZeroDotnetTypes=Net, C# libraries work: lib/ is then one assembly, as for F#.)" />
-    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '@(ProjectReference)' != ''"
-           Text="ZeroTarget=dotnet doesn't build C# projects that reference zero libraries (@(ProjectReference->'%(Filename)', ', ')): lib/ is compiled into a C# program, and a library's lib/ types would be others. (With -p:ZeroDotnetTypes=Net they can.)" />
+    <!-- Only references whose code the program gets: a source generator's
+         project (OutputItemType="Analyzer", which Sdk.targets gives
+         ReferenceOutputAssembly=false) is no zero library. -->
+    <ItemGroup>
+      <_ZeroDotnetLibraryReference Include="@(ProjectReference)" Condition="'%(ProjectReference.ReferenceOutputAssembly)' != 'false'" />
+    </ItemGroup>
+    <Error Code="ZERO016" Condition="'$(ZeroLanguage)' == 'CSharp' and '$(ZeroDotnetTypes)' != 'Net' and '@(_ZeroDotnetLibraryReference)' != ''"
+           Text="ZeroTarget=dotnet doesn't build C# projects that reference zero libraries (@(_ZeroDotnetLibraryReference->'%(Filename)', ', ')): lib/ is compiled into a C# program, and a library's lib/ types would be others. (With -p:ZeroDotnetTypes=Net they can.)" />
     <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('Windows'))"
            Text="ZeroTarget=dotnet builds on macOS and Linux for now: on Windows, lib/'s calls to the C library need the functions win/runtime.c gives a zero-mode program, as a library for .NET to load." />
     <Error Code="ZERO016" Condition="$([MSBuild]::IsOSPlatform('OSX')) and !Exists('$(ZeroDotnetDir)native/osx/libzerocompat.dylib')"
            Text="This build of ZeroCSharp.Sdk has no libzerocompat.dylib (payload/dotnet/native/osx), which ZeroTarget=dotnet needs on macOS: it was packed on a machine that couldn't build it." />
   </Target>
+  <!-- ZeroDebugChecks (Sdk.targets) on .NET: no ILC replaces the switch, so
+       lib/ reads it from the runtimeconfig.json (AppContext), C# programs
+       that compile lib/ as source and F# programs with the prebuilt one
+       alike. (Guard pages stay off on .NET.) -->
+  <ItemGroup Condition="'$(ZeroDebugChecks)' == 'true'">
+    <RuntimeHostConfigurationOption Include="Zero.DebugChecks" Value="true" />
+  </ItemGroup>
 </Project>

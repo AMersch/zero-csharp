@@ -52,7 +52,11 @@ namespace System.Buffers
         }
 
         /// <summary>What has been written.</summary>
-        public ReadOnlySpan<T> WrittenSpan => new ReadOnlySpan<T>(_buffer, 0, _index);
+        public ReadOnlySpan<T> WrittenSpan
+        {
+            [System.Runtime.CompilerServices.StorageView]
+            get => new ReadOnlySpan<T>(_buffer, 0, _index);
+        }
 
         /// <summary>What has been written.</summary>
         public ReadOnlyMemory<T> WrittenMemory => new ReadOnlyMemory<T>(_buffer, 0, _index);
@@ -69,7 +73,7 @@ namespace System.Buffers
         /// <summary>Forgets what was written and clears it.</summary>
         public void Clear()
         {
-            new Span<T>(_buffer, 0, _index).Clear();
+            ArrayTypeCheck.Own(_buffer, 0, _index).Clear();
             _index = 0;
         }
 
@@ -88,13 +92,14 @@ namespace System.Buffers
         public Memory<T> GetMemory(int sizeHint = 0)
         {
             CheckAndResizeBuffer(sizeHint);
-            return new Memory<T>(_buffer, _index, _buffer.Length - _index);
+            return new Memory<T>(_buffer, _index, _buffer.Length - _index, true);
         }
 
+        [System.Runtime.CompilerServices.StorageView]
         public Span<T> GetSpan(int sizeHint = 0)
         {
             CheckAndResizeBuffer(sizeHint);
-            return new Span<T>(_buffer, _index, _buffer.Length - _index);
+            return ArrayTypeCheck.Own(_buffer, _index, _buffer.Length - _index);
         }
 
         private void CheckAndResizeBuffer(int sizeHint)
@@ -113,9 +118,12 @@ namespace System.Buffers
             long newSize = (long)currentLength + growBy;
             if (newSize > 0x7FFFFFC7)
             {
-                newSize = (long)currentLength + sizeHint;
-                if (newSize > 0x7FFFFFC7)
-                    throw new InvalidOperationException("ArrayBufferWriter: more than an array can hold"); // .NET: OutOfMemoryException, which zerocore doesn't have
+                // As .NET: what the written items and the hint need, or the
+                // largest array there can be.
+                long needed = (long)_index + sizeHint;
+                if (needed > 0x7FFFFFC7)
+                    System.Runtime.RuntimeExports.OutOfMemory(); // as .NET: OutOfMemoryException
+                newSize = 0x7FFFFFC7;
             }
 
             T[] grown = new T[(int)newSize];

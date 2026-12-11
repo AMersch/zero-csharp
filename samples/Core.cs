@@ -2,7 +2,7 @@
 // Interlocked, Volatile, interface calls from one call site to many classes,
 // extension members, C# 15 unions (zerocore/System/Exceptions.cs and Unions.cs
 // explain what those two need from the library), caller-info attributes,
-// indices and ranges, and NativeMemory.
+// indices and ranges, NativeMemory and Marshal.
 // Exit code = number of failed checks.
 // Build: ./build.sh Core
 
@@ -163,6 +163,111 @@ public static class Program
     static int s_failures;
     static int s_sectionChecks;
     static int s_sectionFailures;
+
+    // Marshal: a native block, copies both ways, reads and writes at offsets
+    // (unaligned too), and UTF-8 strings, with .NET's results.
+    static void CheckMarshal()
+    {
+        // SAFETY: every address is a live block from Marshal, read and
+        // written inside its size (.NET 11 marks these methods unsafe).
+        unsafe
+        {
+            nint block = Marshal.AllocHGlobal(32);
+            int[] numbers = { 10, 20, 30, 40 };
+            Marshal.Copy(numbers, 1, block, 3);
+            Check("Copy in, ReadInt32", Marshal.ReadInt32(block) == 20 && Marshal.ReadInt32(block, 8) == 40);
+            int[] back = new int[5];
+            Marshal.Copy(block, back, 2, 3);
+            Check("Copy out", back[0] == 0 && back[2] == 20 && back[3] == 30 && back[4] == 40);
+            Marshal.WriteInt64(block, 3, 0x0102030405060708);
+            Check("unaligned Int64", Marshal.ReadInt64(block, 3) == 0x0102030405060708 && Marshal.ReadByte(block, 3) == 8);
+            Marshal.WriteInt16(block, 1, -2);
+            Check("Int16", Marshal.ReadInt16(block, 1) == -2);
+            Marshal.WriteIntPtr(block, 16, block);
+            Check("IntPtr", Marshal.ReadIntPtr(block, 16) == block);
+            block = Marshal.ReAllocHGlobal(block, 64);
+            Check("ReAllocHGlobal keeps", Marshal.ReadIntPtr(block, 16) != 0 && Marshal.ReadInt16(block, 1) == -2);
+            Marshal.FreeHGlobal(block);
+
+            nint text = Marshal.StringToCoTaskMemUTF8("héllo");
+            Check("UTF-8 round trip", Marshal.PtrToStringUTF8(text) == "héllo" && Marshal.ReadByte(text, 6) == 0);
+            Check("UTF-8 with a length", Marshal.PtrToStringUTF8(text, 3) == "hé");
+            Marshal.FreeCoTaskMem(text);
+            Check("null strings", Marshal.PtrToStringUTF8(0) == null && Marshal.StringToCoTaskMemUTF8(null) == 0);
+
+            nint task = Marshal.AllocCoTaskMem(4);
+            Marshal.WriteInt16(task, 2, 'x');
+            Check("WriteInt16 with a char", Marshal.ReadInt16(task, 2) == 'x');
+            task = Marshal.ReAllocCoTaskMem(task, 64);
+            Check("ReAllocCoTaskMem keeps data", Marshal.ReadInt16(task, 2) == 'x');
+            Check("ReAllocCoTaskMem to 0 frees", Marshal.ReAllocCoTaskMem(task, 0) == 0);
+
+            if (OperatingSystem.IsWindows())
+                CheckWindowsMarshal();
+        }
+    }
+
+    static void CheckWindowsMarshal()
+    {
+        // SAFETY: each live block is passed to the matching allocator.
+        // Only the atom-aware methods get a value that isn't a pointer.
+        unsafe
+        {
+            nint block = Marshal.ReAllocHGlobal(0, 16);
+            WindowsCheck("LocalFree takes a ReAllocHGlobal block", LocalFree(block) == 0);
+
+            block = LocalAlloc(0, 16);
+            WindowsCheck("LocalAlloc", block != 0);
+            if (block != 0)
+            {
+                Marshal.WriteByte(block, 15, 42);
+                block = Marshal.ReAllocHGlobal(block, 64);
+                WindowsCheck("ReAllocHGlobal keeps a LocalAlloc block's data", Marshal.ReadByte(block, 15) == 42);
+                Marshal.FreeHGlobal(block);
+            }
+
+            CoTaskMemFree(Marshal.StringToCoTaskMemUTF8("héllo"));
+            CoTaskMemFree(Marshal.AllocCoTaskMem(16));
+            Guid id = Guid.Empty;
+            nint text;
+            bool made = StringFromCLSID(&id, &text) == 0 && text != 0;
+            WindowsCheck("StringFromCLSID", made);
+            if (made)
+                Marshal.FreeCoTaskMem(text);
+
+            Marshal.FreeHGlobal(1);
+            Marshal.FreeCoTaskMem(1);
+            WindowsCheck("PtrToStringUTF8 of a Win32 atom", Marshal.PtrToStringUTF8(1) == null);
+        }
+    }
+
+    // A check only Windows runs: a failure is a FAIL line, but it isn't
+    // counted, so every target prints the same section totals.
+    static void WindowsCheck(string name, bool ok)
+    {
+        if (ok)
+            return;
+        s_failures++;
+        s_sectionFailures++;
+        Console.WriteLine($"  FAIL (Windows): {name}");
+    }
+
+#if ZERO_DOTNET
+    const string Kernel = "kernel32.dll";
+    const string Ole = "ole32.dll";
+#else
+    const string Kernel = "*";
+    const string Ole = "*";
+#endif
+
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalAlloc(uint flags, nuint size);
+    [DllImport(Kernel)]
+    static extern unsafe nint LocalFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe void CoTaskMemFree(nint pointer);
+    [DllImport(Ole)]
+    static extern unsafe int StringFromCLSID(Guid* id, nint* text);
 
     static void Section(string section)
     {
@@ -590,7 +695,19 @@ public static class Program
         Check("Abs", Math.Abs(Opaque(-3)) == 3 && Math.Abs(Opaque(-2.5)) == 2.5 && Math.Abs(-7L) == 7);
         Check("Min, Max", Math.Min(Opaque(3), 5) == 3 && Math.Max(Opaque(3), 5) == 5 && Math.Max(Opaque(-1.5), -2.5) == -1.5);
         double nan = Opaque(0.0) / Opaque(0.0);
-        Check("Min and Max of NaN are NaN", Math.Min(nan, 1) != Math.Min(nan, 1) && Math.Max(1, nan) != Math.Max(1, nan));
+        Check("Min and Max of NaN are NaN", double.IsNaN(Math.Min(nan, 1)) && double.IsNaN(Math.Min(1, nan))
+            && double.IsNaN(Math.Max(nan, 1)) && double.IsNaN(Math.Max(1, nan)));
+        Check("Min, Max: -0 is less than 0, whichever comes first",
+            double.IsNegative(Math.Min(Opaque(0.0), Opaque(-0.0))) && double.IsNegative(Math.Min(Opaque(-0.0), Opaque(0.0)))
+            && !double.IsNegative(Math.Max(Opaque(0.0), Opaque(-0.0))) && !double.IsNegative(Math.Max(Opaque(-0.0), Opaque(0.0)))
+            // A constant -0 too: RyuJIT on x64 got Min(+0, -0.0) wrong when Min was [Intrinsic].
+            && double.IsNegative(Math.Min(Opaque(0.0), -0.0)) && double.IsNegative(Math.Min(-0.0, Opaque(0.0)))
+            && !double.IsNegative(Math.Max(Opaque(-0.0), 0.0)) && !double.IsNegative(Math.Max(0.0, Opaque(-0.0)))
+            && !double.IsNegative(Math.Max(Opaque(0.0), -0.0)) && !double.IsNegative(Math.Max(-0.0, Opaque(0.0)))
+            // Math's float overloads, which forward to MathF.
+            && float.IsNegative(Math.Min(Opaque(0f), -0f)) && float.IsNegative(Math.Min(-0f, Opaque(0f)))
+            && !float.IsNegative(Math.Max(Opaque(0f), -0f)) && !float.IsNegative(Math.Max(-0f, Opaque(0f)))
+            && float.IsNaN(Math.Min(Opaque(0f) / Opaque(0f), 1f)) && float.IsNaN(Math.Max(1f, Opaque(0f) / Opaque(0f))));
         Check("Clamp", Math.Clamp(Opaque(15), 0, 10) == 10 && Math.Clamp(Opaque(-5), 0, 10) == 0 && Math.Clamp(Opaque(0.5), 0, 1) == 0.5);
         Check("Floor, Ceiling", Math.Floor(Opaque(-1.5)) == -2 && Math.Ceiling(Opaque(-1.5)) == -1 && Math.Floor(Opaque(2.9)) == 2);
         Check("Truncate", Math.Truncate(Opaque(-1.9)) == -1 && Math.Truncate(Opaque(1.9)) == 1);
@@ -601,7 +718,16 @@ public static class Program
 
         Check("Sqrt, Abs", MathF.Sqrt(Opaque(81f)) == 9 && MathF.Abs(Opaque(-1.5f)) == 1.5f);
         Check("Floor, Ceiling, Truncate, Round", MathF.Floor(Opaque(1.5f)) == 1 && MathF.Ceiling(Opaque(1.5f)) == 2 && MathF.Truncate(Opaque(-1.5f)) == -1 && MathF.Round(Opaque(2.5f)) == 2);
-        Check("Min, Max", MathF.Min(Opaque(1f), 2f) == 1 && MathF.Max(Opaque(1f), 2f) == 2);
+        float nanF = Opaque(0f) / Opaque(0f);
+        Check("Min, Max", MathF.Min(Opaque(1f), 2f) == 1 && MathF.Max(Opaque(1f), 2f) == 2
+            && float.IsNaN(MathF.Min(nanF, 1f)) && float.IsNaN(MathF.Min(1f, nanF))
+            && float.IsNaN(MathF.Max(nanF, 1f)) && float.IsNaN(MathF.Max(1f, nanF)));
+        Check("Min, Max: -0 is less than 0, whichever comes first",
+            float.IsNegative(MathF.Min(Opaque(0f), Opaque(-0f))) && float.IsNegative(MathF.Min(Opaque(-0f), Opaque(0f)))
+            && !float.IsNegative(MathF.Max(Opaque(0f), Opaque(-0f))) && !float.IsNegative(MathF.Max(Opaque(-0f), Opaque(0f)))
+            && float.IsNegative(MathF.Min(Opaque(0f), -0f)) && float.IsNegative(MathF.Min(-0f, Opaque(0f)))
+            && !float.IsNegative(MathF.Max(Opaque(-0f), 0f)) && !float.IsNegative(MathF.Max(0f, Opaque(-0f)))
+            && !float.IsNegative(MathF.Max(Opaque(0f), -0f)) && !float.IsNegative(MathF.Max(-0f, Opaque(0f))));
         Check("Pow, Exp, Log", MathF.Pow(Opaque(3f), 2) == 9 && Near(MathF.Log(MathF.Exp(Opaque(2f))), 2));
         Check("Sin, Cos, Tanh", Near(MathF.Sin(Opaque(0f)), 0) && Near(MathF.Cos(Opaque(0f)), 1) && Near(MathF.Tanh(Opaque(0f)), 0));
         Section("MathF");
@@ -707,6 +833,21 @@ public static class Program
         System.Diagnostics.Debug.Assert(++evaluated < 0);
         Check("Debug.Assert without DEBUG is removed", evaluated == 0);
         Section("caller info");
+
+        // Exceptions carry the exception that caused them.
+        var inner = new FormatException("bad digits");
+        var outer = new InvalidOperationException("could not read", inner);
+        Check("InnerException", outer.InnerException == inner && outer.Message == "could not read");
+        Check("no InnerException", new InvalidOperationException("x").InnerException == null);
+        Check("InvalidCastException", new InvalidCastException("cast").Message == "cast");
+        Section("inner exceptions");
+
+        // Tuples of more than seven items: the eighth goes into Rest, a ValueTuple<T1>.
+        var eight = (Opaque(1), 2, 3, 4, 5, 6, 7, Opaque(8));
+        Check("tuple of 8", eight.Item1 == 1 && eight.Item8 == 8 && eight.Rest.Item1 == 8);
+        var nine = (1, 2, 3, 4, 5, 6, 7, 8, Opaque(9));
+        Check("tuple of 9", nine.Item9 == 9 && nine.Rest.Item2 == 9);
+        Section("tuples");
 
         // docs:index-range
         int[] numbers = { 10, 20, 30, 40, 50 };
@@ -826,6 +967,9 @@ public static class Program
         Check("AlignedRealloc keeps the bytes and the alignment", ReallocatesAligned(Opaque(100)));
         Check("Clear, Copy, Fill", ClearsCopiesFills(Opaque(200)));
         Section("NativeMemory");
+
+        CheckMarshal();
+        Section("Marshal");
 
         Console.WriteLine();
         if (s_failures == 0)

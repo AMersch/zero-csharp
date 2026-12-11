@@ -72,6 +72,7 @@ public sealed class X509Certificate2 : X509Certificate
     int _subjectStart, _subjectLength;
     int _spkiStart, _spkiLength;
     int _sanStart, _sanLength; // the GeneralNames SEQUENCE's contents, if present
+    int _ncStart, _ncLength;   // the NameConstraints SEQUENCE, if present
 
     internal int VersionNumber;
     internal SignatureKind SignatureAlgorithmKind;
@@ -81,12 +82,19 @@ public sealed class X509Certificate2 : X509Certificate
     internal int KeyUsageFlags = -1;                  // -1: no key usage extension
     internal bool HasExtendedKeyUsage, ExtendedKeyUsageAny, ExtendedKeyUsageServer, ExtendedKeyUsageClient;
     internal bool HasUnsupportedCriticalExtension;
-    internal bool HasNameConstraints;
+    internal bool HasNameConstraints, NameConstraintsReadable;
 
+    // Made on first use. A certificate on the heap (made outside every object
+    // scope, as the system roots are) keeps them, made on the heap too. One in
+    // an arena makes them again on each use, in the caller's scope: kept, they
+    // could land above a nested scope's mark on that arena and be freed with
+    // it; made in the certificate's arena from another, they would pile up
+    // there (or be made by another thread in this one's arena).
     RSA _rsa;
     ECDsa _ecdsa;
     bool _keyLoaded;
     string _subject, _issuer;
+    readonly System.Net.Sockets.ObjectHome _home = System.Net.Sockets.ObjectHome.Here();
 
     X509Certificate2(byte[] raw, bool parsed) { _raw = raw; }
 
@@ -265,7 +273,13 @@ public sealed class X509Certificate2 : X509Certificate
                     case 15: if (!ParseKeyUsage(value)) return false; continue;
                     case 37: if (!ParseExtendedKeyUsage(value)) return false; continue;
                     case 17: if (!ParseSubjectAlternativeName(value)) return false; continue;
-                    case 30: HasNameConstraints = true; break; // not checked: see X509Chain
+                    case 30:
+                        // Checked by X509Chain (NameConstraints); a critical one
+                        // that can't be read is refused as unsupported.
+                        ParseNameConstraints(value);
+                        if (NameConstraintsReadable)
+                            continue;
+                        break;
                 }
             }
             if (critical)
@@ -310,6 +324,46 @@ public sealed class X509Certificate2 : X509Certificate
             else if (DerReader.Same(oid, AnyExtendedKeyUsageOid)) ExtendedKeyUsageAny = true;
         }
         return !list.Failed && !outer.Failed;
+    }
+
+    // NameConstraints ::= SEQUENCE { permittedSubtrees [0] GeneralSubtrees OPTIONAL,
+    //     excludedSubtrees [1] GeneralSubtrees OPTIONAL }
+    // GeneralSubtree ::= SEQUENCE { base GeneralName, minimum [0] DEFAULT 0, maximum [1] OPTIONAL }
+    // One that can't be read still loads, as on .NET; X509Chain refuses it
+    // (NameConstraintsReadable false).
+    void ParseNameConstraints(ReadOnlySpan<byte> value)
+    {
+        HasNameConstraints = true;
+        DerReader outer = new DerReader(value);
+        outer.Read(DerReader.Sequence, out ReadOnlySpan<byte> whole);
+        outer.End();
+        DerReader constraints = new DerReader(whole);
+        DerReader fields = constraints.ReadSequence();
+        for (int which = 0; which < 2; which++)
+        {
+            if (!fields.TryRead(DerReader.Context(which), out ReadOnlySpan<byte> list))
+                continue;
+            DerReader subtrees = new DerReader(list);
+            if (!subtrees.HasData)
+                return; // SIZE (1..MAX)
+            while (subtrees.HasData)
+            {
+                DerReader subtree = subtrees.ReadSequence();
+                subtree.ReadAny(out _, out _);
+                subtree.TryRead(DerReader.ContextPrimitive(0), out _);
+                subtree.TryRead(DerReader.ContextPrimitive(1), out _);
+                subtree.End();
+                if (subtree.Failed)
+                    return;
+            }
+            if (subtrees.Failed)
+                return;
+        }
+        fields.End();
+        if (outer.Failed || fields.Failed)
+            return;
+        NameConstraintsReadable = true;
+        Locate(whole, out _ncStart, out _ncLength);
     }
 
     bool ParseSubjectAlternativeName(ReadOnlySpan<byte> value)
@@ -395,6 +449,8 @@ public sealed class X509Certificate2 : X509Certificate
     internal ReadOnlySpan<byte> SubjectEncoded => _raw.AsSpan(_subjectStart, _subjectLength);
     internal ReadOnlySpan<byte> SubjectPublicKeyInfo => _raw.AsSpan(_spkiStart, _spkiLength);
     internal bool IsSelfIssued => DerReader.Same(IssuerEncoded, SubjectEncoded);
+    internal ReadOnlySpan<byte> NameConstraintsEncoded => _raw.AsSpan(_ncStart, _ncLength);
+    internal ReadOnlySpan<byte> SubjectAlternativeNames => _raw.AsSpan(_sanStart, _sanLength); // the GeneralNames' contents
 
     /// <summary>The certificate's DER encoding.</summary>
     public byte[] RawData => _raw.AsSpan().ToArray();
@@ -406,10 +462,32 @@ public sealed class X509Certificate2 : X509Certificate
     public int Version => VersionNumber;
 
     /// <summary>Who the certificate belongs to, such as "CN=example.com, O=Example, C=US".</summary>
-    public override string Subject => _subject ??= DistinguishedName.Format(SubjectEncoded);
+    public override string Subject
+    {
+        get
+        {
+            if (!_home.IsHeap)
+                return DistinguishedName.Format(SubjectEncoded);
+            if (_subject == null)
+                using (_home.Enter())
+                    _subject = DistinguishedName.Format(SubjectEncoded);
+            return _subject;
+        }
+    }
 
     /// <summary>Who signed the certificate, in the same form as Subject.</summary>
-    public override string Issuer => _issuer ??= DistinguishedName.Format(IssuerEncoded);
+    public override string Issuer
+    {
+        get
+        {
+            if (!_home.IsHeap)
+                return DistinguishedName.Format(IssuerEncoded);
+            if (_issuer == null)
+                using (_home.Enter())
+                    _issuer = DistinguishedName.Format(IssuerEncoded);
+            return _issuer;
+        }
+    }
 
     /// <summary>When the certificate starts being good, in local time, as in .NET (ToUniversalTime() for UTC).</summary>
     public DateTime NotBefore => DateTimeOffset.FromUnixTimeSeconds(NotBeforeSeconds).LocalDateTime;
@@ -460,46 +538,74 @@ public sealed class X509Certificate2 : X509Certificate
     /// <summary>The RSA public key, or null if the key isn't RSA.</summary>
     public RSA GetRSAPublicKey()
     {
-        LoadKey();
-        return _rsa;
+        LoadKey(out RSA rsa, out _);
+        return rsa;
     }
 
     /// <summary>The ECDSA public key, or null if the key isn't a P-256 or P-384 one.</summary>
     public ECDsa GetECDsaPublicKey()
     {
-        LoadKey();
-        return _ecdsa;
+        LoadKey(out _, out ECDsa ecdsa);
+        return ecdsa;
     }
 
-    void LoadKey()
+    void LoadKey(out RSA rsa, out ECDsa ecdsa)
     {
-        if (_keyLoaded)
-            return;
-        _keyLoaded = true;
-        RSA rsa = RSA.Create();
-        if (rsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+        if (System.Threading.Volatile.Read(ref _keyLoaded))
         {
-            _rsa = rsa;
+            rsa = _rsa;
+            ecdsa = _ecdsa;
             return;
         }
-        ECDsa ecdsa = ECDsa.Create();
-        if (ecdsa.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+        if (!_home.IsHeap)
+        {
+            MakeKey(out rsa, out ecdsa);
+            return;
+        }
+        using (_home.Enter())
+        {
+            MakeKey(out rsa, out ecdsa);
+            _rsa = rsa;
             _ecdsa = ecdsa;
+        }
+        System.Threading.Volatile.Write(ref _keyLoaded, true);
+    }
+
+    // The key, RSA or ECDSA as the SubjectPublicKeyInfo's algorithm says; null
+    // for one this can't read.
+    void MakeKey(out RSA rsa, out ECDsa ecdsa)
+    {
+        rsa = null;
+        ecdsa = null;
+        DerReader spki = new DerReader(SubjectPublicKeyInfo).ReadSequence();
+        ReadOnlySpan<byte> algorithm = spki.ReadSequence().ReadOid();
+        if (DerReader.Same(algorithm, Oids.RsaEncryption))
+        {
+            RSA key = RSA.Create();
+            if (key.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+                rsa = key;
+        }
+        else if (DerReader.Same(algorithm, Oids.EcPublicKey))
+        {
+            ECDsa key = ECDsa.Create();
+            if (key.TryImportSubjectPublicKeyInfo(SubjectPublicKeyInfo, out _))
+                ecdsa = key;
+        }
     }
 
     /// <summary>True if this certificate's key signed <paramref name="child"/>.</summary>
     internal bool Signed(X509Certificate2 child)
     {
-        LoadKey();
+        LoadKey(out RSA rsa, out ECDsa ecdsa);
         ReadOnlySpan<byte> tbs = child.Tbs, signature = child.SignatureBytes;
         switch (child.SignatureAlgorithmKind)
         {
-            case SignatureKind.RsaSha256: return _rsa != null && _rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            case SignatureKind.RsaSha384: return _rsa != null && _rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1);
-            case SignatureKind.RsaSha512: return _rsa != null && _rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1);
-            case SignatureKind.EcdsaSha256: return _ecdsa != null && _ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
-            case SignatureKind.EcdsaSha384: return _ecdsa != null && _ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
-            case SignatureKind.EcdsaSha512: return _ecdsa != null && _ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, DSASignatureFormat.Rfc3279DerSequence);
+            case SignatureKind.RsaSha256: return rsa != null && rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            case SignatureKind.RsaSha384: return rsa != null && rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, RSASignaturePadding.Pkcs1);
+            case SignatureKind.RsaSha512: return rsa != null && rsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1);
+            case SignatureKind.EcdsaSha256: return ecdsa != null && ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+            case SignatureKind.EcdsaSha384: return ecdsa != null && ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
+            case SignatureKind.EcdsaSha512: return ecdsa != null && ecdsa.VerifyData(tbs, signature, HashAlgorithmName.SHA512, DSASignatureFormat.Rfc3279DerSequence);
             default: return false;
         }
     }
@@ -561,7 +667,8 @@ public sealed class X509Certificate2 : X509Certificate
     /// the subject alternative names, and against the common name only if there are none
     /// (and <paramref name="allowCommonName"/>). A wildcard "*.example.com" stands for one
     /// whole label: it matches "www.example.com", not "example.com" or "a.b.example.com".
-    /// Host names compare without regard to ASCII case, and a final dot is ignored.
+    /// Against the alternative names, host names compare without regard to ASCII case, and
+    /// a final dot is ignored; the common name must be the host name, ignoring case only.
     /// </summary>
     public bool MatchesHostname(string hostname, bool allowWildcards = true, bool allowCommonName = true)
     {
@@ -597,17 +704,14 @@ public sealed class X509Certificate2 : X509Certificate
         }
         if (anyNames || !allowCommonName || isAddress)
             return false;
-        string commonName = DistinguishedName.Find(SubjectEncoded, DistinguishedName.CommonName);
-        if (commonName == null)
-            return false;
-        Span<byte> name = commonName.Length <= 256 ? stackalloc byte[commonName.Length] : new byte[commonName.Length];
-        for (int i = 0; i < commonName.Length; i++)
-        {
-            if (commonName[i] > 0x7F)
-                return false;
-            name[i] = (byte)commonName[i];
-        }
-        return HostMatches(name, host, allowWildcards);
+        // As .NET: the common name is compared with the host name as a
+        // whole, ignoring case only: no wildcard, and no final dot dropped
+        // on either side. (Name constraints check only common names that
+        // look like plain DNS names, as OpenSSL does; a wildcard here would
+        // let "*.google.com" under a root limited to example.com through.)
+        // Only a single common name, alone in its RDN, as on .NET.
+        string commonName = DistinguishedName.FindOnly(SubjectEncoded, DistinguishedName.CommonName);
+        return commonName != null && commonName.Equals(hostname, StringComparison.OrdinalIgnoreCase);
     }
 
     // A DNS name from the certificate (ASCII) against the host name.
@@ -971,38 +1075,84 @@ internal static class DistinguishedName
         return found;
     }
 
-    /// <summary>.NET's format: the most specific part first, "CN=a, O=b, C=US".</summary>
-    internal static string Format(ReadOnlySpan<byte> name)
+    /// <summary>
+    /// The value of the one attribute of this type, if there is exactly one and
+    /// it is alone in its RDN (not "CN=a + O=b"); else null.
+    /// </summary>
+    internal static string FindOnly(ReadOnlySpan<byte> name, ReadOnlySpan<byte> type)
     {
-        // Collect the RDNs, then write them last to first.
+        string found = null;
+        int count = 0;
         DerReader outer = new DerReader(name);
         DerReader rdns = outer.ReadSequence();
-        int count = 0;
-        DerReader counter = rdns;
-        while (counter.HasData)
-        {
-            counter.Read(DerReader.Set);
-            count++;
-        }
-        string[] parts = new string[count];
-        for (int i = 0; i < count; i++)
+        while (rdns.HasData)
         {
             DerReader set = new DerReader(rdns.Read(DerReader.Set));
-            string part = null;
+            int inSet = 0;
+            bool hasType = false;
             while (set.HasData)
             {
                 DerReader attribute = set.ReadSequence();
                 ReadOnlySpan<byte> oid = attribute.ReadOid();
                 ReadOnlySpan<byte> value = attribute.ReadAny(out int tag, out _);
-                string text = string.Concat(Label(oid), "=", Quote(DecodeString(tag, value)));
-                part = part == null ? text : string.Concat(part, " + ", text);
+                inSet++;
+                if (!attribute.Failed && DerReader.Same(oid, type))
+                {
+                    hasType = true;
+                    count++;
+                    found = DecodeString(tag, value);
+                }
             }
-            parts[i] = part ?? "";
+            if (hasType && inSet > 1)
+                return null;
         }
-        string result = "";
+        return count == 1 ? found : null;
+    }
+
+    /// <summary>.NET's format: the most specific part first, "CN=a, O=b, C=US".</summary>
+    internal static string Format(ReadOnlySpan<byte> name)
+    {
+        // Record where each RDN starts, then write them last to first into
+        // one builder: linear in the name's size, however many RDNs it has.
+        DerReader outer = new DerReader(name);
+        ReadOnlySpan<byte> rdns = outer.Read(DerReader.Sequence);
+        int count = 0;
+        DerReader counter = new DerReader(rdns);
+        while (counter.HasData)
+        {
+            counter.Read(DerReader.Set);
+            count++;
+        }
+        int[] starts = new int[count];
+        DerReader reader = new DerReader(rdns);
+        int at = 0;
+        for (int i = 0; i < count; i++)
+        {
+            starts[i] = at;
+            reader.Read(DerReader.Set, out ReadOnlySpan<byte> encoded);
+            at += encoded.Length;
+        }
+        System.Text.StringBuilder result = new System.Text.StringBuilder(name.Length);
         for (int i = count - 1; i >= 0; i--)
-            result = i == count - 1 ? parts[i] : string.Concat(result, ", ", parts[i]);
-        return result;
+        {
+            if (i != count - 1)
+                result.Append(", ");
+            DerReader one = new DerReader(rdns.Slice(starts[i]));
+            DerReader set = new DerReader(one.Read(DerReader.Set));
+            bool first = true;
+            while (set.HasData)
+            {
+                DerReader attribute = set.ReadSequence();
+                ReadOnlySpan<byte> oid = attribute.ReadOid();
+                ReadOnlySpan<byte> value = attribute.ReadAny(out int tag, out _);
+                if (!first)
+                    result.Append(" + ");
+                first = false;
+                result.Append(Label(oid)).Append('=');
+                AppendQuoted(result, DecodeString(tag, value));
+            }
+        }
+        return result.ToString();
     }
 
     static string Label(ReadOnlySpan<byte> oid)
@@ -1032,24 +1182,26 @@ internal static class DistinguishedName
         return string.Concat("OID.", DerReader.OidToString(oid) ?? "?");
     }
 
-    // Quotes a value that has characters with a meaning in the format.
-    static string Quote(string value)
+    // Appends a value, quoted if it has characters with a meaning in the format.
+    static void AppendQuoted(System.Text.StringBuilder to, string value)
     {
         bool needs = value.Length > 0 && (value[0] == ' ' || value[value.Length - 1] == ' ');
         foreach (char c in value)
             if (c == ',' || c == '+' || c == '=' || c == '"' || c == '\n' || c == '<' || c == '>' || c == '#' || c == ';')
                 needs = true;
         if (!needs)
-            return value;
-        System.Text.StringBuilder quoted = new System.Text.StringBuilder(value.Length + 4);
-        quoted.Append('"');
+        {
+            to.Append(value);
+            return;
+        }
+        to.Append('"');
         foreach (char c in value)
         {
             if (c == '"')
-                quoted.Append('"');
-            quoted.Append(c);
+                to.Append('"');
+            to.Append(c);
         }
-        return quoted.Append('"').ToString();
+        to.Append('"');
     }
 
     /// <summary>A directory string's text: UTF-8, BMP (UTF-16), Universal (UTF-32) or one byte per character.</summary>

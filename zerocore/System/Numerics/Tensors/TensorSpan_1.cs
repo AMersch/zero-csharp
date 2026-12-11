@@ -22,7 +22,7 @@ namespace System.Numerics.Tensors
 
         public TensorSpan(T[]? array)
         {
-
+            ThrowHelper.ThrowIfArrayTypeMismatch<T>(array);
             _shape = TensorShape.Create(array);
             _reference = ref (array is not null)
                        ? ref MemoryMarshal.GetArrayDataReference(array)
@@ -34,7 +34,7 @@ namespace System.Numerics.Tensors
 
         public TensorSpan(T[]? array, scoped ReadOnlySpan<nint> lengths, scoped ReadOnlySpan<nint> strides)
         {
-
+            ThrowHelper.ThrowIfArrayTypeMismatch<T>(array);
             _shape = TensorShape.Create(array, lengths, strides);
             _reference = ref (array is not null)
                        ? ref MemoryMarshal.GetArrayDataReference(array)
@@ -43,7 +43,7 @@ namespace System.Numerics.Tensors
 
         public TensorSpan(T[]? array, int start, scoped ReadOnlySpan<nint> lengths, scoped ReadOnlySpan<nint> strides)
         {
-
+            ThrowHelper.ThrowIfArrayTypeMismatch<T>(array);
             _shape = TensorShape.Create(array, start, lengths, strides);
             _reference = ref (array is not null)
                        ? ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), (nint)(uint)start)

@@ -28,6 +28,7 @@ namespace System.Net.Security;
 /// <summary>Builds handshake messages: big-endian numbers and length-prefixed vectors.</summary>
 internal sealed class TlsWriter
 {
+    [ScopeSafe("a TlsWriter builds one handshake message inside the call that made it (TlsHandshake.cs: `new TlsWriter()`)", nameof(Room))]
     byte[] _data = new byte[512];
     int _length;
 
@@ -163,16 +164,28 @@ internal sealed class TlsClientHandshake
     Bytes32 _privateKey;          // X25519
     Bytes32 _p256PrivateKey;      // P-256, after a HelloRetryRequest
     int _group = X25519Group;     // the key share's group
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _random;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _sessionId;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _clientHello;
     TlsSuite _suite;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     IncrementalHash _transcript;
-    byte[] _handshakeSecret, _clientSecret, _serverSecret;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
+    byte[] _handshakeSecret;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
+    byte[] _clientSecret;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
+    byte[] _serverSecret;
     SslApplicationProtocol _alpn;
     bool _certificateRequested;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     int[] _offeredExtensions;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(Run))]
     byte[] _requestContext;
+    [ScopeSafe("the handshake object is made by one TryAuthenticateAsClient call (SslStream.cs: `new TlsClientHandshake`) and ends with it", nameof(ReadCertificate))]
     X509Certificate2[] _certificates;
 
     // The RFC 8446 4.1.3 marker of a HelloRetryRequest: SHA-256("HelloRetryRequest").
@@ -235,7 +248,8 @@ internal sealed class TlsClientHandshake
             _clientHello = BuildClientHello(X25519Group, publicKey.Slice(0, 32), ReadOnlySpan<byte>.Empty);
         }
         _offeredExtensions = ExtensionTypes(_clientHello);
-        _records.Write(TlsRecordLayer.Handshake, _clientHello);
+        if (!_records.Write(TlsRecordLayer.Handshake, _clientHello))
+            return _records.WriteError;
         _records.Flush();
 
         // ServerHello, or a HelloRetryRequest
@@ -278,7 +292,8 @@ internal sealed class TlsClientHandshake
                 _clientHello = BuildClientHello(P256Group, publicKey, cookie);
             }
             _offeredExtensions = ExtensionTypes(_clientHello);
-            _records.Write(TlsRecordLayer.Handshake, _clientHello);
+            if (!_records.Write(TlsRecordLayer.Handshake, _clientHello))
+                return _records.WriteError;
             _records.Flush();
 
             serverHello = Next(out error);
@@ -430,7 +445,13 @@ internal sealed class TlsClientHandshake
         finished[2] = 0;
         finished[3] = (byte)h;
         TlsKeys.Finished(_suite, _clientSecret, hash, finished.Slice(4));
-        _records.Write(TlsRecordLayer.Handshake, finished);
+        // A record of this flight that couldn't be sent drops the ones after it.
+        if (!_records.Write(TlsRecordLayer.Handshake, finished))
+        {
+            CryptographicOperations.ZeroMemory(clientApplication);
+            CryptographicOperations.ZeroMemory(serverApplication);
+            return _records.WriteError;
+        }
         _records.Flush();
 
         _records.SetWriteKey(_suite, clientApplication);
@@ -819,8 +840,10 @@ internal sealed class TlsClientHandshake
         SslPolicyErrors errors = SslPolicyErrors.None;
         if (!chain.Build(leaf))
             errors |= SslPolicyErrors.RemoteCertificateChainErrors;
+        // With no host there is nothing to check the name against: .NET reports
+        // a mismatch then, rather than skipping the check.
         string host = _options.TargetHost;
-        if (!string.IsNullOrEmpty(host) && !leaf.MatchesHostname(host))
+        if (string.IsNullOrEmpty(host) || !leaf.MatchesHostname(host))
             errors |= SslPolicyErrors.RemoteCertificateNameMismatch;
 
         RemoteCertificateValidationCallback callback = _options.RemoteCertificateValidationCallback ?? _stream.Callback;
@@ -830,7 +853,9 @@ internal sealed class TlsClientHandshake
 
         string why = "";
         if ((errors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0)
-            why = string.Concat(" The certificate isn't for ", host, ".");
+            why = string.IsNullOrEmpty(host)
+                ? " No TargetHost was given to check the certificate's name against."
+                : string.Concat(" The certificate isn't for ", host, ".");
         foreach (X509ChainStatus status in chain.ChainStatus)
             why = string.Concat(why, " ", status.StatusInformation);
         if (why.Length == 0)

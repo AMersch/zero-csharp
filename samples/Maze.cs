@@ -4,7 +4,7 @@
 //
 // For each of 160 columns of the picture a ray goes out from the eye, through
 // the 16 by 16 squares of the map, to the first wall: the nearer the wall, the
-// taller the column. Bitmap.Columns draws all 160 at once, ceiling, wall and floor.
+// taller the column. CX16.Bitmap.Columns draws all 160 at once, ceiling, wall and floor.
 // The picture is 160 by 120 pixels, which the video chip shows over the whole
 // screen. Positions are in 256ths of a square and angles in 1024ths of a turn,
 // all whole numbers; the video chip multiplies (CX16.Multiply). The ray's loop
@@ -250,7 +250,7 @@ public static class Program
             s_color[column] = color;
             a = (a + 1) & 1023;
         }
-        Bitmap.Columns(0, ViewHeight, s_top, s_bottom, s_color, Ceiling, Floor);
+        CX16.Bitmap.Columns(0, ViewHeight, s_top, s_bottom, s_color, Ceiling, Floor);
     }
 
     static int s_video;         // which layers were on, before
@@ -260,8 +260,8 @@ public static class Program
     {
         CX16.Poke(0x9F25, 0);
         s_video = CX16.Peek(0x9F29);
-        Bitmap.Enable();
-        Bitmap.Clear(0);
+        CX16.Bitmap.Enable();
+        CX16.Bitmap.Clear(0);
         CX16.Poke(0x9F2A, 32);                          // a quarter of 640 across
         CX16.Poke(0x9F2B, 32);                          // and of 480 down
         CX16.Poke(0x9F29, CX16.Peek(0x9F29) & ~0x20);   // the text's layer off
@@ -272,7 +272,7 @@ public static class Program
     static bool Pixels(int x, int y, int color, int times)
     {
         for (int i = 0; i < times; i++)
-            if (Bitmap.Get(x, y + i) != color)
+            if (CX16.Bitmap.Get(x, y + i) != color)
                 return false;
         return true;
     }
@@ -280,7 +280,7 @@ public static class Program
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void CheckColumns()
     {
-        Bitmap.Clear(0);
+        CX16.Bitmap.Clear(0);
         Span<byte> first = stackalloc byte[3];
         Span<byte> second = stackalloc byte[3];
         Span<byte> color = stackalloc byte[3];
@@ -290,31 +290,31 @@ public static class Program
         first[1] = 0;
         second[1] = 12;
         color[1] = 4;
-        Bitmap.Columns(10, 12, first.Slice(0, 2), second.Slice(0, 2), color.Slice(0, 2), 1, 3);
+        CX16.Bitmap.Columns(10, 12, first.Slice(0, 2), second.Slice(0, 2), color.Slice(0, 2), 1, 3);
         Check("above, middle and below", Pixels(10, 0, 1, 3) && Pixels(10, 3, 2, 4) && Pixels(10, 7, 3, 5));
         Check("each column as it says", Pixels(11, 0, 4, 12));
-        Check("and no wider or taller", Bitmap.Get(9, 5) == 0 && Bitmap.Get(12, 5) == 0 && Bitmap.Get(10, 12) == 0);
+        Check("and no wider or taller", CX16.Bitmap.Get(9, 5) == 0 && CX16.Bitmap.Get(12, 5) == 0 && CX16.Bitmap.Get(10, 12) == 0);
         for (int i = 0; i < 3; i++)
         {
             first[i] = 0;
             second[i] = 4;
             color[i] = (byte)(5 + i);
         }
-        Bitmap.Columns(-1, 4, first, second, color, 1, 3);
-        Check("cut off at the left", Pixels(0, 0, 6, 4) && Pixels(1, 0, 7, 4) && Bitmap.Get(2, 0) == 0
-            && Bitmap.Get(319, 0) == 0);
-        Bitmap.Columns(319, 4, first, second, color, 1, 3);
-        Check("cut off at the right", Pixels(319, 0, 5, 4) && Bitmap.Get(0, 4) == 0);
+        CX16.Bitmap.Columns(-1, 4, first, second, color, 1, 3);
+        Check("cut off at the left", Pixels(0, 0, 6, 4) && Pixels(1, 0, 7, 4) && CX16.Bitmap.Get(2, 0) == 0
+            && CX16.Bitmap.Get(319, 0) == 0);
+        CX16.Bitmap.Columns(319, 4, first, second, color, 1, 3);
+        Check("cut off at the right", Pixels(319, 0, 5, 4) && CX16.Bitmap.Get(0, 4) == 0);
         second[0] = 250;
-        Bitmap.Columns(20, 500, first.Slice(0, 1), second.Slice(0, 1), color.Slice(0, 1), 1, 3);
+        CX16.Bitmap.Columns(20, 500, first.Slice(0, 1), second.Slice(0, 1), color.Slice(0, 1), 1, 3);
         Check("a picture's height at most", Pixels(20, 0, 5, 240));
         first[0] = 8;
         second[0] = 2;
-        Bitmap.Columns(21, 6, first.Slice(0, 1), second.Slice(0, 1), color.Slice(0, 1), 1, 3);
-        Check("an end above the start", Pixels(21, 0, 1, 6) && Bitmap.Get(21, 6) == 0);
-        Bitmap.Columns(22, 4, first.Slice(0, 0), second, color, 1, 3);
-        Bitmap.Columns(23, 0, first, second, color, 1, 3);
-        Check("nothing of no width or height", Bitmap.Get(22, 0) == 0 && Bitmap.Get(23, 0) == 0);
+        CX16.Bitmap.Columns(21, 6, first.Slice(0, 1), second.Slice(0, 1), color.Slice(0, 1), 1, 3);
+        Check("an end above the start", Pixels(21, 0, 1, 6) && CX16.Bitmap.Get(21, 6) == 0);
+        CX16.Bitmap.Columns(22, 4, first.Slice(0, 0), second, color, 1, 3);
+        CX16.Bitmap.Columns(23, 0, first, second, color, 1, 3);
+        Check("nothing of no width or height", CX16.Bitmap.Get(22, 0) == 0 && CX16.Bitmap.Get(23, 0) == 0);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -364,14 +364,14 @@ public static class Program
         // From the first square east along a corridor, which ends 4.5 squares on.
         Start(17, 1);
         Render();
-        Check("far off: ceiling, wall, floor", Bitmap.Get(80, 0) == Ceiling && Bitmap.Get(80, 60) == WallAcross
-            && Bitmap.Get(80, 119) == Floor && Bitmap.Get(80, 30) == Ceiling && Bitmap.Get(80, 90) == Floor);
+        Check("far off: ceiling, wall, floor", CX16.Bitmap.Get(80, 0) == Ceiling && CX16.Bitmap.Get(80, 60) == WallAcross
+            && CX16.Bitmap.Get(80, 119) == Floor && CX16.Bitmap.Get(80, 30) == Ceiling && CX16.Bitmap.Get(80, 90) == Floor);
         int top = 0;
-        while (top < 60 && Bitmap.Get(80, top) == Ceiling)
+        while (top < 60 && CX16.Bitmap.Get(80, top) == Ceiling)
             top++;
         Check("as tall as its distance says", top >= 47 && top <= 49);
-        Check("a wall ahead is level", Bitmap.Get(74, top) == WallAcross && Bitmap.Get(86, top) == WallAcross
-            && Bitmap.Get(74, top - 1) == Ceiling && Bitmap.Get(86, top - 1) == Ceiling);
+        Check("a wall ahead is level", CX16.Bitmap.Get(74, top) == WallAcross && CX16.Bitmap.Get(86, top) == WallAcross
+            && CX16.Bitmap.Get(74, top - 1) == Ceiling && CX16.Bitmap.Get(86, top - 1) == Ceiling);
         // Half a square nearer, where rounded distances would step: level to its ends.
         s_progress = 128;
         Render();
@@ -382,7 +382,7 @@ public static class Program
         // Turned south, where a wall is half a square away: it fills the view.
         s_angle = 256;
         Render();
-        Check("near: all wall", Bitmap.Get(80, 0) == WallAlong && Bitmap.Get(80, 119) == WallAlong);
+        Check("near: all wall", CX16.Bitmap.Get(80, 0) == WallAlong && CX16.Bitmap.Get(80, 119) == WallAlong);
     }
 
     public static int Main()

@@ -20,7 +20,7 @@
 namespace System.Collections.Generic
 {
     /// <summary>A map from keys to values, by hash.</summary>
-    public class Dictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>
+    public class Dictionary<TKey, TValue> : IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>, IHasCollectionHome
     {
         private const int StartOfFreeList = -3;
 
@@ -35,8 +35,29 @@ namespace System.Collections.Generic
         }
 
         private int[] _buckets;       // 1-based index into _entries; 0 for none
-        private Entry[] _entries;
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        internal Entry[] _entries;
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.Copied(nint arena)
+        {
+            _home = _home.MovedFrom(arena);
+            if (_buckets == null)
+                return;
+            // The same buckets, refilled from hashes taken again.
+            new Span<int>(_buckets).Clear();
+            Entry[] entries = _entries;
+            for (int i = 0; i < _count; i++)
+            {
+                if (entries[i].next >= -1)
+                {
+                    uint hashCode = (uint)_comparer.GetHashCode(entries[i].key);
+                    entries[i].hashCode = hashCode;
+                    ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                    entries[i].next = bucket - 1;
+                    bucket = i + 1;
+                }
+            }
+        }
         private int _count;
         private int _freeList;
         private int _freeCount;
@@ -165,11 +186,20 @@ namespace System.Collections.Generic
         public bool ContainsValue(TValue value)
         {
             Entry[] entries = _entries;
+            int[] buckets = _buckets;
+            Entry[] outer = Hold(entries);
             EqualityComparer<TValue> comparer = EqualityComparer<TValue>.Default;
+            bool found = false;
             for (int i = 0; i < _count; i++)
+            {
                 if (entries[i].next >= -1 && comparer.Equals(entries[i].value, value))
-                    return true;
-            return false;
+                {
+                    found = true;
+                    break;
+                }
+            }
+            Release(entries, buckets, outer);
+            return found;
         }
 
         /// <summary>The value of key, if it is there.</summary>
@@ -195,12 +225,14 @@ namespace System.Collections.Generic
                 throw new ArgumentNullException("key");
             if (_buckets != null)
             {
-                Entry[] entries = _entries;
                 uint hashCode = (uint)_comparer.GetHashCode(key);
                 ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                Entry[] entries = _entries;
+                int[] buckets = _buckets;
+                Entry[] outer = Hold(entries);
                 int last = -1;
                 int i = bucket - 1;
-                while (i >= 0)
+                while ((uint)i < (uint)entries.Length)
                 {
                     ref Entry entry = ref entries[i];
                     if (entry.hashCode == hashCode && _comparer.Equals(entry.key, key))
@@ -215,11 +247,13 @@ namespace System.Collections.Generic
                         entry.value = default;
                         _freeList = i;
                         _freeCount++;
+                        Release(entries, buckets, outer);
                         return true;
                     }
                     last = i;
                     i = entry.next;
                 }
+                Release(entries, buckets, outer);
             }
             value = default;
             return false;
@@ -288,69 +322,117 @@ namespace System.Collections.Generic
             }
             _count = newCount;
             _freeCount = 0;
-            CollectionMemory.Free(oldEntries, _home);
-            CollectionMemory.Free(oldBuckets, _home);
+            Retire(oldEntries, oldBuckets);
         }
 
         private int Initialize(int capacity)
         {
             int size = HashHelpers.GetPrime(capacity);
-            _buckets = CollectionMemory.NewArray<int>(size, _home);
-            _entries = CollectionMemory.NewArray<Entry>(size, _home);
+            // Both made before either is kept: running out of memory on the
+            // second (caught by a Catch.Run) leaves the dictionary as it was.
+            int[] buckets = CollectionMemory.NewArray<int>(size, _home);
+            Entry[] entries = CollectionMemory.NewArray<Entry>(size, _home);
+            _buckets = buckets;
+            _entries = entries;
             _freeList = -1;
             return size;
         }
 
-        private int FindEntry(TKey key)
+        internal int FindEntry(TKey key)
         {
             if (key == null)
                 throw new ArgumentNullException("key");
             if (_buckets == null)
                 return -1;
-            Entry[] entries = _entries;
             uint hashCode = (uint)_comparer.GetHashCode(key);
             int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
+            Entry[] entries = _entries;
+            int[] buckets = _buckets;
+            Entry[] outer = Hold(entries);
             uint collisions = 0;
+            int found = -1;
             while ((uint)i < (uint)entries.Length)
             {
                 if (entries[i].hashCode == hashCode && _comparer.Equals(entries[i].key, key))
-                    return i;
+                {
+                    found = i;
+                    break;
+                }
                 i = entries[i].next;
                 if (++collisions > (uint)entries.Length)
                     throw new InvalidOperationException("Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.");
             }
-            return -1;
+            Release(entries, buckets, outer);
+            return found;
         }
 
-        private enum InsertionBehavior : byte
+        // Arrays the dictionary has moved out of while a method still reads
+        // them: as HashSet's _held (HashSet.cs), which says why.
+        private Entry[] _held;
+
+        private Entry[] Hold(Entry[] entries)
+        {
+            Entry[] outer = _held;
+            _held = entries;
+            return outer;
+        }
+
+        private void Release(Entry[] entries, int[] buckets, Entry[] outer)
+        {
+            _held = outer;
+            if (entries != _entries)
+                Retire(entries, buckets);
+        }
+
+        // Gives back arrays the dictionary has moved out of, unless a method
+        // still reads them: its Release does.
+        private void Retire(Entry[] entries, int[] buckets)
+        {
+            if (entries != _held)
+            {
+                CollectionMemory.Free(entries, _home);
+                CollectionMemory.Free(buckets, _home);
+            }
+        }
+
+        internal enum InsertionBehavior : byte
         {
             None,
             OverwriteExisting,
             ThrowOnExisting,
         }
 
-        private bool TryInsert(TKey key, TValue value, InsertionBehavior behavior)
+        private bool TryInsert(TKey key, TValue value, InsertionBehavior behavior) => TryInsert(key, value, behavior, out _);
+
+        // at: the entry key is in, found or added (for CollectionsMarshal).
+        internal bool TryInsert(TKey key, TValue value, InsertionBehavior behavior, out int at)
         {
             if (key == null)
                 throw new ArgumentNullException("key");
             if (_buckets == null)
                 Initialize(0);
 
+            // The order of the reads is .NET's: entries before the hash code,
+            // the bucket before the comparer runs (HashSet.FindItemIndex).
             Entry[] entries = _entries;
+            Entry[] held = entries;
+            int[] heldBuckets = _buckets;
+            Entry[] outer = Hold(held);
+            bool holding = true;
             uint hashCode = (uint)_comparer.GetHashCode(key);
-            int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
+            ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+            int i = bucket - 1;
             while ((uint)i < (uint)entries.Length)
             {
                 if (entries[i].hashCode == hashCode && _comparer.Equals(entries[i].key, key))
                 {
                     if (behavior == InsertionBehavior.OverwriteExisting)
-                    {
-                        entries[i].value = value;
-                        return true;
-                    }
+                        entries[i].value = value; // in held, as in .NET
+                    Release(held, heldBuckets, outer);
+                    at = i;
                     if (behavior == InsertionBehavior.ThrowOnExisting)
                         throw new ArgumentException("An item with the same key has already been added. Key: " + Show(key));
-                    return false;
+                    return behavior == InsertionBehavior.OverwriteExisting;
                 }
                 i = entries[i].next;
             }
@@ -367,21 +449,29 @@ namespace System.Collections.Generic
                 int count = _count;
                 if (count == entries.Length)
                 {
+                    // Nothing reads the held arrays from here on: given back
+                    // before Resize, so running out of memory there (caught
+                    // by a Catch.Run) doesn't leave them held for good.
+                    Release(held, heldBuckets, outer);
+                    holding = false;
                     Resize(HashHelpers.ExpandPrime(count));
-                    entries = _entries;
+                    bucket = ref _buckets[hashCode % (uint)_buckets.Length];
                 }
                 index = count;
                 _count = count + 1;
+                entries = _entries;
             }
 
-            ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
             ref Entry entry = ref entries[index];
             entry.hashCode = hashCode;
             entry.next = bucket - 1;
             entry.key = key;
             entry.value = value;
             bucket = index + 1;
+            if (holding)
+                Release(held, heldBuckets, outer); // the bucket may be in held's
             _version++;
+            at = index;
             return true;
         }
 
@@ -400,8 +490,7 @@ namespace System.Collections.Generic
                     bucket = i + 1;
                 }
             }
-            CollectionMemory.Free(_entries, _home);
-            CollectionMemory.Free(_buckets, _home);
+            Retire(_entries, _buckets);
             _entries = entries;
             _buckets = buckets;
         }
@@ -491,13 +580,23 @@ namespace System.Collections.Generic
             {
                 get
                 {
-                    if (_index == 0 || _index == _dictionary._count + 1)
-                        throw new InvalidOperationException("Enumeration has either not started or has already finished.");
+                    CheckOnItem();
                     return _current;
                 }
             }
 
-            void IEnumerator.Reset()
+            // For IEnumerator.Current, here and in the keys' and values'
+            // enumerators: throws unless MoveNext has put it on an item.
+            internal void CheckOnItem()
+            {
+                if (_index == 0 || _index == _dictionary._count + 1)
+                    throw new InvalidOperationException("Enumeration has either not started or has already finished.");
+            }
+
+            void IEnumerator.Reset() => Reset();
+
+            // IEnumerator.Reset, callable on a field without boxing a copy.
+            internal void Reset()
             {
                 if (_version != _dictionary._version)
                     throw new InvalidOperationException("Collection was modified; enumeration operation may not execute.");
@@ -562,8 +661,21 @@ namespace System.Collections.Generic
                 }
 
                 public TKey Current => _current;
-                object IEnumerator.Current => ((IEnumerator)_inner).Current is KeyValuePair<TKey, TValue> pair ? pair.Key : null;
-                void IEnumerator.Reset() => ((IEnumerator)_inner).Reset();
+
+                object IEnumerator.Current
+                {
+                    get
+                    {
+                        _inner.CheckOnItem();
+                        return _current;
+                    }
+                }
+
+                void IEnumerator.Reset()
+                {
+                    _inner.Reset();
+                    _current = default;
+                }
                 public void Dispose() { }
             }
         }
@@ -622,8 +734,21 @@ namespace System.Collections.Generic
                 }
 
                 public TValue Current => _current;
-                object IEnumerator.Current => ((IEnumerator)_inner).Current is KeyValuePair<TKey, TValue> pair ? pair.Value : null;
-                void IEnumerator.Reset() => ((IEnumerator)_inner).Reset();
+
+                object IEnumerator.Current
+                {
+                    get
+                    {
+                        _inner.CheckOnItem();
+                        return _current;
+                    }
+                }
+
+                void IEnumerator.Reset()
+                {
+                    _inner.Reset();
+                    _current = default;
+                }
                 public void Dispose() { }
             }
         }

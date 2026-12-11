@@ -249,8 +249,7 @@ namespace System
 
 namespace System.Collections
 {
-    public interface IComparer { int Compare(object x, object y); }
-    public interface IEqualityComparer { bool Equals(object x, object y); int GetHashCode(object obj); }
+    // IComparer and IEqualityComparer are zerocore's (Collections.cs).
     public interface IStructuralEquatable { bool Equals(object other, IEqualityComparer comparer); int GetHashCode(IEqualityComparer comparer); }
     public interface IStructuralComparable { int CompareTo(object other, IComparer comparer); }
 }
@@ -328,4 +327,21 @@ namespace System.Diagnostics.CodeAnalysis
         public RequiresDynamicCodeAttribute(string message) { Message = message; }
         public string Message { get; }
     }
+}
+
+namespace System
+{
+    // fsc gives every delegate type BeginInvoke and EndInvoke, as .NET's have, and
+    // their signatures name these. Without them, fsc names an assembly that doesn't
+    // exist in their place and bflat refuses the program. Nothing calls them: a zero
+    // program has no asynchronous delegate calls. .NET's IAsyncResult also has
+    // AsyncWaitHandle, left out because zerocore has no WaitHandle.
+    public interface IAsyncResult
+    {
+        bool IsCompleted { get; }
+        object AsyncState { get; }
+        bool CompletedSynchronously { get; }
+    }
+
+    public delegate void AsyncCallback(IAsyncResult ar);
 }

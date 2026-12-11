@@ -23,8 +23,13 @@ for demo in SoundDemo PcmDemo; do
     rm -f "$work/sound.wav"
     options=(-prg bin/cx16/$demo.prg -run -rtc -warp -fsroot bin/cx16 -wav "$work/sound.wav")
     [ -n "${X16_ROM:-}" ] && options+=(-rom "$X16_ROM")
-    python3 -I cx16/watch.py "${X16_TIMEOUT:-120}" "$emulator" "${options[@]}" > /dev/null
+    watched=0
+    python3 -I cx16/watch.py "${X16_TIMEOUT:-120}" "$emulator" "${options[@]}" > /dev/null || watched=$?
     echo "$demo:"
+    if [ $watched != 0 ]; then
+        echo "  the emulator ended with $watched (a timeout, or the demo's own checks failed)"
+        status=1
+    fi
     if [ $demo = PcmDemo ]; then
         python3 cx16/audio-check.py "$work/sound.wav" pcm || status=1
     else

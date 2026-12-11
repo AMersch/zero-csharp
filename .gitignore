@@ -52,3 +52,9 @@ sdk/test/work.pack.log
 sdk/trimmed/
 # Android's loader, which android/sysroot keeps at the path it has on Android.
 !android/sysroot/system/bin/
+
+# Programs other repositories build here (a folder per program under web/,
+# copied in by their build scripts; see check_sample in build.sh)
+web/*/
+# except this repository's own: the Kanban page (Lit and a C# module).
+!web/Kanban/

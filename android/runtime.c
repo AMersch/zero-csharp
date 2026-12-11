@@ -12,8 +12,57 @@ int ZeroSystem(void)
     return 10;
 }
 
-// Bionic's errno is __errno(); glibc's is __errno_location().
+// Environment.FailFast's trace, and a caught exception's (zerocore/native/
+// arm64.S's ZeroBacktrace, which calls glibc's backtrace, is weak: Bionic has
+// none). Every arm64 function zerocore and C# code are compiled into keeps a
+// frame record, two words: the caller's record, then the return address.
+// Each record is higher on the stack than the one before; the walk stops when
+// that isn't so. A C function that keeps no record may leave anything in
+// x29, and this can run when the program is already failing, so a record
+// must be 16-byte aligned, at most 1 MB above the one before, and readable:
+// process_vm_readv on our own process returns an error for memory that isn't
+// mapped instead of faulting, and opens nothing (a pipe per throw could fail
+// once descriptors run out). A caught throw goes on afterwards, so errno is
+// left as it was.
+struct zero_iovec {
+    void *base;
+    unsigned long length;
+};
+long syscall(long number, ...);
+int getpid(void);
 int *__errno(void);
+
+static int readable(int pid, void *address)
+{
+    void *copy[2];
+    struct zero_iovec local = { copy, 16 }, remote = { address, 16 };
+    // process_vm_readv, by number: Bionic's wrapper needs API level 23.
+    return syscall(270, pid, &local, 1UL, &remote, 1UL, 0UL) == 16;
+}
+
+int ZeroBacktrace(void **frames, int max)
+{
+    void **record = __builtin_frame_address(0);
+    int count = 0;
+    int saved = *__errno();
+    int pid = getpid();
+    while (record && count < max) {
+        if (((unsigned long)record & 15) != 0 || !readable(pid, record))
+            break;
+        void **outer = record[0];
+        void *address = record[1];
+        if (!address)
+            break;
+        frames[count++] = address;
+        if (outer <= record || (char *)outer - (char *)record > (1 << 20))
+            break;
+        record = outer;
+    }
+    *__errno() = saved;
+    return count;
+}
+
+// Bionic's errno is __errno(); glibc's is __errno_location().
 
 int *__errno_location(void)
 {

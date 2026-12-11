@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
@@ -95,6 +96,8 @@ namespace System
             delegate*<void> atExit = s_atExit;
             if (atExit != null)
                 atExit();
+            if (AllocationReport.Enabled)
+                AllocationReport.Write();
             Platform.exit(exitCode);
             while (true) { }
         }
@@ -108,7 +111,7 @@ namespace System
         public static string GetEnvironmentVariable(string variable)
         {
             if (variable == null)
-                FailFast("Environment.GetEnvironmentVariable: variable is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Environment.GetEnvironmentVariable: variable is null");
 
             // The name, as null-terminated UTF-8.
             const int MaxName = 256;
@@ -226,6 +229,132 @@ namespace System
             return c;
         }
 
+#if !WASM
+        // Where the program was when it stopped, one line on stderr:
+        // "at +0x13cc +0x1445c ...", the return addresses of the calls it was
+        // in, innermost first (FailFast's own and the helpers that called it
+        // come first), as offsets from the start of the program, so they mean
+        // the same whatever address it was loaded at. Programs are built
+        // without their symbols, so the names come from outside, the link
+        // map: run.sh and test.sh turn the line into method names with the
+        // ones build.sh keeps (zero-bitcode name-trace), the SDK's dotnet run
+        // and ZeroNameTrace with the one beside the program (zero-bitcode
+        // name-trace). Frames outside the program (the C library's,
+        // the loader's) are left out. With ZERO_TRACE_FILE set, the line also
+        // goes to that file, for the SDK's dotnet run to name (fopen there
+        // may allocate). This code allocates nothing else, as the
+        // program may be out of memory; but on Linux glibc's backtrace loads
+        // its unwinder (libgcc_s) the first time, which allocates. If that
+        // fails it finds no frames and no line is printed; from a signal
+        // handler (ArenaGuard's) that load is not async-signal-safe, a risk
+        // taken only when the program is already ending.
+        //
+        // The switch: false leaves the trace out, about 1.4 KB of a Linux
+        // program, 600 bytes of a macOS one. The SDK passes false except in
+        // Debug builds or with StackTraceSupport=true, .NET's property, so a
+        // Release program doesn't pay for it unasked; build.sh leaves it on
+        // for the samples (Tiny aside). (Not .NET's own switch name,
+        // System.Diagnostics.StackTrace.IsSupported: bflat sets that one false
+        // for every zero-mode program, as it is about the method names .NET
+        // keeps for its traces.)
+        [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.Diagnostics.CrashTrace")]
+        private static bool StackTraceSupported => true;
+
+        // afterLine: FailFast wrote a message line first. Without one (a null
+        // message) the trace starts a line of its own, so it isn't glued to
+        // what the program printed last and scripts still find it.
+        private static void WriteTrace(bool afterLine)
+        {
+            const int Max = 32;
+            void** frames = stackalloc void*[Max];
+            int count = Platform.ZeroBacktrace(frames, Max);
+            WriteFrames(frames, count, afterLine);
+        }
+
+        // The trace line for these return addresses (those in the program;
+        // none, no line), on stderr and in ZERO_TRACE_FILE: WriteTrace's,
+        // and LeakReport's for where leaked memory was made. At most 32.
+        internal static void WriteFrames(void** frames, int count, bool afterLine)
+        {
+            const int Max = 32;
+            if (count > Max)
+                count = Max;
+            byte* start = Platform.ZeroImageStart();
+            byte* end = Platform.ZeroImageEnd();
+            byte* line = stackalloc byte[5 + Max * 20];
+            int length = 0;
+            if (!afterLine)
+                line[length++] = (byte)'\n';
+            line[length++] = (byte)'a';
+            line[length++] = (byte)'t';
+            int found = 0;
+            for (int i = 0; i < count; i++)
+            {
+                byte* address = (byte*)frames[i];
+                if (address < start || address >= end)
+                    continue;
+                ulong offset = (ulong)(address - start);
+                line[length++] = (byte)' ';
+                line[length++] = (byte)'+';
+                line[length++] = (byte)'0';
+                line[length++] = (byte)'x';
+                int digits = 1;
+                while (digits < 16 && (offset >> (digits * 4)) != 0)
+                    digits++;
+                for (int d = digits - 1; d >= 0; d--)
+                {
+                    int nibble = (int)(offset >> (d * 4)) & 15;
+                    line[length++] = (byte)(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
+                }
+                found++;
+            }
+            line[length++] = (byte)'\n';
+            if (found == 0)
+                return;
+            Platform.write(2, line, (nuint)length);
+            CopyTrace(line, length, afterLine);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static void CopyTrace(byte* line, int length, bool afterLine = true)
+        {
+            // ZERO_TRACE_FILE: the SDK's dotnet run (zero-bitcode run-named)
+            // runs the program with its console untouched and names the
+            // trace from this copy after it ends. Appended: each failing
+            // thread's line is kept. Each starts with the process's number,
+            // as the programs this one starts inherit the variable, and
+            // run-named names only the lines of the one it started. A native
+            // library's trace isn't copied: the map is the program's.
+            if (StartupCodeHelpers.s_library)
+                return;
+            byte* path;
+            fixed (byte* name = "ZERO_TRACE_FILE"u8)
+                path = Platform.getenv(name);
+            if (path == null || *path == 0)
+                return;
+            void* file;
+            fixed (byte* mode = "ab"u8)
+                file = Platform.fopen(path, mode);
+            if (file == null)
+                return;
+            byte* pid = stackalloc byte[12];
+            int digitsAt = 12;
+            pid[--digitsAt] = (byte)' ';
+            uint number = (uint)Platform.getpid();
+            do
+            {
+                pid[--digitsAt] = (byte)('0' + number % 10);
+                number /= 10;
+            }
+            while (number != 0);
+            Platform.fwrite(pid + digitsAt, 1, (nuint)(12 - digitsAt), file);
+            int skip = afterLine ? 0 : 1;
+            Platform.fwrite(line + skip, 1, (nuint)(length - skip), file);
+            Platform.fclose(file);
+        }
+
+#endif
+
         // Zero mode has no exceptions: anything that would throw ends the
         // process here, after printing the reason to stderr. What the program
         // printed before it (Out.Write without a newline holds it back)
@@ -249,6 +378,10 @@ namespace System
             WritePendingOutput();
             if (length > 0)
                 Platform.write(2, buffer, (nuint)length);
+#if !WASM
+            if (StackTraceSupported)
+                WriteTrace(length > 0);
+#endif
             Platform.abort();
             while (true) { }
         }

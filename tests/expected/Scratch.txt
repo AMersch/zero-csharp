@@ -4,6 +4,7 @@ PASS your arenas (1 checks)
 PASS a buffer of yours (7 checks)
 PASS lists and text (7 checks)
 PASS types of your own (2 checks)
-PASS dictionaries and sets (5 checks)
+PASS dictionaries and sets (6 checks)
+PASS format scopes (1 checks)
 
 All checks passed.

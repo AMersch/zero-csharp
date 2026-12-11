@@ -1,9 +1,10 @@
+using Internal.Runtime.CompilerHelpers;
 namespace System.Numerics
 {
     // A 2D transform (rotation, scale, skew and translation) with .NET's
     // members. Row vectors, as in .NET: a point is transformed as
     // [x y 1] * M, so M31 and M32 are the translation.
-    public struct Matrix3x2 : IEquatable<Matrix3x2>
+    public struct Matrix3x2 : IEquatable<Matrix3x2>, IKeepsNoArgument
     {
         public float M11, M12;
         public float M21, M22;
@@ -37,30 +38,36 @@ namespace System.Numerics
         {
             readonly get
             {
-                switch (row * 2 + column)
+                switch (GetElementIndex(row, column))
                 {
-                    case 0 when column < 2: return M11;
-                    case 1 when column < 2: return M12;
-                    case 2 when column < 2: return M21;
-                    case 3 when column < 2: return M22;
-                    case 4 when column < 2: return M31;
-                    case 5 when column < 2: return M32;
-                    default: throw new ArgumentOutOfRangeException(nameof(row));
+                    case 0: return M11;
+                    case 1: return M12;
+                    case 2: return M21;
+                    case 3: return M22;
+                    case 4: return M31;
+                    default: return M32;
                 }
             }
             set
             {
-                switch (row * 2 + column)
+                switch (GetElementIndex(row, column))
                 {
-                    case 0 when column < 2: M11 = value; break;
-                    case 1 when column < 2: M12 = value; break;
-                    case 2 when column < 2: M21 = value; break;
-                    case 3 when column < 2: M22 = value; break;
-                    case 4 when column < 2: M31 = value; break;
-                    case 5 when column < 2: M32 = value; break;
-                    default: throw new ArgumentOutOfRangeException(nameof(row));
+                    case 0: M11 = value; break;
+                    case 1: M12 = value; break;
+                    case 2: M21 = value; break;
+                    case 3: M22 = value; break;
+                    case 4: M31 = value; break;
+                    default: M32 = value; break;
                 }
             }
+        }
+
+        // .NET's ArgumentOutOfRangeException, without a parameter name.
+        private static int GetElementIndex(int row, int column)
+        {
+            if ((uint)row >= 3 || (uint)column >= 2)
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values.");
+            return row * 2 + column;
         }
 
         public static Matrix3x2 CreateTranslation(Vector2 position) => CreateTranslation(position.X, position.Y);

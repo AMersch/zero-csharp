@@ -1,5 +1,6 @@
 using System.Runtime;
 using System.Runtime.CompilerServices;
+using Internal.Runtime.CompilerHelpers;
 
 // x != x is the test for NaN, the one value that isn't equal to itself.
 #pragma warning disable CS1718
@@ -74,8 +75,19 @@ namespace System
             return negative ? unchecked((long)(0 - product)) : (long)product;
         }
 
-        public static int Abs(int value) => value < 0 ? -value : value;
-        public static long Abs(long value) => value < 0 ? -value : value;
+        // MinValue has no positive twin in its type: .NET throws
+        // OverflowException for it. `checked` reuses the runtime's overflow
+        // failure (8 bytes on the C64) where a throw with .NET's own message
+        // costs 1.7 KB.
+        public static int Abs(int value) => value < 0 ? checked(-value) : value;
+        public static long Abs(long value) => value < 0 ? checked(-value) : value;
+
+        // Clamp throws as .NET's does (ArgumentException when min > max)
+        // through ThrowHelpers, not `throw new`: the exception is made only in
+        // a program with a Catch.Run, so where nothing can catch, a check costs
+        // a compare and a call. The message is short, not .NET's.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void ThrowMinMax() => ThrowHelpers.Fail(RuntimeFailure.Argument, "Math.Clamp: min > max");
 
         [Intrinsic]
         public static double Abs(double value) => Platform.fabs(value);
@@ -93,13 +105,31 @@ namespace System
         public static nuint Min(nuint a, nuint b) => a < b ? a : b;
         public static nuint Max(nuint a, nuint b) => a > b ? a : b;
 
-        // As in .NET, the result is NaN if either argument is.
-        public static double Min(double a, double b) => a != a ? a : b != b ? b : a < b ? a : b;
-        public static double Max(double a, double b) => a != a ? a : b != b ? b : a > b ? a : b;
+        // As in .NET, the result is NaN if either argument is, and -0 is less
+        // than +0. Written as .NET does: few comparisons, which are library
+        // calls on the C64; the sign decides only between equal numbers.
+        // Inlined on native targets, where RyuJIT would otherwise call them.
+        // Not [Intrinsic] as in .NET: the bflat fork's RyuJIT (10.0.0) gets
+        // Min(x, -0.0) wrong on x64 when -0.0 is a constant, giving +0 for
+        // x = +0 (fine on arm64, and in .NET 10's and 11's own JIT). The
+        // bitcode targets (WASM) keep their size-first inlining.
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
+        public static double Min(double a, double b)
+            => a != b ? (double.IsNaN(a) ? a : a < b ? a : b) : double.IsNegative(a) ? a : b;
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
+        public static double Max(double a, double b)
+            => a != b ? (double.IsNaN(a) ? a : b < a ? a : b) : double.IsNegative(b) ? a : b;
 
-        public static int Clamp(int value, int min, int max) => value < min ? min : value > max ? max : value;
-        public static long Clamp(long value, long min, long max) => value < min ? min : value > max ? max : value;
-        public static double Clamp(double value, double min, double max) => value < min ? min : value > max ? max : value;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static int Clamp(int value, int min, int max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static long Clamp(long value, long min, long max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static double Clamp(double value, double min, double max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
 
         [Intrinsic]
         public static double Sqrt(double value) => Platform.sqrt(value);
@@ -117,6 +147,57 @@ namespace System
         [Intrinsic]
         public static double Round(double value) => Platform.rint(value);
 
+        // As .NET 11's: the exact value rounded to `digits` decimal places,
+        // then the nearest double to that, so Round(2.675, 2) is 2.67 (2.675 is
+        // really 2.67499999...). From 2^52 up (and NaN, infinities) a double has
+        // no fraction to round.
+        public static double Round(double value, int digits) => Round(value, digits, MidpointRounding.ToEven);
+
+        public static double Round(double value, MidpointRounding mode) => mode switch
+        {
+            MidpointRounding.ToEven => Round(value),
+            // 0.5 less a step: 0.49999999999999994 + 0.5 is 1, not 0.
+            MidpointRounding.AwayFromZero => Truncate(value + CopySign(0.49999999999999994, value)),
+            MidpointRounding.ToZero => Truncate(value),
+            MidpointRounding.ToNegativeInfinity => Floor(value),
+            MidpointRounding.ToPositiveInfinity => Ceiling(value),
+            _ => throw InvalidRounding(mode),
+        };
+
+        public static unsafe double Round(double value, int digits, MidpointRounding mode)
+        {
+            if (digits < 0)
+                throw new ArgumentOutOfRangeException(nameof(digits), "Rounding digits must be greater than or equal to 0.");
+            if ((uint)mode > (uint)MidpointRounding.ToPositiveInfinity)
+                throw InvalidRounding(mode);
+            if (digits == 0)
+                return Round(value, mode);
+            if (Abs(value) < 4503599627370496.0)
+            {
+                ulong bits = Number.RoundToDigits(*(ulong*)&value, digits, (int)mode, Number.DoubleFormat);
+                value = *(double*)&bits;
+            }
+            return value;
+        }
+
+        internal static ArgumentException InvalidRounding(MidpointRounding mode) =>
+            new ArgumentException("The value '" + ((int)mode).ToString() + "' is not valid for this usage of the type MidpointRounding.", nameof(mode));
+
+        // ---- decimal, as decimal's own methods ------------------------------
+
+        public static decimal Abs(decimal value) => decimal.Abs(value);
+        public static decimal Max(decimal val1, decimal val2) => decimal.Max(val1, val2);
+        public static decimal Min(decimal val1, decimal val2) => decimal.Min(val1, val2);
+        public static decimal Clamp(decimal value, decimal min, decimal max) => decimal.Clamp(value, min, max);
+        public static decimal Floor(decimal d) => decimal.Floor(d);
+        public static decimal Ceiling(decimal d) => decimal.Ceiling(d);
+        public static decimal Truncate(decimal d) => decimal.Truncate(d);
+        public static decimal Round(decimal d) => decimal.Round(d);
+        public static decimal Round(decimal d, int decimals) => decimal.Round(d, decimals);
+        public static decimal Round(decimal d, MidpointRounding mode) => decimal.Round(d, mode);
+        public static decimal Round(decimal d, int decimals, MidpointRounding mode) => decimal.Round(d, decimals, mode);
+        public static int Sign(decimal value) => decimal.Sign(value);
+
         public static double Pow(double x, double y) => Platform.pow(x, y);
         public static double Exp(double value) => Platform.exp(value);
         public static double Log(double value) => Platform.log(value);
@@ -130,13 +211,22 @@ namespace System
         public const double Tau = 6.283185307179586476925;
 
         public static float Abs(float value) => MathF.Abs(value);
-        public static short Abs(short value) => (short)(value < 0 ? -value : value);
-        public static sbyte Abs(sbyte value) => (sbyte)(value < 0 ? -value : value);
+        public static short Abs(short value) => value < 0 ? checked((short)-value) : value;
+        public static sbyte Abs(sbyte value) => value < 0 ? checked((sbyte)-value) : value;
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static float Min(float a, float b) => MathF.Min(a, b);
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
         public static float Max(float a, float b) => MathF.Max(a, b);
-        public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;
-        public static uint Clamp(uint value, uint min, uint max) => value < min ? min : value > max ? max : value;
-        public static ulong Clamp(ulong value, ulong min, ulong max) => value < min ? min : value > max ? max : value;
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float Clamp(float value, float min, float max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static uint Clamp(uint value, uint min, uint max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static ulong Clamp(ulong value, ulong min, ulong max) { if (min > max) ThrowMinMax(); return value < min ? min : value > max ? max : value; }
 
         public static int Sign(int value) => (value >> 31) | (int)((uint)-value >> 31);
         public static int Sign(long value) => (int)(value >> 63) | (int)((ulong)-value >> 63);
@@ -361,8 +451,17 @@ namespace System
         [Intrinsic]
         public static float Abs(float value) => Platform.fabsf(value);
 
-        public static float Min(float a, float b) => a != a ? a : b != b ? b : a < b ? a : b;
-        public static float Max(float a, float b) => a != a ? a : b != b ? b : a > b ? a : b;
+        // As Math.Min and Math.Max: NaN wins, and -0 is less than +0.
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
+        public static float Min(float a, float b)
+            => a != b ? (float.IsNaN(a) ? a : a < b ? a : b) : float.IsNegative(a) ? a : b;
+#if !WASM
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+#endif
+        public static float Max(float a, float b)
+            => a != b ? (float.IsNaN(a) ? a : b < a ? a : b) : float.IsNegative(b) ? a : b;
 
         [Intrinsic]
         public static float Sqrt(float value) => Platform.sqrtf(value);
@@ -379,6 +478,35 @@ namespace System
         [Intrinsic]
         public static float Round(float value) => Platform.rintf(value);
 
+        // As Math.Round on double, below 2^23.
+        public static float Round(float x, int digits) => Round(x, digits, MidpointRounding.ToEven);
+
+        public static float Round(float x, MidpointRounding mode) => mode switch
+        {
+            MidpointRounding.ToEven => Round(x),
+            MidpointRounding.AwayFromZero => Truncate(x + CopySign(0.49999997f, x)),
+            MidpointRounding.ToZero => Truncate(x),
+            MidpointRounding.ToNegativeInfinity => Floor(x),
+            MidpointRounding.ToPositiveInfinity => Ceiling(x),
+            _ => throw Math.InvalidRounding(mode),
+        };
+
+        public static unsafe float Round(float x, int digits, MidpointRounding mode)
+        {
+            if (digits < 0)
+                throw new ArgumentOutOfRangeException(nameof(digits), "Rounding digits must be greater than or equal to 0.");
+            if ((uint)mode > (uint)MidpointRounding.ToPositiveInfinity)
+                throw Math.InvalidRounding(mode);
+            if (digits == 0)
+                return Round(x, mode);
+            if (Abs(x) < 8388608.0f)
+            {
+                uint bits = (uint)Number.RoundToDigits(*(uint*)&x, digits, (int)mode, Number.SingleFormat);
+                x = *(float*)&bits;
+            }
+            return x;
+        }
+
         public static float Pow(float x, float y) => Platform.powf(x, y);
         public static float Exp(float value) => Platform.expf(value);
         public static float Log(float value) => Platform.logf(value);
@@ -388,7 +516,7 @@ namespace System
 
         public const float Tau = 6.28318531f;
 
-        public static float Clamp(float value, float min, float max) => value < min ? min : value > max ? max : value;
+        public static float Clamp(float value, float min, float max) => Math.Clamp(value, min, max);
 
         public static float IEEERemainder(float x, float y)
         {

@@ -4,9 +4,14 @@
 //       NativeAOT-LLVM: IN.dll -> OUTDIR/<name>.bc (the data, a WebAssembly
 //       object file), OUTDIR/<name>.<n>.bc (the code) and maybe
 //       OUTDIR/<name>.external.o. CORE.dll is zerocore built for bitcode
-//       targets (-d WASM). On a Mac it runs in a Linux container.
+//       targets (-d WASM). On a Mac it runs in a Linux container. ILC's
+//       output goes to OUTDIR/ilc.log, with --verbose: it says why ILC
+//       couldn't run a static constructor while compiling, for the SDK's
+//       [Comptime] check (ZERO017), which finds the static constructors
+//       that are left in the linked program's symbols (ILC's map lists no
+//       methods when it compiles to bitcode).
 //
-//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...]
+//   zero-bitcode c64-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE.c|FILE.s ...] [--include DIR ...]
 //                         [--libm DIR] [--shadow-stack BYTES] [--stack-reserve BYTES] [--fast-multiply] [--stack-check 1|2]
 //       llvm-mos: the bitcode in OBJDIR -> OUT.prg, through ll2mos and
 //       wasm2mos, linked with RUNTIME.c (c64/runtime.c, zerocore's native
@@ -41,8 +46,10 @@ static class C64
     // optimize: --Os for the C64 (50 KB for everything), -O for the
     // microcontrollers (Arm.cs), whose flash has room for speed, and for the
     // GPU; entryPoints: also compile IN.dll's [RuntimeExport] methods, called
-    // or not (the GPU's kernels).
-    public static void Bitcode(string[] args, string command = "c64-bitcode", string optimize = "--Os", bool entryPoints = false)
+    // or not (the GPU's kernels); extra: more of ILC's arguments (WasmBuild.cs's
+    // for a page module's exports).
+    public static void Bitcode(string[] args, string command = "c64-bitcode", string optimize = "--Os", bool entryPoints = false,
+        IEnumerable<string>? extra = null)
     {
         if (args.Length < 3)
             throw Fail($"usage: zero-bitcode {command} IN.dll OUTDIR CORE.dll [REF.dll...] [--feature:NAME=VALUE...]");
@@ -76,7 +83,11 @@ static class C64
             "--directpinvoke:libc", "--directpinvoke:libm.so.6"]);
         if (entryPoints)
             ilcArgs.Add($"--generateunmanagedentrypoints:{name}");
+        else
+            ilcArgs.Add("--verbose");
         ilcArgs.AddRange(features);
+        if (extra != null)
+            ilcArgs.AddRange(extra);
         ilcArgs.Add($"-o:{Path.Combine(outDir, name + ".bc")}");
         if (OperatingSystem.IsMacOS())
         {
@@ -90,7 +101,10 @@ static class C64
                 .Distinct(StringComparer.Ordinal);
             foreach (string folder in folders)
                 docker.AddRange(["-v", $"{folder}:{folder}"]);
-            docker.Add("ubuntu:24.04");
+            // The tools are Linux arm64 builds: say so, or a local ubuntu:24.04
+            // pulled for amd64 (for another tool) would run them under emulation,
+            // which fails with "no such file or directory".
+            docker.AddRange(["--platform", "linux/arm64", "ubuntu:24.04"]);
             docker.Add(Path.Combine(ilcFolder, "tools", "ilc"));
             docker.AddRange(ilcArgs);
             RunLogged("docker", docker, Path.Combine(outDir, "ilc.log"), "NativeAOT-LLVM (in Docker)");
@@ -117,7 +131,7 @@ static class C64
         }
         catch (System.ComponentModel.Win32Exception)
         {
-            throw Fail("building for the C64, a microcontroller or the GPU on a Mac needs Docker, to run NativeAOT-LLVM's Linux build. "
+            throw Fail("building for the C64, a microcontroller, WebAssembly or the GPU on a Mac needs Docker, to run NativeAOT-LLVM's Linux build. "
                        + "Install Docker Desktop, or a free alternative such as Colima (brew install colima docker) or Podman, and start it.");
         }
         if (!running)
@@ -134,8 +148,14 @@ static class C64
         string errors = process.StandardError.ReadToEnd();
         process.WaitForExit();
         File.WriteAllText(log, output.Result + errors);
+        // With --verbose, without its lines ("ILC: Compiling 13 methods..."),
+        // which are for the [Comptime] check, not for reading: errors and
+        // warnings stay, and the log has the rest.
+        bool verbose = arguments.Contains("--verbose");
+        string said = !verbose ? output.Result : string.Join('\n', output.Result.Split('\n').Where(line => !line.StartsWith("ILC: ")
+            || line.Contains("error", StringComparison.OrdinalIgnoreCase) || line.Contains("warning", StringComparison.OrdinalIgnoreCase)));
         if (process.ExitCode != 0)
-            throw Fail($"{what} failed:\n{output.Result}{errors}");
+            throw Fail($"{what} failed (all it said: {log}):\n{said}{errors}");
     }
 
     // ---- llvm-mos -----------------------------------------------------------------
@@ -146,10 +166,12 @@ static class C64
         target ??= new MosTarget();
         string? llvmMos = null;
         var positional = new List<string>();
-        // The program's own C or assembly (ZeroC64Source in a project): 6502
+        // The program's own C or assembly (ZeroNativeSource in a project): 6502
         // code for what the IL is too big or too slow for, compiled and
         // optimized with the rest.
         var sources = new List<string>();
+        var searched = new List<string>();
+        string? deps = null;
         // The memory a program keeps for its two stacks, when it says how
         // much: its heap gets the rest.
         var sizes = new List<string>();
@@ -161,8 +183,30 @@ static class C64
                 llvmMos = args[++i];
             else if (args[i] == "--libm" && i + 1 < args.Length)
                 libm = Path.GetFullPath(args[++i]);
+            // Its .include looks in its own folder too (clang's assembler
+            // looks only in -I folders and where it runs).
             else if (args[i] == "--source" && i + 1 < args.Length)
-                sources.Add(Path.GetFullPath(args[++i]));
+            {
+                string source = Path.GetFullPath(args[++i]);
+                sources.Add(source);
+                sizes.Add($"-I{Path.GetDirectoryName(source)}");
+                searched.Add(Path.GetDirectoryName(source)!);
+            }
+            // A folder the sources' #include and .include look in.
+            else if (args[i] == "--include" && i + 1 < args.Length)
+            {
+                string folder = Path.GetFullPath(args[++i]);
+                sizes.Add($"-I{folder}");
+                searched.Add(folder);
+            }
+            // The file to list what the sources include in, for the SDK's
+            // incremental build.
+            else if (args[i] == "--deps" && i + 1 < args.Length)
+                deps = Path.GetFullPath(args[++i]);
+            // A folder of the project's that the compiler must see (only
+            // where it runs in a container, which the C64's doesn't).
+            else if (args[i] == "--mount" && i + 1 < args.Length)
+                i++;
             else if (args[i] == "--shadow-stack" && i + 1 < args.Length)
                 sizes.Add($"-DZERO_SHADOW_STACK={Bytes(args[++i])}");
             else if (args[i] == "--stack-reserve" && i + 1 < args.Length)
@@ -182,7 +226,7 @@ static class C64
                 positional.Add(args[i]);
         }
         if (positional.Count != 4)
-            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...]");
+            throw Fail($"usage: zero-bitcode {target.Name}-link OBJDIR NAME RUNTIME.c OUT.prg [--llvm-mos DIR] [--source FILE ...] [--include DIR ...] [--deps FILE]");
         string obj = positional[0], name = positional[1], runtime = positional[2], output = positional[3];
         if (stackCheck)
         {
@@ -217,6 +261,7 @@ static class C64
         CheckFatPointers(name, irFiles);
         Ll2Mos.Run(outDir, irFiles);
         Wasm.Convert(Path.Combine(obj, name + ".bc"), Path.Combine(outDir, "data"), new Mos(irFiles));
+        CheckFatPointerData(name, Path.Combine(outDir, "data.s"));
         string external = Path.Combine(obj, name + ".external.o");
         if (File.Exists(external))
             Wasm.Convert(external, Path.Combine(outDir, "external"), new Mos(irFiles));
@@ -249,6 +294,9 @@ static class C64
         // to C# as soon as its address was taken (a NullReferenceException
         // from `&local`, or `fixed`, in a method it proved isn't re-entered).
         string[] mos = ["--config", $"mos-{target.Name}.cfg", "-Os", "-mlto-zp=0", "-Wall", "-Wno-override-module", "-Wno-unused-command-line-argument", .. sizes];
+        if (deps != null)
+            NativeSources.WriteDependencies(deps, sources, Environment.CurrentDirectory, searched, outDir,
+                (source, depFile) => Capture(clang, [.. mos, "-M", "-MT", "x", "-MF", depFile, source]));
         // save-basic.o: by default an llvm-mos program never returns (it has
         // overwritten memory BASIC uses). This saves that memory at the start
         // and puts it back at the end, so the program ends at BASIC's READY.
@@ -336,7 +384,8 @@ static class C64
             }
             var missing = Regex.Matches(log, @"undefined symbol: cs_([A-Za-z0-9_]*)").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
             if (missing.Count > 0)
-                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}");
+                throw Fail($"{name} calls functions {target.Runtime} doesn't have:\n  {string.Join(" ", missing)}\n"
+                    + "  (a project's own C or assembly for this target, ZeroNativeSource, can define them, as cs_NAME)");
             if (method != null)
                 throw Fail($"{method} is too complex for llvm-mos (the 6502 has three registers). Split it into smaller methods.\n{log}");
             throw Fail($"linking {name} failed:\n{log}");
@@ -399,6 +448,25 @@ static class C64
                         found.Add(m.Groups[1].Value);
         if (found.Count > 0)
             throw Fail($"{name} takes pointers to generic methods over classes (&Method<SomeClass>), which a C64's 16-bit pointers can't hold: call through a generic class's virtual method instead:\n  {string.Join("\n  ", found)}");
+    }
+
+    // The same pointers kept in data: a generic dictionary holds one for
+    // shared code to call, as a struct over a class (S<string>) implementing
+    // IEquatable<S<string>> does through EqualityComparer<S<string>>.Default.
+    // The check above sees only the code; this one the data, where the tag
+    // (sym-2147483648) is cut to 16 bits, and the call hangs the program.
+    static void CheckFatPointerData(string name, string dataFile)
+    {
+        var use = new Regex(@"^\s*\.(short|long|word)\s+""?__fatpointer_([^""\s+-]+)");
+        var found = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string line in File.ReadLines(dataFile))
+        {
+            Match m = use.Match(line);
+            if (m.Success)
+                found.Add(m.Groups[2].Value);
+        }
+        if (found.Count > 0)
+            throw Fail($"{name} calls generic methods over classes from shared code (through a generic dictionary). Those calls go through \"fat\" pointers, told apart by bit 31, a tag a C64's 16-bit pointers lose: the program would jump into data and hang, so it isn't built. A generic struct over a class that implements IEquatable<T> or IComparable<T>, compared through EqualityComparer<T>.Default or Comparer<T>.Default, gets there: a tuple holding a class, such as (string, int), as a Dictionary or HashSet key, or sorted. Use a struct of your own with IEquatable<T> instead:\n  {string.Join("\n  ", found)}");
     }
 
     public static (int Code, string Log) Capture(string program, IEnumerable<string> arguments)

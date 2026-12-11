@@ -25,6 +25,7 @@
 #                              samples that fit in it
 #         ./test.sh --riscv    RISC-V (the Pico 2's Hazard3 cores), in QEMU (needs Docker)
 #         ./test.sh --win      Windows x64, under Wine in a container
+#         ./test.sh --win-arm64  Windows arm64, on Windows on arm64, programs built elsewhere (CI)
 #         ./test.sh --mac      macOS, natively (on a Mac with Apple Silicon)
 #         ./test.sh --ios      iOS, in the simulator (on a Mac with Apple Silicon and Xcode's iOS platform)
 #         ./test.sh --android  Android arm64, through adb (a phone, or Android Studio's emulator);
@@ -41,6 +42,13 @@ set -euo pipefail
 #   0 for none; see build.sh).
 # ZERO_UEFI_JOBS=<n>: --uefi runs its samples in n QEMUs at once (default: the
 # processors, at most 4).
+# ZERO_GUARDS=1 (build.sh) runs every sample with Arena.DebugChecks and
+# Arena.GuardPages on from the first arena, as the SDK's Debug builds do: on
+# the targets bflat builds (native, --mac, --ios, --win, --android, --uefi).
+# The bitcode builds (WebAssembly, DOS, the C64, the microcontrollers) don't
+# take it, as they don't take SortingRoot's switch.
+# ZERO_TEST_HOOKS=1 (build.sh) builds lib/ with the test hooks NetworkRaces
+# needs; without it that sample only says so, and just its exit code is checked.
 # ZERO_GUARD_OVERRUNS=1 (build.sh) includes guard pages: the skips below for
 # ZERO_GUARD_PAGES apply to it too.
 [ -z "${ZERO_GUARD_OVERRUNS:-}" ] || export ZERO_GUARD_PAGES=1
@@ -56,10 +64,14 @@ SMALL_SAMPLES=(
     SmallBuilders
     SmallIntegers
     SmallDoubles
+    SmallVectors
     SmallObjects
+    SmallEquality
     SmallArena
     SmallNative
+    SmallNativeSource
     SmallLists
+    SmallOrdering
     SmallDicts
     SmallStrDicts
     SmallText
@@ -74,25 +86,35 @@ SMALL_SAMPLES=(
     SmallParsing
     SmallGuids
     SmallGuidParsing
+    SmallUtf8Parsing
     SmallKeys
     SmallFibers
     SmallChannels
     SmallScratch
     SmallCatches
+    SmallExceptionTrace
+    SmallOutOfMemory
     SmallScratchBuffer
+    SmallFormatScope
     SmallDot
     SmallStack
     SmallConsoleError
+    SmallLayouts
+    SmallUnaligned
+    SmallTypeShapes
 )
 SAMPLES=(
     Tiny
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts
     Core
+    Atomics
+    ModuleInitializers
     Platform
     Bits
     Tables
@@ -100,7 +122,10 @@ SAMPLES=(
     Paths
     Streams
     Catches
+    Faults
+    ScratchCatches
     Network
+    NetworkRaces
     Processes
     Directories
     Dice
@@ -109,17 +134,23 @@ SAMPLES=(
     Simd
     Kernels
     Strings
+    StringFuzz
+    WebEncode
     QuizStep1
     QuizStep2
     QuizStep3
     Quiz
     Guards
+    BuildGuards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -131,9 +162,11 @@ SAMPLES=(
     Crypto
     CryptoErrors
     Certificates
+    NameConstraints
     CryptoRandom
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -141,29 +174,44 @@ SAMPLES=(
     Locales
     Sorting
     SortingRoot
+    Leaks
+    ExceptionTraceOff
     Keys
     Tensors
     TensorsAvx
     QueriesAvx
     Avx2Ops
+    Vectors
     TensorTypes
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
+    JsonSerialization
+    JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
+    KanbanRules
+    FirstPort
     "${SMALL_SAMPLES[@]}"
     SmallMathFunctions
 )
 
 # Samples WebAssembly can't run (as in build.sh): the fiber samples switch stacks,
-# and Catches, CryptoErrors, Cultures and JsonErrors catch exceptions, which Catch.Run can't do there.
-# SortingRoot needs a feature switch the WebAssembly build doesn't pass.
-NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches Network Processes Catches CryptoErrors Cultures JsonErrors SortingRoot "
+# and Catches, CryptoErrors, Cultures, JsonErrors, JsonSerializationErrors, XmlWriting, XmlReading, XmlSerialization and FirstPort catch exceptions, which Catch.Run can't do there.
+# SortingRoot needs a feature switch the WebAssembly build doesn't pass. Leaks
+# needs a stack walk, which WebAssembly and UEFI don't have.
+NOT_WASM=" Fibers Timers Tasks SmallFibers SmallChannels SmallScratch SmallCatches SmallExceptionTrace ExceptionTraceOff SmallOutOfMemory ScratchCatches SmallFormatScope Network NetworkRaces Processes Catches CryptoErrors Cultures JsonErrors JsonSerializationErrors XmlWriting XmlReading XmlSerialization SortingRoot Leaks Faults FirstPort "
 # Samples UEFI can't run (as in build.sh): lib/ has directories only on Linux,
 # macOS, Windows and WebAssembly.
-NOT_UEFI=" Directories Network Processes "
+NOT_UEFI=" Directories Network NetworkRaces Processes Leaks Faults "
 # Samples the docs site's browser page can't run (docs/content/run-wasm.js):
 # it has no files or directories.
-NOT_PAGE=" Files Streams Directories "
+NOT_PAGE=" Files Streams Directories FirstPort "
 # Simd and Kernels print timings, so only their exit code is checked.
 TIMED=" Simd Kernels Fibers Tasks "
 # Arena and Collections print byte counts that depend on the pointer size, so
@@ -177,27 +225,36 @@ DOS_SAMPLES=(
     Minimal
     Hello
     Arena
+    ArenaCopies
     Collections
     VirtualTest
     Casts
     Core
+    Atomics
+    ModuleInitializers
     Bits
     Files
     Paths
     Streams
     Catches
+    Faults
+    ScratchCatches
     Dice
     Pipe
     Env
     Strings
+    StringFuzz
     QuizStep1
     QuizStep2
     QuizStep3
     Quiz
     Guards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -214,6 +271,7 @@ DOS_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -223,9 +281,19 @@ DOS_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    Vectors
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
+    JsonSerialization
+    JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
+    XmlSerialization
     "${SMALL_SAMPLES[@]}"
     Vga
 )
@@ -249,8 +317,10 @@ C64_SAMPLES=(
 # A Commander X16 has 38 KB of fixed RAM for a program and its memory, 12 KB
 # less than a C64: these fit, the last five (SmallBuilders ... SmallDoubleFormats)
 # by keeping some of their code in banked RAM (sdk/ZeroCSharp.Bitcode/X16.cs).
-# CX16Demo is for the X16 only (lib/CX16.cs: the
-# screen, sprites, sound, keyboard); it checks itself, at the key tests/input types.
+# CX16Demo, Mouse, ClockSeed, ScreenModes, BitmapDemo, BitmapShapes, TileDemo, VeraFxDemo, SoundDemo,
+# PcmDemo, ColumnsDemo, Jameson, Maze, MazeFx and MazePetscii are for the X16 only (lib/CX16.cs, and CX16.Bitmap, Tiles, Affine, Fm and Pcm
+# in it); each checks itself. Those that wait for a key (CX16Demo, Mouse, BitmapDemo, TileDemo,
+# VeraFxDemo) are given the one in tests/input.
 CX16_SAMPLES=(
     Tiny
     Minimal
@@ -294,6 +364,7 @@ CX16_SAMPLES=(
     BitmapShapes
     SoundDemo
     VeraFxDemo
+    ColumnsDemo
     Jameson
     Maze
     MazeFx
@@ -306,10 +377,11 @@ CX16_SAMPLES=(
     SmallFibers
     SmallChannels
     SmallScratch
+    SmallNativeSource
 )
 # Microcontrollers: no SIMD to benchmark, no PC screen for Vga. Blink,
 # Registers, Interrupts, Spi, Shared and PioAsm are theirs only, and check
-# themselves (Pins, Buses, Cores and Pio too, but they need the real chip:
+# themselves (Pins, Buses, Cores, Pio and Oled too, but they need the real chip:
 # ./run.sh --pico2 --board Pins).
 # The Uno R4
 # has 32 KB of RAM for a program's data, stacks and heap: these fit.
@@ -322,11 +394,13 @@ ARM_SAMPLES=(
     VirtualTest
     Casts
     Core
+    Atomics
     Bits
     Files
     Paths
     Streams
     Catches
+    ScratchCatches
     Dice
     Pipe
     Env
@@ -337,11 +411,14 @@ ARM_SAMPLES=(
     Quiz
     Guards
     Queries
+    CollectionQueries
+    ScratchQueries
     Threads
     Fibers
     Timers
     Tasks
     Records
+    Equality
     Shapes
     Refs
     Patterns
@@ -355,6 +432,7 @@ ARM_SAMPLES=(
     Certificates
     Formats
     Parsing
+    Decimals
     Cultures
     Dates
     Casing
@@ -363,13 +441,23 @@ ARM_SAMPLES=(
     Keys
     Tensors
     TensorTypes
+    Vectors
     NetCollections
     Json
     JsonErrors
+    JsonDocuments
+    JsonNodes
+    JsonSerialization
+    JsonSerializationErrors
+    XmlWriting
+    XmlReading
+    XDocuments
+    XmlDocuments
     "${SMALL_SAMPLES[@]}"
     Blink
     Registers
     Interrupts
+    Ticks
     Spi
     Shared
     PioAsm
@@ -377,11 +465,13 @@ ARM_SAMPLES=(
 # RISC-V gets the Pico 2's samples (the same chip, its other cores) but
 # these: Blink checks Cortex-M's SysTick registers; Interrupts uses Arm's
 # interrupt controller (NVIC, lib/Interrupts.cs); Spi runs QEMU mps2-an505's PL022;
-# Shared uses the Cortex-M's interrupt masking (CriticalSection).
-NOT_RISCV=" Blink Interrupts Spi Shared "
+# Shared uses the Cortex-M's interrupt masking (CriticalSection); Ticks needs
+# a timer, which QEMU's empty machine hasn't (the RISC-V ticks run only on a board).
+NOT_RISCV=" Blink Interrupts Spi Shared Ticks "
 # Arena, Collections, Files, Strings, Queries, Threads, Fibers, Patterns,
 # Scratch, Links, Unicode, Cultures and Locales (each culture's names and
-# formats are decoded onto the heap) need more (Arena, for one, allocates a 16 KB
+# formats are decoded onto the heap) and Equality (SmallEquality is its part
+# for small machines) need more (Arena, for one, allocates a 16 KB
 # array; Fibers runs three fibers of 5 KB at once). Links passes, but with
 # less than 2 KB to spare, so a small change elsewhere would break it.
 R4_SAMPLES=(
@@ -409,6 +499,7 @@ R4_SAMPLES=(
     "${SMALL_SAMPLES[@]}"
     Blink
     Interrupts
+    Ticks
     Shared
 )
 
@@ -425,6 +516,7 @@ TEST_TIMEOUT=${ZERO_TEST_TIMEOUT:-900}
 # $1: a label for the report; $2: "native", "wasm", "dos", ...; $3: "check" or "update"
 run_all() {
     local label=$1 target=$2 mode=$3 name out status expected argument input line missing i
+    local timeout_status=142
     local fields=()
     local run=(./run.sh)
     local samples=("${SAMPLES[@]}")
@@ -444,6 +536,7 @@ run_all() {
         done
     fi
     [ "$target" = win ] && run+=(--win)
+    [ "$target" = win-arm64 ] && run+=(--win-arm64)
     [ "$target" = mac ] && run+=(--mac)
     [ "$target" = ios ] && run+=(--ios)
     [ "$target" = android ] && run+=(--android)
@@ -490,7 +583,12 @@ run_all() {
         done
         samples=("${picked[@]}")
     fi
-    if [ "$TEST_TIMEOUT" != 0 ]; then
+    if [ "$TEST_TIMEOUT" != 0 ] && [ "$target" = win-arm64 ]; then
+        # On Windows the alarm stops only Git Bash's stand-in for the program,
+        # not the program itself: Git Bash's timeout stops that too.
+        run=(timeout "$TEST_TIMEOUT" "${run[@]}")
+        timeout_status=124
+    elif [ "$TEST_TIMEOUT" != 0 ]; then
         run=(perl -e 'alarm shift; exec @ARGV or die "$ARGV[0]: $!\n"' "$TEST_TIMEOUT" "${run[@]}")
     fi
 
@@ -500,8 +598,16 @@ run_all() {
         # ZERO_GUARD_PAGES=1 (build.sh) runs every sample with Arena.GuardPages
         # on. These two use freed memory on purpose, to show what a stale
         # pointer reads, so with it they are stopped, as they must be.
+        # (With ZERO_GUARDS they turn guard pages off before their first
+        # arena, which that build allows.)
         if [ -n "${ZERO_GUARD_PAGES:-}" ] && { [ "$name" = Arena ] || [ "$name" = Refs ]; }; then
             echo "skip $name (uses freed memory on purpose)"
+            continue
+        fi
+        # BuildGuards turns guard pages off, which a build with them on
+        # throughout (ZERO_GUARD_PAGES) doesn't allow.
+        if [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = BuildGuards ]; then
+            echo "skip $name (guard pages can't be turned off in this build)"
             continue
         fi
         status=0
@@ -512,7 +618,7 @@ run_all() {
         # shellcheck disable=SC2086
         out=$("${run[@]}" "$name" $argument < "$input" 2>&1) || status=$?
         # The C library's puts ends lines with "\r\n" on Windows, as it should.
-        [ "$target" = win ] && out=${out//$'\r'/}
+        [[ "$target" = win* ]] && out=${out//$'\r'/}
         expected=$EXPECTED/$name.txt
         # With ZERO_GUARD_OVERRUNS every allocation is a block of its own and
         # nothing grows in place, so the bytes an arena used differ: those
@@ -525,13 +631,19 @@ run_all() {
             expected=$(mktemp)
             { grep '^out ' "$EXPECTED/$name.txt"; grep -v '^out ' "$EXPECTED/$name.txt"; } > "$expected"
         fi
+        # Leaks' report says where each leak was made: a trace, whose offsets
+        # change with every build and whose outer frames differ by target.
+        # Each trace becomes one line here; the names are checked below.
+        if [ "$name" = Leaks ]; then
+            out=$(echo "$out" | awk '/^(at \+0x|   at )/ { if (!t) print "   at ..."; t = 1; next } { t = 0; print }')
+        fi
         if [ -n "${ZERO_GUARD_OVERRUNS:-}" ] && [ -f "$expected" ] && grep -q '^Arena used:' "$expected"; then
             out=$(echo "$out" | grep -v '^Arena used:' || true)
             expected=$(mktemp)
             grep -v '^Arena used:' "$EXPECTED/$name.txt" > "$expected" || true
         fi
 
-        if [ "$status" = 142 ]; then
+        if [ "$status" = "$timeout_status" ]; then
             echo "FAIL $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
@@ -543,7 +655,7 @@ run_all() {
             echo "$out" | grep -E '^ *(failed:|FAIL )' | head -10 | sed 's/^/       /' || true
             echo "$out" | tail -5 | sed 's/^/       /'
             failures=$((failures + 1))
-        elif [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
+        elif { [ "$name" = NetworkRaces ] && [ -z "${ZERO_TEST_HOOKS:-}" ]; } || [[ "$TIMED" == *" $name "* ]] || { { [ "$target" = wasm ] || [ "$target" = page ] || [ "$target" = dos ] || [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; } && [[ "$POINTER_SIZED" == *" $name "* ]]; }; then
             echo "ok   $name (exit code only)"
         elif [ "$mode" = update ]; then
             mkdir -p "$EXPECTED"
@@ -598,12 +710,26 @@ run_all() {
         name=${fields[0]}
         # Built with guard pages on, the stale list touches freed memory
         # before DebugChecks gets to report it.
-        [ -n "${ZERO_GUARD_PAGES:-}" ] && [ "$name" = list-after-reset ] && continue
+        { [ -n "${ZERO_GUARD_PAGES:-}" ] || [ -n "${ZERO_GUARDS:-}" ]; } && { [ "$name" = list-after-reset ] || [ "$name" = order-after-reset ] || [ "$name" = top-after-reset ]; } && continue
         # The threads- cases need threads: two of them inside a list at once.
         # WebAssembly, DOS, UEFI and the microcontrollers run on one.
         if [[ "$name" == threads-* ]]; then
             case "$target" in
                 wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
+            esac
+        fi
+        # The fault- cases need a fault at address 0, or a check in the
+        # compiled code; UEFI has neither (memory there reads).
+        if [[ "$name" == fault-* ]] && [ "$target" = uefi ]; then
+            continue
+        fi
+        # The signal- cases need signals: Linux, macOS, Android. And a real
+        # kernel's: x64 Linux emulated on arm64 (Rosetta in Docker) drops a
+        # signal a handler sends itself while that signal is blocked.
+        if [[ "$name" == signal-* ]]; then
+            case "$target" in
+                wasm|page|dos|uefi|pico2|r4|riscv|win|win-arm64) continue ;;
+                native) [ "$BFLAT_ARCH" = "$HOST_ARCH" ] || continue ;;
             esac
         fi
         # The pages- cases need Arena.GuardPages, which is there only where
@@ -612,6 +738,21 @@ run_all() {
         if [[ "$name" == pages-* ]]; then
             case "$target" in
                 wasm|page|dos|uefi|pico2|r4|riscv) continue ;;
+            esac
+        fi
+        # The wrap32- cases make a size that only a 32-bit one wraps; a
+        # 64-bit target can give that much memory.
+        if [[ "$name" == wrap32-* ]]; then
+            case "$target" in
+                wasm|page|dos|pico2|r4|riscv) ;;
+                *) continue ;;
+            esac
+        fi
+        # The big- cases need up to 8 MB of memory: more than DOS and the
+        # microcontrollers have.
+        if [[ "$name" == big-* ]]; then
+            case "$target" in
+                dos|pico2|r4|riscv) continue ;;
             esac
         fi
         status=0
@@ -623,6 +764,9 @@ run_all() {
         if [ "$status" = 0 ]; then
             echo "FAIL Guards $name: the program wasn't stopped"
             failures=$((failures + 1))
+        elif [ "$status" = "$timeout_status" ]; then
+            echo "FAIL Guards $name: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+            failures=$((failures + 1))
         elif [ -n "$missing" ]; then
             echo "FAIL Guards $name: stopped (exit code $status) without the message \"$missing\""
             echo "$out" | tail -3 | sed 's/^/       /'
@@ -632,16 +776,99 @@ run_all() {
         fi
     done < "$EXPECTED/Guards.fail"
 
+    # A program stopped by a mistake prints where it was, and run.sh names the
+    # methods from the symbols the build kept (Environment.FailFast,
+    # zero-bitcode name-trace): Guards' "throw" case throws in Throw, which Main
+    # called. (The other targets print no trace, or the C64's own.)
+    # Naming needs dotnet, zero-bitcode and perl; without them run.sh shows
+    # the offsets only, and the check is skipped.
+    local symbols= why=
+    case "$target" in
+        native) symbols=bin/sym/Guards.map ;;
+        android) symbols=bin/android/sym/Guards.map ;;
+        mac|ios) symbols=bin/$target/sym/Guards.map ;;
+        win) symbols=bin/win/Guards.map ;;
+    esac
+    if [ -n "$symbols" ]; then
+        if ! command -v dotnet > /dev/null || [ ! -f bin/tools/zero-bitcode/zero-bitcode.dll ]; then
+            why="no zero-bitcode or dotnet"
+        elif ! command -v perl > /dev/null; then
+            why="no perl"
+        elif [ ! -e "$symbols" ]; then
+            why="no $symbols"
+        fi
+    fi
+    case "$target" in
+        native|mac|win|ios|android)
+            status=0
+            if [ -n "$why" ]; then
+                echo "skip Guards throw names Throw and Main in its trace ($why)"
+            elif out=$("${run[@]}" Guards throw < /dev/null 2>&1) || status=$?; \
+                [ "$status" != 0 ] && [[ "$out" == *"at Guards_GuardsSample_Program__Throw +0x"* ]] \
+                && [[ "$out" == *"at Guards_GuardsSample_Program__Main +0x"* ]]; then
+                echo "ok   Guards throw names Throw and Main in its trace"
+            else
+                echo "FAIL Guards throw: no trace naming Throw and Main (exit code $status)"
+                echo "$out" | tail -5 | sed 's/^/       /'
+                failures=$((failures + 1))
+            fi
+            ;;
+    esac
+
+    # Leaks' report names where each leak was made: first, the program's
+    # method that called Arena.Create, AllocateObjectsHere, NativeMemory.Alloc
+    # or Marshal.AllocHGlobal (name-trace leaves the library's frames out);
+    # the growth watch's, the method whose scope's end restored the arena.
+    if [[ " ${samples[*]} " == *" Leaks "* ]] && [ -n "$symbols" ]; then
+        local leaks_symbols=${symbols/Guards/Leaks}
+        status=0
+        if [ -n "$why" ] || [ ! -e "$leaks_symbols" ]; then
+            echo "skip Leaks names where each leak was made (${why:-no $leaks_symbols})"
+        elif out=$("${run[@]}" Leaks < /dev/null 2>&1) || status=$?; \
+            [ "$status" = 0 ] \
+            && [[ "$out" == *"arenas never destroyed (\"request\"), made at:"$'\n'"   at Leaks_LeaksSample_Program__HandleRequest +0x"* ]] \
+            && [[ "$out" == *"object scopes never disposed, opened at:"$'\n'"   at Leaks_LeaksSample_Program__OpenAndForget +0x"* ]] \
+            && [[ "$out" == *"(160 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Parse +0x"* ]] \
+            && [[ "$out" == *"(48 bytes), allocated at:"$'\n'"   at Leaks_LeaksSample_Program__Interop +0x"* ]] \
+            && [[ "$out" == *"Restores, restored at:"$'\n'"   at Leaks_LeaksSample_Program__Grow +0x"* ]]; then
+            echo "ok   Leaks names where each leak was made"
+        else
+            echo "FAIL Leaks: the report doesn't start its traces with HandleRequest, OpenAndForget, Parse, Interop and Grow (exit code $status)"
+            echo "$out" | tail -12 | sed 's/^/       /'
+            failures=$((failures + 1))
+        fi
+    fi
+
+    # A caught exception's StackTrace is the same kind of line: with its
+    # "trace" argument SmallExceptionTrace prints the first one, and the
+    # throw's method must be in it (not only the runtime's throw helpers).
+    if [[ " ${samples[*]} " == *" SmallExceptionTrace "* ]] && [ -n "$symbols" ]; then
+        symbols=${symbols/Guards/SmallExceptionTrace}
+        [[ "$why" != "no "*.map ]] || why=
+        [ -n "$why" ] || [ -e "$symbols" ] || why="no $symbols"
+        status=0
+        if [ -n "$why" ]; then
+            echo "skip SmallExceptionTrace trace names ThrowDeep ($why)"
+        elif out=$("${run[@]}" SmallExceptionTrace trace < /dev/null 2>&1) || status=$?; \
+            [ "$status" = 0 ] && [[ "$out" == *"_Program__ThrowDeep +0x"* ]]; then
+            echo "ok   SmallExceptionTrace trace names ThrowDeep"
+        else
+            echo "FAIL SmallExceptionTrace trace: no line naming ThrowDeep (exit code $status)"
+            echo "$out" | tail -5 | sed 's/^/       /'
+            failures=$((failures + 1))
+        fi
+    fi
+
     # Console.Error writes to standard error, not standard output: with it
     # thrown away, only SmallConsoleError's "out" lines are left. (Where the
     # runner joins the two, or the system has no standard error, as DOS and
     # the C64, the sample's expected output above is the whole check.)
     if [[ " ${samples[*]} " == *" SmallConsoleError "* ]]; then
         case "$target" in
-            native|mac|win|wasm)
+            native|mac|win|win-arm64|wasm)
                 status=0
                 out=$("${run[@]}" SmallConsoleError < /dev/null 2> /dev/null) || status=$?
-                [ "$target" = win ] && out=${out//$'\r'/}
+                [[ "$target" = win* ]] && out=${out//$'\r'/}
                 expected=$(grep '^out ' "$EXPECTED/SmallConsoleError.txt")
                 if [ "$status" != 0 ] || [ "$out" != "$expected" ]; then
                     echo "FAIL SmallConsoleError without standard error (exit code $status)"
@@ -691,6 +918,9 @@ run_all() {
         if [ "$status" = 0 ]; then
             echo "FAIL Fibers overflow: the program wasn't stopped"
             failures=$((failures + 1))
+        elif [ "$status" = "$timeout_status" ]; then
+            echo "FAIL Fibers overflow: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+            failures=$((failures + 1))
         elif { [ "$target" = uefi ] || [ "$target" = dos ]; } && [[ "$out" != *"Fiber 1 overflowed its stack"* ]]; then
             echo "FAIL Fibers overflow: stopped (exit code $status) without the message"
             echo "$out" | tail -3 | sed 's/^/       /'
@@ -698,6 +928,29 @@ run_all() {
         else
             echo "ok   Fibers overflow (stopped, as it must be)"
         fi
+    fi
+
+    # Code outside the fibers reading a Lazy<T> or a type whose factory or
+    # static constructor a suspended fiber of its own scheduler is running
+    # could never go on: zerocore stops the program with a message instead
+    # of waiting forever.
+    if [[ " ${samples[*]} " == *" Fibers "* ]]; then
+        for fiber_case in "lazy-on-scheduler|Lazy<T>: the value factory is suspended" \
+                    "cctor-on-scheduler|Static constructor: the initializer is suspended"; do
+            argument=${fiber_case%%|*}
+            status=0
+            out=$("${run[@]}" Fibers "$argument" < /dev/null 2>&1) || status=$?
+            if [ "$status" = "$timeout_status" ]; then
+                echo "FAIL Fibers $argument: still running after ${TEST_TIMEOUT}s, stopped (ZERO_TEST_TIMEOUT)"
+                failures=$((failures + 1))
+            elif [ "$status" = 0 ] || [[ "$out" != *"${fiber_case#*|}"* ]]; then
+                echo "FAIL Fibers $argument: not stopped with the message (exit code $status)"
+                echo "$out" | tail -3 | sed 's/^/       /'
+                failures=$((failures + 1))
+            else
+                echo "ok   Fibers $argument (stopped, as it must be)"
+            fi
+        done
     fi
 
     # A fiber waiting for a lock its thread took outside the fibers can never
@@ -740,6 +993,19 @@ run_all() {
             failures=$((failures + 1))
         else
             echo "ok   Blink throw (stopped, as it must be)"
+        fi
+
+        # A failed index check there: stopped too, with FailFast's message
+        # and no exception made (no "Unhandled exception"): making one would
+        # be a malloc in the handler (issue #450).
+        status=0
+        out=$("${run[@]}" Blink fail < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"IndexOutOfRangeException"* ]] || [[ "$out" == *"Unhandled exception"* ]]; then
+            echo "FAIL Blink fail: not stopped with FailFast's message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Blink fail (stopped, as it must be)"
         fi
 
         # Interlocked's additions must survive an interrupt handler adding
@@ -809,7 +1075,33 @@ run_all() {
     # with QEMU taking one instruction at a time, a pair the ticks' handler
     # reads inside the lock is never half changed, while without the lock
     # it is (the control: interrupts really came in between).
+    # On the microcontrollers, running off the shadow stack's end must stop
+    # the program, saying so (the guard after it, arm/bare-metal.c), not
+    # overwrite what follows. Elsewhere there's no shadow stack.
+    if [[ " ${samples[*]} " == *" Guards "* ]] && { [ "$target" = pico2 ] || [ "$target" = r4 ] || [ "$target" = riscv ]; }; then
+        status=0
+        out=$("${run[@]}" Guards shadow-overflow < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Stack overflow: the shadow stack"* ]]; then
+            echo "FAIL Guards shadow-overflow: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Guards shadow-overflow (stopped, as it must be)"
+        fi
+    fi
+
     if [[ " ${samples[*]} " == *" Shared "* ]]; then
+        # The same with interrupts held off, where the fault comes as a
+        # HardFault (arm/runtime.c: zero_escalated_guard_fault).
+        status=0
+        out=$("${run[@]}" Shared overflow < /dev/null 2>&1) || status=$?
+        if [ "$status" = 0 ] || [[ "$out" != *"Stack overflow: the shadow stack"* ]]; then
+            echo "FAIL Shared overflow: not stopped with the message (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Shared overflow (stopped, as it must be)"
+        fi
         status=0
         out=$("${run[@]}" Shared reenter < /dev/null 2>&1) || status=$?
         if [ "$status" = 0 ] || [[ "$out" != *"already inside the critical section"* ]]; then
@@ -847,14 +1139,15 @@ run_all() {
     # method busy past Fiber.WatchdogMilliseconds must end the program with a
     # message.
     if [[ " ${samples[*]} " == *" Tasks "* ]] && [ "$target" != c64 ]; then
-        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay made inside an object scope is still waiting to run")
+        cases=("canceled|A task was canceled." "throw|The operation was canceled." "closed|The channel has been closed." "twice|awaited after its operation was reused" "void-throw|Unhandled exception: thrown in an async void method" "main-throw|Unhandled exception: thrown in async Main" "full|would exceed the maximum" "hog|An async method ran for" "delay-in-scope|a Task.Delay hasn't finished")
         # Only where there are threads to complete it from.
-        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread") ;; esac
+        case $target in dos|uefi|pico2|r4|riscv|c64|wasm|page) ;; *) cases+=("crossthread|completed from another thread" "crossthread-fault|completed from another thread" "crossthread-tryfault|completed from another thread" "thread-call-in-scope|a Task.RunOnThread call hasn't finished" "thread-target-in-scope|a Task.RunOnThread call hasn't finished" "file-in-scope|an async file operation hasn't finished") ;; esac
         for case in "${cases[@]}"; do
             arg=${case%%|*}
             message=${case#*|}
             status=0
             out=$("${run[@]}" Tasks "$arg" < /dev/null 2>&1) || status=$?
+            rm -f TASKSX.TMP # file-in-scope's, left by the stop
             if [ "$status" = 0 ] || [[ "$out" != *"$message"* ]]; then
                 echo "FAIL Tasks $arg: not stopped with the message (exit code $status)"
                 echo "$out" | tail -3 | sed 's/^/       /'
@@ -880,6 +1173,18 @@ run_all() {
                 echo "ok   Tasks $arg (reported)"
             fi
         done
+
+        # Faults passed on by Task.Run of an async lambda and by WaitAsync,
+        # awaited through the outer task: nothing is left to report.
+        status=0
+        out=$("${run[@]}" Tasks forwarded < /dev/null 2>&1) || status=$?
+        if [ "$status" != 0 ] || [[ "$out" == *"Unobserved task exception"* ]]; then
+            echo "FAIL Tasks forwarded: reported a fault that was awaited (exit code $status)"
+            echo "$out" | tail -3 | sed 's/^/       /'
+            failures=$((failures + 1))
+        else
+            echo "ok   Tasks forwarded (nothing reported)"
+        fi
     fi
 
     # Main returning with a timer still running, never given Fiber.Run, must
@@ -897,10 +1202,65 @@ run_all() {
     fi
 }
 
+# zerocore/native puts the interface dispatch stub in a section of its own,
+# which lld drops from a program that makes no interface call (with the
+# resolver it calls), even when it uses the write barriers beside it, as
+# ModuleInitializers does.
+#
+# The fork compiles zerocore's Rhp* helpers in only when the code calls them
+# (src/bflat/ZeroHelperExports.cs, which reaches ILC's private dependency
+# graph by reflection): Minimal, which only calls puts, must have none of
+# them, and Casts, which allocates and makes interface calls, must have
+# RhpNewFast and RhpResolveInterfaceMethod (run_all runs it). A newer ILC that
+# breaks that hook shows up here or at the link.
+#
+# Checked on symbols, so built again with them and then without, as the other
+# tests expect.
+check_dispatch_stub() {
+    local status=0 symbols helper
+    KEEP_SYMBOLS=1 ./build.sh ModuleInitializers Casts Minimal > /dev/null
+    # nm's output read first: grep -q stopping at a match would end nm with
+    # SIGPIPE, which pipefail counts as the pipeline failing.
+    symbols=$(nm bin/ModuleInitializers)
+    if grep -q RhpInitialDynamicInterfaceDispatch <<< "$symbols"; then
+        echo "FAIL dispatch stub: ModuleInitializers, which makes no interface call, has it"
+        status=1
+    else
+        echo "ok   dispatch stub: left out of ModuleInitializers"
+    fi
+    symbols=$(nm bin/Casts)
+    if grep -q RhpInitialDynamicInterfaceDispatch <<< "$symbols"; then
+        echo "ok   dispatch stub: in Casts, which makes interface calls"
+    else
+        echo "FAIL dispatch stub: Casts makes interface calls but hasn't got it"
+        status=1
+    fi
+    for helper in RhpNewFast RhpResolveInterfaceMethod; do
+        if grep -q " $helper\$" <<< "$symbols"; then
+            echo "ok   helpers on demand: $helper in Casts, which calls it"
+        else
+            echo "FAIL helpers on demand: Casts calls $helper but hasn't got it"
+            status=1
+        fi
+    done
+    symbols=$(nm bin/Minimal) || return 1
+    for helper in RhpNewFast RhpResolveInterfaceMethod RhpThrowEx; do
+        if grep -q " $helper\$" <<< "$symbols"; then
+            echo "FAIL helpers on demand: $helper in Minimal, which doesn't call it"
+            status=1
+        else
+            echo "ok   helpers on demand: $helper left out of Minimal"
+        fi
+    done
+    ./build.sh ModuleInitializers Casts Minimal > /dev/null
+    return $status
+}
+
 test_native() {
     local status=0
     ./build.sh > /dev/null
     run_all "native $BFLAT_ARCH" native "${1:-check}"
+    check_dispatch_stub || failures=$((failures + 1))
     # What the compiler must refuse (tests/must-not-compile).
     ./build.sh --must-not-compile || status=$?
     failures=$((failures + status))
@@ -911,8 +1271,43 @@ test_wasm() {
     run_all "WebAssembly" wasm check
     if command -v node > /dev/null; then
         run_all "WebAssembly in the docs site's browser page (under Node)" page check
+        test_web_component
     else
-        echo "(skipping the browser page: no node)"
+        echo "(skipping the browser page and web components: no node)"
+    fi
+}
+
+# <zero-counter> and the Kanban page: modules for a page (WEB_SAMPLES and
+# web/<Name>/ in build.sh), not programs, so they aren't in SAMPLES. tests/web-counter.mjs loads it through
+# web/zero-dom.js with a fake DOM and clicks its buttons.
+test_web_component() {
+    local out status=0
+    echo
+    echo "== WebAssembly web component (under Node)"
+    if ! ./build.sh --wasm ZeroCounter > /dev/null; then
+        echo "FAIL ZeroCounter: didn't build"; failures=$((failures + 1)); return
+    fi
+    out=$(node tests/web-counter.mjs bin/wasm/ZeroCounter.wasm 2>&1) || status=$?
+    if [ "$status" != 0 ] || [[ "$out" != *"All checks passed."* ]]; then
+        echo "FAIL ZeroCounter: exit code $status"
+        echo "$out" | grep -v '^ok' | tail -8 | sed 's/^/       /'
+        failures=$((failures + 1))
+    else
+        echo "ok   ZeroCounter (its own checks)"
+    fi
+    # The Kanban page (web/Kanban): its module through board.js, as the page
+    # calls it; build.sh leaves both in bin/wasm/Kanban/.
+    status=0
+    if ! ./build.sh --wasm Kanban > /dev/null; then
+        echo "FAIL Kanban: didn't build"; failures=$((failures + 1)); return
+    fi
+    out=$(node tests/web-kanban.mjs bin/wasm/Kanban 2>&1) || status=$?
+    if [ "$status" != 0 ] || [[ "$out" != *"All checks passed."* ]]; then
+        echo "FAIL Kanban: exit code $status"
+        echo "$out" | grep -v '^ok' | tail -8 | sed 's/^/       /'
+        failures=$((failures + 1))
+    else
+        echo "ok   Kanban (its own checks)"
     fi
 }
 
@@ -986,6 +1381,17 @@ test_win() {
     run_all "Windows x64 (Wine)" win check
 }
 
+# On Windows on arm64 only (CI's windows-arm64-native job), with the programs
+# already in bin/win-arm64: bflat can't run there, and arm64 Wine can't run
+# them elsewhere. Build them with ./build.sh --win-arm64 on Linux or macOS.
+test_win_arm64() {
+    if ! is_windows_arm64; then
+        echo "Error: ./test.sh --win-arm64 runs on Windows on arm64, with bin/win-arm64 built by ./build.sh --win-arm64 elsewhere; this is $(windows_arch_seen)." >&2
+        exit 1
+    fi
+    run_all "Windows arm64" win-arm64 check
+}
+
 # Each program boots the firmware in QEMU: about 11 s each on an arm64 host
 # without KVM, so the samples run in ZERO_UEFI_JOBS processes at once
 # (default: the processors, at most 4), each with its own work folder, and
@@ -1016,6 +1422,7 @@ test_uefi() {
 
 # build.sh --dos also checks every program for instructions newer than a 386.
 test_dos() {
+    tests/dos-clock/run.sh || failures=$((failures + 1))
     ./build.sh --dos > /dev/null
     local emulator cpu=486
     emulator=$(find_dos_emulator)
@@ -1079,6 +1486,8 @@ test_cx16() {
 test_c64() {
     tests/c64-math/run.sh
     tests/c64-libm/run.sh
+    # What zero-bitcode must refuse for the C64 (tests/c64-must-not-build).
+    ./build.sh --c64-must-not-build || failures=$((failures + $?))
     # With 64 bytes less heap than the programs get (ZERO_C64_HEAP_MARGIN,
     # build.sh): a change that takes the last bytes of a program's heap
     # (8 bytes did, twice: #200, #215) fails here, on its own pull request,
@@ -1093,6 +1502,7 @@ test_c64() {
 }
 
 test_pico2() {
+    tests/arm-vectors/run.sh || failures=$((failures + 1))
     ./build.sh --pico2 > /dev/null
     run_all "Raspberry Pi Pico 2, Cortex-M33 (QEMU mps2-an505)" pico2 check
 }
@@ -1122,6 +1532,7 @@ case "${1:-}" in
     --r4)     test_r4 ;;
     --riscv)  test_riscv ;;
     --win)    test_win ;;
+    --win-arm64) test_win_arm64 ;;
     --mac)    test_mac ;;
     --ios)    test_ios ;;
     --android) test_android ;;
@@ -1189,7 +1600,7 @@ case "${1:-}" in
             echo "(skipping the microcontrollers: run ./setup.sh --arm first)"
         fi
         ;;
-    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --cx16-audio | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
+    *) echo "Usage: ./test.sh [--wasm | --dos | --c64 | --cx16 | --cx16-audio | --pico2 | --r4 | --win | --win-arm64 | --mac | --ios | --android | --gpu | --gpu-air | --uefi | --all | --update]" >&2; exit 2 ;;
 esac
 
 echo

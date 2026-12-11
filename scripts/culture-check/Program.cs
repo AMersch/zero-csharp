@@ -249,6 +249,17 @@ static unsafe class Program
             Same("parse long", config + " \"" + text + "\" " + style,
                 () => ((long)Z.Number.ParseInteger(text, zstyle, true, 64, 19, "Value was either too large or too small for an Int64.", z)).ToString(),
                 () => long.Parse(text, style, s).ToString());
+            // The default style's own entry points, from chars and UTF-8.
+            Same("parse int default", config + " \"" + text + "\"",
+                () => ((int)Z.Number.ParseInteger(text, true, 32, 10, "Value was either too large or too small for an Int32.", z)).ToString(),
+                () => int.Parse(text, s).ToString());
+            byte[] utf8 = System.Text.Encoding.UTF8.GetBytes(text);
+            Same("parse int default UTF-8", config + " \"" + text + "\"",
+                () => ((int)Z.Number.ParseInteger(utf8, true, 32, 10, "Value was either too large or too small for an Int32.", z)).ToString(),
+                () => int.Parse(utf8, s).ToString());
+            Same("parse long UTF-8", config + " \"" + text + "\" " + style,
+                () => ((long)Z.Number.ParseInteger(utf8, zstyle, true, 64, 19, "Value was either too large or too small for an Int64.", z)).ToString(),
+                () => long.Parse(utf8, style, s).ToString());
             Same("parse double", config + " \"" + text + "\" " + style,
                 () => BitConverter.UInt64BitsToDouble(Z.Number.ParseFloat(text, zstyle, Z.Number.DoubleFormat, z)).ToString("R"),
                 () => double.Parse(text, style, s).ToString("R"));

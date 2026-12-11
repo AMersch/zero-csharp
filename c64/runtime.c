@@ -130,7 +130,7 @@ void cs_abort(void)
 
 // Where the program was when it stopped: one line, "at $0DE4 $1DD9 ...",
 // the addresses of the JSR instructions whose calls haven't returned yet,
-// innermost first (FailFast's own and the helper that called it come
+// innermost first (FailFast's own and the helpers that called it come
 // first). c64/run.sh turns them into method names.
 //
 // They are found on the processor's stack, page 1, from the stack pointer
@@ -580,9 +580,10 @@ i32 cs_read(i32 file, char *buffer, u32 count)
 
 // ---- the clock --------------------------------------------------------------------
 
-// The KERNAL counts sixtieths of a second since the machine was switched on,
-// in three bytes at $A0 (the highest first), from its timer interrupt. That
-// is C64.Ticks. It stands still whenever interrupts are off: while a program
+// The KERNAL counts sixtieths of a second since the machine was switched on
+// or BASIC's TI$ was set, in three bytes at $A0 (the highest first), from its
+// timer interrupt, and starts again at 0 after 24 hours ($4F1A01). That is
+// C64.Ticks. It stands still whenever interrupts are off: while a program
 // has switched the KERNAL's interrupt off (C64.KernalInterrupt), has the ROMs
 // switched out, or during disk access.
 static u32 jiffies(void)
@@ -610,14 +611,24 @@ i32 cs_getentropy(void *buffer, u32 length) { (void)buffer; (void)length; return
 // second and needs no interrupt, says how much time went by, and the clock
 // moves a tenth at a time. Only such a program has that code: it is
 // reached through a pointer, which only c64_keep_time sets.
-static u32 clock_extra;                 // sixtieths counted while the jiffies stood still
+// The KERNAL's reset to 0 at 24 hours counts as the day it was: the clock
+// goes on (as long as it's read once a day, as on DOS).
+static u32 clock_extra;                 // sixtieths counted while the jiffies stood still, and days
+static u32 clock_last;                  // the jiffies at the last look
 static void (*clock_check)(void);       // keep_time, once c64_keep_time has run
 
 static u32 clock_ticks(void)
 {
     if (clock_check)
         clock_check();
-    return jiffies() + clock_extra;
+    u32 now = jiffies();
+    // Any step back is the reset (TI$ set back by hand counts as a day
+    // too: the clock never goes back), even one that leaves the highest
+    // byte as it was ($4F1900, then $4F1800 the next day).
+    if (now < clock_last)
+        clock_extra += 0x4F1A01;
+    clock_last = now;
+    return now + clock_extra;
 }
 
 i32 cs_clock_gettime(i32 clock, i64 *timespec)
@@ -3274,6 +3285,20 @@ void *cs_mmap(void *address, u32 length, i32 protection, i32 flags, i32 file, i6
 i32 cs_sigaction(i32 signal, const void *action, void *previous)
 {
     (void)signal; (void)action; (void)previous;
+    return -1;
+}
+
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+i32 cs_pthread_sigmask(i32 how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+i32 cs_raise(i32 signal)
+{
+    (void)signal;
     return -1;
 }
 

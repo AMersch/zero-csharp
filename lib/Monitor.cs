@@ -155,7 +155,7 @@ namespace System.Threading
 
 // A lock's state: who holds it, from which thread, how many times. Owner
 // changes by compare-and-swap; Thread and Count are the holder's to write.
-struct LockOwner
+partial struct LockOwner
 {
 #if ZERO_DOTNET
     internal static nint New()
@@ -217,12 +217,14 @@ struct LockOwner
             if (Volatile.Read(ref state->Owner) == me)
             {
                 state->Count++;
+                Track((nint)state);
                 return true;
             }
             if (Interlocked.CompareExchange(ref state->Owner, me, 0) != 0)
                 return false;
             state->Thread = ThisThread;
             state->Count = 1;
+            Track((nint)state);
             return true;
         }
     }
@@ -254,6 +256,17 @@ struct LockOwner
         unsafe
         {
             // SAFETY: as in TryTake.
+            Leave(state, what);
+            Untrack((nint)state);
+        }
+    }
+
+    // Exit without Untrack.
+    static unsafe void Leave(LockOwner* state, string what)
+    {
+        unsafe
+        {
+            // SAFETY: as in TryTake.
             if (Volatile.Read(ref state->Owner) != Current)
                 Environment.FailFast(what + ": the lock isn't held by this fiber or thread (SynchronizationLockException)");
             if (--state->Count > 0)
@@ -261,6 +274,39 @@ struct LockOwner
             state->Thread = 0;
             Volatile.Write(ref state->Owner, 0);
         }
+    }
+
+    // Catch.Run's list of the locks taken inside it (Catch.cs, "locks"): an
+    // entry is a LockOwner's address, or a Monitor lock's object address
+    // with its lowest bit set. Nothing in a program that never calls
+    // Catch.Run (the tracker is null), nor on real .NET, where a throw runs
+    // lock's finally block and leaves the lock itself.
+    internal static void Track(nint entry)
+    {
+#if !ZERO_DOTNET
+        Catch.Tracker tracker = Catch.Tracker.s_instance;
+        if (tracker != null)
+            unsafe { tracker.HoldLock(entry, &LeaveForCatch); } // SAFETY: LeaveForCatch leaves what entry names
+#endif
+    }
+
+    internal static void Untrack(nint entry)
+    {
+#if !ZERO_DOTNET
+        Catch.Tracker tracker = Catch.Tracker.s_instance;
+        if (tracker != null)
+            tracker.LeaveLock(entry);
+#endif
+    }
+
+    // For Catch.Run after a throw: leaves the entry's lock once, as Exit
+    // does, without telling Catch.Run, which has taken the entry off itself.
+    static void LeaveForCatch(nint entry)
+    {
+        if ((entry & 1) != 0)
+            MonitorTable.ExitAddress(entry & ~(nint)1);
+        else
+            unsafe { Leave((LockOwner*)entry, "Catch.Run"); } // SAFETY: a Lock's state, listed while it was held
     }
 
     // Lets the holder get on, once: a fiber yields, a thread spins. False
@@ -365,12 +411,14 @@ static class MonitorTable
                     entry->State.Thread = LockOwner.ThisThread;
                     entry->State.Count = 1;
                     Unguard();
+                    LockOwner.Track(address | 1);
                     return true;
                 }
                 if (entry->State.Owner == me)
                 {
                     entry->State.Count++;
                     Unguard();
+                    LockOwner.Track(address | 1);
                     return true;
                 }
                 owner = entry->State.Owner;
@@ -387,6 +435,13 @@ static class MonitorTable
         if (obj == null)
             throw new ArgumentNullException(nameof(obj));
         nint address = Address(obj);
+        ExitAddress(address);
+        LockOwner.Untrack(address | 1);
+    }
+
+    // Exit by the object's address (also Catch.Run's, after a throw).
+    internal static void ExitAddress(nint address)
+    {
         unsafe
         {
             // SAFETY: the table is only touched under the guard.

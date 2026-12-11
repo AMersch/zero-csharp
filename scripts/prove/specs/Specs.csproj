@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The properties check.sh proves, compiled against zerocore (see Directory.Build.props). -->
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Specs.cs" />
+    <Compile Include="Contracts.cs" />
+    <Compile Include="Records.cs" />
+    <ProjectReference Include="../../../zerocore/ZeroCore.csproj" />
+  </ItemGroup>
+</Project>

@@ -54,7 +54,6 @@ public static class Program
         }
     }
 
-    // docs:sprite
     // A ball, 16 pixels wide and high: 4 bits a pixel, so 8 bytes a row. Each
     // pixel is 1 (the palette's white) inside the circle, 0 (see-through) outside.
     static void MakeBall(Span<byte> shape)
@@ -67,14 +66,12 @@ public static class Program
                     shape[y * 8 + x / 2] |= (byte)(x % 2 == 0 ? 0x10 : 0x01);
             }
     }
-    // docs:end
 
     static int Apply(Func<int, int> f, int x) => f(x);
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
 
-    // docs:text
     static void Draw()
     {
         CX16.Clear(CX16.Black);
@@ -120,9 +117,7 @@ public static class Program
 
         CX16.Print(4, 22, "Press a key to stop", CX16.Gray);
     }
-    // docs:end
 
-    // docs:loop
     // One frame: wait for the video chip to finish the picture, then move the
     // ball, and let a note follow its height.
     static void Frame(ref int x, ref int y, ref int dx, ref int dy)
@@ -138,7 +133,6 @@ public static class Program
         CX16.MoveSprite(0, x, y);
         CX16.Tone(0, 220 + y, 20, CX16.Triangle);
     }
-    // docs:end
 
     // The video chip's text layer: a cell is two bytes (the character, then
     // the colors), 128 cells to a row, from $1B000.
@@ -187,6 +181,14 @@ public static class Program
             && CX16.Sin(192) == -32767 && CX16.Sin(32) == 23170 && CX16.Sin(-32) == -23170 && CX16.Cos(0) == 32767
             && CX16.Cos(128) == -32767 && CX16.Sin(256 + 96) == CX16.Sin(96) && CX16.Sin(96) == 23170);
         Check("a joystick that doesn't exist", CX16.Joystick(9) == 128);
+
+        // A hidden sprite comes back as it was, flips and collision mask included.
+        CX16.VPoke(0x1FC06, 0x5F);
+        CX16.HideSprite(0);
+        Check("hiding a sprite", CX16.VPeek(0x1FC06) == 0x53);
+        CX16.ShowSprite(0);
+        Check("showing it again", CX16.VPeek(0x1FC06) == 0x5F);
+        CX16.ShowSprite(128);
 
         // Leave the machine as BASIC expects it.
         CX16.Silence(0);

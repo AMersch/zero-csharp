@@ -27,20 +27,41 @@
   <ItemGroup>
     <Compile Include="../../samples/$(SampleFile).cs" />
     <Compile Include="../../bin/gen/Stories260K.cs" Condition="'$(Sample)' == 'Llama'" />
+    <!-- The Kanban page's rules and HTML, which KanbanRules tests (build.sh's sample_sources). -->
+    <Compile Include="../../web/Kanban/KanbanBoard.cs;../../web/Kanban/KanbanHtml.cs" Condition="'$(Sample)' == 'KanbanRules'" />
     <Compile Include="../../libs/**/*.cs" />
     <Compile Include="../../lib/*.cs" />
     <!-- Not lib/'s own cryptography: its hashes, HMAC, HKDF, ciphers, random
          numbers, RSA, ECDSA, certificates and TLS. .NET's are the platform's,
          and a program on .NET should get those. X25519 stays: .NET has no
          type by that name. TlsBridge.cs runs .NET's SslStream over lib/'s
-         sockets. -->
-    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs" />
+         sockets. Nor WebUtility: lib/'s has only HtmlEncode, and .NET's
+         has the rest. -->
+    <Compile Remove="../../lib/Crypto*.cs;../../lib/SslStream.cs;../../lib/Tls*.cs;../../lib/WebUtility.cs" />
     <Compile Include="../../lib/CryptoX25519.cs" />
     <Compile Include="../ZeroCompat/Shims.cs;../ZeroCompat/Fibers.cs;../ZeroCompat/Additions.cs" />
+    <!-- lib/ArenaGuard.cs passes signals on through it, as Faults.cs does. -->
+    <Compile Include="../../zerocore/Runtime/SignalChain.cs" />
     <Compile Include="*.cs" />
+    <!-- The code that carries [ThreadStatic] fields between fibers' threads (Fibers.cs). -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.ThreadStatics/ZeroCSharp.ThreadStatics.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
+    <!-- lib/'s JsonSerializer is the program's: its [JsonSerializable] contexts
+         get lib/'s generator, not .NET's (removed below). -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.Json/ZeroCSharp.Json.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- And its XmlSerializer: the code of each `new XmlSerializer(typeof(T))`, from lib/'s generator. -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.Xml/ZeroCSharp.Xml.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- And the shapes of each [Shape(typeof(T))] class (lib/Shapes.cs). -->
+    <ProjectReference Include="../../sdk/ZeroCSharp.Shapes/ZeroCSharp.Shapes.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <None Include="../out/libzerocompat.dylib" Link="libzerocompat.dylib" CopyToOutputDirectory="PreserveNewest" Condition="Exists('../out/libzerocompat.dylib')" />
   </ItemGroup>
+  <!-- .NET's System.Text.Json generator would write code for lib/'s
+       JsonSerializer as if it were .NET's. -->
+  <Target Name="ZeroNoBclJsonGenerator" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Filename)' == 'System.Text.Json.SourceGeneration'" />
+    </ItemGroup>
+  </Target>
   <!-- .NET's own assemblies under the alias `bcl` as well: TlsBridge.cs
        reaches the .NET types lib/'s take the place of (Stream, SslStream)
        through it. -->

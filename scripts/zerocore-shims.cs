@@ -13,3 +13,89 @@ namespace System.Runtime
         }
     }
 }
+
+// zerocore's marks (System/Attributes.cs) for its own checks; nothing
+// reads them under .NET.
+namespace System.Runtime.CompilerServices
+{
+    [AttributeUsage(AttributeTargets.Field)]
+    internal sealed class ScopeSafeAttribute : Attribute
+    {
+        public ScopeSafeAttribute(string why, params string[] methods) { }
+    }
+
+    // zerocore's [AllocatesOnce] (System/Attributes.cs), read only by
+    // scripts/no-alloc.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class AllocatesOnceAttribute : Attribute { }
+}
+
+// zerocore's mark for structs whose Equals(object) keeps nothing
+// (System/Object.cs); nothing reads it under .NET.
+namespace System
+{
+    internal interface IKeepsNoArgument
+    {
+    }
+}
+
+// zerocore's array checks for spans and copies (System/Span.cs), the .NET
+// way: .NET's Span constructor and array stores check the type themselves.
+namespace System
+{
+    internal static class ArrayTypeCheck
+    {
+        internal static void ForWriting<T>(T[] array) => _ = new Span<T>(array);
+
+        internal static Span<T> Own<T>(T[] array, int start, int length) => new Span<T>(array, start, length);
+
+        internal static void CopyInto<T>(ReadOnlySpan<T> source, T[] destination, int index)
+        {
+            for (int i = 0; i < source.Length; i++)
+                destination[index + i] = source[i];
+        }
+    }
+}
+
+// zerocore's way to fail an argument check (zerocore/Runtime/Startup.cs):
+// with Catch.Run, the exception .NET throws, its message the line as given;
+// here it is always that exception.
+namespace Internal.Runtime.CompilerHelpers
+{
+    internal enum RuntimeFailure
+    {
+        NullReference,
+        IndexOutOfRange,
+        Overflow,
+        DivideByZero,
+        ArrayTypeMismatch,
+        InvalidCast,
+        ArgumentOutOfRange,
+        ArgumentNull,
+        Argument,
+    }
+
+    internal static class ThrowHelpers
+    {
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void Fail(RuntimeFailure failure, string line) => throw failure switch
+        {
+            RuntimeFailure.ArgumentOutOfRange => new System.ArgumentOutOfRangeException(null, line),
+            RuntimeFailure.ArgumentNull => new System.ArgumentNullException(null, line),
+            RuntimeFailure.Overflow => new System.OverflowException(line),
+            _ => new System.ArgumentException(line),
+        };
+
+        internal static void ThrowOverflowException() => Fail(RuntimeFailure.Overflow, "OverflowException");
+    }
+}
+
+// zerocore's 6502 constants: false outside the C64 and the X16.
+namespace System.Runtime.Intrinsics.Mos
+{
+    public abstract class Mos6502
+    {
+        public static bool IsSupported => false;
+        public static bool IsProcessor => false;
+    }
+}

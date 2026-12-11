@@ -5,10 +5,13 @@
 // `Fibers overflow` overflows a fiber's stack on purpose, and must be stopped:
 // by the guard page (a crash) where there is one, and by Run's check of the
 // stack's bottom, with a message, on UEFI and DOS. test.sh checks both.
+// `Fibers lazy-on-scheduler` and `Fibers cctor-on-scheduler` check that a
+// read outside a fiber fails rather than waiting on its own suspended fiber.
 
 using System;
 using System.Runtime;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 namespace FibersSample;
 
@@ -45,6 +48,15 @@ public sealed class Isolation
 {
     public bool SawOwnSetting;
     public bool OtherSawCalloc;
+}
+
+// Two fibers with object scopes on one arena, closed in the order they
+// opened rather than the reverse: each Dispose puts its own fiber back.
+public sealed class SharedArena
+{
+    public Arena Arena = Arena.Create(4096);
+    public bool FirstBack;
+    public bool SecondBack;
 }
 
 public static class Program
@@ -140,6 +152,128 @@ public static class Program
 
     static int Depth(int n) => n == 0 ? 0 : 1 + Depth(n - 1);
 
+#if !ZERO_DOTNET
+    static class SuspendedConstructor
+    {
+        static readonly int s_value;
+
+        static SuspendedConstructor()
+        {
+            s_value = 1;
+            Check("constructor can read its own statics", Read() == 1);
+            Fiber.Yield();
+            Fiber.Yield();
+            s_value = 42;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Read() => s_value;
+    }
+
+    static class UnfinishedConstructor
+    {
+        static readonly int s_value;
+
+        static UnfinishedConstructor()
+        {
+            s_schedulerStarted.SetResult();
+            Fiber.Yield();
+            s_value = 42;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Read() => s_value;
+    }
+
+    static TaskCompletionSource s_schedulerStarted;
+
+    // A constructor, run outside the fibers, that runs fibers itself: they
+    // share its thread, so as in .NET they go on with the statics as they
+    // are so far, rather than wait for a constructor that waits for them.
+    static class PumpedConstructor
+    {
+        static readonly int s_value;
+        internal static int SeenByFiber;
+
+        static PumpedConstructor()
+        {
+            s_value = 1;
+            Fiber.Spawn(0, static _ => SeenByFiber = Read());
+            Fiber.Run();
+            s_value = 42;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static int Read() => s_value;
+    }
+
+    static Lazy<int> s_pumped;
+    static Exception s_pumpedError;
+
+    // A task can return the scheduler to Main while its fiber is still
+    // running a factory or constructor. Main cannot spin on that fiber.
+    static void CheckSchedulerGuard(bool lazyValue)
+    {
+        using var lasting = ObjectAllocator.Lasting();
+        var started = new TaskCompletionSource();
+        if (lazyValue)
+        {
+            var lazy = new Lazy<int>(() =>
+            {
+                started.SetResult();
+                Fiber.Yield();
+                return 42;
+            });
+            Fiber.Spawn(lazy, static value => _ = value.Value);
+            started.Task.Wait();
+            _ = lazy.Value;
+        }
+        else
+        {
+            s_schedulerStarted = started;
+            Fiber.Spawn(0, static _ => { UnfinishedConstructor.Read(); });
+            started.Task.Wait();
+            _ = UnfinishedConstructor.Read();
+        }
+    }
+
+    static void CheckInitialization()
+    {
+        int runs = 0;
+        var lazy = new Lazy<int>(() =>
+        {
+            runs++;
+            Fiber.Yield();
+            Fiber.Yield();
+            return 42;
+        });
+        Fiber.Spawn(lazy, static value => Check("factory fiber", value.Value == 42));
+        Fiber.Spawn(lazy, static value =>
+        {
+            Check("factory still running", !value.IsValueCreated);
+            Check("waiting fiber got the result", value.Value == 42);
+        });
+        Fiber.Run();
+        Check("factory ran once", runs == 1 && lazy.IsValueCreated);
+
+        Fiber.Spawn(0, static _ => Check("constructor fiber", SuspendedConstructor.Read() == 42));
+        Fiber.Spawn(0, static _ => Check("waiting fiber sees completed statics", SuspendedConstructor.Read() == 42));
+        Fiber.Run();
+
+        Check("a constructor's own fibers go on", PumpedConstructor.Read() == 42 && PumpedConstructor.SeenByFiber == 1);
+
+        // A factory, likewise: .NET's Lazy throws for the same thread.
+        s_pumped = new Lazy<int>(static () =>
+        {
+            Fiber.Spawn(0, static _ => s_pumpedError = Catch.Run(static () => { int unused = s_pumped.Value; }));
+            Fiber.Run();
+            return 42;
+        });
+        Check("a factory's own fibers read it as recursion", s_pumped.Value == 42 && s_pumpedError is InvalidOperationException);
+        Section("Initialization");
+    }
+#endif
+
     // Busy for `milliseconds`, without yielding: as a blocking call would be.
     static void Busy(int milliseconds)
     {
@@ -147,8 +281,33 @@ public static class Program
         while (Clock.Monotonic < until) { }
     }
 
+    static int s_regexDepth;
+    static Arena s_regexArena;
+    static bool s_regexNested;
+
+    // (?:b|(?:b|...a...)): matches a and b, not c.
+    static bool NestedRegex() => Arena.Scratch(static (scoped ScratchScope scratch) =>
+    {
+        ScratchText pattern = scratch.Text();
+        for (int i = 0; i < s_regexDepth; i++)
+            pattern.Append("(?:b|");
+        pattern.Append('a');
+        for (int i = 0; i < s_regexDepth; i++)
+            pattern.Append(')');
+        return Regex.TryCreate(s_regexArena, pattern.AsSpan(), RegexOptions.None,
+                out Regex deep, out _, out _)
+            && deep.IsMatch("a") && deep.IsMatch("b") && !deep.IsMatch("c");
+    });
+
     public static int Main(string[] args)
     {
+#if !ZERO_DOTNET
+        if (args.Length > 0 && (args[0] == "lazy-on-scheduler" || args[0] == "cctor-on-scheduler"))
+        {
+            CheckSchedulerGuard(args[0] == "lazy-on-scheduler");
+            return 0;
+        }
+#endif
         if (args.Length > 0 && args[0] == "overflow")
         {
             Fiber.Spawn(args.Length, static seed => Overflow(seed),
@@ -204,6 +363,10 @@ public static class Program
             Check($"entry {i}", log.Entries[i] == expected[i]);
         Check("no fibers left", Fiber.Count == 0);
         Section("Yield");
+
+#if !ZERO_DOTNET
+        CheckInitialization();
+#endif
 
         // docs:pipeline
         // A pipeline: one fiber produces numbers, one squares them, and one
@@ -419,6 +582,34 @@ public static class Program
         }
         Check("the fiber kept its arena", isolation.SawOwnSetting);
         Check("the other fiber didn't get it", isolation.OtherSawCalloc);
+        var shared = new SharedArena();
+        Fiber.Spawn(shared, static sh =>
+        {
+            Arena.ObjectScope objects;
+            unsafe { objects = sh.Arena.AllocateObjectsHere(); } // SAFETY: nothing from the arena is kept
+            Fiber.Yield();
+            objects.Dispose();
+            unsafe
+            {
+                ObjectAllocator.Get(out var allocate, out void* _);
+                sh.FirstBack = allocate == null;
+            }
+        });
+        Fiber.Spawn(shared, static sh =>
+        {
+            Arena.ObjectScope objects;
+            unsafe { objects = sh.Arena.AllocateObjectsHere(); } // SAFETY: nothing from the arena is kept
+            Fiber.Yield();
+            Fiber.Yield();
+            objects.Dispose();
+            unsafe
+            {
+                ObjectAllocator.Get(out var allocate, out void* _);
+                sh.SecondBack = allocate == null;
+            }
+        });
+        Fiber.Run();
+        Check("scopes on one arena closed out of order", shared.FirstBack && shared.SecondBack);
         Section("Allocator settings");
 
         // docs:scratch
@@ -527,6 +718,19 @@ public static class Program
         Check("every yield switched", switches >= 2 * yields);
         Out.Line($"  {switches} switches in {nanos / 1_000_000} ms: {nanos / switches} ns each, there and back");
         Section("Speed");
+
+        // Regex keeps a pattern's open groups in scratch memory, not on the
+        // stack: groups nested a level per 16 bytes of a fiber's smallest
+        // stack compile and match on a fiber with 4 times that stack, where
+        // recursing a level per group overflowed it.
+        s_regexDepth = Fiber.MinStackSize / 16;
+        s_regexArena = Arena.Create(4096);
+        Fiber.Spawn(0, static _ => s_regexNested = NestedRegex(),
+            4 * Fiber.MinStackSize);
+        Fiber.Run();
+        unsafe { s_regexArena.Destroy(); } // SAFETY: the regex is done with.
+        Check("a deeply nested regex on a small stack", s_regexNested);
+        Section("Regex on a small stack");
 
         return s_failures;
     }

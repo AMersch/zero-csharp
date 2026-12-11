@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 
 namespace System
@@ -9,7 +10,7 @@ namespace System
     // string[a..b] calls Substring and array[a..b] calls
     // RuntimeHelpers.GetSubArray, and both allocate a copy; text.AsSpan()[a..b]
     // doesn't.
-    public readonly struct Index : IEquatable<Index>
+    public readonly struct Index : IEquatable<Index>, IKeepsNoArgument
     {
         // The value, or its bitwise complement when counted from the end, as in .NET.
         private readonly int _value;
@@ -17,7 +18,7 @@ namespace System
         public Index(int value, bool fromEnd = false)
         {
             if (value < 0)
-                Environment.FailFast("Index: value must not be negative");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Index: value must not be negative");
             _value = fromEnd ? ~value : value;
         }
 
@@ -57,7 +58,7 @@ namespace System
         public override string ToString() => IsFromEnd ? "^" + Value.ToString() : Value.ToString();
     }
 
-    public readonly struct Range : IEquatable<Range>
+    public readonly struct Range : IEquatable<Range>, IKeepsNoArgument
     {
         public Index Start { get; }
 
@@ -76,13 +77,13 @@ namespace System
         public static Range All => new Range(Index.Start, Index.End);
 
         // Where the range starts in a sequence of `length` elements, and how many
-        // it covers. Ends the program if it doesn't fit, as .NET would throw.
+        // it covers. Throws ArgumentOutOfRangeException if it doesn't fit, as .NET does.
         public (int Offset, int Length) GetOffsetAndLength(int length)
         {
             int start = Start.GetOffset(length);
             int end = End.GetOffset(length);
             if ((uint)end > (uint)length || (uint)start > (uint)end)
-                Environment.FailFast("Range: out of range for the length");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values. (Parameter 'length')");
             return (start, end - start);
         }
 
@@ -104,7 +105,7 @@ namespace System.Runtime.CompilerServices
         public static T[] GetSubArray<T>(T[] array, Range range)
         {
             if (array == null)
-                Environment.FailFast("RuntimeHelpers.GetSubArray: array is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Value cannot be null. (Parameter 'array')");
             (int offset, int length) = range.GetOffsetAndLength(array.Length);
             T[] result = new T[length];
             for (int i = 0; i < length; i++)

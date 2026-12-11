@@ -26,6 +26,7 @@ namespace System
 
         public static Type GetTypeFromHandle(RuntimeTypeHandle handle) => Of((MethodTable*)handle._value);
 
+        [System.Runtime.CompilerServices.AllocatesOnce] // one per type, kept in s_entries
         internal static Type Of(MethodTable* type)
         {
             for (Entry* e = (Entry*)System.Threading.Volatile.Read(ref s_entries); e != null; e = e->Next)
@@ -38,7 +39,12 @@ namespace System
             result._type = type;
             Entry* entry = (Entry*)Platform.calloc(1, (nuint)sizeof(Entry));
             if (entry == null)
-                Environment.FailFast("Out of memory");
+            {
+                // Nothing has the Type yet: freed before the throw, or each
+                // retry in a Catch.Run would leave one behind.
+                System.Runtime.ObjectAllocator.FreeHeapMemory((void*)System.Runtime.CompilerServices.Unsafe.As<Type, nint>(ref result));
+                RuntimeExports.OutOfMemory();
+            }
             entry->Key = type;
             entry->Value = result;
             // Two threads may add the same type; == compares the method tables,

@@ -72,7 +72,7 @@ public static class Program
         }
 
         // docs:create
-        Arena arena = Arena.Create(64 * 1024, "llama", stopOnOutOfMemory: true);
+        Arena arena = Arena.Create(64 * 1024, "llama", throwOnOutOfMemory: true);
         // Room for the tokens this run makes: -n of them, or all the model
         // allows when taking turns.
         int positions = turns ? 0 : steps;
@@ -82,6 +82,11 @@ public static class Program
         if (!llama.IsCreated)
         {
             Console.WriteLine("The model or the tokenizer is malformed.");
+            return 1;
+        }
+        if (!RejectsBadHeaders())
+        {
+            Console.WriteLine("Llama.Create took a model whose header doesn't fit it.");
             return 1;
         }
         if (steps < 1 || steps > llama.SeqLen)
@@ -131,7 +136,76 @@ public static class Program
         return 0;
     }
 
-    // docs:turns
+    // The smallest model Create takes: Dim 2 (RoPE turns pairs), a 259-token
+    // vocabulary (the byte fallback's ids), every other size 1, so 548
+    // floats after its 7-int header. With any size wrong, or too large for
+    // the file, or a tokenizer whose pieces don't fit, it isn't taken.
+    // In an arena of its own, so the story's arena is left as it was.
+    static bool RejectsBadHeaders()
+    {
+        Arena arena = Arena.Create(16 * 1024, "llama-headers");
+        bool rejected = RejectsBadHeaders(arena);
+        unsafe { arena.Destroy(); } // SAFETY: nothing made in it is kept.
+        return rejected;
+    }
+
+    static bool RejectsBadHeaders(Arena arena)
+    {
+        Span<int> model = stackalloc int[7 + 548];
+        // Pairs of header field and value: negative sizes, MinValue, sizes
+        // too large for the file, an odd Dim, an odd head size (Dim 2 in two
+        // heads), a vocabulary without the byte fallback.
+        ReadOnlySpan<int> bad = new int[]
+        {
+            2, -1, 1, -5, 5, int.MinValue, 6, -100, 2, 1 << 30,
+            0, 1 << 30, 1, 2, 0, 1, 3, 2, 5, 258,
+        };
+        ReadOnlySpan<byte> tokenizer = Stories260K.Tokenizer;
+        if (!Create(model, -1, 0, tokenizer, arena))
+            return false;
+        for (int i = 0; i < bad.Length; i += 2)
+            if (Create(model, bad[i], bad[i + 1], tokenizer, arena))
+                return false;
+        // A tokenizer of 259 pieces: the longest allowed, then each score and
+        // length, the first piece 4096 bytes (most of the file) and the rest
+        // empty. It is taken; not with a first piece longer than the file,
+        // nor longer than the longest the tokenizer allows.
+        Span<int> pieces = stackalloc int[1 + 2 + 1024 + 258 * 2];
+        pieces[0] = 4096;
+        pieces[2] = 4096;
+        if (!Create(model, -1, 0, Bytes(pieces), arena))
+            return false;
+        pieces[2] = 0x7FFFFFF8;
+        if (Create(model, -1, 0, Bytes(pieces), arena))
+            return false;
+        pieces[0] = 1;
+        pieces[2] = 4096;
+        return !Create(model, -1, 0, Bytes(pieces), arena);
+    }
+
+    static bool Create(Span<int> model, int field, int value, ReadOnlySpan<byte> tokenizer, Arena arena)
+    {
+        // Dim, hidden, layers, heads, kv heads, vocabulary, sequence.
+        model.Clear();
+        model[0] = 2;
+        model[1] = model[2] = model[3] = model[4] = model[6] = 1;
+        model[5] = 259;
+        if (field >= 0)
+            model[field] = value;
+        return Llama.Create(Bytes(model), tokenizer, arena).IsCreated;
+    }
+
+    static ReadOnlySpan<byte> Bytes(Span<int> model)
+    {
+        unsafe
+        {
+            // SAFETY: model is the caller's stackalloc, which doesn't move and
+            // outlives the bytes (used only for the Create call there).
+            fixed (int* m = model)
+                return new ReadOnlySpan<byte>(m, model.Length * sizeof(int));
+        }
+    }
+
     // You and the model take turns adding to one story. The model's memory
     // (its key/value cache) keeps every token so far, so each turn only feeds
     // the new tokens: yours, then the ones it picks, until it ends two
@@ -186,6 +260,7 @@ public static class Program
                 position = 0;
                 token = 1;
             }
+            // docs:turns
             for (int i = 1; i < count; i++)
             {
                 // SAFETY: the logits aren't used.
@@ -219,10 +294,10 @@ public static class Program
                     sentences++;
                 token = next;
             }
+            // docs:end
             Console.WriteLine();
         }
     }
-    // docs:end
 
     // UTF-16 to UTF-8; returns the byte count. output needs 3 bytes per char.
     static int Utf8(ReadOnlySpan<char> s, Span<byte> output)

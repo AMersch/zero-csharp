@@ -212,6 +212,7 @@ public struct ArenaList<T> where T : unmanaged
 
     /// <summary>View of the current items.</summary>
     /// <safety>The span is invalidated by Add (growth), RemoveAt, Clear and resetting the arena.</safety>
+    [StorageView]
     public unsafe Span<T> AsSpan()
     {
         if (_header == null)
@@ -239,7 +240,7 @@ public struct ArenaList<T> where T : unmanaged
     }
 
     /// <summary>Sorts the items by T's IComparable&lt;T&gt; (<c>Comparer&lt;T&gt;.Default</c>).</summary>
-    public void Sort() => Sort(new System.Collections.Generic.DefaultComparer<T>());
+    public void Sort() => Sort(new DefaultComparer<T>());
 
     /// <summary>
     /// Sorts the items by <paramref name="comparer"/>. A struct is fastest: the

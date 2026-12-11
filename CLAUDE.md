@@ -71,7 +71,8 @@ Run the narrowest set that covers the change while working; run the wider set be
 
 A new sample goes in the lists of both `build.sh` and `test.sh` (and the per-target `NOT_*` lists
 when a target can't run it), with `tests/expected/<Sample>.txt` and, if it reads input,
-`tests/input/<Sample>.txt`. Small samples must fit the C64: read inputs through a static field
+`tests/input/<Sample>.txt`. A sample's own C or assembly goes in `samples/native/<Sample>/`, with its
+feature switch in `build.sh`'s `native_feature`. Small samples must fit the C64: read inputs through a static field
 (`s_never`) and check with `llvm-nm bin/c64/<Sample>.prg.elf` that the tested routines are really
 in the program, not folded away at build time.
 
@@ -90,6 +91,27 @@ Report test results as they were: what ran, on which targets, what failed, what 
 - **Object scope checks**: statics pointing into a freed scope, double `Dispose`, wrong arena.
   A lambda or object made lazily and stored in a static must be made in a static constructor or
   under `ObjectAllocator.Lasting()`.
+- **Lazy instance fields** (`scripts/static-stores/check.sh`, `allowed-fields.txt`, CI): a field
+  filled with a new object after construction must use the owner's home allocator
+  (`CollectionHome`) or `Lasting()`. A store that is fine anyway gets
+  `[ScopeSafe("why", nameof(Method))]` on the field, naming each method that may store to it;
+  `allowed-fields.txt` keeps only known bugs, each naming the pending fix.
+- **Catch blocks** (`scripts/dead-catches/check.sh`, `allowed.txt`, CI): a `catch` in zerocore (any target's build),
+  `lib/` or `libs/` never runs in zero mode; test before failing instead, or use `#if ZERO_DOTNET`.
+- **Views of collection storage** (`scripts/exclusivity/check.sh`, `allowed.txt`, CI): a span or
+  ref from a `[StorageView]` member (`CollectionsMarshal.AsSpan`, `ArenaList.AsSpan`, `TryGetSpan`,
+  `ScratchList[i]`) must not be read or written after, or handed to, code that may run the caller's
+  (a lambda, a comparer, a type parameter's member). Covers zerocore, `lib/`, `libs/` and the F#
+  libraries. Mark a new member that hands out storage; `--self-test` checks the check.
+- **Handlers that allocate or wait** (`scripts/no-alloc/check.sh`, `allowed.txt`, CI): interrupt
+  handlers (`Interrupts.Attach`, `Board.StartTicks`) and methods marked `[NoAlloc]`/`[NoLock]` (signal
+  handlers) must not allocate or take a lock through anything they call. Mark a new signal handler.
+  `check.sh --summary` writes what programs' handlers are checked against (SDK warning ZERO027),
+  into the payload; a change to what a public method allocates changes what users are warned about.
+- **Arenas and collections shared between threads** (`scripts/thread-capture/check.sh`, CI): a
+  captured arena/`ArenaList`/`Dict` used after `Task.RunOnThread` before the wait, or changed by a
+  `Parallel.For`/parallel query body on every thread, outside a lock. The same files are compiled
+  into zero-bitcode for SDK warning ZERO028; `--self-test` checks the check.
 - **GC stress on .NET** (`dotnet/test.sh --gc-stress`) finds `lib/` code that keeps an object's
   address; a flaky failure there is still a real bug.
 - **`dotnet/known-differences*.txt`.** Only where .NET is the one that differs or can't do it,
@@ -114,6 +136,23 @@ The site is `docs/`, built by `scripts/build-docs.py` into `output/`, deployed f
 - Commit subjects start with the area: `[lib]`, `[zerocore]`, `[docs]`, `[dotnet]`, `[sdk]`,
   `[fsharp]`, `[ci]`, `[c64]`, `[test]`, `[samples]`, then a sentence in plain words.
 - Branch off `master`; one topic per pull request.
+- `master` needs a pull request whose "all tests" check passed; it need not be up to date with
+  `master`. `gh pr merge N --merge` merges at once (there is no merge queue: GitHub has them only
+  for repositories an organization owns). A macOS job "cancelled" with no steps (no runner) fails
+  "all tests", so rerun it (`gh run rerun <id> --failed`) before merging.
+- Two pull requests that pass alone can fail together. When merging several that touch shared
+  budgets (Guards, C64/R4 sizes), `gh pr update-branch` the next one and wait for CI, or check
+  `master`'s run after each merge.
+- **Review every finished part.** When a part of the work is done (a fix, a feature, a step of a
+  plan), run `/code-review high` on it before going on, and fix the "important" findings; nits go
+  to a follow-up list. Then push.
+- **Ask Copilot after pushing a PR, and follow it up.** Request the review with GraphQL
+  `requestReviewsByLogin` (`botLogins: ["copilot-pull-request-reviewer"]`, `union: true`);
+  `gh pr edit --add-reviewer @copilot` can print success and do nothing. Wait for the review, check
+  its body has no "didn't start before the timeout" warning (re-request when CI is idle if so),
+  then answer every comment: fix it or say why not, reply, and resolve the thread. Request it again
+  after pushing fixes. A PR is ready when CI is green, `/code-review high` has no "important"
+  finding and every Copilot thread is answered.
 - Stacked pull requests: merge bottom-up one at a time, or retarget each to `master` first.
   Before pushing more to a PR branch, check it isn't already merged (`gh pr view N --json state`).
 - CI (`test.yml`) covers Linux x64/arm64, Wine, real Windows, UEFI, macOS/iOS, WebAssembly, the

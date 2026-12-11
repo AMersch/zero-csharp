@@ -53,8 +53,9 @@ public static class Program
     {
         Span<Point> one;
         unsafe { one = arena.AllocSpan<Point>(1); }
-        // An empty span if the arena is out of memory: [0] then stops
-        // the program.
+        // An empty span if the arena is out of memory: [0] then throws
+        // IndexOutOfRangeException, which ends the program unless a
+        // Catch.Run is waiting.
         ref Point p = ref one[0];
         p.X = x;
         p.Y = y;
@@ -101,6 +102,10 @@ public static class Program
 
     public static int Main()
     {
+        // The last two sections read freed memory on purpose, to show what a
+        // stale ref reads. Guard pages, on in the SDK's Debug builds, would
+        // stop the program there: off, before the first arena.
+        Arena.GuardPages = false;
         Arena arena = Arena.Create(4096);
 
         // docs:use

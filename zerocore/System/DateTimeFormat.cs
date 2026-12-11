@@ -150,20 +150,28 @@ namespace System
                 Info = null;
             }
 
-            public bool Fits => Length <= _buffer.Length;
+            // Length stops at int.MaxValue (names of your own can be long,
+            // and repeated): a count that wrapped negative would fit.
+            public bool Fits => (uint)Length <= (uint)_buffer.Length;
 
             public void Add(char c)
             {
-                if (Length < _buffer.Length)
+                if ((uint)Length < (uint)_buffer.Length)
                     _buffer[Length] = c;
-                Length++;
+                Grow(1);
                 _last = c;
             }
 
+            // What fits is written; the rest is only counted, all at once.
             public void Add(string s)
             {
-                for (int i = 0; i < s.Length; i++)
-                    Add(s[i]);
+                if (s.Length == 0)
+                    return;
+                int i = 0;
+                for (; i < s.Length && (uint)Length < (uint)_buffer.Length; i++)
+                    _buffer[Length++] = s[i];
+                Grow(s.Length - i);
+                _last = s[s.Length - 1];
             }
 
             // At least minDigits digits.
@@ -175,13 +183,34 @@ namespace System
                 for (int i = count; i < minDigits; i++)
                     Add('0');
                 int start = Length;
-                Length += count;
+                Grow(count);
                 _last = (char)('0' + (int)(value % 10));
                 for (int i = Length - 1; i >= start; i--, value /= 10)
                 {
                     if (i < _buffer.Length)
                         _buffer[i] = (char)('0' + (int)(value % 10));
                 }
+            }
+
+            // Both counts are at most int.MaxValue, so a sum past it is
+            // negative, never wrapped round to a positive one. .NET throws
+            // ArgumentException there ("Destination is too short.").
+            private void Grow(int count)
+            {
+                Length += count;
+                if (Length < 0)
+                    TooLong();
+            }
+
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            private static void TooLong()
+            {
+#if MOS6502
+                Environment.FailFast("Out of memory");
+#else
+                throw new ArgumentException("Destination is too short.", "destination");
+#endif
             }
 
             // The last character written, even past the end of the span.
@@ -216,15 +245,25 @@ namespace System
         internal static bool TryFormatTime(TimeOnly value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider = null)
             => Try(What.Time, new DateTime(value.Ticks), NullOffset.Ticks, format, destination, out charsWritten, InfoFor(provider));
 
-        internal static string FormatTimeSpan(TimeSpan value, string format)
-            => ToText(What.Interval, value.Ticks, default, 0, format == null ? default : Number.AsSpan(format), null);
+        internal static string FormatTimeSpan(TimeSpan value, string format, IFormatProvider provider = null)
+        {
+            ReadOnlySpan<char> specifier = format == null ? default : Number.AsSpan(format);
+            return ToText(What.Interval, value.Ticks, default, 0, specifier, null, IntervalDecimalSeparator(specifier, provider));
+        }
 
-        internal static bool TryFormatTimeSpan(TimeSpan value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format)
+        internal static bool TryFormatTimeSpan(TimeSpan value, Span<char> destination, out int charsWritten, ReadOnlySpan<char> format, IFormatProvider provider)
         {
             Writer w = new Writer(destination);
-            WriteInterval(ref w, value.Ticks, format);
+            WriteInterval(ref w, value.Ticks, format, IntervalDecimalSeparator(format, provider));
             return Done(ref w, out charsWritten);
         }
+
+        // Only g/G read the culture's decimal separator, through its date-time
+        // data, not through a possibly customized NumberFormatInfo.
+        private static string IntervalDecimalSeparator(ReadOnlySpan<char> format, IFormatProvider provider)
+            => format.Length == 1 && (format[0] == 'g' || format[0] == 'G')
+                ? InfoFor(provider)?._timeSpanDecimalSeparator ?? "."
+                : ".";
 
         private static bool Try(What what, DateTime value, long offset, ReadOnlySpan<char> format, Span<char> destination, out int charsWritten, DateTimeFormatInfo info)
         {
@@ -244,27 +283,29 @@ namespace System
             return false;
         }
 
-        private static string ToText(What what, long ticks, DateTime value, long offset, ReadOnlySpan<char> format, DateTimeFormatInfo info)
+        private static string ToText(What what, long ticks, DateTime value, long offset, ReadOnlySpan<char> format, DateTimeFormatInfo info, string intervalDecimalSeparator = null)
         {
             char* stack = stackalloc char[64];
             Writer w = new Writer(new Span<char>(stack, 64)) { Info = info };
             if (what == What.Interval)
-                WriteInterval(ref w, ticks, format);
+                WriteInterval(ref w, ticks, format, intervalDecimalSeparator);
             else
                 Write(ref w, what, value, offset, format, false);
             if (w.Fits)
                 return Number.FromChars(stack, w.Length);
-            // Longer: again, into a buffer of the length it needs.
-            char[] buffer = new char[w.Length];
-            fixed (char* p = buffer)
+            // Longer: again, straight into a string of the length it needs
+            // (which refuses one longer than a string can be before any of
+            // it is written).
+            string result = string.Allocate(w.Length);
+            fixed (char* p = &result.FirstChar)
             {
                 Writer again = new Writer(new Span<char>(p, w.Length)) { Info = info };
                 if (what == What.Interval)
-                    WriteInterval(ref again, ticks, format);
+                    WriteInterval(ref again, ticks, format, intervalDecimalSeparator);
                 else
                     Write(ref again, what, value, offset, format, false);
-                return Number.FromChars(p, w.Length);
             }
+            return result;
         }
 
         // ---- DateTime, DateTimeOffset, DateOnly, TimeOnly ----
@@ -764,7 +805,7 @@ namespace System
 
         // ---- TimeSpan ----
 
-        private static void WriteInterval(ref Writer w, long ticks, ReadOnlySpan<char> format)
+        private static void WriteInterval(ref Writer w, long ticks, ReadOnlySpan<char> format, string decimalSeparator)
         {
             if (format.Length == 0)
                 format = Number.AsSpan("c");
@@ -773,7 +814,7 @@ namespace System
                 char c = format[0];
                 if (c == 'c' || c == 't' || c == 'T' || c == 'g' || c == 'G')
                 {
-                    IntervalStandard(ref w, ticks, c);
+                    IntervalStandard(ref w, ticks, c, decimalSeparator);
                     return;
                 }
                 throw new FormatException(InvalidString);
@@ -785,7 +826,7 @@ namespace System
 
         // c: [-][d.]hh:mm:ss[.fffffff]; g: [-][d:]h:mm:ss[.FFFFFFF];
         // G: [-]d:hh:mm:ss.fffffff.
-        private static void IntervalStandard(ref Writer w, long ticks, char format)
+        private static void IntervalStandard(ref Writer w, long ticks, char format, string decimalSeparator)
         {
             ulong value = Magnitude(ticks);
             if (ticks < 0)
@@ -805,12 +846,12 @@ namespace System
             w.Digits(rest / TimeSpan.TicksPerSecond % 60, 2);
             if (format == 'G')
             {
-                w.Add('.');
+                w.Add(decimalSeparator);
                 w.Digits(fraction, 7);
             }
             else if (fraction != 0)
             {
-                w.Add('.');
+                w.Add(decimalSeparator);
                 int digits = 7;
                 if (format == 'g')
                 {

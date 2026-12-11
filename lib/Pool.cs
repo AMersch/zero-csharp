@@ -33,7 +33,7 @@ using System.Collections.Generic;
 using System.Threading;
 
 /// <summary>Finds an item in a <see cref="Pool{T}"/>; refused once the item is removed or moved.</summary>
-public readonly struct Handle<T> : IEquatable<Handle<T>> where T : unmanaged
+public readonly struct Handle<T> : IEquatable<Handle<T>>, IKeepsNoArgument where T : unmanaged
 {
     internal readonly int Index;
     internal readonly uint Generation; // odd for a live item; 0 for the null handle
@@ -288,6 +288,12 @@ public struct Pool<T> where T : unmanaged
     /// <summary>For foreach: the handle of each item, in slot order.</summary>
     public Enumerator GetEnumerator() => new Enumerator(this);
 
+    /// <summary>
+    /// The handles of the items, for queries: pool.Handles.AsQuery() gives
+    /// what foreach gives, and pool.AsQuery() the items themselves.
+    /// </summary>
+    public PoolHandles<T> Handles => new(this);
+
     /// <summary>Walks the handles of the items in a pool.</summary>
     public struct Enumerator
     {
@@ -357,6 +363,52 @@ public struct Pool<T> where T : unmanaged
         Environment.FailFast("Pool: the handle's item was removed or moved");
     }
 
+    // For AsParallel over an ArenaLinkedList (SeqParallel.cs), which cuts
+    // the pool into ranges of slots: how many slots were ever handed out,
+    // and the item in one, if it's live. Chunks never move, so a slot index
+    // below this count stays readable while the arena lives.
+    internal int SlotCount
+    {
+        get
+        {
+            if (_header == null)
+                return 0;
+            unsafe { return _header->Used; } // SAFETY: a live header.
+        }
+    }
+
+    internal bool TryGetHandle(int index, out Handle<T> handle)
+    {
+        unsafe
+        {
+            // SAFETY: as in TryGetSlot.
+            Slot* slot = SlotAt(index);
+            if ((slot->Generation & 1) != 0)
+            {
+                handle = new Handle<T>(_header->Id, index, slot->Generation);
+                return true;
+            }
+        }
+        handle = default;
+        return false;
+    }
+
+    internal bool TryGetSlot(int index, out T item)
+    {
+        unsafe
+        {
+            // SAFETY: index is below a SlotCount read earlier; chunks never move.
+            Slot* slot = SlotAt(index);
+            if ((slot->Generation & 1) != 0)
+            {
+                item = slot->Item;
+                return true;
+            }
+        }
+        item = default;
+        return false;
+    }
+
     Slot* SlotAt(int index)
     {
         unsafe
@@ -380,4 +432,15 @@ public struct Pool<T> where T : unmanaged
             return true;
         }
     }
+}
+
+/// <summary>A pool's handles, for queries over them: see <see cref="Pool{T}.Handles"/>.</summary>
+public readonly struct PoolHandles<T> where T : unmanaged
+{
+    internal readonly Pool<T> Pool;
+
+    internal PoolHandles(Pool<T> pool) => Pool = pool;
+
+    /// <summary>How many items the pool holds.</summary>
+    public int Count => Pool.Count;
 }

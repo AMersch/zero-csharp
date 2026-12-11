@@ -39,6 +39,7 @@ built next to this repository. It has no release to download; the
 
 ./build.sh --mac              # macOS programs, bin/mac/
 ./build.sh --win              # Windows x64 programs, bin/win/; ./run.sh --win runs them under Wine
+./build.sh --win-arm64        # Windows arm64 programs, bin/win-arm64/; they run on Windows on arm64 only
 ./build.sh --wasm             # bin/wasm/; ./run.sh --wasm runs them with wasmtime
 ./build.sh --dos              # bin/dos/; ./run.sh --dos runs them under FreeDOS in an emulator
 ./run.sh --dos --window Vga   # the DOS game, on screen: arrow keys steer, Esc quits
@@ -94,6 +95,14 @@ Asahi Linux).
 - writes Mach-O objects with `--os macos -c`, which a Mac's clang links
 - ships the .NET 10 GA JIT, since the RC1 JIT miscompiles some static-field stores on x64
 - ships LLVM 20's lld, which needs no `libtinfo.so.5`
+- compiles zerocore's `Rhp*` runtime helpers (`RhpNewFast`, `RhpResolveInterfaceMethod`,
+  `RhpThrowEx`...) into a program only when its code calls them (`src/bflat/ZeroHelperExports.cs`)
+
+`ZeroHelperExports` reaches ILC internals by reflection (`Compilation._dependencyGraph` and its
+`NewMarkedNode` event): ILC has no public way to see which helpers the code refers to. When the fork
+updates ILC, look at that file first. A broken hook stops the build or the link, or shows in
+`./test.sh`'s "helpers on demand" lines: Minimal must have none of the helpers, and Casts, which
+allocates and makes interface calls, must have `RhpNewFast` and `RhpResolveInterfaceMethod` and pass.
 
 The fork's zerolib also gained strings, arrays, static reference fields, class casts, `Interlocked`,
 `Half` and a WASI build. Those only matter with `--stdlib:zero`, which `build.sh` doesn't use.
@@ -113,6 +122,7 @@ exit with their number of failed checks), and those whose output doesn't vary mu
 ./test.sh --cx16-audio  # its sound, recorded in the emulator (opens a window; needs numpy)
 ./test.sh --mac      # macOS
 ./test.sh --win      # Windows, under Wine
+./test.sh --win-arm64  # Windows arm64, on Windows on arm64, with bin/win-arm64 built elsewhere
 ./test.sh --uefi     # UEFI, in QEMU on OVMF, for BFLAT_ARCH (x64 or arm64)
 ./test.sh --all      # all but UEFI, plus the other Linux architecture under emulation
 ./test.sh --update   # rewrite tests/expected after an intended change in output
@@ -161,12 +171,27 @@ loops changed, so change both. `tests/cx16-math.sh` checks them in x16emu with `
 `cx16/math.c` (sin, cos, exp, log, pow, ...) is tested on a computer first, against its math library:
 `cc -O1 -o /tmp/test-math cx16/test-math.c -lm && /tmp/test-math`; `SmallMath` then checks it in the emulator, and on the
 other targets that have the functions.
-[Build for the Commander X16](docs/how-to/build-for-cx16.md) has the rest.
+[Build for the Commander X16](docs/how-to/retro/build-for-cx16.md) has the rest.
 
 The guards are tested the other way round. `lib/` stops the program when it catches a mistake, and
 `samples/Guards.cs` makes one mistake per run (`./run.sh Guards restore-order`). `test.sh` runs each
 case in `tests/expected/Guards.fail` and requires a non-zero exit code and the message on that line. A
 new guard needs a case in the sample and a line in that file.
+
+A program stopped that way also prints where it was: `at +0x13cc +0x1445c ...`, offsets of the calls
+it was in (`Environment.FailFast`; Linux, macOS, Windows, iOS, Android). `build.sh` keeps each program's
+symbols in the linker's map on Linux, Android, Windows, macOS and iOS
+(`bin/sym/<Sample>.map`, `bin/android/sym/`, `bin/win/<Sample>.map`,
+`bin/mac/sym/`, `bin/ios/sym/`). `run.sh` turns the line into method names with
+`zero-bitcode name-trace`. `test.sh` checks that `Guards throw` names `Throw` and `Main`.
+Building the naming tool needs the .NET SDK; without it, these builds still work but show offsets.
+
+`ZERO_ALLOCATION_REPORT=1 ./build.sh <Sample>` enables the opt-in never-freed
+allocation report (`Zero.Diagnostics.AllocationReport`). Run with `./run.sh`
+to name its call sites from the same link map. It reports outstanding managed
+heap bytes and counts at normal exit, not arena or native allocations; see
+[`docs/concepts/memory.md`](docs/concepts/memory.md#find-where-scopes-belong).
+SDK projects use `-p:ZeroAllocationReport=true`, including Release builds.
 
 On the C64, DOS and the microcontrollers nothing stops a stack running into the memory below it.
 `ZERO_STACK_CHECK=1 ./test.sh --c64` (or `--dos`, `--pico2`, `--r4`) builds the runtimes to fill the
@@ -180,7 +205,7 @@ The docs have their own checks: `scripts/check-doc-snippets.py` compares the exc
 the regions they quote from `samples/`, and `scripts/build-docs.py` builds the site into `output/`.
 
 For pushes to `master` and for pull requests, CI (`.github/workflows/test.yml`) runs `./test.sh` on
-Linux x64 and arm64, Windows under Wine, UEFI x64 and arm64 in QEMU, macOS (compiled on Linux, linked
+Linux x64 and arm64, Windows under Wine, Windows arm64 on an arm64 Windows runner, UEFI x64 and arm64 in QEMU, macOS (compiled on Linux, linked
 and run on an Apple Silicon runner) and WebAssembly. It runs the SDK's tests on every host
 (`sdk.yml`).
 
@@ -212,6 +237,19 @@ A change here can turn that job red without breaking anything in zero mode:
   pull request made. Run the sample again a few times with `--gc-stress` to see it, and look for
   `Unsafe.AsPointer`, a pointer used after its `fixed` block, or a reference kept in native
   memory (`dotnet/README.md`, "Objects move").
+
+## Designing `lib/` APIs
+
+- **Hand out short-lived things as `ref struct`s or spans.** Something that must not outlive an
+  arena scope (a view into arena memory, a formatting buffer, a parser over a slice, the scope
+  itself) can't be kept by mistake if it is a `ref struct` or a `Span`: C#'s escape rules refuse
+  storing it in a static or a field, returning it past its scope, boxing it and capturing it in a
+  lambda, at compile time, with no run-time check. `Arena.Scope`, `ObjectScope`, `ScratchScope`
+  and the scoped-callback pattern (`docs/concepts/memory.md`) work this way. The price is that a
+  `ref struct` can't go into an ordinary collection, a class field, a lambda or an `async`
+  method, so keep ordinary objects for things users store. F# keeps byref-like types in place
+  too, but has no `scoped` (ZERO006), so check the F# form of a new API as well. Everything else
+  relies on the run-time scope checks, and on #390's escape analyzer once it exists.
 
 ## Editor setup
 

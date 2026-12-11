@@ -1,0 +1,6 @@
+PASS structs (5 checks)
+PASS tuples (2 checks)
+PASS Nullable (2 checks)
+PASS hash codes (1 checks)
+
+All checks passed.

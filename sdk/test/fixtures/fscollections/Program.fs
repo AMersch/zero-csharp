@@ -270,3 +270,10 @@ let ok: Result<int, string> = Ok 3
 let bad: Result<int, string> = Error "no"
 printfn "Result: %s %s %b %b" (string (Result.map ((+) 1) ok |> Result.toOption)) (string (Result.mapError String.length bad |> Result.toList)) (Result.isOk ok) (Result.isError ok)
 printfn "Result: %d %d %d %b %b" (Result.defaultValue 0 bad) (Result.bind (fun x -> Ok(x * 2)) ok |> Result.defaultWith String.length) (Result.fold (+) 10 ok) (Result.exists ((=) 3) ok) (Result.contains 4 ok)
+
+// ResizeArray, FSharp.Core's name for List<T>.
+let growing = ResizeArray<int>()
+growing.Add 3
+growing.Add 1
+growing.Sort()
+printfn "ResizeArray: %d %d %d" growing.Count growing.[0] (Seq.sum growing)

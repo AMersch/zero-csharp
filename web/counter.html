@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>zero-counter: a web component in zero-mode C#</title>
+<style>
+  body { font: 16px system-ui; margin: 2rem; line-height: 1.5; }
+  zero-counter { margin-right: 1.5rem; }
+  #log { font: 13px ui-monospace, monospace; color: #555; white-space: pre; }
+</style>
+</head>
+<body>
+<h1>&lt;zero-counter&gt;</h1>
+<p>Each counter is a custom element. Its state and click handling are C# in
+WebAssembly (<span id="size"></span>); the page has no framework.</p>
+
+<p>
+  <zero-counter id="a"></zero-counter>
+  <zero-counter start="10"></zero-counter>
+  <zero-counter start="-3"></zero-counter>
+</p>
+<p><button id="add">Add a counter</button> <button id="remove">Remove the first</button></p>
+<p>Last change event: <output id="last">none</output></p>
+<div id="log"></div>
+
+<script type="module">
+  import { load } from './zero-dom.js';
+  const log = document.getElementById('log');
+  const say = line => { log.textContent += line + '\n'; };
+
+  const t0 = performance.now();
+  await load('ZeroCounter.wasm', { log: say });
+  const ms = performance.now() - t0;
+  const entry = performance.getEntriesByName(new URL('ZeroCounter.wasm', location).href)[0];
+  const kb = entry ? (entry.transferSize || entry.encodedBodySize) / 1024 : NaN;
+  document.getElementById('size').textContent = `${kb.toFixed(1)} KB`;
+  say(`fetched, compiled, started in ${ms.toFixed(1)} ms`);
+  window.zeroStartMs = ms;
+
+  document.addEventListener('change', e => {
+    if (e.target.localName === 'zero-counter')
+      document.getElementById('last').textContent = `${e.target.id || '(no id)'} -> ${e.detail}`;
+  });
+  document.getElementById('add').onclick = () =>
+    document.querySelector('p:nth-of-type(2)').append(document.createElement('zero-counter'));
+  document.getElementById('remove').onclick = () => document.querySelector('zero-counter')?.remove();
+</script>
+</body>
+</html>

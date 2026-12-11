@@ -3,42 +3,82 @@ restore-other-arena|Arena "second":|Arena.Restore: the mark doesn't belong to th
 restore-after-reset|Arena "reset":|Arena.Restore: the mark doesn't belong to this arena's current contents
 list-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
 list-grew-in-scope|Arena "lists":|Arena.DebugChecks: collection's buffer was freed
+map-query-grew-in-scope|Arena "maps":|Arena.DebugChecks: collection's buffer was freed
 list-grew-in-place|Arena "in place":|Arena.DebugChecks: collection's buffer was freed
 builder-grew-in-place|Arena "builder":|Arena.DebugChecks: collection's buffer was freed
 list-index|ArenaList: index out of range
+array-index|IndexOutOfRangeException
+span-index|IndexOutOfRangeException
+vector-element|Specified argument was out of the range of valid values.
+vector-type|Specified type is not supported
+span-slice|Span: slice out of range
+copy-too-short|ReadOnlySpan: destination too short
 out-of-memory|Arena "small":|Arena: out of memory
 arena-limit|Arena "budget":|Arena: out of memory (it reached its maxCapacity)
+copy-out-root-outside|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too
+copy-out-heap-list|Arena.CopyOut: the value lives outside the arena but holds objects from it; make it in the arena too
+copy-out-same-arena|Arena.CopyOut: objects are being allocated in this arena; open AllocateObjectsHere on another one first
 buffer-full|Arena "buffer":|Arena: out of memory (its buffer is full)
 lambda-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free
 lambda-in-open-scope|Arena "frame":|Arena.Restore: a static field points at an object it is about to free
+cache-in-scope|Arena "frame":|Arena.Reset: a static field points at an object it is about to free|make it in ObjectAllocator.Lasting()
+culture-in-scope|Arena "culture":|Arena.Reset: CultureInfo.CurrentCulture points at an object it is about to free
+ui-culture-in-scope|Arena "UI culture":|Arena.Restore: CultureInfo.CurrentUICulture points at an object it is about to free
 scope-not-created|Arena.AllocateObjectsHere: the arena was not created
 destroy-in-scope|Arena "frame":|Arena.Destroy: the arena is in use by an object scope that is still open on this thread
+copyout-after-close|Arena.ObjectScope.CopyOut: the scope is closed
 throw|Unhandled exception: the queue is empty
 throw-null|Unhandled exception: NullReferenceException
+fault-null|Unhandled exception: NullReferenceException
+fault-divide|Unhandled exception: DivideByZeroException
+signal-sent|Sending SIGSEGV
+signal-handlers-full|IndexOutOfRangeException
 throw-in-static-constructor|Unhandled exception: the settings are missing
 throw-in-parallel-for|Unhandled exception: thrown in a Parallel.For
 threads-list|Arena "shared":|Arena.DebugChecks: an ArenaList was used by two threads at once
 threads-arena|Arena "shared":|Arena.DebugChecks: the arena was used by two threads at once
 threads-dict|Arena "shared":|Arena.DebugChecks: a Dict was used by two threads at once
+threads-claims-deep|Arena.DebugChecks: more than 16 arena or collection operations inside each other
 union-no-case|Unhandled exception: InvalidOperationException
 debug-assert|Debug.Assert failed: count > 0: the queue is empty|  in DebugAssert at Guards.cs:
+contract-requires|Contract.Requires failed: count > 0: the queue is empty|  in ContractRequires at Guards.cs:
+contract-assert|Contract.Assert failed: count > 0: the queue is empty|  in ContractAssert at Guards.cs:
+contract-assume|Contract.Assume failed: count > 0: the queue is empty|  in ContractAssume at Guards.cs:
 debug-fail|Debug.Fail: unreachable state|  in DebugFail at Guards.cs:
-range-too-long|Range: out of range for the length
+range-too-long|Specified argument was out of the range of valid values. (Parameter 'length')
+array-variance-cast|Casts that need generic variance aren't supported
+delegate-variance|Casts that need generic variance aren't supported
+array-as-ilist|Casts that need generic variance aren't supported
 sum-overflow|Unhandled exception: Arithmetic operation resulted in an overflow.
 seq-range-negative|Unhandled exception: Specified argument was out of the range of valid values. (Parameter 'count')
-min-of-none|Unhandled exception: Sequence contains no elements.
+min-of-none|Unhandled exception: Sequence contains no elements
 sum-one-by-one|Unhandled exception: Arithmetic operation resulted in an overflow.
 sum-short|Unhandled exception: Arithmetic operation resulted in an overflow.
-parallel-min-of-none|Unhandled exception: Sequence contains no elements.
+abs-min-value|OverflowException
+parallel-min-of-none|Unhandled exception: Sequence contains no elements
+distinct-full|Unhandled exception: Insufficient memory to continue the execution of the program.
+order-full|Unhandled exception: Insufficient memory to continue the execution of the program.
+join-full|Unhandled exception: Insufficient memory to continue the execution of the program.
+order-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
+top-after-end|ArenaList: index out of range
+top-after-reset|Arena.DebugChecks: collection used after its arena was reset or restored
+list-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
+set-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
+set-grew-in-predicate|IndexOutOfRangeException
+null-string-query|Unhandled exception: Value cannot be null. (Parameter 'source')
+list-parallel-grown|Unhandled exception: Collection was modified; enumeration operation may not execute.
+list-parallel-moved|seen 6|Unhandled exception: Collection was modified; enumeration operation may not execute.
+dict-parallel-changed|Unhandled exception: Collection was modified; enumeration operation may not execute.
 bad-base64|Convert.FromBase64String: not valid Base64
 string-builder-range|Unhandled exception: Index was out of range. Must be non-negative and less than or equal to the size of the collection. (Parameter 'length')
 bad-pattern|Regex: missing ) at 0 in the pattern
 scratch-outer-scope|Arena.Scratch: a scope allocated inside a nested Arena.Scratch
 scratch-outer-list|Arena.Scratch: a ScratchList added to inside a nested Arena.Scratch
+scratch-outer-refs|Arena.Scratch: a ScratchRefList added to inside a nested Arena.Scratch
 scratch-outer-text|Arena.Scratch: a ScratchText appended to inside a nested Arena.Scratch
 ptr-null|Ptr: Value of a null Ptr
 ptr-after-reset|Arena "links":|Arena.DebugChecks: Ptr used after its item was freed
-register-index|Unhandled exception: no such register in the set (Parameter 'n')
+register-index|no such register in the set (Parameter 'n')
 custom-format|Unhandled exception: Custom numeric formats such as "0.00" aren't supported in zero mode
 bad-format-item|Unhandled exception: Input string was not in a correct format.
 pool-removed|Pool: the handle's item was removed or moved
@@ -69,3 +109,11 @@ pages-arena-after-destroy|Arena "short-lived":|Arena.GuardPages: an arena was us
 pages-overrun-pointer|Arena "frame":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-overrun-span|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
 pages-overrun-copy|Arena "buffers":|Arena.GuardOverruns: memory just past the end of an allocation was used (an overrun)
+array-too-long|Out of memory
+string-builder-too-long|Out of memory
+wrap32-array-size|Out of memory
+wrap32-format-scope-array|Out of memory
+big-concat-too-long|Out of memory
+big-format-too-long|Unhandled exception: Specified argument was out of the range of valid values.
+big-date-too-long|Unhandled exception: Destination is too short.
+byte-count-too-large|Encoding.GetByteCount: the number of bytes doesn't fit in an int

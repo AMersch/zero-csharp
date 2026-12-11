@@ -176,6 +176,7 @@ namespace System
         /// <summary>Standard output, as a stream of bytes: written as they are, at once, after what Out holds.</summary>
         public static IO.Stream OpenStandardOutput() => new StandardStream(1);
 
+        [ScopeSafe("the program's own writer, passed in: the program decides where it lives, as with any value it stores", nameof(SetError))]
         static IO.TextWriter s_error; // set by SetError
 
         // Built at compile time (ILC preinitialization: TextWriter's
@@ -339,7 +340,7 @@ namespace System
     }
 
     /// <summary>A key ReadKey returns: its character ('\0' for keys without one), the key, and Shift, Alt and Control.</summary>
-    public readonly struct ConsoleKeyInfo : IEquatable<ConsoleKeyInfo>
+    public readonly struct ConsoleKeyInfo : IEquatable<ConsoleKeyInfo>, IKeepsNoArgument
     {
         private readonly char _keyChar;
         private readonly ConsoleKey _key;

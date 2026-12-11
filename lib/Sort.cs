@@ -103,13 +103,6 @@ namespace System
 
 namespace System.Collections.Generic
 {
-    // Comparer<T>.Default as a struct, so a sort over it is compiled for T and
-    // the call to Compare is direct.
-    internal struct DefaultComparer<T> : IComparer<T>
-    {
-        public int Compare(T x, T y) => Comparer<T>.Default.Compare(x, y);
-    }
-
     internal struct FunctionPointerComparer<T> : IComparer<T>
     {
         private readonly delegate*<T, T, int> _compare;
@@ -163,6 +156,32 @@ namespace System.Collections.Generic
                 items[0] = items[end];
                 items[end] = largest;
                 SiftDown(items, 0, end, ref comparer);
+            }
+        }
+
+        // positions holds 0, 1, ... positions.Length - 1 of count positions. It
+        // ends with the positions.Length smallest of them, smallest first: a
+        // heap with the largest kept position on top swaps that one for any
+        // smaller position after, then gives up its largest one at a time.
+        public static void Smallest<TComparer>(Span<int> positions, int count, TComparer comparer) where TComparer : IComparer<int>
+        {
+            int take = positions.Length;
+            for (int start = take / 2 - 1; start >= 0; start--)
+                SiftDown(positions, start, take, ref comparer);
+            for (int next = take; next < count; next++)
+            {
+                if (comparer.Compare(next, positions[0]) < 0)
+                {
+                    positions[0] = next;
+                    SiftDown(positions, 0, take, ref comparer);
+                }
+            }
+            for (int end = take - 1; end > 0; end--)
+            {
+                int largest = positions[0];
+                positions[0] = positions[end];
+                positions[end] = largest;
+                SiftDown(positions, 0, end, ref comparer);
             }
         }
 

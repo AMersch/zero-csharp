@@ -29,7 +29,7 @@ WebAssembly, DOS, the Commodore 64 and the microcontrollers, because that build 
 differently.
 
 The SDK works the same way: a project that lists several targets in `ZeroTargets` compiles its IL
-once and runs only the last step for each ([Build for several targets](../how-to/build-for-several-targets.html)).
+once and runs only the last step for each ([Build for several targets](../how-to/platforms/build-for-several-targets.html)).
 
 ## Native Linux
 
@@ -140,7 +140,7 @@ from). That is how CI runs the samples, on its arm64 Linux runner, without an em
 the programs and Bionic work together on a Linux kernel; the emulator also runs them on Android
 itself, with its security rules.
 
-## Windows x64
+## Windows x64 and arm64
 
 `./build.sh --win` uses the same bflat, with `--os windows --arch x64`, and the same zerocore and
 `lib/`. A few small files supply what is Windows-specific:
@@ -150,15 +150,20 @@ itself, with its security rules.
   `read` and `clock_gettime` on top of kernel32, and `fseeko` and `ftello`, which the Universal CRT
   calls `_fseeki64` and `_ftelli64`. The rest of the C library comes from the Universal CRT.
 - `zerocore/native/win-x64.S` is zerocore's assembly for the Windows calling convention, plus the stack
-  probe that Windows needs for frames larger than a page.
+  probe that Windows needs for frames larger than a page. `zerocore/native/win-arm64.S` is its arm64
+  twin, which also keeps the thread's stack bounds and FPCR for each fiber.
 
 ```bash
 ./build.sh --win Core     # bin/win/Core.exe
 ./run.sh --win Core       # runs it under Wine, in an x64 container
+./build.sh --win-arm64 Core   # bin/win-arm64/Core.exe, for Windows on arm64
 ```
 
 The programs print what the native build prints. `puts` ends lines with `\r\n`, as Windows programs
-do, and a program zerocore stops exits with code 3. Only x64 is supported.
+do, and a program zerocore stops exits with code 3. Windows arm64 programs run only on Windows on
+arm64 itself (CI's `windows-11-arm` runner): arm64 Wine in a container on Apple Silicon crashes in its
+own startup. With the SDK, `-p:ZeroTarget=win-arm64` builds them on Linux (x64 or arm64), Windows
+x64 or an Apple Silicon Mac; building on Windows arm64 itself isn't supported yet.
 
 ## WebAssembly
 
@@ -196,7 +201,7 @@ What differs from the native build:
   versions pinned in `env.sh` as a set.
 
 [Run on WebAssembly](../get-started/webassembly.html) and
-[Build for WebAssembly](../how-to/build-for-webassembly.html) have the commands.
+[Build for WebAssembly](../how-to/web/build-for-webassembly.html) have the commands.
 
 ## DOS on a 386
 
@@ -232,7 +237,7 @@ What the DOS target needs, and how it stays honest:
 - **Bochs for testing.** Its `i386` processor model refuses instructions a 386 doesn't have. QEMU's
   `486` model runs the 486's own instructions, so it can't tell a 386 program from a 486 one.
 - **Failure messages on standard output**, since DOS's command line can't redirect anything else. A
-  failed cast or an index out of range ends the program with exit code 134.
+  failed cast or an index out of range that no `Catch.Run` catches ends the program with exit code 134.
 - **One thread**, and the same exact-compiler-version caveat as WebAssembly.
 
 ```bash
@@ -240,8 +245,8 @@ What the DOS target needs, and how it stays honest:
 ./run.sh --dos --window Vga    # shows the DOS screen
 ```
 
-[Run on DOS](../get-started/dos.html), [Build for DOS](../how-to/build-for-dos.html) and
-[Draw on VGA](../how-to/draw-on-vga.html) go further.
+[Run on DOS](../get-started/dos.html), [Build for DOS](../how-to/retro/build-for-dos.html) and
+[Draw on VGA](../how-to/retro/draw-on-vga.html) go further.
 
 ## The Commodore 64
 
@@ -281,7 +286,7 @@ flag isn't defined anywhere: a program for which that were wrong wouldn't link.
 
 What the C64 target needs, and how it stays honest:
 
-- **Programs that fit in 50 KB**, with their heap and stack. Hello world is 7 KB; arithmetic on
+- **Programs that fit in 50 KB**, with their heap and stack. Hello world is 8 KB; arithmetic on
   `double` alone is 25 KB of software, because the processor has none. The large samples don't fit, so
   the Small samples check the same ground in pieces that do.
 - **Tests that the 6502 really runs.** A compiler that optimizes the whole program sees through a
@@ -297,7 +302,7 @@ What the C64 target needs, and how it stays honest:
 ./run.sh --c64 --window C64Demo     # shows its screen
 ```
 
-[Build for the Commodore 64](../how-to/build-for-c64.html) goes further.
+[Build for the Commodore 64](../how-to/retro/build-for-c64.html) goes further.
 
 ## Microcontrollers
 
@@ -321,7 +326,7 @@ write to it would otherwise pass unnoticed.
 ./run.sh --pico2 Llama              # the language model, on an emulated Cortex-M33
 ```
 
-[Build for microcontrollers](../how-to/build-for-microcontrollers.html) goes further.
+[Build for microcontrollers](../how-to/platforms/build-for-microcontrollers.html) goes further.
 
 ## UEFI, with no operating system
 
@@ -339,7 +344,7 @@ library, so `efi/` supplies the few C functions zerocore and `lib/` call, on top
   wall clock from the firmware's, and threads that run to their end when they're created.
 - **`efi/machine.c`**: what [`Uefi`](../reference/uefi.html) wraps: graphics, keyboard, files, the
   PC speaker, power. It has the same members as `Dos`, so the Vga game runs on both. It also has
-  `fopen` and the other file functions [`File`](../how-to/read-and-write-files.html) calls.
+  `fopen` and the other file functions [`File`](../how-to/system/read-and-write-files.html) calls.
 - **`efi/libm/`**: the math functions, from musl. On Windows they come from the system's C library;
   here nothing else would provide them.
 
@@ -348,7 +353,7 @@ library, so `efi/` supplies the few C functions zerocore and `lib/` call, on top
 ./run.sh --uefi --window Vga   # shows the screen
 ```
 
-[Build for UEFI](../how-to/build-for-uefi.html) covers running it and booting a real PC.
+[Build for UEFI](../how-to/platforms/build-for-uefi.html) covers running it and booting a real PC.
 
 ## The GPU (Metal)
 
@@ -377,7 +382,7 @@ SDK builds the same way with `<ZeroGpu>Metal</ZeroGpu>`; it links with Xcode's o
 package's lld can't read the library descriptions in Xcode's newest SDK. AIR isn't documented by
 Apple, so a new Xcode can break this target.
 
-[Run code on the GPU](../how-to/run-code-on-the-gpu.html) shows how to write and launch kernels.
+[Run code on the GPU](../how-to/speed/run-code-on-the-gpu.html) shows how to write and launch kernels.
 
 ## NVIDIA GPUs (CUDA)
 
@@ -415,5 +420,5 @@ dotnet/test.sh                 # every sample, on .NET
 dotnet/test.sh --gc-stress     # the GC moving objects every few ms
 ```
 
-[Build for .NET](../how-to/build-for-dotnet.html) has the SDK's side, and `dotnet/README.md` the
+[Build for .NET](../how-to/platforms/build-for-dotnet.html) has the SDK's side, and `dotnet/README.md` the
 details.

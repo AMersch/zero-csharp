@@ -4,7 +4,7 @@ namespace System
     // and messages: the UTC time (a DateTime) and the offset in minutes.
     // Two are equal when they are the same instant, whatever their offsets
     // (EqualsExact compares the offsets too). No Calendar overloads.
-    public readonly struct DateTimeOffset : IComparable, IComparable<DateTimeOffset>, IEquatable<DateTimeOffset>, ISpanFormattable
+    public readonly struct DateTimeOffset : IComparable, IComparable<DateTimeOffset>, IEquatable<DateTimeOffset>, ISpanFormattable, IKeepsNoArgument
     {
         private const long MaxOffset = 14 * TimeSpan.TicksPerHour;
         private const long MinOffset = -MaxOffset;
@@ -37,13 +37,9 @@ namespace System
 
         public DateTimeOffset(DateTime dateTime)
         {
-            long offset;
-            if (dateTime.Kind != DateTimeKind.Utc)
-                offset = TimeZoneInfo.Local.GetUtcOffset(dateTime).Ticks;
-            else
-                offset = 0;
-            _offsetMinutes = (int)(offset / TimeSpan.TicksPerMinute);
-            _dateTime = ValidateDate(dateTime, new TimeSpan(offset));
+            TimeSpan offset = dateTime.Kind == DateTimeKind.Utc ? TimeSpan.Zero : TimeZoneInfo.Local.GetUtcOffset(dateTime);
+            _offsetMinutes = ValidateOffset(offset);
+            _dateTime = ValidateDate(dateTime, offset);
         }
 
         public DateTimeOffset(DateTime dateTime, TimeSpan offset)

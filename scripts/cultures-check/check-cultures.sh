@@ -26,7 +26,9 @@ for f in Globalization/CultureInfo Globalization/CultureData Globalization/Cultu
          DateTimeFormat DateTime DateTimeKind DateTimeOffset DateOnly TimeSpan TimeZoneInfo Globalization/Collator Globalization/CollationData StringOps; do
     perl -pe 'print "using System;\nusing System.Globalization;\nusing System.Runtime.InteropServices;\n" if $. == 1;
               s/^namespace System(\.Globalization|\.Text)?$/namespace ZeroTest/;
-              s/DllImport\("\*"\)/DllImport("libc")/' \
+              s/DllImport\("\*"\)/DllImport("libc")/;
+              s/string\.Allocate\(/new string((char)0, /;
+              s/&result\.FirstChar/result/' \
         "$root/zerocore/System/$f.cs" > "$work/$(basename "$f").cs"
 done
 cat > "$work/check.csproj" <<'EOT'
@@ -38,6 +40,7 @@ cat > "$work/check.csproj" <<'EOT'
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <ImplicitUsings>disable</ImplicitUsings>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <DefineConstants>$(DefineConstants);ZERO_HARNESS</DefineConstants>
     <NoWarn>CS0660;CS0661;CS8981;CS0169;CS0414;CS0108;CS0436;CS0105;CS0162</NoWarn>
   </PropertyGroup>
 </Project>

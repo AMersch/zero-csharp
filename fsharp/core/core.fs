@@ -16,9 +16,6 @@ namespace Microsoft.FSharp.Core
     [<MeasureAnnotatedAbbreviation>] type int64<[<Measure>] 'Measure> = int64
     [<MeasureAnnotatedAbbreviation>] type decimal<[<Measure>] 'Measure> = decimal
 
-    type byref<'T> = (# "!0&" #)
-    type byref<'T, 'Kind> = (# "!0&" #)
-
     module ByRefKinds =
         [<Sealed>] type Out() = class end
         [<Sealed>] type In() = class end
@@ -29,7 +26,7 @@ namespace Microsoft.FSharp.Core
 
     module internal BasicInlinedOperations =
         let inline unboxPrim<'T>(x:obj) = (# "unbox.any !0" type ('T) x : 'T #)
-        let inline box     (x:'T) = (# "box !0" type ('T) x : obj #)
+        let inline box<'T>     (x:'T) = (# "box !0" type ('T) x : obj #)
         let inline not     (b:bool) = (# "ceq" b false : bool #)
         let inline (=)     (x:int)   (y:int)    = (# "ceq" x y : bool #)
         let inline (<>)    (x:int)   (y:int)    = not(# "ceq" x y : bool #)
@@ -42,10 +39,10 @@ namespace Microsoft.FSharp.Core
         let inline (<)     (x:int)    (y:int)    = (# "clt" x y : bool #)
         let inline ignore _ = ()
         let inline raise (e: Exception) = (# "throw" e : 'U #)
-        let inline length (x: 'T array) = (# "ldlen conv.i4" x : int #)
+        let inline length<'T> (x: 'T array) = (# "ldlen conv.i4" x : int #)
         let inline zeroCreate (n:int) = (# "newarr !0" type ('T) n : 'T array #)
-        let inline get (arr: 'T array) (n:int) =  (# "ldelem.any !0" type ('T) arr n : 'T #)
-        let inline set (arr: 'T array) (n:int) (x:'T) =  (# "stelem.any !0" type ('T) arr n x #)
+        let inline get<'T> (arr: 'T array) (n:int) =  (# "ldelem.any !0" type ('T) arr n : 'T #)
+        let inline set<'T> (arr: 'T array) (n:int) (x:'T) =  (# "stelem.any !0" type ('T) arr n x #)
         let inline objEq (xobj:obj) (yobj:obj) = (# "ceq" xobj yobj : bool #)
         let inline unsafeDefault<'T> : 'T = (# "ilzero !0" type ('T) : 'T #)
         let inline isinstPrim<'T>(x:obj) = (# "isinst !0" type ('T) x : obj #)
@@ -56,7 +53,7 @@ namespace Microsoft.FSharp.Core
 
         // How the ToStrings below show a value ("null" for null), without
         // Operators: see "Their own ToString" below.
-        let showValue (x: 'T) = match box x with null -> "null" | o -> o.ToString()
+        let showValue<'T> (x: 'T) = match box x with null -> "null" | o -> o.ToString()
 
     open BasicInlinedOperations
 
@@ -542,8 +539,8 @@ namespace Microsoft.FSharp.Core
         let inline PhysicalEquality e1 e2 = PhysicalEqualityFast e1 e2
         let inline PhysicalHash obj = PhysicalHashFast obj
 
-        let inline EnumOfValue (value : 'T) : 'Enum when 'Enum : enum<'T> = unboxPrim<'Enum>(box value)
-        let inline EnumToValue (enum : 'Enum) : 'T when 'Enum : enum<'T> = unboxPrim<'T>(box enum)
+        let inline EnumOfValue<'T, 'Enum when 'Enum: enum<'T>> (value: 'T) : 'Enum = unboxPrim<'Enum>(box value)
+        let inline EnumToValue<'Enum, 'T when 'Enum: enum<'T>> (enum: 'Enum) : 'T = unboxPrim<'T>(box enum)
 
         // Comparers by F#'s rules, for Map, Set and the sorting functions.
         [<Sealed>]
@@ -826,25 +823,25 @@ namespace Microsoft.FSharp.Core
                           member ff.Invoke(t,u,v,w,x) =
                               (retype func : FSharpFunc<'T, 'U -> 'V -> 'W -> 'X -> 'Y>).Invoke(t) u v w x  }
 
-          let inline invokeFast2(f1 : FSharpFunc<'T, 'U -> 'V>, t,u) =
+          let inline invokeFast2<'T, 'U, 'V>(f1 : FSharpFunc<'T, 'U -> 'V>, t,u) =
               match f1 with
               | :? FSharpFunc<'T,'U,'V> as f2 -> f2.Invoke(t,u)
               | _ -> f1.Invoke(t) u
 
-          let inline invokeFast3(f1 : FSharpFunc<'T, 'U -> 'V -> 'W>, t,u,v) =
+          let inline invokeFast3<'T, 'U, 'V, 'W>(f1 : FSharpFunc<'T, 'U -> 'V -> 'W>, t,u,v) =
                match f1 with
                | :? FSharpFunc<'T,'U,'V,'W>      as f3 -> f3.Invoke(t,u,v)
                | :? FSharpFunc<'T,'U, 'V -> 'W> as f2 -> f2.Invoke(t,u) v
                | _ -> f1.Invoke(t) u v
 
-          let inline invokeFast4(f1 : FSharpFunc<'T, 'U -> 'V -> 'W -> 'X>, t,u,v,w) =
+          let inline invokeFast4<'T, 'U, 'V, 'W, 'X>(f1 : FSharpFunc<'T, 'U -> 'V -> 'W -> 'X>, t,u,v,w) =
                match f1 with
                | :? FSharpFunc<'T,'U,'V,'W,'X>         as f4 -> f4.Invoke(t,u,v,w)
                | :? FSharpFunc<'T,'U,'V, 'W -> 'X>    as f3 -> f3.Invoke(t,u,v) w
                | :? FSharpFunc<'T,'U, 'V -> 'W -> 'X> as f2 -> f2.Invoke(t,u) v w
                | _ -> f1.Invoke(t) u v w
 
-          let inline invokeFast5(f1 : FSharpFunc<'T, 'U -> 'V -> 'W -> 'X -> 'Y>, t,u,v,w,x) =
+          let inline invokeFast5<'T, 'U, 'V, 'W, 'X, 'Y>(f1 : FSharpFunc<'T, 'U -> 'V -> 'W -> 'X -> 'Y>, t,u,v,w,x) =
                match f1 with
                | :? FSharpFunc<'T,'U,'V,'W,'X,'Y>             as f5 -> f5.Invoke(t,u,v,w,x)
                | :? FSharpFunc<'T,'U,'V,'W, 'X -> 'Y>        as f4 -> f4.Invoke(t,u,v,w) x
@@ -1032,6 +1029,20 @@ namespace Microsoft.FSharp.Collections
         member l.Tail = match l with _ :: b -> b | [] -> raise (InvalidOperationException("The input list was empty."))
         [<CompilationRepresentation(CompilationRepresentationFlags.Instance)>]
         member l.IsEmpty = match l with [] -> true | _ -> false
+        // list.[i], with FSharp.Core's two errors in its order (its
+        // PrivateListHelpers.nth): an empty list is out of range even for a
+        // negative index; the parameter is "n".
+        [<CompilationRepresentation(CompilationRepresentationFlags.Instance)>]
+        member l.Item
+            with get (index: int) =
+                let rec nth (l: 'T list) n =
+                    match l with
+                    | [] -> raise (ArgumentException("The index was outside the range of elements in the list.", "n"))
+                    | h :: t ->
+                        if n < 0 then raise (ArgumentException("The input must be non-negative.", "n"))
+                        elif n = 0 then h
+                        else nth t (n - 1)
+                nth l index
         static member Empty : 'T list = []
         static member Cons(head,tail) : 'T list = head :: tail
 

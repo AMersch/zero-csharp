@@ -106,6 +106,19 @@ void *RhpReversePInvokeAndPushSparseVirtualUnwindFrame(void *frame, void *a, voi
 
 void RhpReversePInvokeReturnAndPopSparseVirtualUnwindFrame(void *frame) { (void)frame; }
 
+// The same, for an [UnmanagedCallersOnly] method the module exports (a web
+// page's module, web/zero-dom.js): the host calls it when Main has returned,
+// so the whole shadow stack is free. A call into the module while it is
+// running would get the same stack and overwrite the caller's frames; the
+// page's side queues such calls until the module returns.
+void *RhpReversePInvoke(int frame)
+{
+    (void)frame;
+    return shadow_stack;
+}
+
+void RhpReversePInvokeReturn(void *shadowStack) { (void)shadowStack; }
+
 // A method with a catch or fault block registers itself here, so the
 // exception dispatcher could find its handlers. `throw` never unwinds in zero
 // mode (it prints and aborts, in zerocore's RhpThrowEx), so nothing reads it.
@@ -172,6 +185,20 @@ void *mmap(void *address, size_t length, int protection, int flags, int file, lo
 int sigaction(int signal, const void *action, void *previous)
 {
     (void)signal; (void)action; (void)previous;
+    return -1;
+}
+
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+int raise(int signal)
+{
+    (void)signal;
     return -1;
 }
 

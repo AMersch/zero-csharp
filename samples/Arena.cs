@@ -23,6 +23,11 @@ public static class Program
 {
     public static int Main()
     {
+        // Guard pages, on in the SDK's Debug builds, change the numbers
+        // Dump() prints, and the DebugChecks section at the end reads freed
+        // memory on purpose: off, before the first arena. WithGuardPages
+        // turns them on for its own part.
+        Arena.GuardPages = false;
         Console.WriteLine("=== Growable Arena Demo ===");
 
         // The name is optional: Dump() and failure messages show it.
@@ -260,6 +265,24 @@ public static class Program
         Console.WriteLine();
         unsafe { scoped.Destroy(); } // SAFETY: nothing points into it.
 
+        // The first use of Unit's cache comes from inside an object scope.
+        // With DebugChecks on, Reset would stop the program if the cache
+        // were in the arena: Lasting() put it outside.
+        Arena.DebugChecks = true;
+        Arena units = Arena.Create(4096, "units");
+        Arena.DebugChecks = false;
+        string firstUnit;
+        Arena.ObjectScope unitScope;
+        // SAFETY: only Unit's cache outlives the scope, and it's made with Lasting().
+        unsafe { unitScope = units.AllocateObjectsHere(); }
+        using (unitScope)
+            firstUnit = Unit(1);
+        unsafe { units.Reset(); } // SAFETY: see above.
+        Console.Write("Cache made inside a scope outlives it: ");
+        Console.Write(firstUnit == "KB" && Unit(2) == "MB");
+        Console.WriteLine();
+        unsafe { units.Destroy(); } // SAFETY: nothing points into it.
+
         // docs:max-capacity
         // A budget: past 64 KB of blocks, allocations fail as if memory had
         // run out, even on systems where malloc never says no.
@@ -376,6 +399,21 @@ public static class Program
                 withinBudget &= budget.AllocArray<byte>(20_000) != null;
         }
 
+        // A loop that keeps a little outside its scope on every pass: the
+        // arena holds 16 bytes more a pass, and its blocks must not grow
+        // faster than that (Save ends a block: the next isn't a size up).
+        Arena kept = Arena.Create(4096, "kept");
+        bool keptSmall = true;
+        for (int round = 0; round < 200; round++)
+        {
+            Arena.Scope temp;
+            unsafe { temp = kept.OpenScope(); } // SAFETY: nothing from inside is used after it.
+            using (temp)
+                kept.AllocArray<byte>(64);
+            keptSmall &= kept.AllocArray<byte>(16) != null;
+        }
+        keptSmall &= kept.Capacity < 64 * 1024 * 1024;
+
         // Arena.Scratch, nested.
         int scratchSum = Arena.Scratch(static (scoped ScratchScope scratch) =>
         {
@@ -390,11 +428,17 @@ public static class Program
             return a[99] + inner;
         });
 
-        unsafe { guarded.Destroy(); budget.Destroy(); } // SAFETY: nothing of theirs is used again.
+        // Turned off: arenas made from now on aren't guarded, and one made
+        // while it was on still is, and still grows (a new block).
         Arena.GuardPages = false;
+        byte* grown = guarded.AllocArray<byte>(4000);
+        bool grewAfterOff = grown != null && !Arena.GuardPages;
+        unsafe { if (grown != null) { grown[3999] = 5; grewAfterOff &= grown[3999] == 5; } }
+
+        unsafe { guarded.Destroy(); budget.Destroy(); kept.Destroy(); } // SAFETY: nothing of theirs is used again.
 
         Console.WriteLine();
-        Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, scratch {scratchSum}");
+        Console.WriteLine($"With guard pages: older data intact: {intact}, object rounds total {total}, budget kept: {withinBudget}, loop kept small: {keptSmall}, scratch {scratchSum}, grows after off: {grewAfterOff}");
     }
 
     static int[] s_kept;
@@ -424,6 +468,61 @@ public static class Program
 
         Console.WriteLine();
         Console.WriteLine($"Static kept from a scope on a lasting arena: {s_kept.Length == 4}, a second Dispose left the newer scope: {stillInFrame}");
+
+        // `using (copied)` disposes a copy of the variable: its own Dispose
+        // afterwards, the scope's second, does nothing either. It frees
+        // nothing allocated since, and leaves a newer scope in place.
+        Arena other = Arena.Create(1024, "other");
+        Arena.ObjectScope copied;
+        unsafe { copied = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        using (copied)
+            Opaque(new int[4]);
+        unsafe { frame.Alloc(64); } // SAFETY: only counted.
+        nuint used = frame.Used;
+        Arena.ObjectScope newer;
+        unsafe { newer = other.AllocateObjectsHere(); } // SAFETY: freed below.
+        copied.Dispose();
+        nuint otherBefore = other.Used;
+        Opaque(new int[4]);
+        bool newerKept = other.Used > otherBefore;
+        newer.Dispose();
+        Console.WriteLine($"Dispose after using: kept what came after: {frame.Used == used}, left the newer scope: {newerKept}");
+        // The same with the newer scope on the same arena, opened after the
+        // first one closed: the stale copy's Dispose leaves it open, and
+        // frees none of its objects.
+        Arena.ObjectScope first2;
+        unsafe { first2 = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        using (first2)
+            Opaque(new int[4]);
+        Arena.ObjectScope second2;
+        unsafe { second2 = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        int[] inSecond = new int[4];
+        nuint usedInSecond = frame.Used;
+        first2.Dispose();
+        nuint beforeNext = frame.Used;
+        Opaque(new int[4]);
+        bool secondOpen = frame.Used > beforeNext && beforeNext == usedInSecond;
+        second2.Dispose();
+        Console.WriteLine($"Dispose after using, newer scope on the same arena: left it open with its objects: {secondOpen && inSecond.Length == 4}");
+        unsafe { frame.Reset(); other.Destroy(); } // SAFETY: nothing from them is kept.
+
+        // F#'s printf scope inside an object scope: what doesn't fit in its
+        // small buffer goes to the object scope's arena, as it would without.
+        Arena.ObjectScope printing;
+        unsafe { printing = frame.OpenObjectScope(); } // SAFETY: nothing made inside is kept.
+        bool overflowInArena;
+        using (printing)
+        {
+            nuint usedBefore = frame.Used;
+            Arena.FormatScope format;
+            unsafe { format = Arena.OpenFormatScope(); } // SAFETY: nothing made inside is kept.
+            using (format)
+            {
+                string text = new string('z', 3000);
+                overflowInArena = text.Length == 3000 && frame.Used >= usedBefore + 6000;
+            }
+        }
+        Console.WriteLine($"Text too big for printf's buffer went to the object scope's arena: {overflowInArena}");
         unsafe { frame.Destroy(); } // SAFETY: as above.
 
         // zerocore's own caches (the default comparers, the encodings) made for
@@ -495,4 +594,19 @@ public static class Program
     // builds a new string at run time instead of joining two literals.
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static string Echo(string text) => text;
+
+    // docs:lasting
+    // A cache a static fills the first time it's needed. That first time
+    // may be inside an object scope, whose arena frees what it made;
+    // Lasting() makes the cache with calloc instead, for the whole program.
+    static string[] s_units;
+
+    static string Unit(int power)
+    {
+        if (s_units == null)
+            using (System.Runtime.ObjectAllocator.Lasting())
+                s_units = new string[] { "B", "KB", "MB", "GB" };
+        return s_units[power];
+    }
+    // docs:end
 }

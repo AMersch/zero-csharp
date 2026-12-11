@@ -8,10 +8,14 @@
 // tests/expected/Guards.fail, so a guard that stops working is noticed.
 //
 // Debug.Assert and Debug.Fail only exist where DEBUG is defined (the SDK
-// defines it in Debug builds); build.sh doesn't, so this file does.
+// defines it in Debug builds); build.sh doesn't, so this file does. The same
+// goes for Contract.Requires and CONTRACTS_FULL.
 #define DEBUG
+#define CONTRACTS_FULL
 
 using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
 
 namespace GuardsSample;
 
@@ -27,38 +31,77 @@ public static class Program
             Console.WriteLine("  restore-after-reset  a mark from before a Reset()");
             Console.WriteLine("  list-after-reset     a list used after its arena was reset (DebugChecks)");
             Console.WriteLine("  list-grew-in-scope   an older list that grew inside a scope, used after it (DebugChecks)");
+            Console.WriteLine("  shadow-overflow      recursion past the shadow stack's end (microcontrollers only)");
+            Console.WriteLine("  map-query-grew-in-scope a query over a map that grew inside a scope, made after it (DebugChecks)");
             Console.WriteLine("  list-grew-in-place   an older list that grew in place inside a scope, used after it (DebugChecks)");
             Console.WriteLine("  builder-grew-in-place  the same for a StrBuilder (DebugChecks)");
             Console.WriteLine("  list-index           a list index out of range");
-            Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (stopOnOutOfMemory)");
-            Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (stopOnOutOfMemory)");
-            Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (stopOnOutOfMemory)");
+            Console.WriteLine("  array-index          an array index out of range");
+            Console.WriteLine("  span-index           a span index out of range");
+            Console.WriteLine("  span-slice           a span slice that ends past the span");
+            Console.WriteLine("  copy-too-short       a span copied into a shorter one");
+            Console.WriteLine("  out-of-memory        an allocation the system can't satisfy (throwOnOutOfMemory)");
+            Console.WriteLine("  arena-limit          an allocation past an arena's maxCapacity (throwOnOutOfMemory)");
+            Console.WriteLine("  buffer-full          an allocation that doesn't fit in a FromBuffer arena (throwOnOutOfMemory)");
+            Console.WriteLine("  copy-out-root-outside  Arena.CopyOut of a heap object that holds an arena's objects");
+            Console.WriteLine("  copy-out-heap-list  Arena.CopyOut of a heap List whose items are an arena's objects");
+            Console.WriteLine("  copy-out-same-arena  Arena.CopyOut while objects go into the same arena");
             Console.WriteLine("  lambda-in-scope      a lambda first run inside AllocateObjectsHere, cached in the arena, then Reset (DebugChecks)");
             Console.WriteLine("  lambda-in-open-scope the same inside OpenObjectScope, which frees it when the block ends (DebugChecks)");
+            Console.WriteLine("  cache-in-scope       a static's cache first filled inside AllocateObjectsHere without Lasting(), then Reset (DebugChecks)");
+            Console.WriteLine("  culture-in-scope     a CurrentCulture left pointing into a reset arena (DebugChecks)");
+            Console.WriteLine("  ui-culture-in-scope  a CurrentUICulture left pointing into a closing object scope (DebugChecks)");
             Console.WriteLine("  scope-not-created    AllocateObjectsHere on an arena that was never created");
             Console.WriteLine("  destroy-in-scope     an arena destroyed inside its own object scope");
+            Console.WriteLine("  copyout-after-close  CopyOut on an object scope's variable after `using` closed it");
             Console.WriteLine("  throw                a throw, inside a try with a matching catch");
             Console.WriteLine("  throw-null           throw null");
+            Console.WriteLine("  fault-null           a null dereference after a Catch.Run, outside it");
+            Console.WriteLine("  fault-divide         an integer division by zero after a Catch.Run, outside it");
+            Console.WriteLine("  signal-sent          a SIGSEGV sent with raise after a Catch.Run (Linux, macOS)");
+            Console.WriteLine("  signal-handlers-full a failed check in a 65th thread's SIGSEGV handler, 64 others in theirs (Linux, macOS)");
             Console.WriteLine("  throw-in-static-constructor  a throw out of a static constructor, inside Catch.Run");
             Console.WriteLine("  throw-in-parallel-for  a throw in a Parallel.For iteration, inside Catch.Run");
             Console.WriteLine("  threads-list         one List added to from every thread of a Parallel.For (DebugChecks)");
             Console.WriteLine("  threads-arena        one arena allocated from by every thread of a Parallel.For (DebugChecks)");
             Console.WriteLine("  threads-dict         one Dict added to from every thread of a Parallel.For (DebugChecks)");
+            Console.WriteLine("  threads-claims-deep  17 Dict.Set calls inside each other, through a comparer, in a Catch.Run (DebugChecks)");
             Console.WriteLine("  union-no-case        a switch on a union that holds none of its cases");
             Console.WriteLine("  debug-assert         a Debug.Assert whose condition is false");
+            Console.WriteLine("  contract-requires    a Contract.Requires whose condition is false");
+            Console.WriteLine("  contract-assert      a Contract.Assert whose condition is false");
+            Console.WriteLine("  contract-assume      a Contract.Assume whose condition is false");
             Console.WriteLine("  debug-fail           a Debug.Fail");
             Console.WriteLine("  range-too-long       an array range that ends past the array");
+            Console.WriteLine("  array-variance-cast  an IEnumerable<string>[] tested as an IEnumerable<object>[] (generic variance)");
+            Console.WriteLine("  delegate-variance    a Func<string> cast to a Func<object>");
+            Console.WriteLine("  array-as-ilist       a string[] tested as an IList<object>");
             Console.WriteLine("  sum-overflow         a query Sum that doesn't fit in an int");
             Console.WriteLine("  seq-range-negative   Seq.Range with a negative count");
             Console.WriteLine("  min-of-none          a query Min with no items");
             Console.WriteLine("  sum-one-by-one       a Sum that overflows item by item, after Skip: not in lanes");
             Console.WriteLine("  sum-short            the same, straight over a span too short for lanes");
+            Console.WriteLine("  abs-min-value        Math.Abs of int.MinValue, which has no positive twin");
             Console.WriteLine("  parallel-min-of-none an AsParallel Min with no items");
+            Console.WriteLine("  distinct-full        a Distinct whose arena runs out of memory");
+            Console.WriteLine("  order-full           an OrderBy whose arena runs out of memory");
+            Console.WriteLine("  join-full            a Join whose arena runs out of memory for its lookup");
+            Console.WriteLine("  order-after-reset    an ordered query read after its arena was reset (DebugChecks)");
+            Console.WriteLine("  top-after-end        OrderBy(...).Take(n)'s Current read after its last item");
+            Console.WriteLine("  top-after-reset      OrderBy(...).Take(n) read after its arena was reset (DebugChecks)");
+            Console.WriteLine("  list-changed         a List changed while a query over it runs");
+            Console.WriteLine("  set-changed          a HashSet changed while a query over it runs");
+            Console.WriteLine("  set-grew-in-predicate  a HashSet grown by the predicate of its own RemoveWhere");
+            Console.WriteLine("  null-string-query    a query over a null string");
+            Console.WriteLine("  list-parallel-grown  a List grown by a lambda of AsParallel over it");
+            Console.WriteLine("  list-parallel-moved  a List moved to a bigger array by a lambda of AsParallel over it");
+            Console.WriteLine("  dict-parallel-changed a Dictionary changed by a lambda of AsParallel over it");
             Console.WriteLine("  bad-base64           Convert.FromBase64String on text that isn't Base64");
             Console.WriteLine("  string-builder-range a StringBuilder.Remove past the end");
             Console.WriteLine("  bad-pattern          Regex.Create with a pattern that isn't valid");
             Console.WriteLine("  scratch-outer-scope  an Arena.Scratch scope allocating inside a nested one");
             Console.WriteLine("  scratch-outer-list   a ScratchList added to inside a nested Arena.Scratch");
+            Console.WriteLine("  scratch-outer-refs   a ScratchRefList added to inside a nested Arena.Scratch");
             Console.WriteLine("  scratch-outer-text   a ScratchText appended to inside a nested Arena.Scratch");
             Console.WriteLine("  ptr-null             the Value of a null Ptr");
             Console.WriteLine("  ptr-after-reset      a Ptr used after its arena was reset (DebugChecks)");
@@ -90,6 +133,14 @@ public static class Program
             Console.WriteLine("  pages-overrun-pointer      a pointer one element past the end of an array (GuardOverruns)");
             Console.WriteLine("  pages-overrun-span         a byte written past a 10-byte span, through a pointer (GuardOverruns)");
             Console.WriteLine("  pages-overrun-copy         a copy one byte longer than the buffer it goes to (GuardOverruns)");
+            Console.WriteLine("  array-too-long             an array longer than Array.MaxLength");
+            Console.WriteLine("  string-builder-too-long    a StringBuilder with a capacity longer than Array.MaxLength");
+            Console.WriteLine("  wrap32-array-size          an array whose size in bytes is past 4 GB (32-bit targets)");
+            Console.WriteLine("  wrap32-format-scope-array  an array of nearly 4 GB inside a format scope (32-bit targets)");
+            Console.WriteLine("  big-concat-too-long        a string.Concat whose length is past 2^32 characters");
+            Console.WriteLine("  big-format-too-long        a number formatted to more than int.MaxValue characters");
+            Console.WriteLine("  big-date-too-long          a date formatted to more than int.MaxValue characters");
+            Console.WriteLine("  byte-count-too-large       Encoding.Unicode.GetByteCount of more bytes than an int holds");
             return 0;
         }
 
@@ -100,40 +151,131 @@ public static class Program
             case "restore-after-reset": RestoreAfterReset(); break;
             case "list-after-reset": ListAfterReset(); break;
             case "list-grew-in-scope": ListGrewInScope(); break;
+            case "shadow-overflow":
+                SixteenRefs refs = default;
+                refs.A = refs.H = refs.P = s_word;
+                Console.WriteLine(Deeper(0, refs));
+                break;
+            case "map-query-grew-in-scope": MapQueryGrewInScope(); break;
             case "list-grew-in-place": ListGrewInPlace(); break;
             case "builder-grew-in-place": BuilderGrewInPlace(); break;
             case "list-index": ListIndex(); break;
+            case "array-index": ArrayIndex(Opaque(3)); break;
+            case "span-index": SpanIndex(Opaque(3)); break;
+            case "vector-element": VectorElement(Opaque(4)); break;
+            case "vector-type": VectorType(Opaque(1)); break;
+            case "span-slice": SpanSlice(Opaque(2)); break;
+            case "copy-too-short": CopyTooShort(Opaque(2)); break;
             case "out-of-memory": OutOfMemory(); break;
             case "arena-limit": ArenaLimit(); break;
             case "buffer-full": BufferFull(); break;
+            case "copy-out-root-outside": CopyOutRootOutside(); break;
+            case "copy-out-heap-list": CopyOutHeapList(); break;
+            case "copy-out-same-arena": CopyOutSameArena(); break;
             case "lambda-in-scope": LambdaInScope(); break;
             case "lambda-in-open-scope": LambdaInOpenScope(); break;
+            case "cache-in-scope": CacheInScope(); break;
+            case "culture-in-scope": CultureInScope(); break;
+            case "ui-culture-in-scope": UICultureInScope(); break;
             case "scope-not-created": ScopeNotCreated(); break;
             case "destroy-in-scope": DestroyInScope(); break;
+            case "copyout-after-close": CopyOutAfterClose(); break;
             case "throw": Throw(); break;
             case "throw-null": ThrowNull(); break;
+            case "fault-null": FaultNull(); break;
+            case "fault-divide": FaultDivide(Opaque(0)); break;
+            case "signal-sent": SignalSent(); break;
+            case "signal-handlers-full": SignalHandlersFull(); break;
             case "throw-in-static-constructor": ThrowInStaticConstructor(); break;
             case "throw-in-parallel-for": ThrowInParallelFor(); break;
             case "threads-list": ThreadsList(); break;
             case "threads-arena": ThreadsArena(); break;
             case "threads-dict": ThreadsDict(); break;
+            case "threads-claims-deep": ThreadsClaimsDeep(); break;
             case "union-no-case": UnionNoCase(); break;
             case "debug-assert": DebugAssert(Opaque(0)); break;
+            case "contract-requires": ContractRequires(Opaque(0)); break;
+            case "contract-assert": ContractAssert(Opaque(0)); break;
+            case "contract-assume": ContractAssume(Opaque(0)); break;
             case "debug-fail": DebugFail(); break;
             case "range-too-long": RangeTooLong(Opaque(10)); break;
+            case "array-variance-cast": Console.WriteLine(Boxed(new IEnumerable<string>[1]) is IEnumerable<object>[]); break;
+            case "delegate-variance": Console.WriteLine((Func<object>)Boxed((Func<string>)(() => "x")) != null); break;
+            case "array-as-ilist": Console.WriteLine(Boxed(new string[1]) is IList<object>); break;
             case "sum-overflow": new int[] { int.MaxValue, Opaque(1) }.AsQuery().Sum(); break;
             case "seq-range-negative": Seq.Range(1, Opaque(-1)); break;
+            case "abs-min-value": Math.Abs(Opaque(int.MinValue)); break;
             case "min-of-none": new int[Opaque(0)].AsQuery().Min(); break;
+            case "distinct-full": Seq.Range(0, Opaque(100_000)).Distinct(Arena.Create(256, maxCapacity: 256)).Count(); break;
+            // Sum reads the items, so the query sorts (a Count would take the range's count).
+            case "order-full": Seq.Range(0, Opaque(100_000)).OrderByDescending(Arena.Create(256, maxCapacity: 256), static x => x).Sum(); break;
+            case "order-after-reset": OrderAfterReset(); break;
+            case "top-after-end": TopAfterEnd(); break;
+            case "top-after-reset": TopAfterReset(); break;
+            // Sum reads the results, so the lookup is made.
+            case "join-full": Seq.Range(0, Opaque(10)).Join(Arena.Create(256, maxCapacity: 256), Seq.Range(0, Opaque(100_000)),
+                static x => x, static y => y, static (x, y) => x + y).Sum(); break;
             case "sum-one-by-one": LaneSum(32).AsQuery().Skip(0).Sum(); break;
             case "sum-short": LaneSum(10).AsQuery().Sum(); break;
             // A chunk per processor (at least 2048 items each), at most 4: the
             // Uno R4's one processor gets 8 KB of its 32 KB, not 40.
-            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsParallel().Where(static x => x > 0).Min(); break;
+            case "parallel-min-of-none": new int[Opaque(2048 * Math.Min(Environment.ProcessorCount, 4))].AsQuery().AsParallel().Where(static x => x > 0).Min(); break;
+            case "list-changed":
+                List<int> items = new() { 1, Opaque(2), 3 };
+                foreach (int item in items.AsQuery().Where(static x => x > 1))
+                    items.Add(item);
+                break;
+            case "null-string-query": NullText().AsQuery().Where(static c => c == 'a').Count(); break;
+            case "set-changed":
+                HashSet<int> seen = new() { 1, Opaque(2), 3 };
+                foreach (int item in seen.AsQuery().Where(static x => x > 1))
+                    seen.Add(item * 10);
+                break;
+            case "set-grew-in-predicate":
+                // Full at 3: the Add moves the items to a new array, and
+                // RemoveWhere reads on in the old one, as .NET's does, until
+                // its index runs past the end: .NET throws this too.
+                HashSet<int> full = new() { 1, Opaque(2), 3 };
+                full.RemoveWhere(x => { if (x == 3) full.Add(103); return false; });
+                break;
+            case "list-parallel-grown":
+                List<int> grown = new() { 1, Opaque(2), 3 };
+                // One Add: the list stays in its array of 4, so nothing is freed
+                // under the chunk; the check after the run sees the new Count.
+                grown.AsQuery().AsParallel().Where(x => { if (x == 1) grown.Add(x); return true; }).Count();
+                break;
+            case "list-parallel-moved":
+                List<int> moved = new() { 1, Opaque(2), 3 };
+                int movedSum = 0;
+                // The first item moves the list to a bigger array; the run goes
+                // on reading the old one, which the list keeps until it ends
+                // (List.StartRead), so the sum is the items' own: 6. Freed, as
+                // it once was, it could read anything (macOS: MallocScribble=1).
+                moved.AsQuery().AsParallel().Where(x =>
+                {
+                    if (x == 1)
+                        for (int i = 0; i < 100; i++)
+                            moved.Add(0);
+                    movedSum += x;
+                    if (x == 3)
+                        Console.WriteLine($"seen {movedSum}");
+                    return true;
+                }).Count();
+                break;
+            case "dict-parallel-changed":
+                Dictionary<int, int> squares = new() { [1] = 1, [Opaque(2)] = 4 };
+                squares.AsQuery().AsParallel().Where(p => { squares[p.Key + 10] = 0; return true; }).Count();
+                break;
             case "bad-base64": System.Convert.FromBase64String("not base64!"); break;
             case "string-builder-range": new System.Text.StringBuilder("abc").Remove(2, 2); break;
-            case "bad-pattern": Regex.Create(Arena.Create(4096), "(abc"); break;
+            // The case never needs the arena: the pattern is refused while it
+            // is parsed, before anything goes in it. So it is a small one; it
+            // passes on the Uno R4 with 4 KB too (not with 5 KB), this leaves
+            // the heap room.
+            case "bad-pattern": Regex.Create(Arena.Create(1024), "(abc"); break;
             case "scratch-outer-scope": ScratchOuterScope(); break;
             case "scratch-outer-list": ScratchOuterList(); break;
+            case "scratch-outer-refs": ScratchOuterRefs(); break;
             case "scratch-outer-text": ScratchOuterText(); break;
             case "ptr-null": PtrNull(); break;
             case "ptr-after-reset": PtrAfterReset(); break;
@@ -168,6 +310,14 @@ public static class Program
             case "pages-overrun-pointer": PagesOverrunPointer(Opaque(5)); break;
             case "pages-overrun-span": PagesOverrunSpan(Opaque(10)); break;
             case "pages-overrun-copy": PagesOverrunCopy(Opaque(16)); break;
+            case "array-too-long": ArrayTooLong(Opaque(0x7FFFFFFA)); break;
+            case "string-builder-too-long": StringBuilderTooLong(Opaque(0x7FFFFFFA)); break;
+            case "wrap32-array-size": ArraySizeWraps(Opaque(0x20000001)); break;
+            case "wrap32-format-scope-array": FormatScopeArray(Opaque(0x3FFFFFFC)); break;
+            case "big-concat-too-long": ConcatTooLong(Opaque(1 << 17)); break;
+            case "big-format-too-long": FormatTooLong(Opaque(4_000_000)); break;
+            case "big-date-too-long": DateTooLong(Opaque(1 << 19)); break;
+            case "byte-count-too-large": ByteCountTooLarge(Opaque(0x40000000)); break;
             default:
                 Console.WriteLine("Unknown case");
                 return 0;
@@ -218,6 +368,39 @@ public static class Program
         }
     }
 
+    // The query's sorted items are in the arena: read after a Reset, they
+    // are freed memory.
+    static void OrderAfterReset()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(1024);
+        var ordered = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x);
+        ordered.MoveNext();
+        unsafe { arena.Reset(); }
+        Console.WriteLine(ordered.Current);
+    }
+
+    // Its positions in order are only as many as it takes: Current after
+    // the last one has no position to read.
+    static void TopAfterEnd()
+    {
+        Arena arena = Arena.Create(1024);
+        var top = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x).Take(2);
+        while (top.MoveNext()) { }
+        Console.WriteLine(top.Current);
+    }
+
+    // As OrderAfterReset, through Take's source: its positions are freed too.
+    static void TopAfterReset()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(1024);
+        var top = Seq.Range(0, Opaque(10)).OrderByDescending(arena, static x => x).Take(2);
+        top.MoveNext();
+        unsafe { arena.Reset(); }
+        Console.WriteLine(top.Current);
+    }
+
     static void ListAfterReset()
     {
         // docs:list-after-reset
@@ -228,6 +411,51 @@ public static class Program
         unsafe { arena.Reset(); }
         list.Add(2);
         // docs:end
+    }
+
+    // Sixteen references, passed on and used after the call: they must be
+    // kept across it, on the shadow stack (where locals that hold
+    // references live on the microcontrollers), and each frame there is
+    // bigger than its machine stack frame, so the shadow stack runs out
+    // first. test.sh runs this only there; elsewhere there's no shadow
+    // stack, and the machine stack's own overflow ends the program
+    // differently.
+    struct SixteenRefs
+    {
+        public string A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P;
+    }
+
+    static string s_word = "deep";
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static int Deeper(int depth, SixteenRefs refs)
+    {
+        SixteenRefs next = refs;
+        next.A = refs.P;
+        next.P = refs.A;
+        int below = Deeper(depth + 1, next);
+        return below + refs.A.Length + refs.H.Length + refs.P.Length;
+    }
+
+    // The map's entries moved into the scope's memory as it grew; a query
+    // made after the scope ends must stop, not read them.
+    static void MapQueryGrewInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(4096, "maps");
+        Dict<int, int> map = Dict<int, int>.Create(arena, 8);
+
+        Arena.Scope temp;
+        unsafe { temp = arena.OpenScope(); }
+        using (temp)
+        {
+            for (int i = 0; i < 20; i++)
+                map.Set(i, i); // grows twice, inside the scope
+        }
+        int sum = 0;
+        foreach (var pair in map.AsQuery())
+            sum += pair.Value;
+        Console.WriteLine(sum);
     }
 
     static void ListGrewInScope()
@@ -283,6 +511,24 @@ public static class Program
         text.Append("x");
     }
 
+    static int ArrayIndex(int index) { int[] numbers = new int[3]; return numbers[index]; }
+
+    static int SpanIndex(int index) { Span<int> numbers = stackalloc int[3]; return numbers[index]; }
+
+    static int VectorElement(int index)
+        => System.Runtime.Intrinsics.Vector128.GetElement(System.Runtime.Intrinsics.Vector128.Create(1, 2, 3, 4), index);
+
+    // A vector of an element type .NET's vectors don't take: it would read
+    // and write past the vector, so it's NotSupportedException, as on .NET.
+    struct ThreeBytes { public byte A, B, C; }
+
+    static int VectorType(int value)
+        => System.Runtime.Intrinsics.Vector128.ToScalar(System.Runtime.Intrinsics.Vector128.CreateScalar(new ThreeBytes { A = (byte)value })).A;
+
+    static int SpanSlice(int start) { Span<int> numbers = stackalloc int[3]; return numbers.Slice(start, 2).Length; }
+
+    static void CopyTooShort(int length) { Span<int> numbers = stackalloc int[3]; numbers.CopyTo(stackalloc int[length]); }
+
     static void ListIndex()
     {
         Arena arena = Arena.Create(256);
@@ -294,16 +540,64 @@ public static class Program
     static void OutOfMemory()
     {
         // docs:out-of-memory
-        Arena arena = Arena.Create(256, "small", stopOnOutOfMemory: true);
+        Arena arena = Arena.Create(256, "small", throwOnOutOfMemory: true);
         // Half the address space: no system has that much to give.
         arena.Alloc(~(nuint)0 / 2);
         // docs:end
     }
 
+    // The holder is made on the heap, its item in the arena: copying the
+    // holder copies nothing (it isn't in the arena), and once the arena is
+    // emptied the item would be freed memory.
+    static void CopyOutRootOutside()
+    {
+        Arena arena = Arena.Create(512, "copied");
+        Arena fresh = Arena.Create(512, "fresh");
+        object[] holder = new object[1];
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
+        using (objects)
+            holder[0] = new int[4];
+        unsafe { objects = fresh.AllocateObjectsHere(); } // SAFETY: as above.
+        using (objects)
+            holder = arena.CopyOut(holder);
+        Console.WriteLine(holder.Length);
+    }
+
+    // The arena's object is two steps away from the root: List -> its
+    // array (both on the heap, made before the scope) -> the item.
+    static void CopyOutHeapList()
+    {
+        Arena arena = Arena.Create(512, "copied");
+        Arena fresh = Arena.Create(512, "fresh");
+        List<object> holder = new(4);
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
+        using (objects)
+            holder.Add(new int[4]);
+        unsafe { objects = fresh.AllocateObjectsHere(); } // SAFETY: as above.
+        using (objects)
+            holder = arena.CopyOut(holder);
+        Console.WriteLine(holder.Count);
+    }
+
+    static void CopyOutSameArena()
+    {
+        Arena arena = Arena.Create(512, "same");
+        Arena.ObjectScope objects;
+        unsafe { objects = arena.AllocateObjectsHere(); } // SAFETY: the guard stops the program first.
+        using (objects)
+        {
+            int[] numbers = new int[4];
+            numbers = arena.CopyOut(numbers);
+            Console.WriteLine(numbers.Length);
+        }
+    }
+
     static void ArenaLimit()
     {
         // docs:arena-limit
-        Arena arena = Arena.Create(256, "budget", stopOnOutOfMemory: true,
+        Arena arena = Arena.Create(256, "budget", throwOnOutOfMemory: true,
             maxCapacity: 1024);
         arena.Alloc(600);  // fits
         arena.Alloc(600);  // 1200 bytes in all: past the limit
@@ -315,7 +609,7 @@ public static class Program
         Span<byte> memory = stackalloc byte[512];
         Arena arena;
         // SAFETY: the arena isn't used after this method returns.
-        unsafe { arena = Arena.FromBuffer(memory, "buffer", stopOnOutOfMemory: true); }
+        unsafe { arena = Arena.FromBuffer(memory, "buffer", throwOnOutOfMemory: true); }
         arena.Alloc(1000);
     }
 
@@ -333,6 +627,24 @@ public static class Program
             twice(21);
         }
         // The check runs here, before the lambda's memory is freed.
+        unsafe { frame.Reset(); }
+    }
+
+    static string[] s_cache;
+
+    static void CacheInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+        {
+            // Filled on first use, inside the scope: the array is in the
+            // arena (ObjectAllocator.Lasting() would put it outside).
+            if (s_cache == null)
+                s_cache = new string[] { "B", "KB" };
+        }
         unsafe { frame.Reset(); }
     }
 
@@ -358,6 +670,34 @@ public static class Program
             Opaque(new int[4].Length);
     }
 
+    static void CultureInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "culture");
+        var previous = System.Globalization.CultureInfo.CurrentCulture;
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+        {
+            System.Globalization.CultureInfo.CurrentCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+            System.Globalization.CultureInfo.CurrentCulture = previous;
+        }
+        unsafe { objects = frame.AllocateObjectsHere(); }
+        using (objects)
+            System.Globalization.CultureInfo.CurrentCulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+        unsafe { frame.Reset(); }
+    }
+
+    static void UICultureInScope()
+    {
+        Arena.DebugChecks = true;
+        Arena frame = Arena.Create(1024, "UI culture");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            System.Globalization.CultureInfo.CurrentUICulture = (System.Globalization.CultureInfo)System.Globalization.CultureInfo.InvariantCulture.Clone();
+    }
+
     static void DestroyInScope()
     {
         Arena frame = Arena.Create(1024, "frame");
@@ -368,6 +708,19 @@ public static class Program
             unsafe { frame.Destroy(); }
             Opaque(new int[4].Length);
         }
+    }
+
+    // `using (objects)` closes a copy: the variable's own copy still says
+    // open, but its scope isn't, and CopyOut would allocate with what was in
+    // effect before it.
+    static void CopyOutAfterClose()
+    {
+        Arena frame = Arena.Create(1024, "frame");
+        Arena.ObjectScope objects;
+        unsafe { objects = frame.OpenObjectScope(); }
+        using (objects)
+            Opaque(new int[4].Length);
+        Opaque(objects.CopyOut("kept").Length);
     }
 
     static void Throw()
@@ -389,6 +742,92 @@ public static class Program
     {
         throw null;
     }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static string NoText() => null;
+
+    static int s_faultSink;
+
+    // A Catch.Run sets the fault handler (zerocore/Runtime/Faults.cs). A
+    // fault outside any then ends the program with the exception's name,
+    // where without the handler it would end with a signal and no message.
+    static void FaultNull()
+    {
+        Catch.Run(static () => { });
+        s_faultSink = NoText().Length;
+    }
+
+    static void FaultDivide(int zero)
+    {
+        Catch.Run(static () => { });
+        s_faultSink = 7 / zero;
+    }
+
+    // A SIGSEGV sent, not made by the processor, after a Catch.Run set its
+    // handler: it still ends the program, as without one, instead of being
+    // lost.
+    static void SignalSent()
+    {
+        Catch.Run(static () => { });
+        Console.WriteLine("Sending SIGSEGV");
+        raise(11);
+        Console.WriteLine("The signal was lost");
+    }
+
+    [DllImport("*")]
+    static safe extern int raise(int signal);
+
+    // zerocore marks a thread inside a fault's signal handler, in 64 slots,
+    // so that a failed check there ends the program instead of making its
+    // exception (malloc may be in the middle of an update). The program's
+    // own SIGSEGV handler, which Catch.Run's passes sent signals on to, holds
+    // 64 threads in it; then a 65th thread gets no slot, and a failed check
+    // in its handler, inside a Catch.Run, must still stop the program.
+    static int s_inHandlers;
+
+    static void SignalHandlersFull()
+    {
+        // Constant false on the one-thread builds (-d WASM: microcontrollers,
+        // WebAssembly, DOS, the C64), so 64 threads cost them no flash.
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS() && !OperatingSystem.IsAndroid())
+            return;
+        unsafe
+        {
+            // SAFETY: a whole struct sigaction, in this system's layout, with
+            // a handler that takes the signal number alone (no SA_SIGINFO).
+            byte* action = stackalloc byte[256];
+            new Span<byte>(action, 256).Clear();
+            delegate* unmanaged<int, void> handler = &OnSignalHeld;
+            *(void**)(action + (OperatingSystem.IsAndroid() ? 8 : 0)) = handler;
+            sigaction(11, action, null);
+        }
+        // Catch.Run's handler goes in front of it.
+        Catch.Run(static () => { });
+        // RunOnThread's 64 workers, then this thread.
+        for (int i = 0; i < 64; i++)
+            System.Threading.Tasks.Task.RunOnThread(static () => { raise(11); });
+        while (System.Threading.Volatile.Read(ref s_inHandlers) < 64)
+            usleep(1000);
+        raise(11);
+        Console.WriteLine("The failed check was caught in an unmarked handler");
+    }
+
+    [UnmanagedCallersOnly]
+    static void OnSignalHeld(int signal)
+    {
+        if (System.Threading.Interlocked.Increment(ref s_inHandlers) <= 64)
+        {
+            while (true)
+                usleep(100_000);
+        }
+        Catch.Run(static () => { int[] two = new int[2]; s_faultSink = two[Opaque(5)]; });
+    }
+
+    [DllImport("*")]
+    static unsafe extern int sigaction(int signal, void* action, void* previous);
+
+    [DllImport("*")]
+    static safe extern int usleep(uint microseconds);
 
     // A type whose static constructor throws.
     static class Settings
@@ -448,6 +887,33 @@ public static class Program
         Console.WriteLine("not caught");
     }
 
+    // Under DebugChecks, inside a Catch.Run, each thread lists the claims
+    // it holds (a throw gives them back); 17 at once is more than it lists.
+    // A comparer that adds to the next Dict makes them.
+    internal static Dict<int, int, NestedSet>[] s_nested;
+
+    internal struct NestedSet : IEqualityComparer<int>
+    {
+        public bool Equals(int a, int b) => a == b;
+        public int GetHashCode(int depth)
+        {
+            if (depth + 1 < s_nested.Length)
+                s_nested[depth + 1].Set(depth + 1, 0);
+            return depth;
+        }
+    }
+
+    static void ThreadsClaimsDeep()
+    {
+        Arena.DebugChecks = true;
+        Arena arena = Arena.Create(4096, "nested");
+        s_nested = new Dict<int, int, NestedSet>[17];
+        for (int i = 0; i < s_nested.Length; i++)
+            s_nested[i] = Dict<int, int, NestedSet>.Create(arena);
+        Catch.Run(static () => s_nested[0].Set(0, 0));
+        Console.WriteLine("not caught");
+    }
+
     static int UnionNoCase()
     {
         // docs:union-no-case
@@ -458,6 +924,26 @@ public static class Program
             Right r => r.Value,
         };
         // docs:end
+    }
+
+    static int ContractRequires(int count)
+    {
+        System.Diagnostics.Contracts.Contract.Requires(count > 0, "the queue is empty");
+        return count;
+    }
+
+    // Assert and Assume carry two [Conditional]s (DEBUG, CONTRACTS_FULL): a
+    // call stays when either is defined.
+    static int ContractAssert(int count)
+    {
+        System.Diagnostics.Contracts.Contract.Assert(count > 0, "the queue is empty");
+        return count;
+    }
+
+    static int ContractAssume(int count)
+    {
+        System.Diagnostics.Contracts.Contract.Assume(count > 0, "the queue is empty");
+        return count;
     }
 
     // docs:debug-assert
@@ -502,6 +988,18 @@ public static class Program
             Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref OuterScratch state) =>
             {
                 state.Items.Add(1);
+            });
+        });
+    }
+
+    static void ScratchOuterRefs()
+    {
+        Arena.Scratch(static (scoped ScratchScope scratch) =>
+        {
+            var outer = new OuterScratch { Refs = scratch.RefList<string>() };
+            Arena.Scratch(ref outer, static (scoped ScratchScope inner, scoped ref OuterScratch state) =>
+            {
+                state.Refs.Add("kept too long");
             });
         });
     }
@@ -670,6 +1168,102 @@ public static class Program
     {
         // More than half the address space: no system has that much to give.
         unsafe { System.Runtime.InteropServices.NativeMemory.Alloc((nuint)nint.MaxValue + 1); }
+    }
+
+    // .NET throws OutOfMemoryException for these three. The array ones write
+    // to the last element: with a size that wrapped, that lands past the
+    // small block the program got.
+    static void ArrayTooLong(int length)
+    {
+        char[] chars = new char[length];
+        chars[length - 1] = 'x';
+        Console.WriteLine("got " + chars.Length.ToString() + " characters");
+    }
+
+    static void StringBuilderTooLong(int capacity)
+    {
+        var builder = new System.Text.StringBuilder(capacity);
+        builder.Append('x', 64);
+        Console.WriteLine("got a capacity of " + builder.Capacity.ToString());
+    }
+
+    // 0x20000001 longs: 0x1_0000_0008 bytes, which a 32-bit size wraps to 8.
+    // A 64-bit target can give that much, so test.sh runs this on the
+    // 32-bit ones only.
+    static void ArraySizeWraps(int length)
+    {
+        long[] numbers = new long[length];
+        numbers[length - 1] = 1;
+        Console.WriteLine("got " + numbers.Length.ToString() + " longs");
+    }
+
+    // 0x3FFFFFFC ints: 0xFFFFFFFC bytes with the header, which fit a 32-bit
+    // size, but the format scope's allocator rounds sizes up to 8 bytes,
+    // which wrapped this one to 0: it "fitted", and zeroing it cleared all
+    // memory. 32-bit targets now refuse arrays past 2 GB.
+    static void FormatScopeArray(int length)
+    {
+        unsafe
+        {
+            using var scope = Arena.OpenFormatScope(); // SAFETY: nothing made inside is kept
+            int[] numbers = new int[length];
+            numbers[length - 1] = 1;
+            Console.WriteLine("got " + numbers.Length.ToString() + " ints");
+        }
+    }
+
+    // 32769 times one string of 2^17 characters: 2^32 + 2^17 in all, which
+    // an int wraps to 2^17. Takes about 400 KB, so not on microcontrollers.
+    static void ConcatTooLong(int length)
+    {
+        string part = new string('x', length);
+        string[] parts = new string[32769];
+        for (int i = 0; i < parts.Length; i++)
+            parts[i] = part;
+        Console.WriteLine("got " + string.Concat(parts).Length.ToString() + " characters");
+    }
+
+    // A group separator after every digit of double.MaxValue's 309, 4
+    // million characters each, and 999,999,999 zeros after the point: more
+    // characters than an int counts. .NET throws ArgumentOutOfRangeException.
+    // Takes 8 MB, so not on DOS or microcontrollers.
+    static void FormatTooLong(int separator)
+    {
+        var info = new System.Globalization.NumberFormatInfo
+        {
+            NumberGroupSizes = [1],
+            NumberGroupSeparator = new string(',', separator),
+        };
+        Console.WriteLine("got " + double.MaxValue.ToString("N999999999", info).Length.ToString() + " characters");
+    }
+
+    // A month name of 2^19 characters, 4097 times ("MMMM MMMM ...": run
+    // together, MMMMMMMM is one month name): past 2^31 characters in all.
+    // .NET throws ArgumentException ("Destination is too short.").
+    // Takes about 1 MB, so not on DOS or microcontrollers.
+    static void DateTooLong(int length)
+    {
+        string name = new string('m', length);
+        var info = new System.Globalization.DateTimeFormatInfo
+        {
+            MonthNames = [name, name, name, name, name, name, name, name, name, name, name, name, ""],
+        };
+        var format = new System.Text.StringBuilder();
+        for (int i = 0; i < 4097; i++)
+            format.Append("MMMM ");
+        Console.WriteLine("got " + new DateTime(2026, 12, 2).ToString(format.ToString(), info).Length.ToString() + " characters");
+    }
+
+    // 0x40000000 UTF-16 characters are 2^31 bytes, one more than an int
+    // holds: .NET throws ArgumentOutOfRangeException. The count is known
+    // without reading them, so one character of memory is enough.
+    static void ByteCountTooLarge(int count)
+    {
+        unsafe
+        {
+            char one = 'x';
+            Console.WriteLine("counted " + System.Text.Encoding.Unicode.GetByteCount(&one, count).ToString() + " bytes");
+        }
     }
 
     // .NET throws ArgumentException.
@@ -873,6 +1467,11 @@ public static class Program
 
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static int Opaque(int value) => value;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static object Boxed(object value) => value;
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    static string NullText() => null;
 
     // int.MaxValue, 1, 0 ..., -1 at 9: only a running total overflows, which
     // Sum in vector lanes doesn't see (Queries checks that side).
@@ -890,6 +1489,7 @@ public ref struct OuterScratch
 {
     public ScratchScope Scope;
     public ScratchList<int> Items;
+    public ScratchRefList<string> Refs;
     public ScratchText Text;
     public ScratchPool<int> Pool;
     public ScratchDict<int, int> Dict;

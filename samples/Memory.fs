@@ -8,6 +8,11 @@
 open System
 open Microsoft.FSharp.NativeInterop
 
+// The DebugChecks section reads freed memory on purpose, to show what a
+// stale pointer reads. Guard pages, on in the SDK's Debug builds, would stop
+// the program there: off, before the first arena.
+Arena.GuardPages <- false
+
 let mutable failures = 0
 let check (name: string) ok =
     if not ok then
@@ -326,6 +331,70 @@ for _ in 1 .. 1000 do
 // docs:end
 check "frames" (frameTotal = 20000 && scoped.Used = usedOutside)
 check "kept past every scope" (NativePtr.read longLived = 42)
+
+// docs:copy-out
+// An immutable value makes a new version on every change and leaves the
+// old one behind, which nothing frees. Two arenas take turns: changes go
+// into the live one; when it has grown enough, the value is copied into
+// the other one, and the live one is emptied, old versions and all.
+type Board = { Cards: int list; Moves: int }
+
+let mutable live = Arena.Create(4096un, "live")
+let mutable spare = Arena.Create(4096un, "spare")
+let mutable board = { Cards = []; Moves = 0 }
+
+[<Safety "only the copy is kept past the Reset">]
+let compact () =
+    board <-
+        use _ = spare.AllocateObjectsHere()
+        live.CopyOut board
+    live.Reset()
+    let emptied = live
+    live <- spare
+    spare <- emptied
+
+[<Safety "compact copies the board out before each Reset">]
+let play (card: int) =
+    board <-
+        use _ = live.AllocateObjectsHere()
+        { Cards = card :: List.truncate 49 board.Cards
+          Moves = board.Moves + 1 }
+    if live.Used > 16384un then compact ()
+
+for i in 1 .. 20000 do
+    play (i % 7)
+// docs:end
+check "copied out" (board.Moves = 20000 && List.length board.Cards = 50)
+check "two arenas stay small" (live.Used + spare.Used < 40000un)
+
+// docs:lasting
+// A cache a module fills the first time it's needed. That first time may
+// be inside an object scope, whose arena frees what it made; Lasting()
+// makes the cache with calloc instead, for the whole program.
+let mutable units: string[] = null
+
+let unitOf (power: int) =
+    if isNull units then
+        use _ = System.Runtime.ObjectAllocator.Lasting()
+        units <- [| "B"; "KB"; "MB"; "GB" |]
+    units[power]
+// docs:end
+
+// The first use comes from inside an object scope. With DebugChecks on,
+// Reset would stop the program if the cache were in the arena.
+Arena.DebugChecks <- true
+let unitsArena = Arena.Create(4096un, "units")
+Arena.DebugChecks <- false
+
+[<Safety "only unitOf's cache outlives the scope, and Lasting() made it">]
+let firstUnit () =
+    let unit =
+        use _ = unitsArena.AllocateObjectsHere()
+        unitOf 1
+    unitsArena.Reset()
+    unit
+
+check "cache made inside a scope outlives it" (firstUnit () = "KB" && unitOf 2 = "MB")
 
 // docs:max-capacity
 // A budget: past 64 KB of blocks, allocations fail as if memory had run

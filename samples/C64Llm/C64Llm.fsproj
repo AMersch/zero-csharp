@@ -1,4 +1,4 @@
-<Project Sdk="ZeroCSharp.Sdk/0.17.0">
+<Project Sdk="ZeroCSharp.Sdk/0.21.0">
   <!-- The language model for the C64 (Program.fs), all in F#. Build:
        dotnet build -p:ZeroTarget=c64 (samples/C64Llm/README.md). -->
   <PropertyGroup>
@@ -8,10 +8,10 @@
     <DefineConstants Condition="'$(ZeroTarget)' == 'c64'">$(DefineConstants);C64</DefineConstants>
     <!-- The program and its memory share 50 KB, and this one needs little
          of the two stacks: measured over a story (filled with a pattern at
-         the start, the deepest use read at the end), 161 bytes of the
-         stack of object references and 200 of the soft stack. -->
-    <ZeroC64ShadowStack>384</ZeroC64ShadowStack>
-    <ZeroC64StackReserve>512</ZeroC64StackReserve>
+         the start, the deepest use read at the end), under 192 bytes of the
+         stack of object references and 253 of the soft stack. -->
+    <ZeroC64ShadowStack>256</ZeroC64ShadowStack>
+    <ZeroC64StackReserve>384</ZeroC64StackReserve>
     <!-- Multiplication with a 1 KB table of quarter squares, about twice as
          fast: every row's scale and attention's products multiply. -->
     <ZeroC64FastMultiply>true</ZeroC64FastMultiply>

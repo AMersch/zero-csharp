@@ -1,3 +1,6 @@
+using Internal.Runtime;
+using Internal.Runtime.CompilerHelpers;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -15,6 +18,7 @@ namespace System
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             _reference = ref MemoryMarshal.GetArrayDataReference(array);
             _length = array.Length;
         }
@@ -24,12 +28,13 @@ namespace System
             if (array == null)
             {
                 if (start != 0 || length != 0)
-                    Environment.FailFast("Span: range out of bounds");
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
-                Environment.FailFast("Span: range out of bounds");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
             _reference = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start);
             _length = length;
         }
@@ -37,7 +42,7 @@ namespace System
         public unsafe Span(void* pointer, int length)
         {
             if (length < 0)
-                Environment.FailFast("Span: negative length");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: negative length");
             _reference = ref Unsafe.As<byte, T>(ref *(byte*)pointer);
             _length = length;
         }
@@ -48,13 +53,20 @@ namespace System
             _length = length;
         }
 
+        /// <summary>A span of the one item <paramref name="reference"/> refers to, as .NET's.</summary>
+        public Span(ref T reference)
+        {
+            _reference = ref reference;
+            _length = 1;
+        }
+
         public ref T this[int index]
         {
             [Intrinsic]
             get
             {
                 if ((uint)index >= (uint)_length)
-                    Environment.FailFast("Span: index out of range");
+                    ThrowHelpers.Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
                 return ref Unsafe.Add(ref _reference, index);
             }
         }
@@ -89,14 +101,14 @@ namespace System
         public Span<T> Slice(int start)
         {
             if ((uint)start > (uint)_length)
-                Environment.FailFast("Span: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: slice out of range");
             return new Span<T>(ref Unsafe.Add(ref _reference, start), _length - start);
         }
 
         public Span<T> Slice(int start, int length)
         {
             if ((uint)start > (uint)_length || (uint)length > (uint)(_length - start))
-                Environment.FailFast("Span: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: slice out of range");
             return new Span<T>(ref Unsafe.Add(ref _reference, start), length);
         }
 
@@ -157,12 +169,12 @@ namespace System
             if (array == null)
             {
                 if (start != 0 || length != 0)
-                    Environment.FailFast("ReadOnlySpan: range out of bounds");
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: range out of bounds");
                 this = default;
                 return;
             }
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
-                Environment.FailFast("ReadOnlySpan: range out of bounds");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: range out of bounds");
             _reference = ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start);
             _length = length;
         }
@@ -170,7 +182,7 @@ namespace System
         public unsafe ReadOnlySpan(void* pointer, int length)
         {
             if (length < 0)
-                Environment.FailFast("ReadOnlySpan: negative length");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: negative length");
             _reference = ref Unsafe.As<byte, T>(ref *(byte*)pointer);
             _length = length;
         }
@@ -181,13 +193,20 @@ namespace System
             _length = length;
         }
 
+        /// <summary>A span of the one item <paramref name="reference"/> refers to, as .NET's.</summary>
+        public ReadOnlySpan(ref readonly T reference)
+        {
+            _reference = ref Unsafe.AsRef(in reference);
+            _length = 1;
+        }
+
         public ref readonly T this[int index]
         {
             [Intrinsic]
             get
             {
                 if ((uint)index >= (uint)_length)
-                    Environment.FailFast("ReadOnlySpan: index out of range");
+                    ThrowHelpers.Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
                 return ref Unsafe.Add(ref _reference, index);
             }
         }
@@ -222,14 +241,14 @@ namespace System
         public ReadOnlySpan<T> Slice(int start)
         {
             if ((uint)start > (uint)_length)
-                Environment.FailFast("ReadOnlySpan: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: slice out of range");
             return new ReadOnlySpan<T>(ref Unsafe.Add(ref _reference, start), _length - start);
         }
 
         public ReadOnlySpan<T> Slice(int start, int length)
         {
             if ((uint)start > (uint)_length || (uint)length > (uint)(_length - start))
-                Environment.FailFast("ReadOnlySpan: slice out of range");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "ReadOnlySpan: slice out of range");
             return new ReadOnlySpan<T>(ref Unsafe.Add(ref _reference, start), length);
         }
 
@@ -237,7 +256,7 @@ namespace System
         public void CopyTo(Span<T> destination)
         {
             if ((uint)_length > (uint)destination.Length)
-                Environment.FailFast("ReadOnlySpan: destination too short");
+                ThrowHelpers.Fail(RuntimeFailure.Argument, "ReadOnlySpan: destination too short");
             SpanHelpers.Memmove(
                 ref Unsafe.As<T, byte>(ref destination._reference),
                 ref Unsafe.As<T, byte>(ref _reference),
@@ -275,6 +294,57 @@ namespace System
             public bool MoveNext() => ++_index < _span.Length;
 
             public ref readonly T Current => ref _span[_index];
+        }
+    }
+
+    // A Span or Memory over an array stores into it with no check per element,
+    // so .NET's check comes first: over a string[] seen as object[], a
+    // Span<object> could store any object in the string[] (an array store
+    // checks each element, TypeCast.StelemRef; a store through a ref doesn't).
+    // T[] for a struct T is always exactly that type, and the test folds away
+    // when the program is built. ReadOnlySpan can't store: no check, as .NET.
+    internal static class ArrayTypeCheck
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static unsafe void ForWriting<T>(T[] array)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null
+                && array.m_pEEType != MethodTable.Of<T[]>())
+                ThrowHelpers.Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+        }
+
+        // A span over part of an array the collection made itself, so exactly
+        // a T[] (or null, as an empty list's): the range is checked, the type
+        // needn't be.
+        internal static Span<T> Own<T>(T[] array, int start, int length)
+        {
+            if (array == null)
+            {
+                if (start != 0 || length != 0)
+                    ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
+                return default;
+            }
+            if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentOutOfRange, "Span: range out of bounds");
+            return new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(array), start), length);
+        }
+
+        // source into destination from index, which the caller checked fits:
+        // in one go when destination is exactly a T[], else (a string[] seen
+        // as object[]) one element at a time, each cast to the destination's
+        // element type, as .NET's Array.Copy does: one that isn't throws
+        // InvalidCastException. For a struct T the test folds away.
+        internal static unsafe void CopyInto<T>(ReadOnlySpan<T> source, T[] destination, int index)
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>() && default(T) == null
+                && destination.m_pEEType != MethodTable.Of<T[]>())
+            {
+                object[] target = Unsafe.As<object[]>(destination);
+                for (int i = 0; i < source.Length; i++)
+                    TypeCast.StoreCast(target, index + i, source[i]);
+                return;
+            }
+            source.CopyTo(new Span<T>(ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(destination), index), source.Length));
         }
     }
 }

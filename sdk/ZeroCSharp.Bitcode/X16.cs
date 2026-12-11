@@ -336,8 +336,8 @@ sealed class X16Target : MosTarget
 
     /// <summary>
     /// What the runtime has to be compiled with for this program: the file functions
-    /// (and the directory's, for lib/Disk.cs) and the math functions (cx16/math.c, 5 KB) only
-    /// if the program calls them.
+    /// (and the directory's, for lib/Disk.cs), the math functions (cx16/math.c, 5 KB), and what has to be put
+    /// back when a program that used PCM sound or ISO text ends, only if the program calls them.
     /// </summary>
     static IEnumerable<string> X16Defines(IEnumerable<string> irFiles)
     {
@@ -345,6 +345,10 @@ sealed class X16Target : MosTarget
             yield return "-DCX16_FILES";
         if (irFiles.Any(f => Regex.IsMatch(Files.ReadText(f), @"@cell\.(cx16_dir_open|opendir)\b", RegexOptions.CultureInvariant)))
             yield return "-DCX16_DIR";
+        if (irFiles.Any(f => Regex.IsMatch(Files.ReadText(f), @"@cell\.cx16_pcm_(play|play_banked)\b", RegexOptions.CultureInvariant)))
+            yield return "-DCX16_PCM";
+        if (irFiles.Any(f => Regex.IsMatch(Files.ReadText(f), @"@cell\.(cx16_clear|cx16_bitmap_text|cx16_set_charset)\b", RegexOptions.CultureInvariant)))
+            yield return "-DCX16_ISO";
         if (irFiles.Any(f => Regex.IsMatch(Files.ReadText(f), @"@cell\.(exp|log|log2|log10|sin|cos|tan|pow|atan2|expf|logf|sinf|cosf|tanhf|powf|sqrt|fabs|floor|ceil|trunc|rint|sqrtf|fabsf|floorf|ceilf|truncf|rintf)\b", RegexOptions.CultureInvariant)))
             yield return "-DCX16_MATH";
     }

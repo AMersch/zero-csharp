@@ -12,6 +12,9 @@
 # simulated one (arm/wokwi.sh).
 # With --win, runs bin/win/<Sample>.exe under Wine, in a container (see
 # docker/wine). On Windows itself, run the .exe directly.
+# With --win-arm64, runs bin/win-arm64/<Sample>.exe, on Windows on arm64 only
+# (as CI's windows-arm64-native job does): arm64 Wine in Docker on Apple Silicon
+# crashes in its own startup, before any program runs.
 # With --mac, runs bin/mac/<Sample>, directly (it's a macOS program).
 # With --ios, runs bin/ios/<Sample> in the iOS simulator (ios/run.sh).
 # With --android, runs bin/android/<Sample> on an Android phone or emulator,
@@ -19,7 +22,7 @@
 # With --gpu, runs bin/gpu/<Sample>, a macOS program whose kernels run on the GPU.
 # With --uefi, runs bin/uefi/<Sample>.efi in QEMU on UEFI firmware, x64 or
 # arm64; --uefi --window shows the screen. See efi/run.sh.
-# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
+# Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi [--window]] Arena
 # Standard input reaches the program on every target (on DOS, from a file or a pipe).
 # Env:   BFLAT_ARCH (see env.sh): on macOS, runs a cross-compiled binary under emulation
 set -euo pipefail
@@ -33,6 +36,63 @@ joined=()
 if [ /dev/stdout -ef /dev/stderr ]; then
     joined=(sh -c 'exec "$@" 2>&1' sh)
 fi
+
+# $1: the symbols the build kept for the program (bin/sym/<Sample>.map,
+# bin/mac/sym/<Sample>.map, bin/win/<Sample>.map); the rest: the command. Runs it
+# with the trace a failing program prints ("at +0x13cc ...", see
+# Environment.FailFast) turned into method names by zero-bitcode name-trace,
+# which passes every other byte on at once, as it is. Joined output (test.sh's
+# 2>&1) goes through the filter as one stream, so its lines keep their order;
+# on a terminal only standard error does, so the program's output stays a
+# terminal and a prompt shows before its newline.
+#
+# The program and the filter meet at a FIFO, and run.sh waits for both: it
+# exits with the program's status only once the filter has written
+# everything. A signal for run.sh (test.sh's time limit, Ctrl-C) is passed
+# on to the program, which then ends as if it had got it itself.
+with_names() {
+    local symbols=$1 fifo program filter status interrupted
+    shift
+    if [ ! -f "$symbols" ] || [ ! -f bin/tools/zero-bitcode/zero-bitcode.dll ] ||
+        ! command -v dotnet > /dev/null || ! command -v perl > /dev/null; then
+        exec "$@"
+    fi
+    fifo=$(mktemp -u "${TMPDIR:-/tmp}/zero-run.XXXXXX")
+    mkfifo "$fifo"
+    trap 'rm -f "$fifo"' EXIT
+    # A script's background job reads /dev/null and ignores Ctrl-C (SIGINT),
+    # which bash can't undo there: the explicit redirection keeps run.sh's
+    # standard input, and perl gives the program SIGINT's default back.
+    local default_int=(perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV or die "$ARGV[0]: $!\n"')
+    # Keep copying after Ctrl-C; if the tool cannot start, pass the bytes on.
+    # Its own errors go nowhere: an old tool left in bin/ by another branch
+    # prints its usage, which would land in front of the program's output.
+    local ignore_int=(perl -e '$SIG{INT} = "IGNORE"; exec @ARGV or die "$ARGV[0]: $!\n"')
+    if [ ${#joined[@]} -gt 0 ] && [ ! -t 1 ]; then
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" 2> /dev/null || "${ignore_int[@]}" cat; } < "$fifo" &
+        filter=$!
+        "${default_int[@]}" "$@" < /dev/stdin > "$fifo" 2>&1 &
+    else
+        { "${ignore_int[@]}" dotnet bin/tools/zero-bitcode/zero-bitcode.dll name-trace "$symbols" 2> /dev/null || "${ignore_int[@]}" cat; } < "$fifo" >&2 &
+        filter=$!
+        "${default_int[@]}" "$@" < /dev/stdin 2> "$fifo" &
+    fi
+    program=$!
+    trap 'interrupted=1; kill -ALRM "$program" 2> /dev/null || true' ALRM
+    trap 'interrupted=1; kill -TERM "$program" 2> /dev/null || true' TERM
+    trap 'interrupted=1; kill -INT "$program" 2> /dev/null || true' INT
+    # wait's own standard error: where bash would note a program that ended
+    # by a signal ("Abort trap: 6"), which the program's caller didn't see
+    # when run.sh ran it with exec.
+    while :; do
+        status=0
+        interrupted=0
+        wait "$program" 2> /dev/null || status=$?
+        [ "$interrupted" = 1 ] || break
+    done
+    wait "$filter" || true
+    exit "$status"
+}
 
 if [ "${1:-}" = --dos ]; then
     shift
@@ -83,17 +143,17 @@ if [ "${1:-}" = --mac ]; then
     fi
     name=$1
     shift
-    exec "./bin/mac/$name" "$@"
+    with_names "bin/mac/sym/$name.map" "./bin/mac/$name" "$@"
 fi
 
 if [ "${1:-}" = --ios ]; then
     shift
-    exec ios/run.sh "$@"
+    with_names "bin/ios/sym/${1:-}.map" ios/run.sh "$@"
 fi
 
 if [ "${1:-}" = --android ]; then
     shift
-    exec android/run.sh "$@"
+    with_names "bin/android/sym/${1:-}.map" android/run.sh "$@"
 fi
 
 if [ "${1:-}" = --gpu ]; then
@@ -105,6 +165,23 @@ if [ "${1:-}" = --gpu ]; then
     name=$1
     shift
     exec "./bin/gpu/$name" "$@"
+fi
+
+if [ "${1:-}" = --win-arm64 ]; then
+    shift
+    if [ $# -lt 1 ]; then
+        echo "Usage: ./run.sh --win-arm64 <Sample> [args...]" >&2
+        exit 1
+    fi
+    if ! is_windows_arm64; then
+        echo "Error: Windows arm64 programs run only on Windows on arm64 here (CI's windows-arm64-native job); this is $(windows_arch_seen)." >&2
+        exit 1
+    fi
+    name=$1
+    shift
+    # Git Bash turns arguments that start with "/" into Windows paths when it
+    # starts a Windows program; the program gets them as given.
+    MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' exec "./bin/win-arm64/$name.exe" "$@"
 fi
 
 if [ "${1:-}" = --win ]; then
@@ -120,7 +197,7 @@ if [ "${1:-}" = --win ]; then
     # container's bytes in its locale; without a UTF-8 one, "é" becomes "?".
     # --init: as PID 1, wine64 would ignore the signal test.sh's time limit
     # sends (docker passes it on), and a hung program would run on.
-    exec docker run --rm -i --init --platform linux/amd64 -e LANG=C.UTF-8 -v "$PWD:/w" -w /w "$WIN_IMAGE" ${joined[@]+"${joined[@]}"} wine64 "bin/win/$name.exe" "$@"
+    with_names "bin/win/$name.map" docker run --rm -i --init --platform linux/amd64 -e LANG=C.UTF-8 -v "$PWD:/w" -w /w "$WIN_IMAGE" ${joined[@]+"${joined[@]}"} wine64 "bin/win/$name.exe" "$@"
 fi
 
 wasm=0
@@ -129,7 +206,7 @@ if [ "${1:-}" = --wasm ]; then
     shift
 fi
 if [ $# -lt 1 ]; then
-    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
+    echo "Usage: ./run.sh [--wasm | --dos [--window] | --c64 [--window] | --cx16 [--window [--capture]] | --pico2 | --r4 | --win | --win-arm64 | --mac | --ios | --android | --gpu | --uefi [--window]] <Sample> [args...]" >&2
     exit 1
 fi
 name=$1
@@ -138,8 +215,10 @@ shift
 if [ "$wasm" = 1 ]; then
     # --dir=.: the module may use files in the current directory, and only there.
     command=("$WASMTIME" run --dir=. "bin/wasm/$name.wasm" "$@")
+    symbols=none
 else
     command=("./bin/$name" "$@")
+    symbols=bin/sym/$name.map
 fi
 
 if [ "$(uname -s)" = Darwin ]; then
@@ -153,9 +232,9 @@ if [ "$(uname -s)" = Darwin ]; then
             x64)   platform=linux/amd64 ;;
             arm64) platform=linux/arm64 ;;
         esac
-        exec docker run --rm -i --init --platform "$platform" -v "$PWD:/w" -w /w ubuntu:22.04 ${joined[@]+"${joined[@]}"} "${command[@]}"
+        with_names "$symbols" docker run --rm -i --init --platform "$platform" -v "$PWD:/w" -w /w ubuntu:22.04 ${joined[@]+"${joined[@]}"} "${command[@]}"
     fi
     ensure_image
-    exec docker run --rm -i --init --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w "$IMAGE" ${joined[@]+"${joined[@]}"} "${command[@]}"
+    with_names "$symbols" docker run --rm -i --init --platform "$DOCKER_PLATFORM" -v "$PWD:/w" -w /w "$IMAGE" ${joined[@]+"${joined[@]}"} "${command[@]}"
 fi
-exec "${command[@]}"
+with_names "$symbols" "${command[@]}"

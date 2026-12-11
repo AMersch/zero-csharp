@@ -57,17 +57,82 @@ namespace System.Runtime
         [DllImport("*"), SuppressGCTransition]
         internal static extern int ZeroSystem();
 
+#if !WASM
+        // For Environment.FailFast's trace: the return addresses of the calls
+        // this thread is in, innermost first, and the bounds of this program
+        // (or library) in memory. native/*.S, win/runtime.c, android/runtime.c
+        // (and efi/runtime.c, which finds none) define them. The one-thread
+        // targets (-d WASM) have none: the C64's runtime prints its own.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int ZeroBacktrace(void** frames, int max);
+
+        // The same for the leak report (System.Runtime.LeakReport), which
+        // walks on every allocation it lists: frame records where every
+        // function keeps one (arm64), else the same walk as ZeroBacktrace.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int ZeroFrameWalk(void** frames, int max);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern byte* ZeroImageStart();
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern byte* ZeroImageEnd();
+
+        // For the same trace, written to the file ZERO_TRACE_FILE names too
+        // (the SDK's dotnet run names its methods from there). Windows' fopen
+        // is win/runtime.c's (UTF-8 paths, /wrap:fopen), UEFI's efi/machine.c's.
+        // Each line starts with getpid's number: a program this one starts
+        // inherits ZERO_TRACE_FILE, and its trace is named from another map.
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern void* fopen(byte* path, byte* mode);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern nuint fwrite(void* buffer, nuint size, nuint count, void* file);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int fclose(void* file);
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int getpid();
+#endif
+
         // Gives the processor to another thread: a thread waiting for another
         // one's static constructor (ClassConstructorRunner) calls it between
         // checks. Windows and DOS get it from their runtime.c.
         [DllImport("*"), SuppressGCTransition]
         internal static extern int sched_yield();
 
+#if WASM && INTERRUPTS
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int zero_core_number();
+
+        [DllImport("*"), SuppressGCTransition]
+        internal static extern int zero_in_interrupt();
+#endif
+
         // Thread-local storage, for ObjectAllocator. pthread_key_t is an int
         // on Linux and a long on macOS: nuint holds either. Windows, DOS and
-        // WebAssembly get these from their runtime.c or C library.
+        // WebAssembly get these from their runtime.c or C library. The keys
+        // made are remembered, for a native library to delete when it
+        // unloads (ThreadKeys).
+        internal static int pthread_key_create(nuint* key, void* destructor)
+        {
+            int result = KeyCreate(key, destructor);
+#if !WASM
+            if (result == 0)
+                ThreadKeys.Add(*key, destructor);
+#endif
+            return result;
+        }
+
+        [DllImport("*", EntryPoint = "pthread_key_create"), SuppressGCTransition]
+        private static extern int KeyCreate(nuint* key, void* destructor);
+
+#if !WASM
+        // UEFI gets it from its runtime.c.
         [DllImport("*"), SuppressGCTransition]
-        internal static extern int pthread_key_create(nuint* key, void* destructor);
+        internal static extern int pthread_key_delete(nuint key);
+#endif
 
         [DllImport("*"), SuppressGCTransition]
         internal static extern void* pthread_getspecific(nuint key);

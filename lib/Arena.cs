@@ -18,8 +18,10 @@
 //   block of its own and leaves that sequence alone.
 // - Every allocation picks its alignment (any power of two, default 16).
 // - Allocations fail by returning null; arena state is untouched on failure.
-//   An arena created with stopOnOutOfMemory: true ends the program instead
-//   when memory runs out, so nothing has to check for that.
+//   An arena created with throwOnOutOfMemory: true throws an
+//   OutOfMemoryException instead when memory runs out, so nothing has to
+//   check for that: it comes back to a Catch.Run, or with none, ends the
+//   program with a message.
 // - Create(maxCapacity: n) caps the arena at n bytes of blocks: past that,
 //   allocations fail as if memory had run out, even where malloc never
 //   says no (Linux and macOS promise memory they don't have). For input you
@@ -59,6 +61,7 @@
 using System;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 // F#'s arena { } builder (fsharp/control/Arena.fs) uses OpenedObjects.
 [assembly: InternalsVisibleTo("FSharp.Control")]
@@ -90,10 +93,11 @@ public partial struct Arena
         public int BlockCount;
         public uint Generation;    // bumped by Reset, to catch marks from before it
         public bool Poison;        // DebugChecks was on when the arena was created
-        public bool StopOnOutOfMemory;
+        public bool ThrowOnOutOfMemory;
         public bool InBuffer;      // from FromBuffer: the caller owns the memory
         public bool Guard;         // GuardPages was on when the arena was created
         public bool Overruns;      // and GuardOverruns: an allocation per block, a guard page after each
+        public bool Watched;       // on the leak report's list: Restore and Reset tell its growth watch
         public nuint Used;         // bytes handed out, padding excluded
         public nuint Capacity;     // sum of all block sizes
         public nuint PeakUsed;     // the highest Used and Capacity so far;
@@ -151,7 +155,10 @@ public partial struct Arena
     State* _state;
 
     /// <summary>
-    /// Debugging aid, off by default. While on:
+    /// Debugging aid, off by default, except in the SDK's Debug builds for
+    /// Linux, macOS, Windows, the iOS simulator, Android and .NET
+    /// (ZeroDebugChecks in a project), where it is on from the first arena
+    /// unless the program sets it first. While on:
     /// - Arenas created from then on fill memory with 0xDD bytes when it is freed
     ///   (Restore, Reset, Destroy) and when a block is first obtained. A stale
     ///   pointer then reads 0xDDDDDDDD instead of plausible old data, and so does
@@ -162,7 +169,7 @@ public partial struct Arena
     ///   grew after a Save() (into a new buffer or in place) and was used after
     ///   the Restore().
     /// - For an arena an object scope has used, Reset, Restore and Destroy
-    ///   first check that no static field points into what they free, and
+    ///   first check that no static field or zerocore thread culture points into what they free, and
     ///   that no async work made in it is still queued: an async method
     ///   waiting to resume, a Task.Delay still pending.
     /// - On targets with threads (Linux, macOS, Windows, Android, iOS), an
@@ -176,7 +183,105 @@ public partial struct Arena
     /// a stale pointer into it looks valid. And it costs time: a fill on every
     /// free, a check on every collection operation.
     /// </summary>
-    public static bool DebugChecks;
+    public static bool DebugChecks
+    {
+        get => s_debugChecks;
+        set
+        {
+            if (GuardsFromBuild)
+                BuildGuards.Chose(BuildGuards.Checks);
+            s_debugChecks = value;
+        }
+    }
+
+    static bool s_debugChecks;
+
+    // The build's switches, Zero.DebugChecks and Zero.GuardPages: the SDK's
+    // ZeroDebugChecks and ZeroGuardPages properties (both on in Debug builds
+    // for Linux, macOS, Windows and the iOS simulator; DebugChecks alone for
+    // Android, .NET and native libraries), or ZERO_GUARDS=1 for build.sh
+    // (both). With one, DebugChecks or GuardPages is on from the program's
+    // first arena, unless the program set it before. In zero mode ILC puts
+    // the switch's value in place of the property: without it the test is a
+    // constant false, and nothing below is linked. On .NET no ILC runs: the
+    // SDK puts the switch in the program's runtimeconfig.json, which
+    // AppContext reads (GuardPages stays off there, see its setter).
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.DebugChecks")]
+    internal static bool DebugChecksFromBuild =>
+#if ZERO_DOTNET
+        DotnetDebugChecks.s_on;
+#else
+        false;
+#endif
+
+    [System.Diagnostics.CodeAnalysis.FeatureSwitchDefinition("Zero.GuardPages")]
+    internal static bool GuardPagesFromBuild => false;
+
+    // Whether either switch is on.
+    internal static bool GuardsFromBuild => DebugChecksFromBuild || GuardPagesFromBuild;
+
+#if ZERO_DOTNET
+    static class DotnetDebugChecks
+    {
+        internal static readonly bool s_on = AppContext.TryGetSwitch("Zero.DebugChecks", out bool on) && on;
+    }
+#endif
+
+    // The switch's state. In a class of its own: a static of Arena would be
+    // laid out in every program that uses Arena (on the C64, in front of the
+    // heap); these are only in programs built with the switch.
+    static class BuildGuards
+    {
+        internal const int Checks = 1, Pages = 2;
+        // Which of DebugChecks and GuardPages the program set itself: those
+        // keep the program's value.
+        internal static int s_chosen;
+        // 0: not applied yet, 1: a thread is applying it, 2: applied.
+        internal static int s_state;
+
+        internal static void Chose(int which)
+        {
+            int chosen;
+            do chosen = Volatile.Read(ref s_chosen);
+            while (Interlocked.CompareExchange(ref s_chosen, chosen | which, chosen) != chosen);
+        }
+    }
+
+    // Before the program's first arena (Create and FromBuffer call it):
+    // DebugChecks and GuardPages on as the build's switches say, those the
+    // program hasn't set. Once; a
+    // thread that gets here while another applies it waits, so no arena is
+    // made before both are on.
+    static void ApplyBuildGuards()
+    {
+        if (Volatile.Read(ref BuildGuards.s_state) == 2)
+            return;
+        if (Interlocked.CompareExchange(ref BuildGuards.s_state, 1, 0) == 0)
+        {
+            int chosen = Volatile.Read(ref BuildGuards.s_chosen);
+            if (DebugChecksFromBuild && (chosen & BuildGuards.Checks) == 0)
+                s_debugChecks = true;
+            if (GuardPagesFromBuild && (chosen & BuildGuards.Pages) == 0)
+                SetGuardPages(true);
+            Volatile.Write(ref BuildGuards.s_state, 2);
+        }
+        while (Volatile.Read(ref BuildGuards.s_state) != 2)
+        {
+            // another thread is applying it: mmap, sigaction
+#if ZERO_DOTNET
+            Thread.Yield();
+#else
+            sched_yield();
+#endif
+        }
+    }
+
+#if !ZERO_DOTNET
+    // Every target's runtime has it (zerocore's static constructors wait
+    // with it too).
+    [DllImport("*"), SuppressGCTransition]
+    static safe extern int sched_yield();
+#endif
 
     const byte PoisonByte = 0xDD;
 
@@ -186,7 +291,11 @@ public partial struct Arena
     // Guard pages (ArenaGuard.cs). The GuardPages setter fills these in, so a
     // program that never turns them on links none of that file's code:
     // - s_guardMap returns that many bytes of new, zeroed pages (the size is
-    //   a multiple of s_guardPage), or null;
+    //   a multiple of s_guardPage), or null. Set once and never cleared:
+    //   arenas made with guard pages keep using it after they're turned off;
+    // - GuardSetUp.s_new (ArenaGuard.cs): whether new arenas get guard pages
+    //   (GuardPages). Written last and read with Volatile, so a thread that
+    //   sees it set sees the rest set up too;
     // - s_guardRetire takes the pages in [from, to) away for good: any later
     //   access stops the program, and the addresses are never handed out
     //   again. `what` says who freed them (the Freed* constants).
@@ -245,16 +354,21 @@ public partial struct Arena
     static unsafe extern void free(void* ptr);
 
     [DllImport("libc")]
+    static unsafe extern void* calloc(nuint count, nuint size);
+
+    [DllImport("libc")]
     static unsafe extern void* memset(void* destination, int value, nuint count);
 
     /// <summary>
     /// Returns a new arena with one block, or a not-created arena if malloc fails.
     /// <paramref name="name"/> is for Dump() and failure messages; the arena keeps
     /// the reference, so pass a string that outlives it, such as a literal.
-    /// With <paramref name="stopOnOutOfMemory"/>, running out of memory ends the
-    /// program with a message, here and in every later allocation, instead of
-    /// returning null (and instead of ArenaList.Add and the like returning false).
-    /// Use it wherever the program couldn't carry on anyway. Requests that are
+    /// With <paramref name="throwOnOutOfMemory"/>, running out of memory throws
+    /// an OutOfMemoryException, here and in every later allocation, instead of
+    /// returning null (and instead of ArenaList.Add and the like returning false):
+    /// it comes back to a Catch.Run if one is waiting, and otherwise ends the
+    /// program with a message. With <paramref name="maxCapacity"/>, that makes
+    /// a budget a Catch.Run can recover from: Reset the arena after it. Requests that are
     /// wrong in themselves (a bad alignment, a negative count) still return null.
     /// A nonzero <paramref name="maxCapacity"/> caps Capacity, the bytes of all
     /// blocks together (not counting a 32-byte header per block): an allocation
@@ -262,9 +376,14 @@ public partial struct Arena
     /// fit under the cap, so it fails only when the request itself doesn't fit
     /// in what is left. A first block bigger than the cap is cut down to it.
     /// </summary>
-    public static Arena Create(nuint blockSize = 4096, string name = null, bool stopOnOutOfMemory = false,
+    // Not inlined: the leak report counts it as the one frame between the
+    // program and its Add.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Arena Create(nuint blockSize = 4096, string name = null, bool throwOnOutOfMemory = false,
         nuint maxCapacity = 0)
     {
+        if (GuardsFromBuild)
+            ApplyBuildGuards();
 #if ZERO_GUARD_OVERRUNS
         // Built with ZERO_GUARD_OVERRUNS=1 (build.sh): on before the first arena.
         GuardOverruns = true;
@@ -278,14 +397,18 @@ public partial struct Arena
         State* state;
         unsafe
         {
-            // SAFETY: s_guardMap, when set, is ArenaGuard.cs's MapPages.
-            guard = sizeof(nuint) == 8 && s_guardMap != null;
+            // SAFETY: s_guardMap is ArenaGuard.cs's MapPages once
+            // GuardSetUp.s_new is set.
+            guard = sizeof(nuint) == 8 && Volatile.Read(ref GuardSetUp.s_new) != 0;
             state = guard ? (State*)s_guardMap(GuardPageUp((nuint)sizeof(State))) : (State*)malloc((nuint)sizeof(State));
         }
         if (state == null)
         {
-            if (stopOnOutOfMemory)
+            if (throwOnOutOfMemory)
+            {
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 Environment.FailFast("Arena.Create: out of memory");
+            }
             return default;
         }
 
@@ -309,18 +432,73 @@ public partial struct Arena
 #else
             state->Name = Unsafe.As<string, nint>(ref name);
 #endif
-            state->StopOnOutOfMemory = stopOnOutOfMemory;
+            state->ThrowOnOutOfMemory = throwOnOutOfMemory;
 
             // With GuardOverruns every allocation gets a block of its own: the
             // first block is empty, so it takes nothing from maxCapacity.
             if (AddBlock(state, Overruns(state) ? 0 : state->InitialSize) == null)
             {
-                OutOfMemory(state);
-                FreeState(state);
+                CreateFailed(state);
                 return default;
             }
         }
+#if !ZERO_DOTNET
+        // Listed until Destroy, for the report of what Main left behind.
+        if (System.Runtime.LeakReport.Enabled)
+        {
+            unsafe { System.Runtime.LeakReport.Add(state, System.Runtime.LeakReport.Arena, 0, name, 1); } // SAFETY: only keeps the address
+            unsafe { state->Watched = true; } // SAFETY: Create's own state, live
+        }
+#endif
         return new Arena { _state = state };
+    }
+
+    // Lib's own memory, kept for good on purpose (each thread's scratch
+    // arena and format buffer, pools of blocks reused, never freed): off
+    // the leak report's list (zerocore's LeakReport), as it isn't the
+    // program's to free.
+    internal static unsafe void KeptForGood(void* memory)
+    {
+#if !ZERO_DOTNET
+        if (System.Runtime.LeakReport.Enabled)
+            unsafe { System.Runtime.LeakReport.Remove(memory); } // SAFETY: only forgets the address
+#endif
+    }
+
+    // The same for one of lib's arenas, which its Restores and Resets then
+    // don't report to the growth watch either.
+    internal static void KeptForGood(Arena arena)
+    {
+#if !ZERO_DOTNET
+        if (System.Runtime.LeakReport.Enabled && arena._state != null)
+        {
+            unsafe { arena._state->Watched = false; } // SAFETY: a live arena's state
+            unsafe { KeptForGood((void*)arena._state); } // SAFETY: only forgets the address
+        }
+#endif
+    }
+
+    // Create's first block failed: frees the state first, as with
+    // throwOnOutOfMemory the throw goes to a waiting Catch.Run and nothing
+    // would free it after. Out of line: kept out of Create's own code,
+    // where it once cost CreateOwnScratch 400 bytes on the C64.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static unsafe void CreateFailed(State* state)
+    {
+        bool throws;
+        string named;
+        unsafe
+        {
+            // SAFETY: Create's live state, freed here and not used after.
+            throws = state->ThrowOnOutOfMemory;
+            named = NameOf(state);
+            FreeState(state);
+        }
+        if (throws)
+        {
+            System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
+            FailNamed(named, "Arena: out of memory");
+        }
     }
 
     /// <summary>
@@ -331,7 +509,7 @@ public partial struct Arena
     /// on 64-bit targets), and Capacity says what is left for allocations. It
     /// can't grow: an allocation
     /// that doesn't fit in what is left fails, as out of memory does (null, or
-    /// the end of the program with <paramref name="stopOnOutOfMemory"/>).
+    /// an OutOfMemoryException with <paramref name="throwOnOutOfMemory"/>).
     /// Reset, Restore and Save work as usual; Destroy just ends the handle.
     /// Returns a not-created arena if the buffer is too small for the
     /// bookkeeping.
@@ -342,15 +520,22 @@ public partial struct Arena
     /// allocated from it. For stackalloc, that means the arena must not be used
     /// after the method that allocated the buffer returns.
     /// </safety>
-    public static unsafe Arena FromBuffer(void* memory, nuint size, string name = null, bool stopOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(void* memory, nuint size, string name = null, bool throwOnOutOfMemory = false)
     {
+        if (GuardsFromBuild)
+            ApplyBuildGuards();
         byte* start = (byte*)memory;
         byte* aligned = AlignUp(start, DefaultAlign);
         nuint header = (nuint)(aligned - start) + StateSize + (nuint)sizeof(Block);
         if (memory == null || aligned < start || size <= header)
         {
-            if (stopOnOutOfMemory)
+            if (throwOnOutOfMemory)
+            {
+                // Too little memory for the arena, as an allocation it can't
+                // hold: into a waiting Catch.Run too.
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 Environment.FailFast("Arena.FromBuffer: the buffer is too small for the arena's bookkeeping");
+            }
             return default;
         }
 
@@ -372,7 +557,7 @@ public partial struct Arena
 #else
             state->Name = Unsafe.As<string, nint>(ref name);
 #endif
-            state->StopOnOutOfMemory = stopOnOutOfMemory;
+            state->ThrowOnOutOfMemory = throwOnOutOfMemory;
 
             block->Next = null;
             block->Start = (byte*)block + sizeof(Block);
@@ -393,13 +578,23 @@ public partial struct Arena
 #if ZERO_DOTNET
     /// <summary>FromBuffer over an array, which real .NET's GC would move: pinned until Destroy.</summary>
     /// <safety>As for FromBuffer(void*, nuint), and the arena must be destroyed to let the array go.</safety>
-    public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool stopOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(byte[] buffer, string name = null, bool throwOnOutOfMemory = false)
     {
         if (buffer == null)
             return default;
         GCHandle pin = GCHandle.Alloc(buffer, GCHandleType.Pinned);
         Arena arena;
-        unsafe { arena = FromBuffer((void*)pin.AddrOfPinnedObject(), (nuint)buffer.Length, name, stopOnOutOfMemory); } // SAFETY: pinned for as long as the arena lives
+        try
+        {
+            unsafe { arena = FromBuffer((void*)pin.AddrOfPinnedObject(), (nuint)buffer.Length, name, throwOnOutOfMemory); } // SAFETY: pinned for as long as the arena lives
+        }
+        catch
+        {
+            // A buffer too small throws with throwOnOutOfMemory: the pin
+            // would keep the array for good.
+            unsafe { pin.Free(); } // SAFETY: made above, and nothing kept it
+            throw;
+        }
         if (arena._state == null)
             unsafe { pin.Free(); } // SAFETY: made above, and nothing kept it
         else
@@ -418,7 +613,7 @@ public partial struct Arena
     /// plain array is not: the GC moves the array and the arena keeps writing
     /// where it was.
     /// </safety>
-    public static unsafe Arena FromBuffer(Span<byte> buffer, string name = null, bool stopOnOutOfMemory = false)
+    public static unsafe Arena FromBuffer(Span<byte> buffer, string name = null, bool throwOnOutOfMemory = false)
     {
         unsafe
         {
@@ -426,7 +621,7 @@ public partial struct Arena
             // memory in zero mode, so the pointer stays valid after `fixed`,
             // for as long as the caller promised the memory lives.
             fixed (byte* p = buffer)
-                return FromBuffer(p, (nuint)buffer.Length, name, stopOnOutOfMemory);
+                return FromBuffer(p, (nuint)buffer.Length, name, throwOnOutOfMemory);
         }
     }
 
@@ -723,6 +918,8 @@ public partial struct Arena
         return false;
     }
 
+    const string BufferFreed = "Arena.DebugChecks: collection's buffer was freed (it grew after Save() and was used after Restore(), or its arena was reset)";
+
     /// <summary>
     /// For collections: under DebugChecks, ends the program if any of the
     /// <paramref name="size"/> bytes of <paramref name="buffer"/>, which the
@@ -738,7 +935,7 @@ public partial struct Arena
         if (arena._state != null && !arena.IsLive(buffer, size))
         {
             // SAFETY: the state is live; see the note above BlockCount.
-            unsafe { Fail(arena._state, "Arena.DebugChecks: collection's buffer was freed (it grew after Save() and was used after Restore(), or its arena was reset)"); }
+            unsafe { Fail(arena._state, BufferFreed); }
         }
     }
 
@@ -859,6 +1056,11 @@ public partial struct Arena
             state->Used = mark.Used;
             state->LastNormal = mark.LastNormal;
             state->PrevNormal = mark.PrevNormal;
+#if !ZERO_DOTNET
+            // Tells the growth watch the level this arena went back to.
+            if (System.Runtime.LeakReport.Enabled && state->Watched)
+                System.Runtime.LeakReport.Restored(state, state->Used);
+#endif
         }
     }
 
@@ -929,10 +1131,22 @@ public partial struct Arena
     /// see that. Declare what a lambda inside the scope captures inside the
     /// scope too, or in a method called from it.
     /// </safety>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public unsafe ObjectScope AllocateObjectsHere()
     {
         if (_state == null)
             Environment.FailFast("Arena.AllocateObjectsHere: the arena was not created");
+        // SAFETY: as AllocateObjectsHere's caller promised.
+        unsafe { return StartObjects(3); }
+    }
+
+    // AllocateObjectsHere's work. frames: the library's calls between the
+    // program and the leak report's Add (here: ScopeRecords.Take, this,
+    // AllocateObjectsHere), none of them inlined, so the report's place for
+    // the scope is where the program opened it; 0: not listed.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    unsafe ObjectScope StartObjects(int frames)
+    {
         ObjectScope scope = default;
         scope.State = _state;
         scope.Open = true;
@@ -941,6 +1155,8 @@ public partial struct Arena
             // SAFETY: ObjectAllocator only stores the pointers; AllocateObject
             // is given this arena's live state, which the caller keeps alive.
             _state->BeforeFree = &CheckObjectsBeforeFree;
+            scope.Record = ScopeRecords.Take(frames);
+            scope.Generation = scope.Record->Generation;
             System.Runtime.ObjectAllocator.Get(out scope.PreviousAllocate, out scope.PreviousContext);
             System.Runtime.ObjectAllocator.Set(&AllocateObject, _state);
         }
@@ -974,14 +1190,24 @@ public partial struct Arena
     /// async method that awaits, Task.Delay, Task.Run) must be awaited before
     /// the block ends: the library keeps it on a queue until it runs.
     /// </safety>
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public unsafe ObjectScope OpenObjectScope()
+    {
+        // SAFETY: as OpenObjectScope's caller promised.
+        unsafe { return OpenObjects(4); }
+    }
+
+    // OpenObjectScope's work; frames as for StartObjects (here: Take,
+    // StartObjects, this, OpenObjectScope).
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    unsafe ObjectScope OpenObjects(int frames)
     {
         if (_state == null)
             Environment.FailFast("Arena.OpenObjectScope: the arena was not created");
         Mark mark = Save();
         ObjectScope scope;
         // SAFETY: as in AllocateObjectsHere.
-        unsafe { scope = AllocateObjectsHere(); }
+        unsafe { scope = StartObjects(frames); }
         scope.Mark = mark;
         scope.FreeOnDispose = true;
         return scope;
@@ -999,20 +1225,26 @@ public partial struct Arena
         internal void* PreviousContext;
         internal void* State;
         internal Mark Mark;
+        internal ScopeRecord* Record; // as ObjectScope's
+        internal uint Generation;
     }
 
     internal OpenedObjects OpenObjectsForBuilder()
     {
         ObjectScope scope;
         // SAFETY: the builder's Run closes it (ObjectsOpenedForBuilder), and
-        // lets out only values that hold nothing from the arena.
-        unsafe { scope = OpenObjectScope(); }
+        // lets out only values that hold nothing from the arena. Not listed
+        // for the leak report (0): the builder closes it, and the program's
+        // frame is past the builder's, at no fixed depth.
+        unsafe { scope = OpenObjects(0); }
         return new OpenedObjects
         {
             PreviousAllocate = scope.PreviousAllocate,
             PreviousContext = scope.PreviousContext,
             State = scope.State,
             Mark = scope.Mark,
+            Record = scope.Record,
+            Generation = scope.Generation,
         };
     }
 
@@ -1035,6 +1267,8 @@ public partial struct Arena
         scope.PreviousContext = opened.PreviousContext;
         scope.State = opened.State;
         scope.Mark = opened.Mark;
+        scope.Record = opened.Record;
+        scope.Generation = opened.Generation;
         scope.FreeOnDispose = true;
         scope.Open = true;
         return scope;
@@ -1081,6 +1315,136 @@ public partial struct Arena
     {
         // SAFETY: the allocator in effect before the scope.
         unsafe { System.Runtime.ObjectAllocator.Set(opened.PreviousAllocate, opened.PreviousContext); }
+        ScopeRecords.Close(opened.Record, opened.Generation);
+    }
+
+    // What says whether an object scope is still open, whichever copy of it
+    // asks (`using (objects)` disposes a copy, and a scope may be closed
+    // through one and disposed again through another). A record per open
+    // scope, from calloc and never freed, only reused: each time it's given
+    // back its Generation changes, so a copy of a scope closed already finds
+    // it changed, even after a newer scope took the record. Open scopes need
+    // not close in the order they opened: fibers each have their own.
+    //
+    // A scope opened inside a Catch.Run is on that Catch.Run's list, as an
+    // open file is (Catch.cs): a throw that jumps past its Dispose gives the
+    // record back there, so a loop of failing requests doesn't lose one per
+    // throw.
+    internal struct ScopeRecord
+    {
+        internal ScopeRecord* Next;  // on the free list
+        internal Catch.Ticket Ticket; // its place on a Catch.Run's list, if any
+        internal uint Generation;
+    }
+
+    // In a class of its own, so programs without object scopes don't lay out
+    // the list (on the C64 statics sit in front of the heap).
+    internal static class ScopeRecords
+    {
+        // The records not in use, every thread's: a list changed only by
+        // atomic swaps, so a thread (or an interrupt handler) never waits
+        // for another. Taking empties it and puts back the rest, so no record
+        // can be taken twice.
+        static nint s_free;
+
+        [System.Runtime.InteropServices.DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
+
+        // frames: for the leak report, as StartObjects's.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        internal static ScopeRecord* Take(int frames)
+        {
+            unsafe
+            {
+                // SAFETY: records are never freed; a list taken with Exchange
+                // is this thread's alone until it's put back.
+                ScopeRecord* record = (ScopeRecord*)System.Threading.Interlocked.Exchange(ref s_free, 0);
+                if (record != null)
+                {
+                    ScopeRecord* rest = record->Next;
+                    if (rest != null)
+                    {
+                        ScopeRecord* last = rest;
+                        while (last->Next != null)
+                            last = last->Next;
+                        Push(rest, last);
+                    }
+                }
+                else
+                {
+                    // Bookkeeping, as Catch.Run's records are: straight from
+                    // the C library, not counted as objects.
+                    record = (ScopeRecord*)calloc(1, (nuint)sizeof(ScopeRecord));
+                    if (record == null)
+                        Environment.FailFast("Arena.AllocateObjectsHere: out of memory");
+                }
+                record->Next = null;
+                record->Ticket = Catch.Opened((nint)record, &Abandoned);
+#if !ZERO_DOTNET
+                if (System.Runtime.LeakReport.Enabled && frames > 0)
+                    System.Runtime.LeakReport.Add(record, System.Runtime.LeakReport.Scope, 0, null, frames);
+#endif
+                return record;
+            }
+        }
+
+        static void Push(ScopeRecord* first, ScopeRecord* last)
+        {
+            unsafe
+            {
+                // SAFETY: [first, last] is a chain no one else holds.
+                nint head;
+                do
+                {
+                    head = System.Threading.Volatile.Read(ref s_free);
+                    last->Next = (ScopeRecord*)head;
+                }
+                while (System.Threading.Interlocked.CompareExchange(ref s_free, (nint)first, head) != head);
+            }
+        }
+
+        // Whether the scope whose record and generation these are is open.
+        internal static bool IsOpen(ScopeRecord* record, uint generation)
+        {
+            unsafe { return record != null && record->Generation == generation; } // SAFETY: never freed
+        }
+
+        // Closes the scope whose record and generation these are, if it is
+        // still open: true then, false if it was closed already.
+        internal static bool Close(ScopeRecord* record, uint generation)
+        {
+            if (!IsOpen(record, generation))
+                return false;
+            unsafe
+            {
+                // SAFETY: as in Take. Off its Catch.Run's list first, so no
+                // throw gives it back too.
+                Catch.Closing(record->Ticket);
+                record->Generation = generation + 1;
+#if !ZERO_DOTNET
+                if (System.Runtime.LeakReport.Enabled)
+                    System.Runtime.LeakReport.Remove(record);
+#endif
+                Push(record, record);
+                return true;
+            }
+        }
+
+        // A Catch.Run's, for a scope a throw jumped out of: Catch.Run has
+        // put back the allocator from before it.
+        static void Abandoned(nint value)
+        {
+            unsafe
+            {
+                // SAFETY: value is a record Take listed, still open.
+                ScopeRecord* record = (ScopeRecord*)value;
+                record->Generation++;
+#if !ZERO_DOTNET
+                if (System.Runtime.LeakReport.Enabled)
+                    System.Runtime.LeakReport.Remove(record);
+#endif
+                Push(record, record);
+            }
+        }
     }
 
     // The object allocator in effect, as a value F#'s async code keeps across
@@ -1138,7 +1502,9 @@ public partial struct Arena
         internal void* State; // the arena's State*
         internal Mark Mark;
         internal bool FreeOnDispose; // from OpenObjectScope
-        internal bool Open;          // until the first Dispose
+        internal bool Open;          // until the first Dispose of this copy
+        internal ScopeRecord* Record; // whether the scope is open, for every copy
+        internal uint Generation;     // the Record's when the scope opened
 
         /// <summary>
         /// A copy of <paramref name="text"/> made outside the scope, by the
@@ -1151,7 +1517,7 @@ public partial struct Arena
         /// </summary>
         public readonly string CopyOut(string text)
         {
-            if (!Open)
+            if (!Open || !ScopeRecords.IsOpen(Record, Generation))
                 Environment.FailFast("Arena.ObjectScope.CopyOut: the scope is closed");
             if (text == null)
                 return null;
@@ -1170,13 +1536,16 @@ public partial struct Arena
         /// <summary>
         /// Puts back the previous allocator. From OpenObjectScope, then frees
         /// everything allocated inside. A second Dispose, or one of a scope
-        /// that was never opened, does nothing.
+        /// that was never opened, does nothing, on any copy of the scope:
+        /// after <c>using (objects) { }</c>, <c>objects.Dispose()</c> too.
         /// </summary>
         public void Dispose()
         {
             if (!Open)
                 return;
             Open = false;
+            if (!ScopeRecords.Close(Record, Generation))
+                return; // closed already, through another copy
             // SAFETY: puts back what AllocateObjectsHere found.
             unsafe { System.Runtime.ObjectAllocator.Set(PreviousAllocate, PreviousContext); }
             if (FreeOnDispose)
@@ -1197,14 +1566,18 @@ public partial struct Arena
     // nothing sets it, the reads fold to null and the class drops out.
     internal static class QueuedWork
     {
-        internal static delegate*<byte*, byte*, string> s_into;
+        internal static delegate*<byte*, byte*, string> s_into;        // async methods, Task.Delay (lib/Tasks.cs)
+        internal static delegate*<byte*, byte*, string> s_threadCalls; // Task.RunOnThread (lib/ThreadTasks.cs)
+        internal static delegate*<byte*, byte*, string> s_fileJobs;    // async file I/O (lib/FileAsync.cs)
     }
 
     // State.BeforeFree for an arena an object scope has used, before Restore
     // frees what came after `mark` (null: Reset or Destroy, everything).
     // Destroy: stops the program if this thread's open scope still sends
-    // objects here. With debug checks on: stops it if a static field points
-    // into the memory about to be freed. Only an object created inside an
+    // objects here. With debug checks on: stops it if a static field,
+    // current culture, or this thread's unfinished async work (an async
+    // method, Task.Delay, Task.RunOnThread call or async file operation)
+    // points into memory about to be freed. Only an object created inside an
     // object scope can make that happen; statics that point into memory that
     // stays are fine.
     static unsafe void CheckObjectsBeforeFree(State* state, Mark* mark, bool destroying)
@@ -1229,11 +1602,24 @@ public partial struct Arena
                 byte* start = from != null ? from : block->Start;
                 byte* end = block == state->Current ? state->Ptr : block->End;
                 if (start < end && System.Runtime.ObjectAllocator.StaticsReferInto(start, end))
-                    Fail(state, name + ": a static field points at an object it is about to free. "
-                        + "A C# lambda that captures nothing probably ran for the first time inside an object scope; run it once before.");
-                string work = start < end && QueuedWork.s_into != null ? QueuedWork.s_into(start, end) : null;
+                    // FailFast keeps 255 bytes: keep this short.
+                    Fail(state, name + ": a static field points at an object it is about to free: a lambda that captures "
+                        + "nothing first run in an object scope (run it once before), or a cache filled there (make it in ObjectAllocator.Lasting()).");
+#if !ZERO_DOTNET
+                string culture = start < end ? System.Runtime.ObjectAllocator.ThreadCultureReferInto(start, end) : null;
+                if (culture != null)
+                    Fail(state, name + ": " + culture + " points at an object it is about to free. Restore the previous culture before the scope ends.");
+#endif
+                // Each set by the first use of what it looks at.
+                string work = null;
+                if (start < end && QueuedWork.s_into != null)
+                    work = QueuedWork.s_into(start, end);
+                if (work == null && start < end && QueuedWork.s_threadCalls != null)
+                    work = QueuedWork.s_threadCalls(start, end);
+                if (work == null && start < end && QueuedWork.s_fileJobs != null)
+                    work = QueuedWork.s_fileJobs(start, end);
                 if (work != null)
-                    Fail(state, name + ": " + work + " made inside an object scope is still waiting to run, and its memory is about to be freed. Await it before the scope ends.");
+                    Fail(state, name + ": " + work + " hasn't finished, and memory it uses is about to be freed. Await it first.");
             }
         }
     }
@@ -1336,6 +1722,10 @@ public partial struct Arena
                 state->BeforeFree(state, null, false);
             state->Used = 0;
             state->Generation++;
+#if !ZERO_DOTNET
+            if (System.Runtime.LeakReport.Enabled && state->Watched)
+                System.Runtime.LeakReport.Restored(state, 0);
+#endif
 
             // With guard pages the block is never used again: the arena gets
             // new pages below.
@@ -1396,15 +1786,20 @@ public partial struct Arena
         State* state = _state;
         if (state == null)
             return;
-        // Under DebugChecks: no other thread may be inside. Not released:
-        // the state is freed below.
+        // Under DebugChecks: no other thread may be inside. Not released,
+        // as the state is freed below, but off the list of held claims: a
+        // later throw would give back a busy word in freed memory.
         unsafe
         {
             // SAFETY: a non-null state is live.
-            if (ThreadsChecked && state->Poison)
-                Claim(&state->Busy, state, ArenaTwoThreads);
+            if (ThreadsChecked && state->Poison && Claim(&state->Busy, state, ArenaTwoThreads))
+                Forget(&state->Busy);
         }
 
+#if !ZERO_DOTNET
+        if (System.Runtime.LeakReport.Enabled)
+            unsafe { System.Runtime.LeakReport.Remove(state); } // SAFETY: only forgets the address
+#endif
         unsafe
         {
             if (state->BeforeFree != null)
@@ -1525,6 +1920,12 @@ public partial struct Arena
             block->Size -= left;
             state->Capacity -= left;
             state->Ptr = cut;
+            // The block isn't full, so the next one isn't a step up: it gets
+            // the last one's size, and growth starts again from there.
+            // Otherwise a loop that saves, allocates outside the scope and
+            // restores (the mark keeps the grown size) takes one step of the
+            // Fibonacci growth a pass: a terabyte of blocks after 40 passes.
+            state->PrevNormal = 0;
         }
     }
 
@@ -1665,16 +2066,22 @@ public partial struct Arena
     }
 
     // What a failed allocation returns: null, unless the arena was created to
-    // end the program instead. block is the size of the block that couldn't
+    // throw instead (into a waiting Catch.Run, or with none, the end of the
+    // program). block is the size of the block that couldn't
     // be added, if any: the message blames maxCapacity only if that block
     // was over it, not when malloc said no.
+    // Out of line: inlined, it grew every Alloc caller on the C64.
+    [MethodImpl(MethodImplOptions.NoInlining)]
     static unsafe void* OutOfMemory(State* state, nuint block = 0)
     {
         unsafe
         {
             // SAFETY: callers pass a live state.
-            if (state->StopOnOutOfMemory)
+            if (state->ThrowOnOutOfMemory)
             {
+                // Into a Catch.Run, if one is waiting: nothing changed in the
+                // arena (the claim under DebugChecks, Catch.Run gives back).
+                System.Runtime.RuntimeExports.ThrowOutOfMemoryIfCaught();
                 if (state->InBuffer)
                     Fail(state, "Arena: out of memory (its buffer is full)");
                 if (block != 0 && state->MaxCapacity != 0 && block > state->MaxCapacity - state->Capacity)
@@ -1701,7 +2108,10 @@ public partial struct Arena
         nint seen;
         unsafe { seen = System.Threading.Interlocked.CompareExchange(ref *busy, me, 0); } // SAFETY: busy points into live bookkeeping
         if (seen == 0)
+        {
+            unsafe { Hold(busy); } // SAFETY: as above
             return true;
+        }
         if (seen != me)
             unsafe { StopTwoThreads(state, message); } // SAFETY: as Claim's state
         return false;
@@ -1734,13 +2144,20 @@ public partial struct Arena
     internal static void CheckLive(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
     {
         if (ThreadsChecked && DebugChecks)
-            unsafe { CheckGrownByOther(arena, buffer, size, busy, current, twoThreads); } // SAFETY: the caller's live header
-        CheckLive(arena, buffer, size);
+            unsafe { CheckLiveOrTwoThreads(arena, buffer, size, busy, current, twoThreads); } // SAFETY: the caller's live header
+        else
+            CheckLive(arena, buffer, size);
     }
 
-    static void CheckGrownByOther(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
+    // One look at the buffer decides both messages. Looking twice (two
+    // threads first, then freed) let another thread grow the collection and
+    // free the buffer in between: the second look reported a stale buffer
+    // for what was two threads at once.
+    static void CheckLiveOrTwoThreads(Arena arena, void* buffer, nuint size, nint* busy, void** current, string twoThreads)
     {
-        if (arena._state == null || (nuint)arena._state == PoisonPointer || arena.IsLive(buffer, size))
+        if ((nuint)arena._state == PoisonPointer)
+            Environment.FailFast("Arena.DebugChecks: collection used after its arena was reset or restored");
+        if (arena._state == null || arena.IsLive(buffer, size))
             return;
         nint holder;
         unsafe { holder = System.Threading.Volatile.Read(ref *busy); } // SAFETY: busy points into the live header
@@ -1748,6 +2165,13 @@ public partial struct Arena
         unsafe { now = (void*)System.Threading.Volatile.Read(ref *(nint*)current); } // SAFETY: as busy
         if ((holder != 0 && holder != ThreadIdentity()) || now != buffer)
             unsafe { StopTwoThreads(arena._state, twoThreads); } // SAFETY: a live state
+        // A thread that finds the buffer freed while another is reporting two
+        // threads at once is seeing that thread's growth: let it report.
+        int stopping;
+        unsafe { stopping = System.Threading.Volatile.Read(ref TwoThreadsStop.s_set); } // SAFETY: a static field
+        if (stopping != 0)
+            while (true) { }
+        unsafe { Fail(arena._state, BufferFreed); } // SAFETY: a live state
     }
 
     // Set by the first thread that finds two threads at once (Claim). In a
@@ -1787,7 +2211,183 @@ public partial struct Arena
 
     internal static void Unclaim(nint* busy)
     {
-        unsafe { System.Threading.Volatile.Write(ref *busy, 0); } // SAFETY: as in Claim
+        unsafe
+        {
+            // SAFETY: as in Claim.
+            System.Threading.Volatile.Write(ref *busy, 0);
+        }
+        Forget(busy);
+    }
+
+    // Takes busy off this thread's (or fiber's) list of held claims, if it
+    // is there, without giving the claim up: Unclaim, and Destroy, whose
+    // claim ends with the state it is in.
+    static void Forget(nint* busy)
+    {
+        unsafe
+        {
+            // SAFETY: the list is this thread's own; busy is only compared.
+            if (!System.Threading.Volatile.Read(ref HeldList.s_any))
+                return;
+            HeldClaims* held = Held(make: false);
+            if (held == null)
+                return;
+            for (int i = held->Count - 1; i >= 0; i--)
+            {
+                if (held->Busy[i] == (long)busy)
+                {
+                    for (int j = i + 1; j < held->Count; j++)
+                        held->Busy[j - 1] = held->Busy[j];
+                    held->Count--;
+                    return;
+                }
+            }
+        }
+    }
+
+    // The claims a thread holds, oldest first: a throw jumps over the
+    // Unclaim after an operation (no finally block runs), so Catch.Run gives
+    // back what the operations it jumped out of held (ReleaseClaims), or the
+    // next thread to use that arena or collection would find two threads.
+    // More than MaxHeld at once (operations nested that deep, as through a
+    // comparer that sets in another Dict) stops the program. Only where
+    // ThreadsChecked: one thread elsewhere. Each fiber has its own list, as
+    // it has its own Catch.Run marks, whose counts index it (SwapClaims).
+    struct HeldClaims
+    {
+        public const int MaxHeld = 16;
+        public int Count;
+        public fixed long Busy[MaxHeld];
+    }
+
+    // In a class of its own, as ScopeRecords: programs that never claim
+    // don't lay out its statics.
+    static partial class HeldList
+    {
+        // Set once any thread lists a claim: until then Catch.Run reads nothing.
+        internal static bool s_any;
+#if ZERO_DOTNET
+        [ThreadStatic] internal static HeldClaims* t_held;
+#endif
+    }
+
+    // Where this thread keeps its list (the running fiber's, between
+    // switches).
+    static void** HeldSlot()
+    {
+        unsafe
+        {
+#if ZERO_DOTNET
+            fixed (HeldClaims** own = &HeldList.t_held)
+                return (void**)own; // SAFETY: a thread static's address, which doesn't move
+#else
+            // SAFETY: the thread's record (zerocore's), never freed.
+            return System.Runtime.ObjectAllocator.ClaimsOf(System.Runtime.ObjectAllocator.CurrentThreadRecord());
+#endif
+        }
+    }
+
+    // For Fibers, on every switch: puts list (a fiber's, or null for none
+    // yet) in place of the thread's and returns what was there. Nothing to
+    // do until some thread lists a claim, nor where claims don't exist.
+    internal static void* SwapClaims(void* list)
+    {
+        if (!ThreadsChecked || (list == null && !System.Threading.Volatile.Read(ref HeldList.s_any)))
+            return null;
+        unsafe
+        {
+            void** slot = HeldSlot(); // SAFETY: this thread's own
+            void* previous = *slot;
+            *slot = list;
+            return previous;
+        }
+    }
+
+    // A finished fiber's list.
+    internal static void FreeClaims(void* list)
+    {
+        if (list != null)
+            unsafe { free(list); } // SAFETY: from calloc in Held, the fiber's alone
+    }
+
+    // This thread's list, made by the first claim; null if it has none.
+    static HeldClaims* Held(bool make)
+    {
+        unsafe
+        {
+            void** slot = HeldSlot(); // SAFETY: this thread's own
+            if (*slot == null && make)
+            {
+                *slot = calloc(1, (nuint)sizeof(HeldClaims));
+                System.Runtime.CatchFrames.s_claimCount = &HeldClaimCount;
+                System.Runtime.CatchFrames.s_releaseClaims = &ReleaseClaims;
+                System.Threading.Volatile.Write(ref HeldList.s_any, true);
+            }
+            return (HeldClaims*)*slot;
+        }
+    }
+
+    static void Hold(nint* busy)
+    {
+#if ZERO_DOTNET
+        unsafe { if (System.Runtime.CatchFrames.Innermost == null) return; } // SAFETY: only compared
+#else
+        unsafe { if (System.Runtime.CatchFrames.s_throw == null) return; } // SAFETY: only compared. No Catch.Run yet: nothing to give claims back to
+#endif
+        unsafe
+        {
+            // SAFETY: the list is this thread's own.
+            // A claim not listed would stay held after a throw, and the
+            // next thread to use its arena or collection would stop on it:
+            // stop now instead, saying why.
+            HeldClaims* held = Held(make: true);
+            if (held == null)
+                Environment.FailFast("Arena.DebugChecks: out of memory for the list of held claims");
+            if (held->Count == HeldClaims.MaxHeld)
+                Environment.FailFast("Arena.DebugChecks: more than 16 arena or collection operations inside each other");
+            held->Busy[held->Count++] = (long)busy;
+        }
+    }
+
+    // For a Catch.Run mark (CatchFrames.RunInner): how many claims this
+    // thread holds now.
+    internal static int HeldClaimCount()
+    {
+        if (!ThreadsChecked || !System.Threading.Volatile.Read(ref HeldList.s_any))
+            return 0;
+        unsafe
+        {
+            HeldClaims* held = Held(make: false); // SAFETY: this thread's own
+            return held == null ? 0 : held->Count;
+        }
+    }
+
+    // For a throw, before it jumps to its Catch.Run (zerocore's Throw; on
+    // .NET the catch filter): gives back the claims taken since the mark had
+    // count, which the operations it jumps out of would have. Before the
+    // jump, so a busy word in a stackalloc'd arena is still where it was.
+    internal static void ReleaseClaims(int count)
+    {
+        if (!ThreadsChecked || !System.Threading.Volatile.Read(ref HeldList.s_any))
+            return;
+        unsafe
+        {
+            // SAFETY: the list is this thread's own; each busy word is in the
+            // bookkeeping of an arena or collection in use when the throw
+            // came, on a stack the jump hasn't left yet.
+            HeldClaims* held = Held(make: false);
+            if (held == null)
+                return;
+            nint me = ThreadIdentity();
+            for (int i = held->Count - 1; i >= count; i--)
+            {
+                nint* busy = (nint*)held->Busy[i];
+                if (System.Threading.Volatile.Read(ref *busy) == me)
+                    System.Threading.Volatile.Write(ref *busy, 0);
+            }
+            if (held->Count > count)
+                held->Count = count;
+        }
     }
 
     // Something different for each thread running, never 0, for Claim.
@@ -1811,6 +2411,14 @@ public partial struct Arena
     {
         string name;
         unsafe { name = NameOf(state); } // SAFETY: callers pass a live state.
+        FailNamed(name, message);
+    }
+
+    // The same with the name already read (the state may be gone). Out of
+    // line: each inlined copy cost the C64 some 150 bytes.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void FailNamed(string name, string message)
+    {
         if (name != null)
         {
             Out.Write("Arena \"");

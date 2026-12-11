@@ -44,7 +44,8 @@ namespace System.Text
         // A surrogate pair stays a pair; a lone surrogate becomes U+FFFD.
         internal override int Encode(char* chars, int charCount, byte* bytes, int capacity)
         {
-            if (capacity >= 0 && capacity / 2 < charCount)
+            // Counting stops where an int does (see Encoding.Counted).
+            if ((capacity < 0 ? int.MaxValue : capacity) / 2 < charCount)
                 return -1;
             for (int i = 0; i < charCount; i++)
             {

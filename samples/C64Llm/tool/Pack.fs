@@ -111,8 +111,17 @@ let hash (piece: byte[]) =
         h <- (h * 33 + int b) &&& 0xFFFF
     h &&& (Image.HashSize - 1)
 
+/// What the C64 program does differently with each model (Model.Image says
+/// how it is kept): the temperature in tenths (0: the likeliest token
+/// always), the greeting, and what to add to each typed line.
+type Options = { Temperature: int; Greeting: string; Suffix: string }
+
+/// stories260K's.
+let stories =
+    { Temperature = 6; Greeting = "STORIES260K ON A C64\nType the start of a story.\n"; Suffix = "" }
+
 /// The REU image of model and tokenizer, with room for seqLen positions.
-let image (model: FloatModel) (tokenizer: FloatTokenizer) (seqLen: int) =
+let image (model: FloatModel) (tokenizer: FloatTokenizer) (seqLen: int) (options: Options) =
     let out = ResizeArray<byte>()
     let fields = Array.zeroCreate Image.Fields
     let mark i = fields.[i] <- out.Count
@@ -158,6 +167,22 @@ let image (model: FloatModel) (tokenizer: FloatTokenizer) (seqLen: int) =
     for i in 0 .. Image.SigmoidEntries - 1 do
         let x = float (i - 128) / 16.0
         addI16 out (int (Math.Round(32768.0 / (1.0 + Math.Exp -x))))
+
+    mark Image.Noise
+    for i in 0 .. Image.NoiseEntries - 1 do
+        let u = (float i + 0.5) / float Image.NoiseEntries
+        addInt out (q16 (-Math.Log(-Math.Log u) * float options.Temperature / 10.0))
+    fields.[Image.Temperature] <- options.Temperature
+
+    let addText (text: string) most =
+        let bytes = Text.Encoding.ASCII.GetBytes text
+        if bytes.Length > most then failwithf "%A is longer than %d bytes" text most
+        out.Add(byte bytes.Length)
+        out.AddRange bytes
+    mark Image.Greeting
+    addText options.Greeting Image.GreetingMost
+    mark Image.Suffix
+    addText options.Suffix Image.SuffixMost
 
     // The tokenizer (layout: Model.Tokenizer).
     mark Image.Tokenizer

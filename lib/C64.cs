@@ -185,7 +185,7 @@ public static class C64
     /// <summary>Waits for the picture's lower border: once per frame, 50 times a second (60 on an American machine), and the moment to move things without flicker.</summary>
     public static void WaitFrame() => c64_wait_line(251);
 
-    /// <summary>Sixtieths of a second since the machine was switched on.</summary>
+    /// <summary>Sixtieths of a second since the machine was switched on or BASIC's TI$ was set: the KERNAL's own count, which starts again at 0 after 24 hours (Environment.TickCount64 and Stopwatch go on).</summary>
     public static uint Ticks => c64_ticks();
 
     // ---- keyboard and joystick -------------------------------------------------------
@@ -228,7 +228,12 @@ public static class C64
     /// <remarks>
     /// Clock, Stopwatch, Environment.TickCount64, Fiber.Sleep and the timers go on while it
     /// is off, a tenth of a second at a time, on CIA 2's time-of-day clock (switching it
-    /// off the first time starts that clock at 0; CIA 2's timers are left alone).
+    /// off the first time starts that clock at 0; CIA 2's timers are left alone). The clock
+    /// believes the interrupt is off only after two tenths pass with no jiffy (counting
+    /// every tenth at once would count a short stop twice, with the jiffies that resume):
+    /// so after switching it off the clock can stand still for up to 200 ms, then jumps
+    /// to catch up. A time measured across that start can read up to 200 ms too much or
+    /// too little; a measurement that starts after the clock has moved is exact to a tenth.
     /// </remarks>
     public static bool KernalInterrupt
     {

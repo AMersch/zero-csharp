@@ -14,11 +14,13 @@
 namespace System.Collections.Generic
 {
     /// <summary>A first-in, first-out queue, in a circular array that grows as needed.</summary>
-    public class Queue<T> : IEnumerable<T>, IReadOnlyCollection<T>
+    public class Queue<T> : IEnumerable<T>, IReadOnlyCollection<T>, IHasCollectionHome
     {
         private const int MaxLength = 0x7FFFFFC7;
 
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _array; // null until the first item, or capacity 0
         private int _head;  // the first item
         private int _tail;  // where the next item goes
@@ -145,12 +147,12 @@ namespace System.Collections.Generic
             {
                 if (_head < _tail)
                 {
-                    new Span<T>(_array, _head, _size).Clear();
+                    ArrayTypeCheck.Own(_array, _head, _size).Clear();
                 }
                 else
                 {
-                    new Span<T>(_array, _head, _array.Length - _head).Clear();
-                    new Span<T>(_array, 0, _tail).Clear();
+                    ArrayTypeCheck.Own(_array, _head, _array.Length - _head).Clear();
+                    ArrayTypeCheck.Own(_array, 0, _tail).Clear();
                 }
                 _size = 0;
             }
@@ -184,9 +186,9 @@ namespace System.Collections.Generic
             if (_size == 0)
                 return;
             int first = Math.Min(_array.Length - _head, _size);
-            new ReadOnlySpan<T>(_array, _head, first).CopyTo(new Span<T>(array, arrayIndex, first));
+            ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_array, _head, first), array, arrayIndex);
             if (first < _size)
-                new ReadOnlySpan<T>(_array, 0, _size - first).CopyTo(new Span<T>(array, arrayIndex + first, _size - first));
+                ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_array, 0, _size - first), array, arrayIndex + first);
         }
 
         /// <summary>Makes room for at least capacity items: the capacity.</summary>
@@ -314,12 +316,14 @@ namespace System.Collections.Generic
     }
 
     /// <summary>A last-in, first-out stack, in an array that grows as needed.</summary>
-    public class Stack<T> : IEnumerable<T>, IReadOnlyCollection<T>
+    public class Stack<T> : IEnumerable<T>, IReadOnlyCollection<T>, IHasCollectionHome
     {
         private const int DefaultCapacity = 4;
         private const int MaxLength = 0x7FFFFFC7;
 
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
         private T[] _array; // null until the first item, or capacity 0
         private int _size;
         private int _version;
@@ -435,7 +439,7 @@ namespace System.Collections.Generic
         public void Clear()
         {
             if (_size > 0)
-                new Span<T>(_array, 0, _size).Clear();
+                ArrayTypeCheck.Own(_array, 0, _size).Clear();
             _size = 0;
             _version++;
         }

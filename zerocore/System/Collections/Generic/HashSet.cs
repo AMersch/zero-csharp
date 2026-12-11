@@ -12,7 +12,7 @@
 namespace System.Collections.Generic
 {
     /// <summary>A set of distinct items, by hash.</summary>
-    public class HashSet<T> : ISet<T>, IReadOnlySet<T>
+    public class HashSet<T> : ISet<T>, IReadOnlySet<T>, IHasCollectionHome
     {
         private const int StartOfFreeList = -3;
         private const int ShrinkThreshold = 3;
@@ -24,7 +24,29 @@ namespace System.Collections.Generic
             public T Value;
         }
 
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.Copied(nint arena)
+        {
+            _home = _home.MovedFrom(arena);
+            if (_buckets == null)
+                return;
+            // The same buckets, refilled from hashes taken again (as
+            // Dictionary's).
+            new Span<int>(_buckets).Clear();
+            Entry[] entries = _entries;
+            for (int i = 0; i < _count; i++)
+            {
+                if (entries[i].Next >= -1)
+                {
+                    uint hashCode = entries[i].Value == null ? 0 : (uint)_comparer.GetHashCode(entries[i].Value);
+                    entries[i].HashCode = hashCode;
+                    ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+                    entries[i].Next = bucket - 1;
+                    bucket = i + 1;
+                }
+            }
+        }
         private int[] _buckets;
         private Entry[] _entries;
         private int _count;
@@ -105,10 +127,14 @@ namespace System.Collections.Generic
             else
             {
                 Initialize(source.Count);
+                // The comparer, source's too, may move source (as Hold).
                 Entry[] entries = source._entries;
+                int[] buckets = source._buckets;
+                Entry[] outer = source.Hold(entries);
                 for (int i = 0; i < source._count; i++)
                     if (entries[i].Next >= -1)
                         AddIfNotPresent(entries[i].Value, out _);
+                source.Release(entries, buckets, outer);
             }
         }
 
@@ -128,30 +154,90 @@ namespace System.Collections.Generic
         private int Initialize(int capacity)
         {
             int size = HashHelpers.GetPrime(capacity);
-            _buckets = CollectionMemory.NewArray<int>(size, _home);
-            _entries = CollectionMemory.NewArray<Entry>(size, _home);
+            // Both made before either is kept: running out of memory on the
+            // second (caught by a Catch.Run) leaves the set as it was.
+            int[] buckets = CollectionMemory.NewArray<int>(size, _home);
+            Entry[] entries = CollectionMemory.NewArray<Entry>(size, _home);
+            _buckets = buckets;
+            _entries = entries;
             _freeList = -1;
             _freeCount = 0;
             return size;
         }
 
+        // Arrays the set has moved out of while a method still reads them
+        // (below): what .NET's garbage collector would keep for that method.
+        //
+        // A comparer or a predicate is code that isn't the set's, and it can
+        // change the set: an Add that makes it grow, EnsureCapacity,
+        // TrimExcess. The set then moves to new arrays. A method that called
+        // it goes on reading the arrays it had, as .NET's does, so it gives
+        // .NET's answer and throws only where .NET's throws. So those arrays
+        // must not be freed yet: such a method holds them (Hold) until it
+        // ends (Release), and Retire, which frees the arrays the set moves
+        // out of, leaves the held ones to Release.
+        //
+        // _held is the entries array the innermost holding method reads (a
+        // comparer can call another such method on the same set); each saves
+        // the one before and puts it back. A throw out of a comparer skips
+        // Release: the held arrays then stay allocated for good (a leak, never
+        // memory used after it was freed). Running out of memory while growing
+        // doesn't: an add gives them back before Resize.
+        private Entry[] _held;
+
+        private Entry[] Hold(Entry[] entries)
+        {
+            Entry[] outer = _held;
+            _held = entries;
+            return outer;
+        }
+
+        private void Release(Entry[] entries, int[] buckets, Entry[] outer)
+        {
+            _held = outer;
+            if (entries != _entries)
+                Retire(entries, buckets);
+        }
+
+        // Gives back arrays the set has moved out of, unless a method still
+        // reads them: its Release does.
+        private void Retire(Entry[] entries, int[] buckets)
+        {
+            if (entries != _held)
+            {
+                CollectionMemory.Free(entries, _home);
+                CollectionMemory.Free(buckets, _home);
+            }
+        }
+
+        // The order of the reads (entries before the hash code or after, the
+        // bucket before the comparer runs or after) is .NET's, method by
+        // method: a comparer that moves the set leaves each reading what
+        // .NET's reads.
         private int FindItemIndex(T item)
         {
             if (_buckets == null)
                 return -1;
             Entry[] entries = _entries;
+            int[] buckets = _buckets;
+            Entry[] outer = Hold(entries);
             uint hashCode = item == null ? 0 : (uint)_comparer.GetHashCode(item);
             int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
             uint collisions = 0;
+            int found = -1;
             while ((uint)i < (uint)entries.Length)
             {
                 if (entries[i].HashCode == hashCode && _comparer.Equals(entries[i].Value, item))
-                    return i;
+                {
+                    found = i;
+                    break;
+                }
                 i = entries[i].Next;
                 if (++collisions > (uint)entries.Length)
                     throw new InvalidOperationException("Operations that change non-concurrent collections must have exclusive access. A concurrent update was performed on this collection and corrupted its state. The collection's state is no longer correct.");
             }
-            return -1;
+            Release(entries, buckets, outer);
+            return found;
         }
 
         /// <summary>Whether item is there.</summary>
@@ -181,13 +267,19 @@ namespace System.Collections.Generic
             if (_buckets == null)
                 Initialize(0);
             Entry[] entries = _entries;
+            Entry[] held = entries;
+            int[] heldBuckets = _buckets;
+            Entry[] outer = Hold(held);
+            bool holding = true;
             uint hashCode = value == null ? 0 : (uint)_comparer.GetHashCode(value);
-            int i = _buckets[hashCode % (uint)_buckets.Length] - 1;
+            ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
+            int i = bucket - 1;
             while ((uint)i < (uint)entries.Length)
             {
                 if (entries[i].HashCode == hashCode && _comparer.Equals(entries[i].Value, value))
                 {
                     location = i;
+                    Release(held, heldBuckets, outer);
                     return false;
                 }
                 i = entries[i].Next;
@@ -205,14 +297,19 @@ namespace System.Collections.Generic
                 int count = _count;
                 if (count == entries.Length)
                 {
+                    // Nothing reads the held arrays from here on: given back
+                    // before Resize, so running out of memory there (caught
+                    // by a Catch.Run) doesn't leave them held for good.
+                    Release(held, heldBuckets, outer);
+                    holding = false;
                     Resize(HashHelpers.ExpandPrime(count));
-                    entries = _entries;
+                    bucket = ref _buckets[hashCode % (uint)_buckets.Length];
                 }
                 index = count;
                 _count = count + 1;
+                entries = _entries;
             }
 
-            ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
             ref Entry entry = ref entries[index];
             entry.HashCode = hashCode;
             entry.Next = bucket - 1;
@@ -220,6 +317,8 @@ namespace System.Collections.Generic
             bucket = index + 1;
             _version++;
             location = index;
+            if (holding)
+                Release(held, heldBuckets, outer);
             return true;
         }
 
@@ -238,8 +337,7 @@ namespace System.Collections.Generic
                     bucket = i + 1;
                 }
             }
-            CollectionMemory.Free(_entries, _home);
-            CollectionMemory.Free(_buckets, _home);
+            Retire(_entries, _buckets);
             _entries = entries;
             _buckets = buckets;
         }
@@ -247,14 +345,17 @@ namespace System.Collections.Generic
         /// <summary>Removes item: whether it was there.</summary>
         public bool Remove(T item)
         {
+            bool removed = false;
             if (_buckets != null)
             {
                 Entry[] entries = _entries;
+                int[] buckets = _buckets;
+                Entry[] outer = Hold(entries);
                 uint hashCode = item == null ? 0 : (uint)_comparer.GetHashCode(item);
                 ref int bucket = ref _buckets[hashCode % (uint)_buckets.Length];
                 int last = -1;
                 int i = bucket - 1;
-                while (i >= 0)
+                while ((uint)i < (uint)entries.Length)
                 {
                     ref Entry entry = ref entries[i];
                     if (entry.HashCode == hashCode && _comparer.Equals(entry.Value, item))
@@ -267,13 +368,15 @@ namespace System.Collections.Generic
                         entry.Value = default;
                         _freeList = i;
                         _freeCount++;
-                        return true;
+                        removed = true;
+                        break;
                     }
                     last = i;
                     i = entry.Next;
                 }
+                Release(entries, buckets, outer);
             }
-            return false;
+            return removed;
         }
 
         /// <summary>Removes every item (the arrays stay).</summary>
@@ -295,7 +398,12 @@ namespace System.Collections.Generic
         {
             if (match == null)
                 throw new ArgumentNullException("match");
+            // As .NET's: the entries it started with, to the end, though match
+            // may move the set to new ones (when it grew, the index runs past
+            // their end and throws, as in .NET).
             Entry[] entries = _entries;
+            int[] buckets = _buckets;
+            Entry[] outer = Hold(entries);
             int removed = 0;
             for (int i = 0; i < _count; i++)
             {
@@ -306,6 +414,7 @@ namespace System.Collections.Generic
                         removed++;
                 }
             }
+            Release(entries, buckets, outer);
             return removed;
         }
 
@@ -355,8 +464,7 @@ namespace System.Collections.Generic
             }
             _count = newCount;
             _freeCount = 0;
-            CollectionMemory.Free(oldEntries, _home);
-            CollectionMemory.Free(oldBuckets, _home);
+            Retire(oldEntries, oldBuckets);
         }
 
         // ---- set operations ----
@@ -390,11 +498,11 @@ namespace System.Collections.Generic
             }
             // Mark the items other has, then remove the rest, in order.
             int originalCount = _count;
-            bool[] found = new bool[originalCount];
+            bool[] found = new bool[MarkLength(originalCount)];
             foreach (T item in other)
             {
                 int i = FindItemIndex(item);
-                if (i >= 0)
+                if ((uint)i < (uint)found.Length) // other may add to the set
                     found[i] = true;
             }
             for (int i = 0; i < originalCount; i++)
@@ -466,6 +574,12 @@ namespace System.Collections.Generic
             CollectionMemory.Free(added, here);
         }
 
+        // How many marks IntersectWith and CountFound keep for count items:
+        // .NET's, which keeps them in whole ints of 32 bits. When other adds
+        // to the set while they look items up, an index past them is ignored,
+        // as .NET's are.
+        private static int MarkLength(int count) => (count + 31) & ~31;
+
         // How many of the set's items other has, and whether other has items
         // the set hasn't.
         private void CountFound(IEnumerable<T> other, out int found, out bool unfound)
@@ -481,13 +595,17 @@ namespace System.Collections.Generic
                 }
                 return;
             }
-            bool[] seen = new bool[_count];
+            bool[] seen = new bool[MarkLength(_count)];
             foreach (T item in other)
             {
                 int i = FindItemIndex(item);
                 if (i < 0)
                 {
                     unfound = true;
+                }
+                else if ((uint)i >= (uint)seen.Length) // other added it: counted each time, as in .NET
+                {
+                    found++;
                 }
                 else if (!seen[i])
                 {

@@ -30,6 +30,7 @@ namespace Internal.Runtime
 
         // module: the module's TypeManager slot. A bflat program is one
         // module, so the region recorded at startup is the one.
+        [AllocatesOnce] // one per thread and type, kept in the thread's storage
         internal static object GetThreadStaticBaseForType(void* module, int typeTlsIndex)
         {
             if ((uint)typeTlsIndex >= (uint)s_count)
@@ -91,8 +92,9 @@ namespace Internal.Runtime
             nint* bases = (nint*)storage;
             for (int i = 0; i < s_count; i++)
             {
+                // Objects from AllocateCalloc; the array itself is calloc's.
                 if (bases[i] != 0)
-                    Platform.free((void*)bases[i]);
+                    ObjectAllocator.FreeHeapMemory((void*)bases[i]);
             }
             Platform.free(storage);
         }

@@ -23,13 +23,16 @@
 namespace System.Collections.Generic
 {
     /// <summary>A list of items of any type, in one array that grows as needed.</summary>
-    public class List<T> : IList<T>, IReadOnlyList<T>
+    public unsafe class List<T> : IList<T>, IReadOnlyList<T>, ICallUnderMark, IHasCollectionHome
     {
         private const int DefaultCapacity = 4;
         private const int MaxLength = 0x7FFFFFC7;
 
         internal T[] _items;     // null until the first item, or capacity 0
-        private readonly CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+        private CollectionHome _home = CollectionHome.Here(); // where its arrays come from
+
+        void IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
+        private T[] _reading;    // the array a Sort or a parallel query reads, kept until it ends
         internal int _size;
         internal int _version;
 
@@ -77,20 +80,55 @@ namespace System.Collections.Generic
                     throw new ArgumentOutOfRangeException("value", "capacity was less than the current size.");
                 if (value == Capacity)
                     return;
-                T[] old = _items;
-                if (value > 0)
-                {
-                    T[] items = CollectionMemory.NewArray<T>(value, _home);
-                    if (_size > 0)
-                        new ReadOnlySpan<T>(old, 0, _size).CopyTo(items);
-                    _items = items;
-                }
-                else
-                {
-                    _items = null;
-                }
-                CollectionMemory.Free(old, _home);
+                FreeOld(MoveTo(value));
             }
+        }
+
+        // Moves the items to a new array of length value (none for 0): the
+        // old array, for FreeOld once nothing reads it any more.
+        private T[] MoveTo(int value)
+        {
+            T[] old = _items;
+            if (value > 0)
+            {
+                T[] items = CollectionMemory.NewArray<T>(value, _home);
+                if (_size > 0)
+                    new ReadOnlySpan<T>(old, 0, _size).CopyTo(items);
+                _items = items;
+            }
+            else
+            {
+                _items = null;
+            }
+            return old;
+        }
+
+        // Gives back an array the list has moved out of, unless a Sort or a
+        // parallel query still reads it (a comparer or a lambda that adds to
+        // the list moves it, and the reader goes on in the old array, as in
+        // .NET; EndRead frees it at the end).
+        internal void FreeOld(T[] old)
+        {
+            if (old != _reading)
+                CollectionMemory.Free(old, _home);
+        }
+
+        // For code that reads the list's array while it runs code of the
+        // caller's: Sort, and lib's AsParallel over a List (SeqParallel.cs).
+        // The array stays allocated if that code moves the list to another,
+        // until EndRead, which takes what StartRead gave.
+        internal T[] StartRead(T[] items)
+        {
+            T[] outer = _reading; // a reader of this list inside another one
+            _reading = items;
+            return outer;
+        }
+
+        internal void EndRead(T[] items, T[] outer)
+        {
+            _reading = outer;
+            if (_items != items)
+                FreeOld(items);
         }
 
         /// <summary>How many items there are.</summary>
@@ -167,7 +205,11 @@ namespace System.Collections.Generic
         }
 
         // Room for at least capacity items: twice the array, or 4, or capacity.
-        private void Grow(int capacity)
+        private void Grow(int capacity) => FreeOld(GrowKeepingOld(capacity));
+
+        // Grow, but the old array is the caller's to give to FreeOld: for
+        // items copied in from a span that may be over it.
+        internal T[] GrowKeepingOld(int capacity)
         {
             int length = Capacity;
             int newCapacity = length == 0 ? DefaultCapacity : 2 * length;
@@ -175,7 +217,7 @@ namespace System.Collections.Generic
                 newCapacity = MaxLength;
             if (newCapacity < capacity)
                 newCapacity = capacity;
-            Capacity = newCapacity;
+            return MoveTo(newCapacity);
         }
 
         /// <summary>Makes room for at least capacity items: the capacity.</summary>
@@ -202,7 +244,7 @@ namespace System.Collections.Generic
             _version++;
             if (_size > 0)
             {
-                new Span<T>(_items, 0, _size).Clear();
+                ArrayTypeCheck.Own(_items, 0, _size).Clear();
                 _size = 0;
             }
         }
@@ -286,7 +328,7 @@ namespace System.Collections.Generic
             if (_items == null || _size == _items.Length)
                 Grow(_size + 1);
             if (index < _size)
-                new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(new Span<T>(_items, index + 1, _size - index));
+                new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index + 1, _size - index));
             _items[index] = item;
             _size++;
             _version++;
@@ -307,12 +349,12 @@ namespace System.Collections.Generic
                     if (Capacity - _size < count)
                         Grow(checked(_size + count));
                     if (index < _size)
-                        new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(new Span<T>(_items, index + count, _size - index));
+                        new ReadOnlySpan<T>(_items, index, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index + count, _size - index));
                     if (ReferenceEquals(this, c))
                     {
                         // Inserting the list into itself: its items before and after index.
-                        new ReadOnlySpan<T>(_items, 0, index).CopyTo(new Span<T>(_items, index, index));
-                        new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(new Span<T>(_items, index * 2, _size - index));
+                        new ReadOnlySpan<T>(_items, 0, index).CopyTo(ArrayTypeCheck.Own(_items, index, index));
+                        new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index * 2, _size - index));
                     }
                     else
                     {
@@ -346,7 +388,7 @@ namespace System.Collections.Generic
                 ThrowIndex();
             _size--;
             if (index < _size)
-                new ReadOnlySpan<T>(_items, index + 1, _size - index).CopyTo(new Span<T>(_items, index, _size - index));
+                new ReadOnlySpan<T>(_items, index + 1, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index, _size - index));
             _items[_size] = default;
             _version++;
         }
@@ -359,9 +401,9 @@ namespace System.Collections.Generic
             {
                 _size -= count;
                 if (index < _size)
-                    new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(new Span<T>(_items, index, _size - index));
+                    new ReadOnlySpan<T>(_items, index + count, _size - index).CopyTo(ArrayTypeCheck.Own(_items, index, _size - index));
                 _version++;
-                new Span<T>(_items, _size, count).Clear();
+                ArrayTypeCheck.Own(_items, _size, count).Clear();
             }
         }
 
@@ -383,7 +425,7 @@ namespace System.Collections.Generic
                 if (current < _size)
                     _items[free++] = _items[current++];
             }
-            new Span<T>(_items, free, _size - free).Clear();
+            ArrayTypeCheck.Own(_items, free, _size - free).Clear();
             int removed = _size - free;
             _size = free;
             _version++;
@@ -395,7 +437,7 @@ namespace System.Collections.Generic
         {
             CheckRange(index, count);
             var list = new List<T>(count);
-            new ReadOnlySpan<T>(_items, index, count).CopyTo(new Span<T>(list._items, 0, count));
+            new ReadOnlySpan<T>(_items, index, count).CopyTo(ArrayTypeCheck.Own(list._items, 0, count));
             list._size = count;
             return list;
         }
@@ -434,7 +476,7 @@ namespace System.Collections.Generic
             if ((uint)(arrayIndex + count) > (uint)array.Length)
                 throw new ArgumentException("Destination array was not long enough. Check the destination index, length, and the array's lower bounds.", "destinationArray");
             if (count > 0)
-                new ReadOnlySpan<T>(_items, index, count).CopyTo(new Span<T>(array, arrayIndex, count));
+                ArrayTypeCheck.CopyInto(new ReadOnlySpan<T>(_items, index, count), array, arrayIndex);
         }
 
         /// <summary>Whether match is true for some item.</summary>
@@ -592,8 +634,44 @@ namespace System.Collections.Generic
         {
             CheckRange(index, count);
             if (count > 1)
-                ArraySortHelper.Sort(new Span<T>(_items, index, count), comparer);
+                SortItems(new SortCall { Index = index, Count = count, Comparer = comparer });
             _version++;
+        }
+
+        // What a Sort sorts with: Comparer, or Comparison if it isn't null.
+        private struct SortCall
+        {
+            public int Index;
+            public int Count;
+            public IComparer<T> Comparer;
+            public Comparison<T> Comparison;
+        }
+
+        // Sorts in the list's array, which stays the sort's (StartRead) even if
+        // the comparer moves the list to another, as .NET's garbage collector
+        // would keep it; it is freed when the sort ends, or when the comparer
+        // throws: a throw skips the rest of this method, finally blocks and
+        // all (Runtime/Catch.cs), so where one can be caught (lib's Catch.Run
+        // was called) the sort runs under a mark of its own to put _reading
+        // back before throwing on.
+        private void SortItems(SortCall call)
+        {
+            T[] items = _items;
+            T[] outer = StartRead(items);
+            Exception thrown = CollectionMemory.CallUnderMark(this, System.Runtime.CompilerServices.Unsafe.AsPointer(ref call));
+            EndRead(items, outer);
+            if (thrown != null)
+                throw thrown;
+        }
+
+        void ICallUnderMark.Call(void* state)
+        {
+            ref SortCall call = ref System.Runtime.CompilerServices.Unsafe.AsRef<SortCall>(state);
+            var span = ArrayTypeCheck.Own(_items, call.Index, call.Count);
+            if (call.Comparison != null)
+                ArraySortHelper.Sort(span, call.Comparison);
+            else
+                ArraySortHelper.Sort(span, call.Comparer);
         }
 
         /// <summary>Sorts the items by comparison.</summary>
@@ -602,7 +680,7 @@ namespace System.Collections.Generic
             if (comparison == null)
                 throw new ArgumentNullException("comparison");
             if (_size > 1)
-                ArraySortHelper.Sort(new Span<T>(_items, 0, _size), comparison);
+                SortItems(new SortCall { Count = _size, Comparison = comparison });
             _version++;
         }
 
@@ -705,9 +783,13 @@ namespace System.Collections.Generic
                 throw new ArgumentNullException("list");
             if (source.Length > 0)
             {
+                // source may be over the list's own items: their array stays
+                // until they are copied (CollectionsMarshal.AsSpan).
+                T[] old = null;
                 if (list.Capacity - list._size < source.Length)
-                    list.EnsureCapacity(checked(list._size + source.Length));
-                source.CopyTo(new Span<T>(list._items, list._size, source.Length));
+                    old = list.GrowKeepingOld(checked(list._size + source.Length));
+                source.CopyTo(ArrayTypeCheck.Own(list._items, list._size, source.Length));
+                list.FreeOld(old);
                 list._size += source.Length;
                 list._version++;
             }
@@ -730,11 +812,13 @@ namespace System.Collections.Generic
                 throw new ArgumentOutOfRangeException("index", "Index must be within the bounds of the List.");
             if (source.Length > 0)
             {
+                T[] old = null; // as in AddRange
                 if (list.Capacity - list._size < source.Length)
-                    list.EnsureCapacity(checked(list._size + source.Length));
+                    old = list.GrowKeepingOld(checked(list._size + source.Length));
                 if (index < list._size)
-                    new ReadOnlySpan<T>(list._items, index, list._size - index).CopyTo(new Span<T>(list._items, index + source.Length, list._size - index));
-                source.CopyTo(new Span<T>(list._items, index, source.Length));
+                    new ReadOnlySpan<T>(list._items, index, list._size - index).CopyTo(ArrayTypeCheck.Own(list._items, index + source.Length, list._size - index));
+                source.CopyTo(ArrayTypeCheck.Own(list._items, index, source.Length));
+                list.FreeOld(old);
                 list._size += source.Length;
                 list._version++;
             }

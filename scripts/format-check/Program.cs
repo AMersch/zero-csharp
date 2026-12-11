@@ -134,6 +134,74 @@ static unsafe class Program
                 Zero(f, (char l, int p, ref Number.Sink s) => Number.FormatDecimal(lo, hi, scale, negative, l, p, ref s)));
     }
 
+    // A group separator of 8 million characters after each of
+    // double.MaxValue's 309 digits: about 2.5 billion characters, more than
+    // an int counts. .NET throws ArgumentOutOfRangeException; the Sink used to
+    // count on past int.MaxValue into negative lengths and write before its
+    // buffer. Formatted into a buffer of 16, as TryFormat does, and of 64, as
+    // ToString does before it allocates.
+    static void CheckTooLong()
+    {
+        string separator = new string(',', 8_000_000);
+        var net = new NumberFormatInfo { NumberGroupSizes = new[] { 1 }, NumberGroupSeparator = separator };
+        var zero = new ZeroTest.NumberFormatInfo { NumberGroupSizes = new[] { 1 }, NumberGroupSeparator = separator };
+        foreach (int capacity in new[] { 16, 64 })
+        {
+            string actual;
+            try
+            {
+                fixed (char* chars = Buffer)
+                {
+                    var sink = new Number.Sink(chars, capacity) { Info = zero };
+                    Number.FormatDouble(double.MaxValue, 'N', 2, ref sink);
+                    actual = sink.Fits ? "fits, " + sink.Length : "too long, " + sink.Length;
+                }
+            }
+            catch (Exception e)
+            {
+                actual = "!" + e.GetType().Name;
+            }
+            Compare($"double.MaxValue with a separator of {separator.Length} (capacity {capacity})", "N2",
+                NetTooLong(() => double.MaxValue.ToString("N2", net)), actual);
+        }
+    }
+
+    // .NET's answer to text past int.MaxValue characters: its own count
+    // overflows (ArgumentOutOfRangeException), or, on a machine short of
+    // memory, its buffer fails to grow before that (OutOfMemoryException).
+    static string NetTooLong(Func<string> format)
+    {
+        string answer = Net(format);
+        return answer == "!OutOfMemoryException" ? "!ArgumentOutOfRangeException" : answer;
+    }
+
+    // -double.MaxValue with a 155-character negative sign and a separator of
+    // 6,972,348 after each of 308 digits: exactly int.MaxValue characters
+    // before the last digit, which a single Add(char) adds, past it.
+    static void CheckTooLongByOne()
+    {
+        string separator = new string(',', 6_972_348);
+        string sign = new string('-', 155);
+        var net = new NumberFormatInfo { NumberGroupSizes = new[] { 1 }, NumberGroupSeparator = separator, NegativeSign = sign };
+        var zero = new ZeroTest.NumberFormatInfo { NumberGroupSizes = new[] { 1 }, NumberGroupSeparator = separator, NegativeSign = sign };
+        string actual;
+        try
+        {
+            fixed (char* chars = Buffer)
+            {
+                var sink = new Number.Sink(chars, 64) { Info = zero };
+                Number.FormatDouble(-double.MaxValue, 'N', 0, ref sink);
+                actual = sink.Fits ? "fits, " + sink.Length : "too long, " + sink.Length;
+            }
+        }
+        catch (Exception e)
+        {
+            actual = "!" + e.GetType().Name;
+        }
+        Compare("-double.MaxValue, one character past int.MaxValue", "N0",
+            NetTooLong(() => (-double.MaxValue).ToString("N0", net)), actual);
+    }
+
     static void CheckAllIntegers(long value)
     {
         CheckInteger((sbyte)value, (ulong)(long)(sbyte)value, true, 8);
@@ -148,8 +216,9 @@ static unsafe class Program
 
     static double RandomDouble()
     {
-        switch (R.Next(8))
+        switch (R.Next(9))
         {
+            case 8: return (double)((R.NextInt64() >> R.Next(0, 63)) * (R.Next(2) == 0 ? 1 : -1)); // whole numbers of every size
             case 0: return BitConverter.UInt64BitsToDouble((ulong)R.NextInt64() ^ ((ulong)R.Next(2) << 63));
             case 1: return R.Next(-100000, 100000) / Math.Pow(10, R.Next(0, 8));
             case 2: return R.Next(-1000, 1000) + R.Next(0, 8) / 8.0;
@@ -230,6 +299,9 @@ static unsafe class Program
             if (i % 4 == 1)
                 CheckDecimal(RandomDecimal());
         }
+
+        CheckTooLong();
+        CheckTooLongByOne();
 
         if (netRoundTripBugs > 0)
             Console.WriteLine($"{netRoundTripBugs} checks where .NET's shortest text doesn't read back (zerocore's must).");

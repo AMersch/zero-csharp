@@ -6,5 +6,8 @@ ok   64-bit Interlocked between the cores
 ok   the pair, inside the CriticalSection: never half changed
 ok   10000 numbers from core 1, each once, in order
 ok   a second launch is refused
+ok   core 1 waited for core 0's constructor, which ran once
+A.X, B.Y after the cycle: (1, 1 or 1, 2 or 2, 1; varies)
+ok   two constructors needing each other, one per core: both done, once each
 ok   Fiber.Sleep(100) on the alarm: 100 to 101 ms
 PASS

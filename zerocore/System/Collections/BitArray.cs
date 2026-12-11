@@ -4,13 +4,17 @@ using System.Runtime.CompilerServices;
 // with .NET's members and behaviour. Count is the length, as in .NET; the bits
 // beyond it in the last int are kept clear, so whole-int operations stay right.
 // It implements IEnumerable, not ICollection and ICloneable, which zerocore
-// doesn't have; foreach over it boxes each bool.
+// doesn't have; foreach over it boxes each bool. Its array comes from where
+// it was made, as a List's (Generic/CollectionMemory.cs).
 namespace System.Collections
 {
-    public sealed class BitArray : IEnumerable
+    public sealed class BitArray : IEnumerable, System.Collections.Generic.IHasCollectionHome
     {
         private int[] m_array;
         private int m_length;
+        private System.Collections.Generic.CollectionHome _home = System.Collections.Generic.CollectionHome.Here();
+
+        void System.Collections.Generic.IHasCollectionHome.Copied(nint arena) => _home = _home.MovedFrom(arena);
 
         public BitArray(int length) : this(length, false) { }
 
@@ -220,10 +224,11 @@ namespace System.Collections
                 int count = Int32Count(value);
                 if (count != m_array.Length)
                 {
-                    int[] array = new int[count];
+                    int[] array = System.Collections.Generic.CollectionMemory.NewArray<int>(count, _home);
                     int keep = count < m_array.Length ? count : m_array.Length;
                     for (int i = 0; i < keep; i++)
                         array[i] = m_array[i];
+                    System.Collections.Generic.CollectionMemory.Free(m_array, _home);
                     m_array = array;
                 }
                 m_length = value;

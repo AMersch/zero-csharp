@@ -91,6 +91,26 @@ ssize_t __wrap_read(int fd, void *buffer, size_t count)
     return left < 0 ? -1 : (ssize_t)(count - (size_t)left);
 }
 
+#ifdef __arm__
+// picolibc's HardFault handler prints the registers and calls _exit. One a
+// write into the shadow stack's guard caused, with interrupts held off
+// (arm/runtime.c: zero_escalated_guard_fault), is then also said in words,
+// with the exit code of every other way the program stops (134). The link
+// wraps _exit (-Wl,--wrap=_exit).
+int zero_escalated_guard_fault(void);
+void zero_say_shadow_overflow(void);
+__attribute__((noreturn)) void __real__exit(int code);
+
+__attribute__((noreturn)) void __wrap__exit(int code)
+{
+    if (zero_escalated_guard_fault()) {
+        zero_say_shadow_overflow();
+        code = 134;
+    }
+    __real__exit(code);
+}
+#endif
+
 // ---- the board ------------------------------------------------------------------
 //
 // QEMU's MPS2 boards have LEDs in their FPGA's registers (LED0, bit 0 is the
@@ -121,6 +141,17 @@ void zero_usb_console(int32_t on) { (void)on; }
 void zero_usb_connected(int32_t connected) { (void)connected; }
 int32_t zero_usb_console_take(uint8_t *destination, int32_t max) { (void)destination; (void)max; return 0; }
 int32_t zero_usb_console_give(const uint8_t *source, int32_t count) { (void)source; return count; }
+
+// Saving power (lib/Power.cs, arm/rp2350.c): QEMU's boards just wait, and
+// have no pins to wake on.
+int32_t zero_power_sleep(uint64_t us)
+{
+    for (; us > 1000000000u; us -= 1000000000u)
+        usleep(1000000000u);
+    usleep((unsigned)us);
+    return 0;
+}
+int32_t zero_power_dormant(int32_t pin, int32_t edges) { (void)pin; (void)edges; return -2; }
 
 // ---- the arguments ------------------------------------------------------------
 

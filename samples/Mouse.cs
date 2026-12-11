@@ -57,7 +57,6 @@ public static class Program
     // ($13000-$14FFF), in the KERNAL's sprite area.
     const int ArrowAddress = 0x15000;
 
-    // docs:mouse
     // Writes a label and a number, and blanks the rest of its field.
     static void Show(int row, string label, int value)
     {
@@ -78,7 +77,6 @@ public static class Program
         CX16.Print(4, 7, (buttons & CX16.LeftButton) != 0 ? " LEFT " : " left ", CX16.White + 16 * ((buttons & CX16.LeftButton) != 0 ? CX16.Red : CX16.DarkGray));
         CX16.Print(11, 7, (buttons & CX16.RightButton) != 0 ? " RIGHT " : " right ", CX16.White + 16 * ((buttons & CX16.RightButton) != 0 ? CX16.Blue : CX16.DarkGray));
     }
-    // docs:end
 
     public static int Main()
     {

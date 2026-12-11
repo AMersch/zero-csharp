@@ -2,13 +2,13 @@
 // affine helper of the video chip's VERA FX (see Affine). Any key ends it.
 //
 // 80 rays, a column of pixels each; the picture is 80 by 120 pixels, which the
-// video chip shows over the whole screen. Affine.Columns draws them all at once,
+// video chip shows over the whole screen. CX16.Affine.Columns draws them all at once,
 // the chip reading each wall's pixels from the texture as it goes down. Two
 // pictures, at row 0 and row 128 of the video memory, take turns: one is drawn
-// while the other is shown (Bitmap.Show). A chip without FX draws the same,
+// while the other is shown (CX16.Bitmap.Show). A chip without FX draws the same,
 // many times slower.
 //
-// The checks try Affine.Columns, with the chip's helper and without, and the view
+// The checks try CX16.Affine.Columns, with the chip's helper and without, and the view
 // (Maze.cs checks the walk). Exit code = number of failed checks.
 // Build: ./build.sh --cx16 MazeFx    Run: ./run.sh --cx16 --window MazeFx
 
@@ -52,7 +52,7 @@ public static class Program
     static int s_cell, s_way, s_progress, s_turn, s_angle;
     static ushort s_random = 1;
 
-    // The picture to draw, as Affine.Columns wants it.
+    // The picture to draw, as CX16.Affine.Columns wants it.
     static readonly byte[] s_first = new byte[Rays];
     static readonly byte[] s_second = new byte[Rays];
     static readonly ushort[] s_across = new ushort[Rays];
@@ -111,17 +111,17 @@ public static class Program
     static void Texture()
     {
         byte[] pixels = new byte[64];
-        Affine.Source(32);
+        CX16.Affine.Source(32);
         for (int tile = 0; tile < 128; tile++)
         {
             int left = (tile & 7) * 8, up = ((tile >> 3) & 7) * 8;
             for (int i = 0; i < 64; i++)
                 pixels[i] = (byte)Brick(left + (i & 7), up + (i >> 3), tile >= 64);
-            Affine.SetTile(tile, pixels);
+            CX16.Affine.SetTile(tile, pixels);
         }
         for (int row = 0; row < 32; row++)
             for (int column = 0; column < 32; column++)
-                Affine.SetMap(column, row, column < 16 ? (column >> 3) * 64 + (row & 7) * 8 + (column & 7) : 0);
+                CX16.Affine.SetMap(column, row, column < 16 ? (column >> 3) * 64 + (row & 7) * 8 + (column & 7) : 0);
     }
 
     // ---- the walk, as in Maze.cs ------------------------------------------------------
@@ -297,7 +297,7 @@ public static class Program
 
     // The picture's columns into a page, which starts at row `page`.
     static void Paint(int page) =>
-        Affine.Columns(0, page, ViewHeight, s_first, s_second, s_across, s_start, s_move, Ceiling, Floor);
+        CX16.Affine.Columns(0, page, ViewHeight, s_first, s_second, s_across, s_start, s_move, Ceiling, Floor);
 
     // Into the hidden page, which is then shown.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -305,7 +305,7 @@ public static class Program
     {
         s_page ^= SecondPage;
         Paint(s_page);
-        Bitmap.Show(s_page);
+        CX16.Bitmap.Show(s_page);
     }
 
     static int s_video;         // which layers were on, before
@@ -315,8 +315,8 @@ public static class Program
     {
         CX16.Poke(0x9F25, 0);
         s_video = CX16.Peek(0x9F29);
-        Bitmap.Enable();
-        Bitmap.Clear(0);
+        CX16.Bitmap.Enable();
+        CX16.Bitmap.Clear(0);
         CX16.Poke(0x9F2A, 16);                          // an eighth of 640 across
         CX16.Poke(0x9F2B, 32);                          // a quarter of 480 down
         CX16.Poke(0x9F29, CX16.Peek(0x9F29) & ~0x20);   // the text's layer off
@@ -327,7 +327,7 @@ public static class Program
     static int Pixel(int x, int row) => CX16.VPeek(row * 320 + x);
 
     // The pixels of a column from `row` on are the texture's: tile 1's pixel (x, y)
-    // is 64 + 8y + x. across, start and step as Affine.Columns has them.
+    // is 64 + 8y + x. across, start and step as CX16.Affine.Columns has them.
     static bool Textured(int x, int row, int rows, int across, int start, int step)
     {
         for (int i = 0; i < rows; i++)
@@ -348,7 +348,7 @@ public static class Program
     static void CheckColumns(string how)
     {
         s_how = how;
-        Bitmap.Clear(0);
+        CX16.Bitmap.Clear(0);
         Span<byte> first = stackalloc byte[3];
         Span<byte> second = stackalloc byte[3];
         Span<ushort> across = stackalloc ushort[3];
@@ -364,39 +364,39 @@ public static class Program
         step[1] = 128;                  // each texel twice
         start[2] = 2 * 256 + 128;       // from the third, and every other one
         step[2] = 512;
-        Affine.Columns(10, 4, 30, first, second, across, start, step, 1, 2);
+        CX16.Affine.Columns(10, 4, 30, first, second, across, start, step, 1, 2);
         Check("above and below the texture", Plain(10, 4, 2, 1) && Plain(10, 26, 8, 2));
         Check("the texture, a texel a row", Textured(10, 6, 20, 3, 0, 256));
         Check("twice as large", Textured(11, 6, 20, 4, 0, 128));
         Check("from a place in it, shrunk", Textured(12, 6, 20, 5, 640, 512));
         Check("and no wider or taller", Pixel(9, 10) == 0 && Pixel(13, 10) == 0 && Pixel(10, 3) == 0
             && Pixel(10, 34) == 0);
-        Affine.Columns(-1, 100, 30, first, second, across, start, step, 1, 2);
+        CX16.Affine.Columns(-1, 100, 30, first, second, across, start, step, 1, 2);
         Check("cut off at the left", Textured(0, 102, 20, 4, 0, 128) && Textured(1, 102, 20, 5, 640, 512)
             && Pixel(2, 102) == 0);
-        Affine.Columns(319, 100, 30, first, second, across, start, step, 1, 2);
+        CX16.Affine.Columns(319, 100, 30, first, second, across, start, step, 1, 2);
         Check("cut off at the right", Textured(319, 102, 20, 3, 0, 256) && Pixel(0, 130) == 0);
         CX16.VPoke(256 * 320 + 30, 77);         // a mark just past the last row
-        Affine.Columns(30, 250, 30, first, second, across, start, step, 1, 2);
+        CX16.Affine.Columns(30, 250, 30, first, second, across, start, step, 1, 2);
         Check("past the picture, to row 255", Plain(30, 250, 2, 1) && Textured(30, 252, 4, 3, 0, 256)
             && Pixel(30, 256) == 77);
-        Affine.Columns(40, 0, 30, first.Slice(0, 0), second, across, start, step, 1, 2);
-        Affine.Columns(41, 256, 30, first, second, across, start, step, 1, 2);
-        Affine.Columns(42, 0, 0, first, second, across, start, step, 1, 2);
+        CX16.Affine.Columns(40, 0, 30, first.Slice(0, 0), second, across, start, step, 1, 2);
+        CX16.Affine.Columns(41, 256, 30, first, second, across, start, step, 1, 2);
+        CX16.Affine.Columns(42, 0, 0, first, second, across, start, step, 1, 2);
         Check("nothing of no width, height or place", Pixel(40, 0) == 0 && Pixel(42, 0) == 0);
         first[0] = 0;
         second[0] = 0;
         CX16.VPoke(256 * 320 + 50, 77);
-        Affine.Columns(50, 0, 1000, first.Slice(0, 1), second, across, start, step, 1, 2);
+        CX16.Affine.Columns(50, 0, 1000, first.Slice(0, 1), second, across, start, step, 1, 2);
         Check("all 256 rows below", Plain(50, 0, 256, 2) && Pixel(50, 256) == 77);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void CheckShow()
     {
-        bool shows = Bitmap.Show(128) && CX16.Peek(0x9F2F) >> 2 == 20 && Bitmap.Show(0) && CX16.Peek(0x9F2F) >> 2 == 0;
+        bool shows = CX16.Bitmap.Show(128) && CX16.Peek(0x9F2F) >> 2 == 20 && CX16.Bitmap.Show(0) && CX16.Peek(0x9F2F) >> 2 == 0;
         Check("the picture from another row", shows);
-        Check("not from every row", !Bitmap.Show(100) && !Bitmap.Show(-32) && !Bitmap.Show(256));
+        Check("not from every row", !CX16.Bitmap.Show(100) && !CX16.Bitmap.Show(-32) && !CX16.Bitmap.Show(256));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -433,10 +433,10 @@ public static class Program
         byte[] tile = new byte[64];
         for (int i = 0; i < 64; i++)
             tile[i] = (byte)(64 + i);
-        Affine.SetTile(1, tile);
-        Affine.Source(8);
+        CX16.Affine.SetTile(1, tile);
+        CX16.Affine.Source(8);
         for (int i = 0; i < 64; i++)
-            Affine.SetMap(i & 7, i >> 3, 1);
+            CX16.Affine.SetMap(i & 7, i >> 3, 1);
         CheckColumns(" (FX)");
         bool fx = CX16.HasVeraFx;
         CX16.UseVeraFx = false;
@@ -463,7 +463,7 @@ public static class Program
 
         // Setting the mode puts the zoom back, but neither the picture's first row
         // nor the text's layer, which was switched off.
-        Bitmap.Show(0);
+        CX16.Bitmap.Show(0);
         CX16.SetMode(CX16.Text80x60);
         CX16.Poke(0x9F25, 0);
         CX16.Poke(0x9F29, s_video);

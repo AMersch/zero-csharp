@@ -60,7 +60,7 @@ done
 export PROJECT
 if [ $# -gt 0 ]; then SAMPLES=("$@"); else SAMPLES=($(mapfile_samples)); fi
 TIMED=" Simd Kernels Fibers Tasks "
-HEAP_MEASURED=" Arena Collections TensorTypes "
+HEAP_MEASURED=" Arena Collections TensorTypes FirstPort "
 
 # The checks a run reported as failed, one per line, sorted ("  failed: x").
 # The samples print "  failed: <check>", "  FAIL: <check>" (Core) or "FAIL <check>"
@@ -110,12 +110,32 @@ if [ -n "$BCL" ]; then
         grep -E " error " "$OUT/ZeroCompat.build.txt" | sort -u | head -20
         exit 1
     fi
+    # The [Shape] generator, which dotnet/Sample loads: shapes have no .NET
+    # counterpart, so lib/'s generator writes them with .NET's types too.
+    echo "[dotnet] ZeroCSharp.Shapes"
+    if ! dotnet build -v q -c Release sdk/ZeroCSharp.Shapes > "$OUT/ZeroCSharp.Shapes.build.txt" 2>&1; then
+        grep -E " error " "$OUT/ZeroCSharp.Shapes.build.txt" | sort -u | head -20
+        exit 1
+    fi
+else
+    # lib/'s [JsonSerializable], XmlSerializer and [Shape] generators, and the one
+    # that carries [ThreadStatic] fields between fibers' threads, which
+    # dotnet/Faithful loads (the samples are built without their references,
+    # so they must be built first).
+    for generator in ZeroCSharp.Json ZeroCSharp.Xml ZeroCSharp.Shapes ZeroCSharp.ThreadStatics; do
+        echo "[dotnet] $generator"
+        if ! dotnet build -v q -c Release "sdk/$generator" > "$OUT/$generator.build.txt" 2>&1; then
+            grep -E " error " "$OUT/$generator.build.txt" | sort -u | head -20
+            exit 1
+        fi
+    done
 fi
 
 build_one() {
     local name=$1 extra=
     [ "$name" = TensorsAvx ] && extra="-p:SampleFile=Tensors"
     [ "$name" = QueriesAvx ] && extra="-p:SampleFile=Queries"
+    [ "$name" = ExceptionTraceOff ] && extra="-p:SampleFile=SmallExceptionTrace"
     dotnet build -v q -c Release "$PROJECT" -p:Sample="$name" $extra \
         -p:BuildProjectReferences=false > "$OUT/$name.build.txt" 2>&1 && echo ok > "$OUT/$name.built" || rm -f "$OUT/$name.built"
 }
@@ -156,7 +176,7 @@ judge() {
         return 1
     elif [ "$status" != 0 ]; then
         echo "FAIL $name: exit code $status"
-        { echo "$out" | grep -E '^ *(failed:|FAIL )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
+        { echo "$out" | grep -E '^ *(failed:|FAIL:? )' | head -5; echo "$out" | tail -3; } | sed 's/^/       /'
         [ "$status" -ge 100 ] && return 3
         return 1
     elif [[ "$TIMED$HEAP_MEASURED" == *" $name "* ]]; then echo "ok   $name (exit code only)"; return 0

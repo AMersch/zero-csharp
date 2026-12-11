@@ -1,0 +1,482 @@
+// Test: the cross-thread close races in lib/Sockets.cs and lib/Catch.cs, and
+// Arena.GuardPages' setup (lib/ArenaGuard.cs), each
+// forced to happen by a hook (lib/TestHooks.cs) instead of waited for.
+// Only built with ZERO_TEST_HOOKS=1 (./build.sh sets it up; test.sh passes it
+// on): without it the hooks aren't in lib/, and this prints that it did
+// nothing. Exit code = number of failed checks.
+// Build: ZERO_TEST_HOOKS=1 ./build.sh NetworkRaces
+
+#if ZERO_TEST_HOOKS
+using System;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace NetworkRacesSample;
+
+public static class Program
+{
+    static int s_failures;
+    static int s_sectionChecks;
+    static int s_sectionFailures;
+
+    static void Section(string section)
+    {
+        Out.Line($"{(s_sectionFailures == 0 ? "PASS" : "FAIL")} {section} ({s_sectionChecks} checks)");
+        s_sectionChecks = 0;
+        s_sectionFailures = 0;
+    }
+
+    static void Check(string name, bool ok)
+    {
+        s_sectionChecks++;
+        if (!ok)
+        {
+            s_failures++;
+            s_sectionFailures++;
+            Out.Line($"  failed: {name}");
+        }
+    }
+
+    // Flags between threads.
+    static int s_reached, s_go, s_armed, s_closed;
+    static Socket s_socket;
+    static Socket s_other;
+    static TcpClient s_peer;
+    static int s_old, s_new, s_otherNumber;
+
+    static bool Flag(ref int flag) => Volatile.Read(ref flag) != 0;
+    static void Raise(ref int flag) => Volatile.Write(ref flag, 1);
+
+    static bool WaitFor(ref int flag, int milliseconds)
+    {
+        for (int i = 0; i < milliseconds && !Flag(ref flag); i++)
+            Fiber.Sleep(1);
+        return Flag(ref flag);
+    }
+
+    // The workers of RunOnThread's pool stay, and each makes its wake pipe
+    // once. A test about a thread's first wait needs a thread that has none:
+    // hold every worker there is, so the next call starts a new one.
+    static int s_workers;
+    static int s_release;
+
+    static Task[] HoldWorkers()
+    {
+        Volatile.Write(ref s_release, 0);
+        var holds = new Task[s_workers];
+        for (int i = 0; i < holds.Length; i++)
+            holds[i] = Task.RunOnThread(() => WaitFor(ref s_release, 20000));
+        Fiber.Sleep(50); // they're all busy now
+        s_workers++;
+        return holds;
+    }
+
+    static void ReleaseWorkers(Task[] holds)
+    {
+        Raise(ref s_release);
+        foreach (Task hold in holds)
+            hold.Wait();
+    }
+
+    static TcpClient Connected(TcpListener listener, out TcpClient other)
+    {
+        var client = new TcpClient();
+        client.Connect(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port);
+        other = listener.AcceptTcpClient();
+        return client;
+    }
+
+    // ---- 0. Arena.GuardPages: set up once, whichever threads turn it on ----
+
+    static int s_setUps, s_otherWaiting, s_otherWaitedInSetUp;
+    static Task s_otherThread;
+
+    // In the setup, on the thread running it: a second thread turns guard
+    // pages on now. It must wait for this setup, not run one of its own: two
+    // at once each made a list of freed ranges, and the slower one put its
+    // empty list in place of the one the other threads had filled and grown
+    // (#482: Threads' arena per part, under ZERO_GUARD_OVERRUNS). The setup
+    // goes on only once the other thread says it's waiting (or after 5
+    // seconds, which fails the check).
+    static void InGuardSetUp()
+    {
+        if (Interlocked.Increment(ref s_setUps) != 1)
+            return;
+        s_otherThread = Task.RunOnThread(static () => Arena.GuardPages = true);
+        if (WaitFor(ref s_otherWaiting, 5000))
+            Raise(ref s_otherWaitedInSetUp);
+    }
+
+    static void WaitingForSetUp() => Raise(ref s_otherWaiting);
+
+    static void GuardPagesSetUpOnce()
+    {
+        unsafe
+        {
+            // SAFETY: static methods
+            ArenaTestHooks.InGuardSetUp = &InGuardSetUp;
+            ArenaTestHooks.WaitingForSetUp = &WaitingForSetUp;
+        }
+        Arena.GuardPages = true;
+        s_otherThread.Wait();
+        unsafe
+        {
+            ArenaTestHooks.InGuardSetUp = null;
+            ArenaTestHooks.WaitingForSetUp = null;
+        }
+        Check("the setup ran once", Volatile.Read(ref s_setUps) == 1);
+        Check("the other thread waited for it", Flag(ref s_otherWaitedInSetUp));
+        Check("guard pages are on", Arena.GuardPages);
+        Arena.GuardPages = false;
+        Section("Guard pages set up once, two threads turning them on");
+    }
+
+    // ---- 1. Wakes.Woken: a byte written between its read and its clear ----
+
+    static void WriteBetween() => SocketTestHooks.WakeAll(); // a Close on another thread, at that moment
+
+    // Woken read the pipe, then cleared Pending. Cleared first, a byte that
+    // All wrote in between was read with Pending left at 1, and every later
+    // All saw Pending and wrote nothing: the thread was never woken again.
+    static void WokenLosesNoWake()
+    {
+        SocketTestHooks.WakeFd();
+        SocketTestHooks.WakeAll();          // a byte in the pipe, Pending 1
+        unsafe { SocketTestHooks.BetweenReadAndClear = &WriteBetween; } // SAFETY: a static method
+        SocketTestHooks.WakeWoken();
+        SocketTestHooks.BetweenReadAndClear = null;
+        SocketTestHooks.WakeAll();          // the next Close
+        Check("a Close after a woken wait still writes to the pipe", SocketTestHooks.WakeReadable());
+        if (SocketTestHooks.WakeReadable())
+            SocketTestHooks.WakeWoken(); // (a read of an empty pipe would wait)
+        Section("Wake pipe: byte between read and clear");
+    }
+
+    // ---- 2. a thread's first wait: Close before its pipe exists ----
+
+    static void CloseBeforePipe()
+    {
+        if (Interlocked.Exchange(ref s_armed, 0) != 1)
+            return;
+        Raise(ref s_reached);               // this thread has no wake pipe yet
+        WaitFor(ref s_go, 10000);           // the other thread closes the socket now
+    }
+
+    static void ClosedBeforeFirstWait()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        TcpClient near = Connected(listener, out TcpClient far);
+        near.Client.ReceiveTimeout = 3000;  // not forever, where the wait isn't woken
+        var waiter = new CrossThread { Socket = near.Client };
+        Volatile.Write(ref s_reached, 0);
+        Volatile.Write(ref s_go, 0);
+        Volatile.Write(ref s_armed, 1);
+        unsafe { SocketTestHooks.BeforeWakePipe = &CloseBeforePipe; } // SAFETY: a static method
+        Task[] holds = HoldWorkers();
+        Task waiting = Task.RunOnThread(() =>
+        {
+            Span<byte> one = stackalloc byte[1];
+            waiter.Received = waiter.Socket.Receive(one, SocketFlags.None, out waiter.Error);
+        });
+        Check("the waiter reached its first wait", WaitFor(ref s_reached, 5000));
+        long start = Clock.Monotonic;
+        near.Client.Close();                // wakes the pipes there are: none is this thread's
+        Raise(ref s_go);
+        waiting.Wait();
+        ReleaseWorkers(holds);
+        SocketTestHooks.BeforeWakePipe = null;
+        Check($"the wait ends as closed, not timed out ({waiter.Error})", waiter.Error == SocketError.OperationAborted);
+        Check("it ended at once", (Clock.Monotonic - start) / 1_000_000 < 2000);
+        far.Dispose();
+        listener.Stop();
+        Section("First wait of a thread, closed before its pipe");
+    }
+
+    // ---- 3. the same in a fiber: PollIO ----
+
+    static void ClosedBeforeFirstPoll()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        TcpClient near = Connected(listener, out TcpClient far);
+        near.Client.ReceiveTimeout = 3000;
+        var waiter = new CrossThread { Socket = near.Client };
+        Volatile.Write(ref s_reached, 0);
+        Volatile.Write(ref s_go, 0);
+        Volatile.Write(ref s_armed, 1);
+        unsafe { SocketTestHooks.BeforeWakePipe = &CloseBeforePipe; } // SAFETY: a static method
+        Task[] holds = HoldWorkers();
+        Task waiting = Task.RunOnThread(() =>
+        {
+            Fiber.Spawn(waiter, static c =>
+            {
+                Span<byte> one = stackalloc byte[1];
+                c.Received = c.Socket.Receive(one, SocketFlags.None, out c.Error);
+            });
+            Fiber.Run();
+        });
+        Check("a fiber's thread reached its first poll", WaitFor(ref s_reached, 5000));
+        long start = Clock.Monotonic;
+        near.Client.Close();
+        Raise(ref s_go);
+        waiting.Wait();
+        ReleaseWorkers(holds);
+        SocketTestHooks.BeforeWakePipe = null;
+        Check($"the fiber's wait ends as closed, not timed out ({waiter.Error})", waiter.Error == SocketError.OperationAborted);
+        Check("it ended at once", (Clock.Monotonic - start) / 1_000_000 < 2000);
+        far.Dispose();
+        listener.Stop();
+        Section("First poll of a fiber's thread, closed before its pipe");
+    }
+
+    // ---- 4. Catch.CloseAll: a call finishes between taking and deciding ----
+
+    static void SendAndLetItFinish()
+    {
+        if (Interlocked.Exchange(ref s_armed, 0) != 1)
+            return;
+        s_peer.Client.Send("y"u8, SocketFlags.None, out _);
+        Fiber.Sleep(300);                   // the receiver returns and leaves
+    }
+
+    static bool SeesClose(TcpClient far)
+    {
+        far.Client.ReceiveTimeout = 3000;
+        Span<byte> rest = stackalloc byte[16];
+        int n;
+        SocketError error;
+        while ((n = far.Client.Receive(rest, SocketFlags.None, out error)) > 0) { }
+        return n == 0 && error == SocketError.Success; // the end of the stream, not a timeout
+    }
+
+    // CloseAll takes a record (Uses++) in one locked step and decides who
+    // closes it in another. A call on another thread that finished between
+    // took the record for its owner's closed one and skipped Busy--: CloseAll
+    // then saw Busy 1, left the closing to a call that never came, and the
+    // socket stayed open.
+    static void TakenWhileACallFinishes()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        s_peer = new TcpClient();
+        s_peer.Connect(IPAddress.Loopback, port);
+        var caught = new CrossThread();
+        Task receiving = null;
+        Volatile.Write(ref s_armed, 1);
+        Exception error = Catch.Run(() =>
+        {
+            TcpClient inside = listener.AcceptTcpClient();
+            caught.Socket = inside.Client;
+            receiving = Task.RunOnThread(() =>
+            {
+                Span<byte> one = stackalloc byte[1];
+                caught.Received = caught.Socket.Receive(one, SocketFlags.None, out caught.Error);
+            });
+            for (int i = 0; i < 5000 && SocketTestHooks.Busy(caught.Socket) == 0; i++)
+                Fiber.Sleep(1);
+            unsafe { SocketTestHooks.AfterTake = &SendAndLetItFinish; } // SAFETY: a static method
+            throw new IOException("closes inside");
+        });
+        SocketTestHooks.AfterTake = null;
+        receiving.Wait();
+        Check("the Catch.Run caught the throw", error is IOException);
+        Check($"the call finished with the byte ({caught.Error}, {caught.Received})", caught.Error == SocketError.Success && caught.Received == 1);
+        Check("the socket really closed", SeesClose(s_peer));
+        s_peer.Dispose();
+        listener.Stop();
+        Section("Catch.Run takes a socket as a call finishes");
+    }
+
+    // ---- 5. Socket.Renew: a Catch.Run takes the old socket meanwhile ----
+
+    // Renew made a new socket, then put it in place of the old one and closed
+    // the old number, without asking whether a Catch.Run on another thread
+    // had taken the old one meanwhile. It had: the number was closed already,
+    // and by then another socket had it. Renew closed that one, and kept the
+    // new socket, which nothing would ever close.
+    static void RenewWhileTaken()
+    {
+        Volatile.Write(ref s_reached, 0);
+        Volatile.Write(ref s_go, 0);
+        Volatile.Write(ref s_armed, 1);
+        Volatile.Write(ref s_closed, 0);
+        s_socket = null;
+        Task closing = Task.RunOnThread(() =>
+        {
+            Catch.Run(() =>
+            {
+                s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                Raise(ref s_go); // (made)
+                WaitFor(ref s_reached, 10000);
+                throw new IOException("closes the socket");
+            });
+            Raise(ref s_closed);
+        });
+        Check("the socket was made", WaitFor(ref s_go, 5000));
+        s_old = (int)s_socket.Handle;
+        Volatile.Write(ref s_go, 0);
+        unsafe { SocketTestHooks.AfterRenewCreate = &TakeAndReuseNumberAfterClose; } // SAFETY: a static method
+        Exception failed = Catch.Run(() =>
+        {
+            SocketError error = SocketTestHooks.Renew(s_socket);
+            SocketTestHooks.AfterRenewCreate = null;
+            closing.Wait();
+            Check($"Renew went on ({error})", error == SocketError.Success);
+            Check($"the closed number came again ({s_old}, {s_otherNumber})", s_otherNumber == s_old);
+            Exception bind = Catch.Run(() => s_other.Bind(new IPEndPoint(IPAddress.Loopback, 0)));
+            Check($"the other socket is still open ({bind?.Message})", bind == null);
+            s_socket.Dispose(); // closed by the Catch.Run: nothing more to close
+            using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            Check($"Renew's new socket was closed ({s_new}, next {probe.Handle})", (int)probe.Handle == s_new);
+            s_other.Dispose();
+        });
+        Check($"no call failed ({failed?.Message})", failed == null);
+        Section("Renew while a Catch.Run takes the socket");
+    }
+
+    static void TakeAndReuseNumberAfterClose(int fd)
+    {
+        if (Interlocked.Exchange(ref s_armed, 0) != 1)
+            return;
+        s_new = fd;
+        Raise(ref s_reached);               // the Catch.Run on the other thread throws
+        WaitFor(ref s_closed, 10000);       // and has closed the old socket
+        s_other = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        s_otherNumber = (int)s_other.Handle;
+    }
+
+    // ---- 6. Renew against a Close on another thread ----
+
+    static int s_atClose, s_renewDone;
+    static Task s_closing;
+
+    static void PauseInClose()
+    {
+        if (Interlocked.Exchange(ref s_armed, 0) != 1)
+            return;
+        Raise(ref s_atClose);               // the socket reads as closed here
+        WaitFor(ref s_renewDone, 10000);
+    }
+
+    static void CloseOnAnotherThread(int fd)
+    {
+        s_new = fd;
+        s_closing = Task.RunOnThread(() => s_socket.Close());
+        WaitFor(ref s_atClose, 10000);      // it has taken the number, not yet the record
+    }
+
+    // Close takes the number (the socket reads as closed), then the
+    // Catch.Run's record. Renew in between put its new socket in place of
+    // the number Close had taken: the socket was open again, and nothing
+    // closed it (Close closed the old number, Renew closed it too).
+    static void RenewWhileClosing()
+    {
+        Volatile.Write(ref s_atClose, 0);
+        Volatile.Write(ref s_renewDone, 0);
+        s_socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        s_old = (int)s_socket.Handle;
+        unsafe
+        {
+            SocketTestHooks.AfterRenewCreate = &CloseOnAnotherThread; // SAFETY: a static method
+            SocketTestHooks.BetweenCloseSteps = &PauseInClose; // SAFETY: a static method
+        }
+        Volatile.Write(ref s_armed, 1);
+        SocketTestHooks.Renew(s_socket);
+        Raise(ref s_renewDone);
+        s_closing.Wait();
+        SocketTestHooks.AfterRenewCreate = null;
+        SocketTestHooks.BetweenCloseSteps = null;
+        Check($"the socket stays closed ({s_socket.Handle})", s_socket.Handle < 0);
+        using var first = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        using var second = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Check($"the old number was closed once ({s_old}, next {first.Handle})", (int)first.Handle == s_old);
+        Check($"the new socket was closed ({s_new}, next {second.Handle})", (int)second.Handle == s_new);
+        Section("Renew while another thread closes the socket");
+    }
+
+    // ---- 7. Renew keeps the socket where it was in Catch.Run's lists ----
+
+    // A socket made outside a Catch.Run, or kept (Catch.Keep), isn't closed
+    // by it when it throws, renewed or not.
+    static void RenewKeepsOwnership()
+    {
+        var outside = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        Socket kept = null;
+        Exception error = Catch.Run(() =>
+        {
+            kept = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+            Catch.Keep(kept);
+            SocketTestHooks.Renew(outside);
+            SocketTestHooks.Renew(kept);
+            throw new IOException("closes what it made");
+        });
+        Check("the Catch.Run caught the throw", error is IOException);
+        Exception bound = Catch.Run(() =>
+        {
+            outside.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            kept.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        });
+        Check($"both sockets are still open ({bound?.Message})", bound == null);
+        outside.Dispose();
+        kept.Dispose();
+        Section("Renew and Catch.Run's ownership");
+    }
+
+    // ---- 8. Renew keeps a disabled linger's time ----
+
+    static void RenewKeepsLinger()
+    {
+        using var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        socket.LingerState = new LingerOption(false, 30);
+        // What the system keeps: macOS the 30, Linux only a time that's on.
+        LingerOption before = socket.LingerState;
+        SocketTestHooks.Renew(socket);
+        LingerOption after = socket.LingerState;
+        Check($"the linger state is kept ({before.Enabled}, {before.LingerTime}; then {after.Enabled}, {after.LingerTime})",
+            after.Enabled == before.Enabled && after.LingerTime == before.LingerTime);
+        socket.LingerState = new LingerOption(true, 7);
+        SocketTestHooks.Renew(socket);
+        after = socket.LingerState;
+        Check($"an enabled one too ({after.Enabled}, {after.LingerTime})", after.Enabled && after.LingerTime == 7);
+        Section("Renew and the linger time");
+    }
+
+    public static int Main()
+    {
+        GuardPagesSetUpOnce(); // first: before anything sets guard pages up
+        WokenLosesNoWake();
+        ClosedBeforeFirstWait();
+        ClosedBeforeFirstPoll();
+        TakenWhileACallFinishes();
+        RenewWhileTaken();
+        RenewWhileClosing();
+        RenewKeepsOwnership();
+        RenewKeepsLinger();
+        return s_failures;
+    }
+}
+
+// A socket used on another thread while this one closes it.
+public sealed class CrossThread
+{
+    public Socket Socket;
+    public SocketError Error;
+    public int Received = -1;
+}
+#else
+namespace NetworkRacesSample;
+
+public static class Program
+{
+    public static int Main()
+    {
+        Out.Line("NetworkRaces needs ZERO_TEST_HOOKS=1: nothing checked");
+        return 0;
+    }
+}
+#endif

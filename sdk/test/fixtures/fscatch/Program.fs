@@ -1,5 +1,7 @@
 // Catch.result and Catch.Run (lib/Catch.cs) from F#: a raise comes back as a
-// value, and files opened with use are closed after it.
+// value, and files opened with use are closed after it. Also what fsc
+// emits for an incomplete match (MatchFailureException), and lock.
+#nowarn "25" // describe below leaves cases out on purpose
 open System
 open System.IO
 
@@ -58,6 +60,18 @@ let outer =
         | Error e -> raise e
         | Ok () -> ())
 check (match outer with Error e -> e.Message = "inner" | Ok _ -> false) "raised again, it goes to the outer one"
+
+let describe (n: int) =
+    match n with
+    | 1 -> "one"
+    | 2 -> "two"
+
+let missed = Catch.result (fun () -> describe 3)
+check (match missed with Error (MatchFailureException (_, line, _)) -> line > 0 | _ -> false) "an incomplete match raises MatchFailureException"
+check (match missed with Error e -> e.Message = "The match cases were incomplete" | Ok _ -> false) "with .NET's message"
+
+let gate = obj ()
+check (lock gate (fun () -> describe 2) = "two") "lock runs the function and returns its result"
 
 File.Delete "fscatch.tmp" |> ignore
 File.Delete "fscatch-copy.tmp" |> ignore

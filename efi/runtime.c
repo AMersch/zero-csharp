@@ -119,6 +119,51 @@ void *realloc(void *block, usize size)
     return moved;
 }
 
+// ---- Windows' allocators, for Marshal -----------------------------------------
+//
+// UEFI shares the LLP64 zerocore with Windows, where Marshal calls LocalAlloc
+// and the COM allocator. The SDK and build.sh pass Zero.Platform.Windows=false,
+// which drops those calls; a build without the switch keeps them behind
+// IsWindows(), false here when the program runs. These let such a build link,
+// and do what the Windows functions do, on the pool. With the switch nothing
+// calls them, and the linker leaves them out.
+
+void *LocalAlloc(unsigned int flags, usize size)
+{
+    return (flags & 0x40) ? calloc(1, size) : malloc(size); // LMEM_ZEROINIT
+}
+
+void *LocalReAlloc(void *block, usize size, unsigned int flags)
+{
+    (void)flags;
+    return block ? realloc(block, size) : 0;
+}
+
+void *LocalFree(void *block)
+{
+    free(block);
+    return 0;
+}
+
+void *CoTaskMemAlloc(usize size)
+{
+    return malloc(size);
+}
+
+void *CoTaskMemRealloc(void *block, usize size)
+{
+    if (block && size == 0) {
+        free(block);
+        return 0;
+    }
+    return realloc(block, size);
+}
+
+void CoTaskMemFree(void *block)
+{
+    free(block);
+}
+
 // ---- standard input and output ----------------------------------------------
 //
 // Run by the UEFI Shell with "> file" or "< file", the program's output or
@@ -694,6 +739,12 @@ int pthread_create(void **thread, void *attributes, void *(*start)(void *), void
     return 0;
 }
 
+// lib/Threads.cs sets a thread's stack size first: nothing to set here.
+int pthread_attr_init(void *attributes) { (void)attributes; return 0; }
+int pthread_attr_setstacksize(void *attributes, __SIZE_TYPE__ size) { (void)attributes; (void)size; return 0; }
+int pthread_attr_getstacksize(void *attributes, __SIZE_TYPE__ *size) { (void)attributes; *size = 0; return 0; }
+int pthread_attr_destroy(void *attributes) { (void)attributes; return 0; }
+
 int pthread_join(void *thread, void **result)
 {
     (void)thread;
@@ -716,6 +767,14 @@ int pthread_key_create(u64 *key, void (*destructor)(void *))
     if (key_count >= KEY_COUNT)
         return 11; // EAGAIN
     *key = key_count++;
+    return 0;
+}
+
+// Only a native library deletes its keys, when it unloads, and UEFI has none:
+// zerocore's ZeroShutdownLibrary is in every program, unused.
+int pthread_key_delete(u64 key)
+{
+    (void)key;
     return 0;
 }
 
@@ -760,6 +819,20 @@ int sigaction(int signal, const void *action, void *previous)
     return -1;
 }
 
+// zerocore/Runtime/SignalChain.cs, which calls a handler sigaction set: as
+// sigaction sets none here, these are never called.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+int raise(int signal)
+{
+    (void)signal;
+    return -1;
+}
+
 int usleep(u32 microseconds)
 {
     efi_system->boot_services->stall(microseconds);
@@ -784,3 +857,33 @@ int rmdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
 int rename(const char *from, const char *to) { (void)from; (void)to; file_system_errno = 38; return -1; }
 char *getcwd(char *buffer, usize size) { (void)buffer; (void)size; file_system_errno = 38; return 0; }
 int chdir(const char *path) { (void)path; file_system_errno = 38; return -1; }
+
+// Environment.FailFast's trace: none on UEFI yet (zerocore's Windows build,
+// which UEFI shares, asks for it). Nothing found, so FailFast prints none.
+int ZeroBacktrace(void **frames, int max)
+{
+    (void)frames; (void)max;
+    return 0;
+}
+
+// The leak report's walk: none either, so it lists nothing.
+int ZeroFrameWalk(void **frames, int max)
+{
+    (void)frames; (void)max;
+    return 0;
+}
+
+void *ZeroImageStart(void) { return 0; }
+
+// For zerocore's Runtime/Faults.cs: no fault handlers here (and memory at
+// address 0 reads), so no code to watch either.
+void ZeroManagedCode(void **start, void **end) { *start = 0; *end = 0; }
+void *ZeroAddFaultFilter(void *filter) { (void)filter; return 0; }
+int ZeroInFaultHandler(void) { return 0; }
+void ZeroRemoveFaultFilter(void *filter) { (void)filter; }
+int ZeroHasExceptionHandler(u64 pc) { (void)pc; return 0; }
+void *ZeroImageEnd(void) { return 0; }
+
+// For the ZERO_TRACE_FILE copy of a trace (Environment.WriteTrace), which
+// UEFI never makes: it has no trace. One process.
+int getpid(void) { return 1; }

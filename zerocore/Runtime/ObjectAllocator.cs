@@ -6,8 +6,9 @@ namespace System.Runtime
     // arena that is later reset all at once (lib/Arena.cs: AllocateObjectsHere).
     //
     // The function gets the context it was set with and a size, and returns
-    // that many zeroed bytes, aligned to 8 bytes, or null (which ends the
-    // program: "Out of memory").
+    // that many zeroed bytes, aligned to 8 bytes, or null (out of memory: an
+    // OutOfMemoryException into a waiting Catch.Run, or with none, the end of
+    // the program with "Out of memory").
     //
     // The setting belongs to the thread that makes it: each thread allocates
     // with its own, and threads that never set one use calloc. It lives in a
@@ -22,13 +23,15 @@ namespace System.Runtime
         {
             public delegate*<void*, nuint, void*> Allocate;
             public void* Context;
-            public void* WaitingFor;
+            public nint WaitingFor;
+            public void* Claims;     // lib/Arena.cs's, under DebugChecks: the claims this thread holds
         }
 
         private static nuint s_key;      // pthread_key_t, once s_keyState is Ready
         private static int s_keyState;   // NoKey, Creating or Ready
         private const int NoKey = 0, Creating = 1, Ready = 2;
         internal static int s_threadsWithSetting;
+        internal static delegate*<nuint, nuint, string> s_threadCultureReferInto;
 
         // This thread's setting, or null if it has never set one.
         internal static void* CurrentSetting()
@@ -47,13 +50,38 @@ namespace System.Runtime
         internal static bool HasAllocate(void* setting)
             => setting != null && ((Setting*)setting)->Allocate != null;
 
+        /// <summary>
+        /// <paramref name="size"/> zeroed bytes from calloc, as an object made
+        /// with no allocator set gets (GC.GetTotalAllocatedBytes counts them),
+        /// whatever allocator is set: for an allocator that sends what it can't
+        /// hold where objects would have gone without it. Null if out of memory.
+        /// </summary>
+        public static void* AllocateFromHeap(nuint size)
+        {
+            System.Threading.Interlocked.Add(ref RuntimeExports.s_allocatedBytes, (long)size);
+            if (AllocationReport.Enabled)
+                return AllocationReport.Allocate(size);
+            return Platform.calloc(1, size);
+        }
+
         // Gives back an object that came from calloc (made with no allocator
         // set). Nothing may use it afterwards: the collections free the arrays
         // they outgrow with it (System/Collections/Generic/CollectionMemory.cs).
         internal static void FreeFromHeap(object obj)
         {
             if (obj != null)
-                Platform.free((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+                FreeHeapMemory((void*)System.Runtime.CompilerServices.Unsafe.As<object, nint>(ref obj));
+        }
+
+        // Gives back memory from AllocateFromHeap or RuntimeExports'
+        // AllocateCalloc: with the allocation report on, it starts past the
+        // report's header, so it can't go to free as it is.
+        internal static void FreeHeapMemory(void* memory)
+        {
+            if (AllocationReport.Enabled)
+                AllocationReport.Free(memory);
+            else
+                Platform.free(memory);
         }
 
         private static void CreateKey()
@@ -74,6 +102,7 @@ namespace System.Runtime
 
         // This thread's record, made on first use. Making one doesn't set an
         // allocator: Allocate stays null.
+        [System.Runtime.CompilerServices.AllocatesOnce] // one per thread, kept behind s_key
         internal static void* CurrentThreadRecord()
         {
             CreateKey();
@@ -87,9 +116,11 @@ namespace System.Runtime
             return record;
         }
 
-        internal static void* WaitingFor(void* record) => ((Setting*)record)->WaitingFor;
+        internal static nint* ThreadWaitSlot() => &((Setting*)CurrentThreadRecord())->WaitingFor;
 
-        internal static void SetWaitingFor(void* record, void* context) => ((Setting*)record)->WaitingFor = context;
+        // Where lib/Arena.cs keeps the list of claims the thread whose record
+        // this is holds (see Arena.Held).
+        internal static void** ClaimsOf(void* record) => &((Setting*)record)->Claims;
 
         /// <summary>Sends this thread's allocations to <paramref name="allocate"/> (null: back to calloc). Get gives the previous setting.</summary>
         public static void Set(delegate*<void*, nuint, void*> allocate, void* context)
@@ -104,19 +135,29 @@ namespace System.Runtime
                 System.Threading.Interlocked.Decrement(ref s_threadsWithSetting);
         }
 
-        // For the caches zerocore and lib/ fill on first use (the invariant
-        // culture, a culture GetCultureInfo looked up, the collation tables,
-        // lib/'s worker threads): a static keeps
-        // what is made there for the rest of the program, so it mustn't land in
-        // an arena an object scope will free (lib/Arena.cs), which would leave
-        // the static pointing at freed memory. Between Lasting() and Dispose,
-        // this thread allocates with calloc, as a static constructor does:
-        //
-        //   if (s_cache == null)
-        //       using (ObjectAllocator.Lasting())
-        //           s_cache = new Thing();
-        // scripts/static-stores finds statics filled outside a static
-        // constructor without this.
+        /// <summary>
+        /// Makes objects that last for the whole program, even inside an object
+        /// scope: until the returned scope is disposed, this thread's
+        /// <c>new</c> allocates with calloc instead of in the scope's arena,
+        /// as a static constructor's does.
+        /// </summary>
+        /// <remarks>
+        /// Use it for a cache a static field fills the first time it's used.
+        /// Whoever uses it first decides where the cache goes: inside an
+        /// object scope (Arena.AllocateObjectsHere, OpenObjectScope) it would
+        /// go in the scope's arena, which frees it, and the static field would
+        /// point at freed memory.
+        /// <code>
+        /// if (s_cache == null)
+        ///     using (ObjectAllocator.Lasting())
+        ///         s_cache = new Thing();
+        /// </code>
+        /// Outside every object scope it changes nothing. It covers this
+        /// thread only. With Arena.DebugChecks on, an arena's Reset, Restore
+        /// and Destroy stop the program if a static field points into what
+        /// they free; scripts/static-stores finds statics filled outside a
+        /// static constructor without it.
+        /// </remarks>
         public static LastingScope Lasting()
         {
             LastingScope scope = default;
@@ -130,12 +171,13 @@ namespace System.Runtime
             return scope;
         }
 
-        public ref struct LastingScope
+        /// <summary>What <see cref="Lasting"/> returns: disposing it puts back the allocator that was in effect.</summary>
+        public ref struct LastingScope : System.IDisposable
         {
             internal delegate*<void*, nuint, void*> Allocate;
             internal void* Context;
 
-            // Puts back the allocator that was in effect (an object scope's, if any).
+            /// <summary>Puts back the allocator that was in effect (an object scope's, if any).</summary>
             public void Dispose()
             {
                 if (Allocate != null)
@@ -153,11 +195,14 @@ namespace System.Runtime
         // out of a static constructor ends the program, wherever it runs. A
         // jump out of one would leave its type half made for good, and other
         // threads waiting for it for ever.
-        internal static void RunStaticConstructor(nint constructor)
+        //
+        // keepSetting: leave the allocator setting alone (the RP2350's core 1,
+        // whose setting is core 0's: Startup.cs).
+        internal static void RunStaticConstructor(nint constructor, bool keepSetting = false)
         {
             delegate*<void*, void*> swapMarks = CatchFrames.s_swap;
             void* marks = swapMarks != null ? swapMarks(null) : null;
-            Setting* setting = (Setting*)CurrentSetting();
+            Setting* setting = keepSetting ? null : (Setting*)CurrentSetting();
             if (setting == null || setting->Allocate == null)
             {
                 ((delegate*<void>)constructor)();
@@ -181,6 +226,13 @@ namespace System.Runtime
         /// </summary>
         public static bool StaticsReferInto(void* start, void* end)
             => Internal.Runtime.CompilerHelpers.StartupCodeHelpers.StaticsReferInto((byte*)start, (byte*)end);
+
+        /// <summary>The current-culture property holding a reference into [start, end), or null.</summary>
+        public static string ThreadCultureReferInto(void* start, void* end)
+        {
+            var check = s_threadCultureReferInto;
+            return check == null ? null : check((nuint)start, (nuint)end);
+        }
 
         /// <summary>This thread's current setting, so it can be put back.</summary>
         public static void Get(out delegate*<void*, nuint, void*> allocate, out void* context)

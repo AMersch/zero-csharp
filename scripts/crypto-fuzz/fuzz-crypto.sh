@@ -24,8 +24,8 @@ root=$(cd "$here/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-cp "$here"/*.cs "$work/"
-for source in "$root"/lib/{CryptoHashes,CryptoChaCha,CryptoX25519,CryptoAes,EncryptedStream,CryptoBigNumbers,CryptoAsn1,CryptoRsa,CryptoEcdsa,CryptoP256,CryptoX509,CryptoX509Chain,TlsRecords,TlsHandshake,SslStream}.cs; do
+cp "$here"/*.cs "$root/lib/ScopeSafe.cs" "$work/"
+for source in "$root"/lib/{CryptoHashes,CryptoChaCha,CryptoX25519,CryptoAes,EncryptedStream,CryptoBigNumbers,CryptoAsn1,CryptoRsa,CryptoEcdsa,CryptoP256,CryptoX509,CryptoX509Chain,CryptoX509NameConstraints,TlsRecords,TlsHandshake,SslStream}.cs; do
     # The namespace keeps the types apart from .NET's own.
     perl -pe 's/^namespace System\.Security\.Cryptography(\.X509Certificates)?;$/namespace ZeroTest$1;/;
               s/^namespace System\.Net\.Security/namespace ZeroTest.Net.Security/;
@@ -33,6 +33,7 @@ for source in "$root"/lib/{CryptoHashes,CryptoChaCha,CryptoX25519,CryptoAes,Encr
               s/^using System\.Security\.Cryptography\.X509Certificates;/using ZeroTest.X509Certificates;/;
               s/^using System\.Security\.Cryptography;/using ZeroTest;/;
               s/^using System\.Security\.Authentication;/using ZeroTest.Authentication;/;
+              s/System\.Net\.Sockets\.ObjectHome/ZeroTest.Net.Sockets.ObjectHome/g;
               s/^\s*\[System\.Runtime\.InteropServices\.DllImport\("\*"\)\]$//;
               s/static unsafe extern void\* ZeroRootCertificate\(([^)]*)\);/static unsafe void* ZeroRootCertificate($1) => null;/' \
         "$source" > "$work/$(basename "$source")"
@@ -41,6 +42,26 @@ cat > "$work/Shims.cs" <<'SHIM'
 // CryptographicException is zerocore's (System.Security.Cryptography, as
 // in .NET's CoreLib), which these files no longer name: .NET's is the same.
 global using CryptographicException = System.Security.Cryptography.CryptographicException;
+
+// zerocore marks structs whose equality ignores no field (#286); .NET has no such marker.
+namespace System { internal interface IKeepsNoArgument { } }
+
+// .NET owns these objects through its GC, so arena scope entry has no work.
+namespace ZeroTest.Net.Sockets
+{
+    internal readonly struct ObjectHome
+    {
+        internal static ObjectHome Here() => default;
+        internal bool IsHeap => true;
+        internal System.IDisposable Enter() => EmptyScope.Instance;
+
+        sealed class EmptyScope : System.IDisposable
+        {
+            internal static readonly EmptyScope Instance = new();
+            public void Dispose() { }
+        }
+    }
+}
 
 namespace ZeroTest
 {
@@ -69,6 +90,14 @@ internal static class Clock
 internal static class File
 {
     internal static bool Exists(string path) => System.IO.File.Exists(path);
+}
+// lib/'s NetworkStream says why its last write failed; .NET's throws instead.
+internal static class NetworkStreamShim
+{
+    extension(System.Net.Sockets.NetworkStream stream)
+    {
+        internal System.Net.Sockets.SocketError LastWriteError => System.Net.Sockets.SocketError.Success;
+    }
 }
 internal struct DirectoryEntry
 {

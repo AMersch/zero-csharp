@@ -1,8 +1,10 @@
 # Builds the samples and runs ./test.sh on every target CI can run:
 # Linux x64 and arm64, Android arm64 (in a container), macOS on Apple Silicon,
-# the iOS simulator, Windows x64 (under Wine),
-# WebAssembly, UEFI x64 and arm64 (in QEMU, on OVMF), and .NET's own runtime on Linux x64 (dotnet/). DOS isn't here: it runs under an emulated 386 for 15 minutes
-# and more, so run ./test.sh --dos locally. The GPU's kernels are checked up to
+# the iOS simulator, Windows x64 (under Wine, and on Windows), Windows arm64,
+# WebAssembly, UEFI x64 and arm64 (in QEMU, on OVMF), and .NET's own runtime on Linux x64 (dotnet/). DOS is only
+# built here (the dos job), which checks that every program has only 386
+# instructions: it runs under an emulated 386 for 15 minutes and more, so run
+# ./test.sh --dos locally. The GPU's kernels are checked up to
 # Metal (./test.sh --gpu-air) and to CUDA's ptxas (./build.sh --cuda), not run:
 # run ./test.sh --gpu on a Mac.
 #
@@ -17,6 +19,9 @@ on:
   # Every pull request starts it, as master requires its last job (all
   # tests); one that changes only what no job reads skips the rest (see
   # changes).
+  # Master's ruleset also wants a pull request up to date with master before
+  # it merges, so this has passed on master's latest commit. (No merge queue:
+  # GitHub has them only for repositories an organization owns.)
   pull_request:
   workflow_dispatch:
 
@@ -42,6 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.files.outputs.code }}
+      prove: ${{ steps.files.outputs.prove }}
     steps:
       - id: files
         env:
@@ -50,6 +56,7 @@ jobs:
         run: |
           if [ -z "$PR" ]; then
               echo "code=true" >> "$GITHUB_OUTPUT"
+              echo "prove=true" >> "$GITHUB_OUTPUT"
               exit 0
           fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
@@ -63,6 +70,12 @@ jobs:
           files = open(sys.argv[1]).read().splitlines()
           code = [f for f in files if not any(re.fullmatch(p, f) for p in ignored)]
           print("code=" + ("true" if code or not files else "false"), flush=True)
+          # The proofs read zerocore, the specs and the F# core they build,
+          # and the root Directory.Build.props both compile with.
+          proved = [r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
+                    r"\.github/workflows/test\.yml"]
+          prove = [f for f in files if any(re.fullmatch(p, f) for p in proved)]
+          print("prove=" + ("true" if prove or not files else "false"), flush=True)
           print(f"{len(code)} of {len(files)} changed files are read by the tests", file=sys.stderr)
           PY
 
@@ -144,6 +157,11 @@ jobs:
             bflat/layouts/linux-glibc-arm64
           key: ${{ needs.bflat.outputs.key }}
           fail-on-cache-miss: true
+      # build.sh runs the source generators of the JSON samples on .NET
+      # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Install what bflat and the build need
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils
       - name: Test
@@ -152,6 +170,9 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_PREINIT_LOG: bin/preinit.log
         run: ./test.sh
+      - name: Trace filter streaming and maps
+        working-directory: zero-csharp
+        run: python3 tests/name-trace.py
       # lib/'s and zerocore's static constructors that ILC couldn't run while
       # compiling, from the build above: each must be in
       # scripts/preinit-check/allowed.txt. x64 only, as the list is one list.
@@ -183,6 +204,18 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
           ZERO_FIBER_WATCHDOG: 1
         run: ./test.sh
+      # lib/'s cross-thread close races (sockets, Catch.Run), each forced by a
+      # test hook that only this build has (ZERO_TEST_HOOKS, lib/TestHooks.cs):
+      # samples/NetworkRaces.cs, checked against its expected output.
+      - name: Test the socket close races with the test hooks
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-${{ matrix.arch }}
+          ZERO_TEST_HOOKS: 1
+        run: |
+          ./build.sh NetworkRaces
+          bin/NetworkRaces | tee bin/NetworkRaces.out
+          diff bin/NetworkRaces.out tests/expected/NetworkRaces.txt
       - name: Test with guard pages after every allocation
         if: matrix.arch == 'arm64'
         working-directory: zero-csharp
@@ -194,20 +227,9 @@ jobs:
       # lib/'s crypto against .NET's on random input, RFC 8448's TLS 1.3
       # handshake replayed byte for byte (scripts/crypto-fuzz), and SslStream
       # against OpenSSL's s_server over loopback (scripts/tls-interop.sh).
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
       - name: Cryptography and TLS against .NET and RFC 8448
         working-directory: zero-csharp
         run: scripts/crypto-fuzz/fuzz-crypto.sh 3000
-      # Statics zerocore and lib/ fill on first use, outside a static
-      # constructor and ObjectAllocator.Lasting(): filled for the first time
-      # inside an object scope, they'd point into memory the scope frees.
-      # Reads the IL ./test.sh built (scripts/static-stores).
-      - name: Statics filled on first use
-        if: matrix.arch == 'x64'
-        working-directory: zero-csharp
-        run: scripts/static-stores/check.sh
       # lib/Rp2350Registers.cs is what scripts/svd2cs/generate.sh writes from
       # the pinned SVD, and every block address, register offset and field
       # in it matches the pico-sdk's hardware/regs headers.
@@ -231,6 +253,58 @@ jobs:
           sudo apt-get install -y --no-install-recommends llvm
           ./build.sh --il
           scripts/shim-coverage/check.sh
+      # Statics zerocore and lib/ fill on first use, outside a static
+      # constructor and ObjectAllocator.Lasting(): filled for the first time
+      # inside an object scope, they'd point into memory the scope frees.
+      # Also instance fields filled with a new object after construction,
+      # outside the owner's home allocator (scripts/static-stores/Fields.cs).
+      # Reads the IL the step above built with ./build.sh --il: not ./test.sh's
+      # bin, which the steps after the test rebuilt with ZERO_* switches
+      # (ZERO_TEST_HOOKS compiles other #if code) (scripts/static-stores).
+      - name: Statics and fields filled on first use
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/static-stores/check.sh
+      # A view of a collection's storage (a member marked [StorageView]) kept
+      # while code of the caller's runs, which may grow the collection and
+      # move or free that storage: the bug of PR #436's first version. Reads
+      # the same IL, then checks the check against its own cases.
+      - name: Views of collection storage held across caller code
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: |
+          scripts/exclusivity/check.sh
+          scripts/exclusivity/check.sh --self-test
+      # Interrupt and signal handlers, and methods marked [NoAlloc] or
+      # [NoLock], that allocate or wait for a lock through what they call: in
+      # the middle of malloc, or of a lock's holder, that corrupts the heap or
+      # hangs (lib/Interrupts.cs). Reads the same IL, the microcontrollers'
+      # zerocore too.
+      - name: Handlers that allocate or wait
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: |
+          scripts/no-alloc/check.sh
+          scripts/no-alloc/check.sh --self-test
+      # An arena, ArenaList or Dict shared between threads without a lock:
+      # used again after Task.RunOnThread before waiting for that thread, or
+      # added to, grown or allocated in by a Parallel.For or parallel query
+      # body on every thread at once (what Arena.DebugChecks catches at run
+      # time, when the timing shows it). Reads the same IL.
+      - name: Arenas and collections shared between threads
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: |
+          scripts/thread-capture/check.sh
+          scripts/thread-capture/check.sh --self-test
+      # Catch blocks zerocore and lib/ compile for zero mode, where a throw
+      # never reaches one: code that silently never runs, usually ported
+      # from .NET (scripts/dead-catches). Reads the same IL, every zerocore
+      # build (one per kind of target) included.
+      - name: Catch blocks that never run
+        if: matrix.arch == 'x64'
+        working-directory: zero-csharp
+        run: scripts/dead-catches/check.sh
       - name: TLS against OpenSSL
         working-directory: zero-csharp
         env:
@@ -266,6 +340,11 @@ jobs:
             bflat/layouts/linux-glibc-arm64
           key: ${{ needs.bflat.outputs.key }}
           fail-on-cache-miss: true
+      # build.sh runs the source generators of the JSON samples on .NET
+      # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Install what bflat and the build need
         # clang compiles win/*.c and the assembly for Windows.
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils clang
@@ -280,22 +359,43 @@ jobs:
         env:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
         run: ./build.sh --win Https
+      # For the native job's allocation report check (scripts/check-
+      # allocation-report.sh): Collections with the report on, in bin/win/alloc,
+      # and the usual one built again in its place.
+      - name: Build Collections with the allocation report
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: |
+          ZERO_ALLOCATION_REPORT=1 ./build.sh --win Collections
+          mkdir -p bin/win/alloc
+          mv bin/win/Collections.exe bin/win/Collections.map bin/win/alloc/
+          ./build.sh --win Collections
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: win-programs
-          path: zero-csharp/bin/win/*.exe
+          # Guards.map: for windows-native's crash trace check.
+          path: |
+            zero-csharp/bin/win/*.exe
+            zero-csharp/bin/win/Guards.map
+            zero-csharp/bin/win/alloc/
 
   # The programs the windows job built and ran under Wine, run on Windows itself:
   # the ones whose Windows code is this repository's own (files, directories,
   # streams, sockets over Winsock, fibers), where Wine can behave differently
-  # (it doesn't reset a connection closed with linger 0, for one).
+  # (it doesn't reset a connection closed with linger 0, for one), and Core's
+  # Marshal allocator ownership checks under page heap.
   windows-native:
     needs: windows
     if: always() && needs.windows.result != 'skipped'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build sdk/ZeroCSharp.Bitcode -c Release -o bin/tools/zero-bitcode
       - uses: actions/download-artifact@v4
         with:
           name: win-programs
@@ -316,7 +416,7 @@ jobs:
         timeout-minutes: 60
         run: |
           failed=0
-          for name in Files Paths Directories Streams Network Processes Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
+          for name in Core Files Paths Directories Streams Network Processes Fibers Tasks Crypto CryptoErrors CryptoRandom Certificates; do
             # Not `out=$(...); status=$?`: under bash -e a failing program
             # would end the loop there, before its output is shown.
             status=0
@@ -340,6 +440,18 @@ jobs:
             fi
           done
           exit $failed
+      # The trace a program prints when it stops, walked by Windows itself
+      # (test.sh checks it only under Wine).
+      - name: Crash trace on Windows
+        if: always()
+        shell: bash
+        run: scripts/check-crash-trace.sh bin/win
+      # The allocation report's stack walk, by Windows' walker on every heap
+      # allocation (#465).
+      - name: Allocation report on Windows
+        if: always()
+        shell: bash
+        run: scripts/check-allocation-report.sh bin/win
       # SslStream with the roots from Windows' ROOT store (win/runtime.c's
       # ZeroRootCertificate), which Wine only imitates. Needs the network, so
       # it tries three hosts before failing.
@@ -351,6 +463,85 @@ jobs:
             if ./bin/win/Https.exe "$host" < /dev/null; then exit 0; fi
           done
           exit 1
+
+  # Windows on arm64: built on Linux like the windows job (bflat's layout has
+  # the arm64 import libraries), then run on Windows itself, on GitHub's arm64
+  # runner. Not under Wine: arm64 Wine in a container on Apple Silicon crashes
+  # in its own startup, so this job is the only place they run.
+  windows-arm64:
+    needs: bflat
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            bflat/layouts/linux-glibc-x64
+            bflat/layouts/linux-glibc-arm64
+          key: ${{ needs.bflat.outputs.key }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install what bflat and the build need
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils clang
+      - name: Build for Windows arm64
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./build.sh --win-arm64
+      # For the native job's allocation report check (scripts/check-
+      # allocation-report.sh): Collections with the report on, in bin/win-arm64/alloc,
+      # and the usual one built again in its place.
+      - name: Build Collections with the allocation report
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: |
+          ZERO_ALLOCATION_REPORT=1 ./build.sh --win-arm64 Collections
+          mkdir -p bin/win-arm64/alloc
+          mv bin/win-arm64/Collections.exe bin/win-arm64/Collections.map bin/win-arm64/alloc/
+          ./build.sh --win-arm64 Collections
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-arm64-programs
+          # Guards.map: for windows-arm64-native's crash trace check.
+          path: |
+            zero-csharp/bin/win-arm64/*.exe
+            zero-csharp/bin/win-arm64/Guards.map
+            zero-csharp/bin/win-arm64/alloc/
+
+  windows-arm64-native:
+    needs: windows-arm64
+    runs-on: windows-11-arm
+    steps:
+      # tests/expected/ as committed, with "\n" line ends.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build sdk/ZeroCSharp.Bitcode -c Release -o bin/tools/zero-bitcode
+      - uses: actions/download-artifact@v4
+        with:
+          name: win-arm64-programs
+          path: bin/win-arm64
+      - name: Test on Windows arm64
+        shell: bash
+        timeout-minutes: 90
+        run: ./test.sh --win-arm64
+      - name: Crash trace on Windows arm64
+        if: always()
+        shell: bash
+        run: scripts/check-crash-trace.sh bin/win-arm64
+      # The allocation report's stack walk, by Windows' walker on every heap
+      # allocation (#465).
+      - name: Allocation report on Windows arm64
+        if: always()
+        shell: bash
+        run: scripts/check-allocation-report.sh bin/win-arm64
 
   uefi:
     needs: bflat
@@ -376,6 +567,11 @@ jobs:
             bflat/layouts/linux-glibc-arm64
           key: ${{ needs.bflat.outputs.key }}
           fail-on-cache-miss: true
+      # build.sh runs the source generators of the JSON samples on .NET
+      # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Install what bflat, the build and QEMU need
         # clang compiles efi/*.c for UEFI; OVMF is the UEFI firmware.
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils clang ${{ matrix.qemu }}
@@ -408,6 +604,11 @@ jobs:
             bflat/layouts/linux-glibc-arm64
           key: ${{ needs.bflat.outputs.key }}
           fail-on-cache-miss: true
+      # build.sh runs the source generators of the JSON samples on .NET
+      # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Compile for macOS
         working-directory: zero-csharp
         env:
@@ -416,6 +617,8 @@ jobs:
           source ./env.sh
           # The lists span several lines each, one sample per line.
           eval "$(awk '/^(SMALL_SAMPLES|ALL_SAMPLES)=\(/,/\)$/' build.sh)"
+          # The generated sources first: the inner target doesn't make them.
+          ./build.sh --generate "${ALL_SAMPLES[@]}"
           ./build.sh --native-mac-objects "${ALL_SAMPLES[@]}"
       - uses: actions/upload-artifact@v4
         with:
@@ -427,6 +630,9 @@ jobs:
     runs-on: macos-latest # Apple Silicon
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - uses: actions/download-artifact@v4
         with:
           name: mac-objects
@@ -438,9 +644,6 @@ jobs:
       # The same objects, linked for the iOS simulator and run in it (the
       # runner's Xcode has simulators; the first run boots an iPhone). The
       # objects are retagged by zero-bitcode, which needs .NET 10.
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
       - name: Link and test for the iOS simulator
         env:
           MAC_OBJECTS_PREBUILT: '1'
@@ -460,6 +663,11 @@ jobs:
             bflat/layouts/linux-glibc-arm64
           key: ${{ needs.bflat.outputs.key }}
           fail-on-cache-miss: true
+      # build.sh runs the source generators of the JSON samples on .NET
+      # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
       - name: Restore the WebAssembly tools
         id: wasm-tools
         uses: actions/cache@v4
@@ -483,9 +691,6 @@ jobs:
       # (GitHub's Macs have no Docker for NativeAOT-LLVM either), so this
       # checks everything before it: every kernel of samples/Gpu.cs must still
       # become AIR. ./test.sh --gpu, on a Mac, compiles and runs them.
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '10.0.x'
       - name: Test the GPU kernels up to AIR
         working-directory: zero-csharp
         env:
@@ -508,6 +713,57 @@ jobs:
           nvcc_dir=$(python3 -c 'import nvidia.cuda_nvcc as m; print(m.__path__[0])')
           export PATH="/usr/lib/llvm-15/bin:$nvcc_dir/bin:$PATH"
           ./build.sh --cuda
+
+  # DOS: the same bitcode as WebAssembly, compiled for a 386. Running it under
+  # an emulated 386 takes too long for CI (./test.sh --dos, locally), but the
+  # build checks every program for instructions newer than a 386, the mistake
+  # that slips through unseen (most emulators run them anyway). Ubuntu 24.04,
+  # for LLVM 18: clang has to read NativeAOT-LLVM's bitcode.
+  dos:
+    needs: bflat
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: zero-csharp
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            bflat/layouts/linux-glibc-x64
+            bflat/layouts/linux-glibc-arm64
+          key: ${{ needs.bflat.outputs.key }}
+          fail-on-cache-miss: true
+      # build.sh runs the source generators of the JSON samples on .NET
+      # (sdk/ZeroCSharp.Generate), and builds zero-bitcode for some targets.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore the WebAssembly tools
+        id: wasm-tools
+        uses: actions/cache@v4
+        with:
+          path: zero-csharp/tools/wasm
+          key: wasm-tools-${{ hashFiles('zero-csharp/env.sh') }}
+      - name: Install what bflat and the build need
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binutils clang-18 llvm-18
+      - name: Download the WebAssembly tools
+        if: steps.wasm-tools.outputs.cache-hit != 'true'
+        working-directory: zero-csharp
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+        run: ./setup.sh --wasm
+      - name: Build (only 386 instructions)
+        working-directory: zero-csharp
+        # bash -eo pipefail: a failed build fails the step through tee.
+        shell: bash
+        env:
+          BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
+          # build.sh finds llvm-objdump beside it, for the check.
+          DOS_CLANG: /usr/lib/llvm-18/bin/clang
+        run: |
+          ./build.sh --dos 2>&1 | tee dos-build.log
+          # Without llvm-objdump build.sh skips the check with a note: refuse that.
+          if grep -q 'not checked for instructions newer than a 386' dos-build.log; then exit 1; fi
 
   # The Commodore 64: llvm-mos (x64 Linux build) and VICE from Ubuntu, with the
   # ROMs ./setup.sh --c64 fetches from VICE's source release. VICE has no mode
@@ -550,9 +806,10 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
-          # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request.
-          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
+          # Only a pull request checks sizes (with its size-ok label); master
+          # and a run started by hand record them, for pull requests to
+          # compare with.
+          SIZE_CHECK: ${{ github.event_name == 'pull_request' && 'check' || 'record' }}
         run: xvfb-run -a ./test.sh --c64
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -602,6 +859,71 @@ jobs:
         run: |
           dotnet build dotnet/Faithful -c Release -p:Sample=Https -v q
           scripts/tls-interop.sh --dotnet
+      # zerocore's decimal (with the number parsing and Math.Round it uses)
+      # against .NET 11's on random values (scripts/decimal-fuzz): a short
+      # run, which also keeps the harness building.
+      - name: decimal against .NET
+        run: scripts/decimal-fuzz/fuzz-decimal.sh 20000
+
+  # The harnesses that compare zerocore and lib/ with .NET (scripts/*-check,
+  # scripts/*-fuzz) compile zerocore's own files into an ordinary .NET
+  # program, so a change can break one with every test still passing. Each
+  # builds and runs a few iterations here (scripts/check-harnesses.sh). They
+  # target .NET 10 or 11. Needs no bflat.
+  harnesses:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Build and run each harness
+        run: scripts/check-harnesses.sh
+      # The editor projects, which CLAUDE.md names as the type-check without
+      # bflat: zerocore, lib/ and every sample compile as ordinary C#.
+      - name: Type-check the solution
+        run: |
+          scripts/llama-model-cs.sh bin/gen/Stories260K.cs
+          dotnet build BflatTest.slnx -v q
+          dotnet build BflatTest.slnx -v q -p:ZeroTestHooks=true
+
+  # The Z3 proofs of zerocore's integer, span and contract code
+  # (scripts/prove/check.sh), one zerocore build each, as check.sh's variants
+  # are: the fallbacks differ per target. Run when zerocore, the specs or the
+  # F# core change, and on master. A proof that fails, is skipped or runs out
+  # of time fails the job. Needs no bflat.
+  prove:
+    needs: changes
+    if: needs.changes.outputs.prove == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [host, llp64, wasm, dos, c64, arm, cx16, fsharp]
+    steps:
+      - uses: actions/checkout@v4
+      # zerocore builds with the newest (C# 15); the prover runs on 10.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      # The z3 the proofs were written against.
+      - name: Install z3
+        run: |
+          python3 -m venv "$RUNNER_TEMP/z3"
+          "$RUNNER_TEMP/z3/bin/pip" install --quiet z3-solver==5.5.0.0
+          echo "$RUNNER_TEMP/z3/bin" >> "$GITHUB_PATH"
+      - name: Prove (${{ matrix.variant }})
+        env:
+          PROVE_VARIANTS: ${{ matrix.variant }}
+        run: scripts/prove/check.sh
 
   # Cortex-M microcontrollers: the Raspberry Pi Pico 2's processor and the
   # Arduino Uno R4's, each on the QEMU board that stands in for it.
@@ -648,9 +970,10 @@ jobs:
           BFLAT_DIR: ${{ github.workspace }}/bflat/layouts/linux-glibc-x64
           GH_TOKEN: ${{ github.token }}
           SIZE_PR: ${{ github.event.pull_request.number }}
-          # On master the sizes are only recorded, for pull requests to
-          # compare with; they were checked in the pull request.
-          SIZE_CHECK: ${{ github.event_name == 'push' && 'record' || 'check' }}
+          # Only a pull request checks sizes (with its size-ok label); master
+          # and a run started by hand record them, for pull requests to
+          # compare with.
+          SIZE_CHECK: ${{ github.event_name == 'pull_request' && 'check' || 'record' }}
         run: ./test.sh --r4
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -718,7 +1041,7 @@ jobs:
   # failed or was cancelled, or when changes couldn't tell.
   all-tests:
     name: all tests
-    needs: [changes, bflat, linux, windows, windows-native, uefi, mac-objects, macos, wasm, c64, dotnet, microcontrollers, riscv]
+    needs: [changes, bflat, linux, windows, windows-native, windows-arm64, windows-arm64-native, uefi, mac-objects, macos, wasm, dos, c64, dotnet, harnesses, prove, microcontrollers, riscv]
     if: always()
     runs-on: ubuntu-24.04
     steps:

@@ -58,6 +58,10 @@ static void files_shutdown(void);
 // nowhere to go on an X16, so in the emulator it is written to $9FB9, where
 // cx16/run.sh finds it ("User debug 1: $xx" on the emulator's standard output)
 // and ends the emulator.
+//
+// What the program may have changed and BASIC needs back: the PCM's interrupt and the
+// screen's ISO text. Only in a program that uses them (the build defines CX16_PCM and
+// CX16_ISO then), so that the others stay as small as they were.
 static char iso_mode;       // cs_cx16_clear switched the screen to ISO text
 
 // Set by the PCM code once it has hooked the interrupt, which must not stay hooked.
@@ -65,13 +69,17 @@ static void (*pcm_shutdown)(void);
 
 static void leave(int code)
 {
+#ifdef CX16_PCM
     if (pcm_shutdown)
         pcm_shutdown();
+#endif
 #ifdef CX16_FILES
     files_shutdown();
 #endif
+#ifdef CX16_ISO
     if (iso_mode)
         cbm_k_chrout(0x8F); // back to PETSCII, for BASIC
+#endif
     if (in_emulator)
         EMU_DEBUG1 = (unsigned char)code;
     exit(code);
@@ -443,6 +451,15 @@ static unsigned char keys_bytes(unsigned char key, char *out)
         c = 8; // DEL: backspace
     else if (key == 3)
         c = 0x1B; // RUN/STOP: Escape
+#ifdef CX16_ISO
+    else if (iso_mode && key >= 0x20 && key <= 0x7E)
+        c = (char)key; // after CX16.Clear the keyboard gives ISO: the letters are where they are
+    else if (iso_mode && key >= 0xA0) { // and its Latin-1 signs, which a terminal has as UTF-8
+        out[0] = (char)(0xC0 | (key >> 6));
+        out[1] = (char)(0x80 | (key & 0x3F));
+        return 2;
+    }
+#endif
     else if (key >= 0x41 && key <= 0x5A)
         c = (char)(key + 0x20); // unshifted letters are lower case here
     else if (key >= 0xC1 && key <= 0xDA)
@@ -3284,6 +3301,15 @@ void cs_cx16_vfill2(u32 address, i32 count, i32 first, i32 second)
     }
 }
 
+// Switches the screen to ISO text the first time (leave puts it back).
+static void iso_start(void)
+{
+    if (!iso_mode) {
+        cbm_k_chrout(0x0F);
+        iso_mode = 1;
+    }
+}
+
 // The text screen is ISO text: a character's code in screen memory is its
 // Latin-1 code, and the KERNAL's own "clear screen" character empties it and
 // puts the cursor that Out writes at in the top left corner.
@@ -3294,10 +3320,7 @@ void cs_cx16_clear(i32 background)
         0x90, 0x05, 0x1C, 0x9F, 0x9C, 0x1E, 0x1F, 0x9E,
         0x81, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B };
     background &= 15;
-    if (!iso_mode) {
-        cbm_k_chrout(0x0F);
-        iso_mode = 1;
-    }
+    iso_start();
     cbm_k_chrout(0x01);                         // swap: the background is now the text color
     cbm_k_chrout(color_char[background]);
     cbm_k_chrout(0x01);                         // and back: that is the background
@@ -3318,11 +3341,13 @@ static signed char current_mode = -1;   // the mode as last set here; -1 until a
 
 i32 cs_cx16_mode(i32 mode)
 {
-    VERA.control &= ~2;                             // DCSEL 0: the register with the sprite bit
+    if ((u32)mode > 255)
+        return 0;
+    VERA.control &= ~0x7E;                          // DCSEL 0: the register with the sprite bit
     unsigned char sprites = VERA.display.video & 0x40;
     if (cx16_k_screen_mode_set((unsigned char)mode) != 0)
         return 0;
-    VERA.control &= ~2;
+    VERA.control &= ~0x7E;
     VERA.display.video |= sprites;
     current_mode = (signed char)mode;
     if (mouse_on)
@@ -3378,9 +3403,12 @@ static signed char fx_known = -1;
 static char has_fx_chip(void)
 {
     if (fx_known < 0) {
+        unsigned char control = VERA.control;
+        __asm__ volatile("php\n\tsei" ::: "memory", "cc");     // no interrupt while another register set is selected
         VERA.control = 63 << 1;
         fx_known = VERA.display.dcver0 == 'V';
-        VERA.control = 0;
+        VERA.control = control;
+        __asm__ volatile("plp" ::: "memory", "cc");
     }
     return fx_known;
 }
@@ -3442,11 +3470,13 @@ static void fx_fill_groups(u32 address, unsigned groups, unsigned char value)
     fx_end();
 }
 
+#define L0_CONFIG (*(volatile unsigned char *)0x9F2D)
+
 static char in_bitmap(void)
 {
-    if (current_mode < 0)
+    if (current_mode == -1)             // not asked yet (mode $80 is -128 here: known)
         cs_cx16_mode_number();
-    return (unsigned char)current_mode == 0x80;
+    return (unsigned char)current_mode == 0x80 && (L0_CONFIG & 4) != 0;     // and layer 0 is still the bitmap (Tiles takes it)
 }
 
 // Points the data port at pixel (x, y): y * 320 + x is up to 76,799, a bit more than 16 bits,
@@ -3513,7 +3543,6 @@ void cs_cx16_bitmap_columns(i32 x, i32 height, const unsigned char *first, const
     unsigned char end = height > BITMAP_HEIGHT ? BITMAP_HEIGHT : (unsigned char)height;
     unsigned char color_above = (unsigned char)above, color_below = (unsigned char)below;
     VERA.control &= ~1;                 // data port 0
-    VERA.address_hi = 14 << 4;          // 14: the address goes up by 320, a row
     for (unsigned column = (unsigned)x; left; column++, left--) {
         unsigned char top = *first++, bottom = *second++, color = *middle++;
         if (top > end)
@@ -3523,6 +3552,8 @@ void cs_cx16_bitmap_columns(i32 x, i32 height, const unsigned char *first, const
         if (bottom < top)
             bottom = top;
         VERA.address = column;
+        VERA.address_hi = 14 << 4;      // 14: the address goes up by 320, a row; and starts below 64 KB again,
+                                        // which a column down to row 205 or lower has gone past
         unsigned char y = 0;
         for (; y < top; y++)
             VERA.data0 = color_above;
@@ -3571,13 +3602,13 @@ void cs_cx16_bitmap_fill(i32 x, i32 y, i32 width, i32 height, i32 color)
 {
     if (width <= 0 || height <= 0 || !in_bitmap())
         return;
-    i32 x1 = x + width, y1 = y + height;
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    if (x1 > BITMAP_WIDTH) x1 = BITMAP_WIDTH;
-    if (y1 > BITMAP_HEIGHT) y1 = BITMAP_HEIGHT;
-    if (x >= x1 || y >= y1)
+    // Cut to the picture without adding what could wrap around: a width of 2 billion means "to the edge".
+    if (x < 0) { width += x; x = 0; }
+    if (y < 0) { height += y; y = 0; }
+    if (width <= 0 || height <= 0 || x >= BITMAP_WIDTH || y >= BITMAP_HEIGHT)
         return;
+    i32 x1 = width > BITMAP_WIDTH - x ? BITMAP_WIDTH : x + width;
+    i32 y1 = height > BITMAP_HEIGHT - y ? BITMAP_HEIGHT : y + height;
     unsigned count = (unsigned)(x1 - x);
     unsigned char value = (unsigned char)color;
     if (has_fx() && (count >= 16 || (y1 - y) >= 32)) {
@@ -3660,7 +3691,7 @@ void cs_cx16_bitmap_line(i32 x0, i32 y0, i32 x1, i32 y1, i32 color)
     if (!in_bitmap())
         return;
     if (y0 == y1) {                                 // across: one run
-        i32 left = x0 < x1 ? x0 : x1, right = x0 < x1 ? x1 : x0;
+        i32 left = near_screen(x0 < x1 ? x0 : x1), right = near_screen(x0 < x1 ? x1 : x0);
         cs_cx16_bitmap_fill(left, y0, right - left + 1, 1, color);
         return;
     }
@@ -3911,9 +3942,7 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
         shortSlope = ((i32)(x[2] - x[1]) << 16) / (y[2] - y[1]);
         shortX = ((i32)x[1] << 16) + shortSlope / 2;
     }
-    char cache = has_fx() && (y[2] - y[0]) >= 6;
-    if (cache)
-        fx_begin(value);
+    char cache = has_fx() && (y[2] - y[0]) >= 6, begun = 0;
     for (int row = y[0]; row < y[2] && row < BITMAP_HEIGHT; row++) {
         if (row == y[1] && y[1] > y[0]) {           // the middle: the short edge goes on from the middle vertex
             shortSlope = ((i32)(x[2] - x[1]) << 16) / (y[2] - y[1]);
@@ -3926,6 +3955,10 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
             if (end > BITMAP_WIDTH) end = BITMAP_WIDTH;
             if (first < end) {
                 if (cache) {
+                    if (!begun) {           // not before the first row that shows: the helper keeps interrupts off
+                        fx_begin(value);
+                        begun = 1;
+                    }
                     fx_row((unsigned)first, (unsigned)end, (unsigned)row);
                 } else {
                     vera_at_pixel((unsigned)first, (unsigned)row, 1);
@@ -3936,7 +3969,7 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
         shortX += shortSlope;
         longX += longSlope;
     }
-    if (cache)
+    if (begun)
         fx_end();
 }
 
@@ -3950,12 +3983,14 @@ void cs_cx16_bitmap_triangle(i32 ax, i32 ay, i32 bx, i32 by, i32 cx, i32 cy, i32
 #define L1_MAPBASE (*(volatile unsigned char *)0x9F35)
 #define L0_TILEBASE (*(volatile unsigned char *)0x9F2F)
 
-// The character set's pictures: 1 ISO (the one at startup), 2 PETSCII with the graphics
+// The character set's pictures: 1 ISO (what CX16.Clear switches to), 2 PETSCII with the graphics
 // characters, 3 PETSCII with small letters. What is on the screen stays: only its looks change.
 i32 cs_cx16_set_charset(i32 charset)
 {
     if (charset < 1 || charset > 3)
         return 0;
+    if (charset == 1)
+        iso_start();                // the ISO font and the KERNAL's ISO text go together
     cx16_k_screen_set_charset((unsigned char)charset, 0);
     return 1;
 }
@@ -4085,13 +4120,21 @@ i32 cs_cx16_dot(const short *a, const short *b, i32 count)
             sum += (u32)((long)a[i] * b[i]);
         return (i32)sum;
     }
-    fx_multiply_begin();
-    for (unsigned i = 0; i < n; i++) {
-        fx_operands(a[i], b[i]);
-        (void)VERA.display.fxcachem;        // FX_ACCUM (DCSEL 6): adds the product
+    u32 sum = 0;
+    while (n != 0) {
+        unsigned chunk = n < 100 ? n : 100;    // interrupts are off while the chip works: a frame is 133,000 cycles
+        fx_multiply_begin();
+        for (unsigned i = 0; i < chunk; i++) {
+            fx_operands(a[i], b[i]);
+            (void)VERA.display.fxcachem;        // FX_ACCUM (DCSEL 6): adds the product
+        }
+        fx_operands(0, 0);
+        sum += (u32)fx_multiply_end();
+        a += chunk;
+        b += chunk;
+        n -= chunk;
     }
-    fx_operands(0, 0);
-    return fx_multiply_end();
+    return (i32)sum;
 }
 
 // ---- textures drawn rotated and scaled (VERA FX's affine helper) -----------------------------
@@ -4113,7 +4156,7 @@ static char texture_clip;
 i32 cs_cx16_texture(u32 tiles, u32 map, i32 size, i32 clip)
 {
     unsigned code = size == 2 ? 0 : size == 8 ? 1 : size == 32 ? 2 : size == 128 ? 3 : 4;
-    if (code == 4 || (tiles & 2047) || (map & 2047) || tiles > 0x1F800ul || map + (u32)size * size > 0x1F800ul)
+    if (code == 4 || (tiles & 2047) || (map & 2047) || tiles > 0x1F800ul || map > 0x1F800ul - (u32)size * size)
         return 0;
     texture_tiles = tiles;
     texture_map = map;
@@ -4152,7 +4195,8 @@ void cs_cx16_affine(i32 x, i32 y, i32 width, i32 height, i32 u, i32 v, i32 du, i
     if (width <= 0 || height <= 0)
         return;
 
-    if (!has_fx()) {
+    // The helper's step is 15 bits with 9 after the point: up to 32 source pixels a pixel.
+    if (!has_fx() || du > 8191 || du < -8192 || dv > 8191 || dv < -8192) {
         for (unsigned row = 0; row < (unsigned)height; row++, u += u_row, v += v_row) {
             long pu = u, pv = v;
             for (unsigned i = 0; i < (unsigned)width; i++, pu += du, pv += dv) {
@@ -4333,10 +4377,7 @@ void cs_cx16_bitmap_text(i32 x, i32 y, const unsigned short *text, i32 count, i3
     unsigned char glyph[8], line[8];
     if (!in_bitmap())
         return;
-    if (!iso_mode) {
-        cbm_k_chrout(0x0F);
-        iso_mode = 1;
-    }
+    iso_start();
     for (i32 i = 0; i < count; i++, x += 8) {
         if (x <= -8 || x >= BITMAP_WIDTH || y <= -8 || y >= BITMAP_HEIGHT)
             continue;
@@ -4386,18 +4427,32 @@ i32 cs_cx16_rows(void)
 }
 
 // Writes UTF-16 text into the text layer from a column and row on, in one
-// color (background in the high nibble, text in the low). The caller has
-// checked that it fits.
-void cs_cx16_print(i32 column, i32 row, const unsigned short *text, i32 count, i32 color)
+// color (background in the high nibble, text in the low), going on in the next
+// row at the end of one. Returns 0, and writes nothing, if the text doesn't fit on the
+// screen (one question to the KERNAL for the screen's size, not several).
+i32 cs_cx16_print(i32 column, i32 row, const unsigned short *text, i32 count, i32 color)
 {
+    screen_mode_info_t info;
+    cx16_k_screen_mode_get(&info);
+    unsigned columns = info.columns, rows = info.rows;
+    if (column < 0 || (unsigned)column >= columns || row < 0 || (unsigned)row >= rows || count < 0
+        || (u32)count > (u32)(columns * rows - ((unsigned)row * columns + (unsigned)column)))
+        return 0;
     unsigned width = 32u << ((VERA.layer1.config >> 4) & 3);
     u32 map = (u32)VERA.layer1.mapbase << 9;
     vera_at(map + ((u32)row * width + (unsigned)column) * 2, 1);
     for (unsigned i = 0; i < (unsigned)count; i++) {
+        if ((unsigned)column == columns) {      // past the end of a row: the next row's first cell
+            column = 0;
+            row++;
+            vera_at(map + (u32)row * width * 2, 1);
+        }
+        column++;
         unsigned short c = text[i];
         VERA.data0 = c < 256 ? (unsigned char)c : '?';
         VERA.data0 = (unsigned char)color;
     }
+    return 1;
 }
 
 // Returns when the video chip has started a new frame (the clock, which its

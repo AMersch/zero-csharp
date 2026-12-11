@@ -5,7 +5,8 @@
 #
 # Usage:  sdk/test/run.sh                 pack (sdk/pack.sh), then run every test
 #         sdk/test/run.sh name...         only these tests (names as in the list below)
-# Env:    ZERO_NO_PACK=1                  use sdk/feed as it is (CI downloads it)
+# Env:    ZERO_NO_PACK=1                  use sdk/feed as it is (CI downloads it), at the
+#                                         version its packages have
 #         ZERO_HOSTS                      the host packages to expect (default: all,
 #                                         "linux-x64 linux-arm64 win-x64"); also passed to pack.sh
 #
@@ -15,7 +16,40 @@ cd "$(dirname "$0")/../.."
 ROOT=$PWD
 WORK=$ROOT/sdk/test/work
 FEED=$ROOT/sdk/feed
-VERSION=$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)
+# The release's version (sdk/version.props), and the one the tests pack and
+# build with. That one is test-only, <release>-test.w<a checksum of this
+# checkout's path>: NuGet keeps every package it restores in the machine's
+# cache, by version, and uses a cached one instead of the feed's. Packed as
+# the release's version, a branch's build would take the release's place
+# there for every project on the machine, and two checkouts testing at once
+# would replace each other's packages halfway through. (One checkout runs
+# one test suite at a time. Other state stays machine-wide: the template
+# tests uninstall and install ZeroCSharp.Templates in the user's template
+# store, the release's included, and the run shuts down the build servers;
+# two checkouts running those tests at once can still fail.)
+RELEASE_VERSION=$(sed -n 's|.*<ZeroSdkVersion>\(.*\)</ZeroSdkVersion>.*|\1|p' sdk/version.props)
+if [ -n "${ZERO_NO_PACK:-}" ]; then
+    VERSION=$(ls "$FEED"/ZeroCSharp.Sdk.*.nupkg 2>/dev/null | head -1 | sed 's|.*/ZeroCSharp\.Sdk\.\(.*\)\.nupkg$|\1|')
+    [ -n "$VERSION" ] || { echo "ZERO_NO_PACK=1, but $FEED has no ZeroCSharp.Sdk package"; exit 1; }
+    # A feed of any other version than a test-only one (a plain sdk/pack.sh,
+    # this release's or an older branch's) would put a branch's build in the
+    # cache in a release's place: CI's own feed only.
+    case "$VERSION" in
+        *-test.*) ;;
+        *)
+            if [ -z "${GITHUB_ACTIONS:-}" ] && [ -z "${ZERO_RELEASE_VERSION_OK:-}" ]; then
+                echo "ZERO_NO_PACK=1 with a feed packed as $VERSION, not a test-only version: restoring it would replace"
+                echo "release $VERSION in this machine's NuGet cache. Pack with sdk/test/run.sh (or ZERO_SDK_VERSION=$VERSION-test.1"
+                echo "sdk/pack.sh); ZERO_RELEASE_VERSION_OK=1 if this machine's cache doesn't matter (a container)."
+                exit 1
+            fi ;;
+    esac
+else
+    VERSION=$RELEASE_VERSION-test.w$(printf '%s' "$ROOT" | cksum | cut -d' ' -f1)
+    export ZERO_SDK_VERSION=$VERSION
+fi
+# NuGet's cache folders are named in lower case.
+VERSION_FOLDER=$(echo "$VERSION" | tr 'A-Z' 'a-z')
 # The target framework: ZeroFramework (sdk/version.props), not made from the version.
 TFM=$(sed -n 's|.*<ZeroFramework>\(.*\)</ZeroFramework>.*|\1|p' sdk/version.props)
 case "$(uname -s)" in
@@ -85,6 +119,18 @@ is_efi_app() {
     esac
     [ "$(od -An -tu2 -j$((pe + 92)) -N2 "$1" | tr -d ' ')" = 10 ]
 }
+# is_pe_for <file> <x64|arm64>: a Windows PE file for that processor.
+is_pe_for() {
+    local pe machine
+    is_pe "$1" || return 1
+    pe=$(od -An -tu4 -j60 -N4 "$1" | tr -d ' ')
+    machine=$(od -An -tu2 -j$((pe + 4)) -N2 "$1" | tr -d ' ')
+    case "$2" in
+        x64)   [ "$machine" = 34404 ] ;;
+        arm64) [ "$machine" = 43620 ] ;;
+        *) return 1 ;;
+    esac
+}
 # is_macho_arm64 <file>: 64-bit Mach-O (cf fa ed fe) for arm64 (CPU type 0x0100000c).
 is_macho_arm64() {
     [ "$(byte_at "$1" 0)" = 207 ] && [ "$(byte_at "$1" 1)" = 250 ] && [ "$(byte_at "$1" 2)" = 237 ] && [ "$(byte_at "$1" 3)" = 254 ] &&
@@ -130,6 +176,18 @@ native_path() { if [ "$HOST_OS" = Windows ]; then cygpath -w "$1"; else echo "$1
 zip_list() {
     if command -v unzip > /dev/null; then unzip -Z1 "$1"
     else powershell.exe -NoProfile -Command "Add-Type -A System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::OpenRead('$(native_path "$1")').Entries.FullName" | tr -d '\r'; fi
+}
+# zip_cat <zip> <entry>: prints an entry (a pattern such as '*.nuspec' takes
+# the first that matches); zip_extract <zip> <dir>: unpacks it, overwriting.
+# Without unzip (Windows runner images from 2026-12 on), PowerShell 7's
+# ZipFile: Windows PowerShell's Expand-Archive refuses a .nupkg's extension.
+zip_cat() {
+    if command -v unzip > /dev/null; then unzip -p "$1" "$2"
+    else pwsh -NoProfile -Command "Add-Type -A System.IO.Compression.FileSystem; \$z = [IO.Compression.ZipFile]::OpenRead('$(native_path "$1")'); \$e = \$z.Entries | Where-Object { \$_.FullName -like '$2' } | Select-Object -First 1; if (\$e) { (New-Object IO.StreamReader(\$e.Open())).ReadToEnd() }; \$z.Dispose()" | tr -d '\r'; fi
+}
+zip_extract() {
+    if command -v unzip > /dev/null; then unzip -qo "$1" -d "$2"
+    else pwsh -NoProfile -Command "[IO.Compression.ZipFile]::ExtractToDirectory('$(native_path "$1")', '$(native_path "$2")', \$true)"; fi
 }
 zip_dir() {
     if command -v zip > /dev/null; then (cd "$1" && zip -qr "$2" .)
@@ -254,11 +312,12 @@ test_payload_complete() {
     # start: a program's entry point; library: a native library's startup
     # (NativeLib=Shared); runtime: what both share.
     for f in ref/System.Private.CoreLib.dll ref/BflatLib.dll \
-             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll \
+             ref/fsharp/System.Runtime.dll ref/fsharp/System.Runtime.Extensions.dll ref/fsharp/FSharp.Core.dll no-alloc/{desktop,llp64,c64,arm}.txt \
              native/linux-x64/zerocore.o native/linux-x64/library.o \
              native/linux-arm64/zerocore.o native/linux-arm64/library.o \
              native/linux-x64/cuda.o native/linux-arm64/cuda.o \
              native/win-x64/start.obj native/win-x64/runtime.obj native/win-x64/library.obj native/win-x64/zerocore.obj \
+             native/win-arm64/start.obj native/win-arm64/runtime.obj native/win-arm64/library.obj native/win-arm64/zerocore.obj \
              native/osx-arm64/start.o native/osx-arm64/runtime.o native/osx-arm64/library.o native/osx-arm64/zerocore.o \
              native/osx-arm64/libSystem.tbd VERSIONS.txt \
              native/iossimulator-arm64/{start,runtime,zerocore,launch}.o native/iossimulator-arm64/{libSystem.tbd,boot.sh} \
@@ -268,12 +327,13 @@ test_payload_complete() {
              native/llp64/System.Private.CoreLib.dll \
              native/c64/System.Private.CoreLib.dll native/c64/runtime.c native/gpu/metal.m \
              native/cx16/System.Private.CoreLib.dll native/cx16/runtime.c native/cx16/math.c \
+             native/wasm/System.Private.CoreLib.dll native/wasm/{runtime,simd,reactor}.c native/wasm/zero-dom.js \
              native/arm/System.Private.CoreLib.dll native/arm/{runtime,semihost,rp2350}.c native/arm/rp2350.S \
              native/arm/{an505,an386,rp2350}.ld.in \
              tools/zero-bitcode/zero-bitcode.dll tools/zero-bitcode/zero-bitcode.runtimeconfig.json \
              tools/zero-bitcode/SharpCompress.dll tools/zero-bitcode/THIRD-PARTY-NOTICES.txt \
-             analyzers/ZeroCSharp.LibraryImport.dll \
-             dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
+             analyzers/ZeroCSharp.LibraryImport.dll analyzers/ZeroCSharp.Json.dll analyzers/ZeroCSharp.Xml.dll analyzers/ZeroCSharp.Shapes.dll tools/zero-fsshapes/zero-fsshapes.dll tools/zero-fsshapes/FSharp.Compiler.Service.dll tools/zero-fsshapes/THIRD-PARTY-NOTICES.txt analyzers/ZeroCSharp.ThreadStatics.dll THIRD-PARTY-NOTICES.txt \
+             dotnet/lib/Fibers.cs dotnet/lib/Tasks.cs dotnet/compat/{Shims,Fibers,Additions,SignalChain}.cs dotnet/compat-zero/{CryptoBridge,TlsBridge,ZeroStartup}.cs \
              dotnet/compat-net/ZeroStartup.cs \
              dotnet/zero.editorconfig; do
         if [ ! -s "$payload/$f" ]; then fail "payload complete" "missing $f"; return; fi
@@ -290,8 +350,11 @@ test_payload_complete() {
     if ! is_elf "$payload/native/linux-arm64/library.o" aarch64; then fail "payload complete" "linux-arm64 library.o isn't aarch64"; return; fi
     if ! is_elf "$payload/native/linux-x64/cuda.o" x86-64; then fail "payload complete" "linux-x64 cuda.o isn't x86-64"; return; fi
     if ! is_elf "$payload/native/linux-arm64/cuda.o" aarch64; then fail "payload complete" "linux-arm64 cuda.o isn't aarch64"; return; fi
-    for f in start.obj runtime.obj library.obj; do
-        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't COFF"; return; fi
+    for f in start.obj runtime.obj library.obj zerocore.obj; do
+        if ! is_coff_x64 "$payload/native/win-x64/$f"; then fail "payload complete" "win-x64/$f isn't x64 COFF"; return; fi
+    done
+    for f in start.obj runtime.obj library.obj zerocore.obj; do
+        if ! is_coff_arm64 "$payload/native/win-arm64/$f"; then fail "payload complete" "win-arm64/$f isn't arm64 COFF"; return; fi
     done
     for f in start runtime machine stack zerocore; do
         if ! is_coff_x64 "$payload/native/uefi-x64/$f.obj"; then fail "payload complete" "uefi-x64/$f.obj isn't x64 COFF"; return; fi
@@ -332,6 +395,7 @@ test_trimmed_layout_builds() {
             $B --arch arm64 --ldflags $P/native/linux-arm64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-arm64
             $B --arch x64 --ldflags $P/native/linux-x64/zerocore.o --ldflags "-z nostart-stop-gc" -o /tmp/s-x64
             $B --os windows --arch x64 --ldflags "/entry:zero_start $P/native/win-x64/start.obj $P/native/win-x64/runtime.obj $P/native/win-x64/zerocore.obj" -o /tmp/s.exe
+            $B --os windows --arch arm64 --ldflags "/entry:zero_start $P/native/win-arm64/start.obj $P/native/win-arm64/runtime.obj $P/native/win-arm64/zerocore.obj" -o /tmp/s-arm64.exe
             /tmp/s-'"$HOST_ARCH_NAME"' > /dev/null' > "$LOG" 2>&1; then
         fail "trimmed layout builds" "building or running in ubuntu:24.04 failed"; return
     fi
@@ -355,7 +419,7 @@ test_host_packages() {
         if ! grep -q " tools/bflat/bflat$x\$" <<< "$listing"; then fail "host packages" "$rid: no tools/bflat/bflat$x"; return; fi
         if ! grep -q " tools/bflat/bin/lld$x\$" <<< "$listing"; then fail "host packages" "$rid: no tools/bflat/bin/lld$x"; return; fi
         # The AGPL package must point to its exact source.
-        if ! unzip -p "$pkg" "ZeroCSharp.Bflat.$rid.nuspec" | grep -qE 'commit="[0-9a-f]{40}"'; then
+        if ! zip_cat "$pkg" "ZeroCSharp.Bflat.$rid.nuspec" | grep -qE 'commit="[0-9a-f]{40}"'; then
             fail "host packages" "$rid: the nuspec doesn't name the fork's commit"; return
         fi
     done
@@ -380,8 +444,26 @@ test_cross_targets() {
     local name="cross targets" dir other other_arch
     can_build "$name" || return
     dir=$(fixture native cross)
+    # Marshal takes Windows' allocators on Windows (LocalAlloc, CoTaskMemAlloc)
+    # and NativeMemory on UEFI, which shares the LLP64 zerocore: the SDK's
+    # Zero.Platform.Windows switch must drop the Windows calls there.
+    cat > "$dir/Program.cs" <<'EOF'
+public static class Program
+{
+    public static int Main()
+    {
+        System.Runtime.InteropServices.Marshal.FreeHGlobal(System.Runtime.InteropServices.Marshal.AllocHGlobal(16));
+        System.Runtime.InteropServices.Marshal.FreeCoTaskMem(System.Runtime.InteropServices.Marshal.AllocCoTaskMem(16));
+        Out.Line("hi");
+        return 0;
+    }
+}
+EOF
     if ! run_in "$dir" cross-win build -p:ZeroTarget=win-x64; then fail "$name" "win-x64 build failed"; return; fi
     if ! is_pe "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe isn't a Windows program"; return; fi
+    if ! LC_ALL=C grep -qai 'ole32\.dll' "$dir/bin/Debug/$TFM/win-x64/native.exe"; then fail "$name" "native.exe doesn't import the COM allocator from ole32.dll"; return; fi
+    if ! run_in "$dir" cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
+    if ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native.exe" arm64; then fail "$name" "native.exe isn't a Windows arm64 program"; return; fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
     if ! run_in "$dir" cross-linux build -p:ZeroTarget=$other; then fail "$name" "$other build failed"; return; fi
     if ! is_elf "$dir/bin/Debug/$TFM/$other/native" "$other_arch"; then fail "$name" "not an ELF for $other_arch"; return; fi
@@ -448,8 +530,101 @@ test_c64_target() {
     # The project's options for the C64's stacks and multiplication reach
     # the link, and changing them links again.
     if ! run_in "$dir" c64-options build -p:ZeroTarget=c64 -p:ZeroC64FastMultiply=true -p:ZeroC64ShadowStack=512 -p:ZeroC64StackReserve=768 -v:n; then fail "$name" "the build with C64 options failed"; return; fi
-    if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$LOG"; then fail "$name" "the C64 options didn't reach the link"; return; fi
+    # The link reads them from a response file (a long command line passes
+    # cmd.exe's 8191 characters on Windows).
+    if ! grep -q -- "--shadow-stack 512 --stack-reserve 768 --fast-multiply" "$dir/obj/Debug/$TFM/c64/link.args"; then fail "$name" "the C64 options didn't reach the link"; return; fi
+    if ! grep -q "c64-link .*@\".*link.args\"" "$LOG"; then fail "$name" "the link didn't read link.args"; return; fi
     pass "$name"
+}
+
+# ZeroTarget=wasm: a WASI program, which dotnet run runs with wasmtime, and a
+# module for a web page (ZeroWasmModule=page): samples/ZeroCounter.cs, checked
+# by tests/web-counter.mjs against the zero-dom.js the build put next to it.
+# NativeAOT-LLVM runs on Linux and Windows x64; a Mac runs it in Docker.
+test_wasm_target() {
+    local name="wasm target" dir wasm page out
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|linux-arm64|win-x64) ;;
+        osx-arm64)
+            if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
+        *) skip "$name" "not a host for WebAssembly"; return ;;
+    esac
+    dir=$(fixture native wasm)
+    if ! run_in "$dir" wasm build -p:ZeroTarget=wasm; then fail "$name" "dotnet build failed"; return; fi
+    wasm=$dir/bin/Debug/$TFM/wasm/native.wasm
+    if [ ! -s "$wasm" ]; then fail "$name" "no $wasm"; return; fi
+    if [ "$(head -c 4 "$wasm" | od -An -tx1 | tr -d ' \n')" != 0061736d ]; then fail "$name" "native.wasm isn't a WebAssembly module"; return; fi
+    # A second build has nothing to do.
+    # The module not written again is the signal, not the log's wording.
+    touch "$WORK/wasm.stamp"
+    if ! run_in "$dir" wasm-again build -p:ZeroTarget=wasm -v:n; then fail "$name" "the second build failed"; return; fi
+    if [ "$wasm" -nt "$WORK/wasm.stamp" ]; then fail "$name" "the second build compiled again"; return; fi
+    if ! run_in "$dir" wasm-run run -p:ZeroTarget=wasm; then fail "$name" "dotnet run failed"; return; fi
+    if ! grep -qx "hi" "$LOG"; then fail "$name" "dotnet run didn't print hi"; return; fi
+    page=$(fixture wasmpage)
+    cp "$ROOT/samples/ZeroCounter.cs" "$page/"
+    if ! run_in "$page" wasm-page build; then fail "$name" "the page module's build failed"; return; fi
+    wasm=$page/bin/Debug/$TFM/wasm/wasmpage.wasm
+    out=$page/bin/Debug/$TFM/wasm
+    if [ ! -s "$wasm" ] || [ ! -s "$out/zero-dom.js" ]; then fail "$name" "no wasmpage.wasm and zero-dom.js"; return; fi
+    # The page: wwwroot/ as it is, and a ZeroPageFile from elsewhere.
+    if [ ! -s "$out/index.html" ] || [ ! -s "$out/js/page.js" ] || [ ! -s "$out/extra.css" ]; then fail "$name" "the page wasn't copied next to the module"; return; fi
+    # A changed page is copied again, though the module is up to date.
+    echo '<p>changed</p>' >> "$page/wwwroot/index.html"
+    touch "$WORK/wasmpage.stamp"
+    if ! run_in "$page" wasm-page-again build -v:n; then fail "$name" "the page module's second build failed"; return; fi
+    if [ "$wasm" -nt "$WORK/wasmpage.stamp" ]; then fail "$name" "a changed page compiled the module again"; return; fi
+    if ! grep -q "changed" "$out/index.html"; then fail "$name" "the changed page wasn't copied"; return; fi
+    if run_in "$page" wasm-page-run run; then fail "$name" "dotnet run of a page module succeeded"; return; fi
+    if ! grep -q "runs in a web page" "$LOG"; then fail "$name" "no message that a page module runs in a web page"; return; fi
+    if command -v node > /dev/null 2>&1; then
+        sed "s|'../web/zero-dom.js'|'./bin/Debug/$TFM/wasm/zero-dom.js'|" "$ROOT/tests/web-counter.mjs" > "$page/web-counter.mjs"
+        if ! (cd "$page" && node web-counter.mjs "$wasm") > "$WORK/wasm-page-node.log" 2>&1; then
+            fail "$name" "tests/web-counter.mjs failed on the page module (see $WORK/wasm-page-node.log)"; return
+        fi
+        pass "$name"
+    else
+        pass "$name (page module not run: no node)"
+    fi
+}
+
+# The tutorial's project (docs/how-to/make-web-components.md): web/Kanban
+# copied next to the page's .csproj builds, the prerender project writes the
+# page with the board in it, and the output folder is the site, which
+# tests/web-kanban.mjs tests as the repository's build.
+test_web_tutorial() {
+    local name="web components tutorial" dir out
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|linux-arm64|win-x64) ;;
+        osx-arm64)
+            if ! docker info > /dev/null 2>&1; then skip "$name" "on a Mac WebAssembly needs Docker, which isn't running"; return; fi ;;
+        *) skip "$name" "not a host for WebAssembly"; return ;;
+    esac
+    dir=$(fixture kanban)
+    cp "$ROOT"/web/Kanban/*.cs "$dir/"
+    cp -R "$ROOT/web/Kanban/wwwroot" "$dir/"
+    cp "$ROOT"/web/Kanban/prerender/*.cs "$dir/prerender/"
+    if ! run_in "$dir" kanban build; then fail "$name" "dotnet build failed"; return; fi
+    out=$dir/bin/Debug/$TFM/wasm
+    for f in Kanban.wasm zero-dom.js index.html kanban.js board.js; do
+        if [ ! -s "$out/$f" ]; then fail "$name" "no $f in $out"; return; fi
+    done
+    # wasm\ on Windows: the folder ends in the system's separator.
+    if ! grep -qE 'serve .*wasm[/\\]' "$LOG"; then fail "$name" "the build didn't say which folder to serve"; return; fi
+    # Prerendered: the starting board is in the page.
+    if ! grep -q 'shadowrootmode="open"' "$out/index.html" || ! grep -q '>Ship it</span>' "$out/index.html"; then
+        fail "$name" "the page wasn't prerendered"; return
+    fi
+    if command -v node > /dev/null 2>&1; then
+        if ! node "$ROOT/tests/web-kanban.mjs" "$out" > "$WORK/kanban-node.log" 2>&1; then
+            fail "$name" "tests/web-kanban.mjs failed on the project's output (see $WORK/kanban-node.log)"; return
+        fi
+        pass "$name"
+    else
+        pass "$name (module not run: no node)"
+    fi
 }
 
 # ZeroTarget=cx16, the Commander X16: built as for the C64, by the same hosts. A
@@ -609,13 +784,161 @@ test_cuda_errors() {
     pass "$name"
 }
 
+# ZeroNativeSource: a project's own C and assembly for some targets, behind a
+# feature switch. The host has none, so the C# answers (42) and the import is
+# left out; the C64, the X16 and the microcontrollers link their file (whose
+# function answers 90), and run it where an emulator is. The 6502 file
+# .includes a file beside it; the microcontrollers' C includes a header from
+# a sibling folder and one through ZeroNativeIncludePath (both mounted where
+# clang runs in Docker), and its unused function is left out. Changing only
+# an included file builds again. With the C (EveryTarget) or x64/arm64
+# assembly (HostAssembly), the host's own program answers from them, compiled
+# by a clang found on the host (skipped without one), and so do Linux and
+# Windows x64 from it. A target name that isn't one and a missing file are
+# ZERO021; a ZeroClang that isn't there is an error.
+test_native_source() {
+    local name="native source" dir out exe target
+    can_build "$name" || return
+    dir=$(fixture nativesource)
+    if ! run_in "$dir" nativesource build; then fail "$name" "the host build failed"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/nativesource")
+    if [ "$("$exe")" != "answer: 42" ]; then fail "$name" "the host program didn't answer from C#: $("$exe")"; return; fi
+    # The host's own target: its sources compiled by a clang found here.
+    if ! run_in "$dir" nativesource-every build -p:EveryTarget=true; then
+        if ! grep -q "needs clang" "$LOG"; then fail "$name" "the host build with C failed"; return; fi
+        echo "     (no clang: the host's C and assembly not built)"
+    else
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C: $("$exe")"; return; fi
+        # A Feature no [FeatureSwitchDefinition] names (ZERO025), twice: a
+        # failed build is no up-to-date one.
+        for attempt in 1 2; do
+            if run_in "$dir" nativesource-mismatch-host build -p:EveryTarget=true -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the host build with a misspelled feature worked"; return; fi
+            if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c') isn't the name of a \[FeatureSwitchDefinition\]" "$LOG"; then fail "$name" "no ZERO025 for the host build"; return; fi
+        done
+        # A program that doesn't call the source: no error, the link leaves it out.
+        if ! run_in "$dir" nativesource-nocall build -p:EveryTarget=true -p:NoCall=true; then fail "$name" "the host build that doesn't call the source failed"; return; fi
+        if [ "$("$exe")" != "answer: none" ]; then fail "$name" "the host program that doesn't call the source printed: $("$exe")"; return; fi
+        if ! run_in "$dir" nativesource-every-recover build -p:EveryTarget=true; then fail "$name" "the host build after the misspelled feature failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer from its C again: $("$exe")"; return; fi
+        # Two names, one with a space after it, one the SDK's: as ILC gets them.
+        if ! run_in "$dir" nativesource-two-features build -p:EveryTarget=true -p:TwoFeatures=true; then fail "$name" "the host build with two feature names failed"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program with two feature names didn't answer from its C: $("$exe")"; return; fi
+        # Only a header changes: the program is built again, with it.
+        cp "$dir/include/answer.h" "$WORK/nativesource-answer.h"
+        echo '#define OFFSET 12' > "$dir/include/answer.h"
+        if ! run_in "$dir" nativesource-every-header build -p:EveryTarget=true -v:n; then fail "$name" "the host build after changing a header failed"; return; fi
+        if ! grep -q "native-objects" "$LOG"; then fail "$name" "changing include/answer.h didn't compile the host's C again"; return; fi
+        if [ "$("$exe")" != "answer: 92" ]; then fail "$name" "the host program didn't answer 92 after its header changed: $("$exe")"; return; fi
+        cp "$WORK/nativesource-answer.h" "$dir/include/answer.h"
+        # An object gone (a partly restored obj/): compiled again.
+        if ! run_in "$dir" nativesource-every-restored build -p:EveryTarget=true; then fail "$name" "the host build after restoring the header failed"; return; fi
+        object=$(find "$dir/obj" -path "*/native/own-0.o" | head -1)
+        if [ -z "$object" ]; then fail "$name" "no obj/.../native/own-0.o after the host build with C"; return; fi
+        rm "$object"
+        if ! run_in "$dir" nativesource-every-object build -p:EveryTarget=true -v:n; then fail "$name" "the host build after deleting own-0.o failed"; return; fi
+        if ! grep -q "native-objects" "$LOG" || [ ! -f "$object" ]; then fail "$name" "deleting own-0.o didn't compile the host's C again"; return; fi
+        if [ "$("$exe")" != "answer: 90" ]; then fail "$name" "the host program didn't answer 90 after own-0.o was made again: $("$exe")"; return; fi
+        # dotnet clean takes the objects, their list and the dependency list.
+        if ! run_in "$dir" nativesource-every-clean clean -p:EveryTarget=true; then fail "$name" "dotnet clean failed"; return; fi
+        left=$(find "$dir/obj" \( -path "*/native/own-*" -o -path "*/native/objects" -o -name native.deps \) | head -3)
+        if [ -n "$left" ]; then fail "$name" "dotnet clean left $left"; return; fi
+        # Assembly: x64 or arm64, named as C names are on the host.
+        if ! run_in "$dir" nativesource-asm build -p:HostAssembly=true; then fail "$name" "the host build with assembly failed"; return; fi
+        if [ "$("$exe")" != "answer: 93" ]; then fail "$name" "the host program didn't answer from its assembly: $("$exe")"; return; fi
+        # A ZeroClang that isn't there.
+        if run_in "$dir" nativesource-noclang build -p:EveryTarget=true -p:ZeroClang=no-such-clang -p:IntermediateOutputPath=obj/noclang/; then fail "$name" "a build with ZeroClang=no-such-clang worked"; return; fi
+        if ! grep -q "ZeroClang no-such-clang: not found" "$LOG"; then fail "$name" "no error for ZeroClang=no-such-clang"; return; fi
+        # Other systems from this host (built, not run): ELF and COFF, x64.
+        for target in linux-x64 win-x64; do
+            [ "$target" = "$HOST_RID" ] && continue
+            if ! run_in "$dir" nativesource-asm-$target build -p:HostAssembly=true -p:ZeroTarget=$target; then fail "$name" "the $target build with assembly failed"; return; fi
+        done
+    fi
+    if run_in "$dir" nativesource-badtarget build -p:BadTarget=true; then fail "$name" "a source for target 'pico' built"; return; fi
+    if ! grep -q "ZERO021: 'pico' (ZeroTarget of the ZeroNativeSource 'native/answer.c') isn't a target" "$LOG"; then fail "$name" "no ZERO021 for target 'pico'"; return; fi
+    if run_in "$dir" nativesource-missing build -p:Missing=true -p:ZeroTarget=pico2; then fail "$name" "a missing source built"; return; fi
+    if ! grep -q "ZERO021: The source 'no-such-file.s' (ZeroNativeSource) doesn't exist" "$LOG"; then fail "$name" "no ZERO021 for a missing source"; return; fi
+
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        echo "     (no Docker: the bitcode targets not built)"
+        pass "$name"
+        return
+    fi
+    for target in pico2 r4; do
+        if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
+        out=$(ls "$dir/bin/Debug/$TFM/$target"/*.elf | head -1)
+        if ! grep -q zn_answer "$out"; then fail "$name" "the $target program has no zn_answer"; return; fi
+        if grep -q zn_unused "$out"; then fail "$name" "the $target program kept zn_unused, which nothing calls"; return; fi
+        if command -v qemu-system-arm > /dev/null 2>&1; then
+            if ! run_in "$dir" nativesource-run-$target run -p:ZeroTarget=$target < /dev/null; then fail "$name" "dotnet run in QEMU ($target) failed"; return; fi
+            if ! grep -q "answer: 90" "$LOG"; then fail "$name" "the $target program didn't answer from its C"; return; fi
+        fi
+    done
+    # Only a header of the C changes: the r4 program is built again.
+    echo '#define OFFSET 11' > "$dir/include/answer.h"
+    if ! run_in "$dir" nativesource-header build -p:ZeroTarget=r4 -v:n; then fail "$name" "the build after changing a header failed"; return; fi
+    if ! grep -q "arm-link" "$LOG"; then fail "$name" "changing include/answer.h didn't build the r4 program again"; return; fi
+    # Only the file an .incbin reads, in a file the preprocessor included, changes.
+    printf 'v2' > "$dir/native/table.bin"
+    if ! run_in "$dir" nativesource-incbin build -p:ZeroTarget=r4 -v:n; then fail "$name" "the build after changing table.bin failed"; return; fi
+    if ! grep -q "arm-link" "$LOG"; then fail "$name" "changing native/table.bin didn't build the r4 program again"; return; fi
+    if command -v qemu-system-arm > /dev/null 2>&1; then
+        if ! run_in "$dir" nativesource-header-run run -p:ZeroTarget=r4 < /dev/null; then fail "$name" "dotnet run after changing a header failed"; return; fi
+        if ! grep -q "answer: 91" "$LOG"; then fail "$name" "the r4 program didn't answer 91 after its header changed"; return; fi
+    else
+        echo "     (no qemu-system-arm: the microcontroller programs built, not run)"
+    fi
+    # After the header and .incbin checks, which a build here would weaken.
+    if run_in "$dir" nativesource-mismatch-r4 build -p:ZeroTarget=r4 -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the r4 build with a misspelled feature worked"; return; fi
+    if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'native/answer.c')" "$LOG"; then fail "$name" "no ZERO025 for r4"; return; fi
+    if ! run_in "$dir" nativesource-nocall-r4 build -p:ZeroTarget=r4 -p:NoCall=true; then fail "$name" "the r4 build that doesn't call the source failed"; return; fi
+    if ! c64_usable; then
+        echo "     (this host doesn't build for the C64 and the X16)"
+        pass "$name"
+        return
+    fi
+    for target in c64 cx16; do
+        if ! run_in "$dir" nativesource-$target build -p:ZeroTarget=$target; then fail "$name" "the $target build failed"; return; fi
+        out=$dir/bin/Debug/$TFM/$target/nativesource.prg
+        if ! grep -q cs_zn_answer "$out.elf"; then fail "$name" "the $target program has no cs_zn_answer"; return; fi
+        if run_in "$dir" nativesource-mismatch-$target build -p:ZeroTarget=$target -p:AnswerFeature=Fixture.NativeAnser; then fail "$name" "the $target build with a misspelled feature worked"; return; fi
+        if ! grep -q "ZERO025: 'Fixture.NativeAnser' (Feature of the ZeroNativeSource 'answer-6502.s')" "$LOG"; then fail "$name" "no ZERO025 for $target"; return; fi
+    done
+    # Only the file the assembly .includes changes: the C64 program is built again.
+    echo 'ANSWER = 91' > "$dir/answer.inc"
+    if ! run_in "$dir" nativesource-inc build -p:ZeroTarget=c64 -v:n; then fail "$name" "the build after changing answer.inc failed"; return; fi
+    if ! grep -q "c64-link" "$LOG"; then fail "$name" "changing answer.inc didn't build the C64 program again"; return; fi
+    # Only the file a labelled .incbin reads changes.
+    printf 'v2' > "$dir/payload.bin"
+    if ! run_in "$dir" nativesource-payload build -p:ZeroTarget=c64 -v:n; then fail "$name" "the build after changing payload.bin failed"; return; fi
+    if ! grep -q "c64-link" "$LOG"; then fail "$name" "changing payload.bin didn't build the C64 program again"; return; fi
+    # The C64's in VICE, where it is (c64/run.sh runs bin/c64/<name>.prg).
+    if bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
+        mkdir -p bin/c64
+        cp "$dir/bin/Debug/$TFM/c64/nativesource.prg" bin/c64/SdkNativeSource.prg
+        cp "$dir/bin/Debug/$TFM/c64/nativesource.prg.elf" bin/c64/SdkNativeSource.prg.elf
+        LOG=$WORK/nativesource-c64-run.log
+        c64/run.sh SdkNativeSource < /dev/null > "$WORK/nativesource-c64.out" 2> "$LOG"
+        local status=$?
+        rm -f bin/c64/SdkNativeSource.prg bin/c64/SdkNativeSource.prg.elf
+        if [ "$status" != 0 ]; then fail "$name" "the C64 program failed in VICE: $(tail -3 "$WORK/nativesource-c64.out" | tr '\n' ' ')"; return; fi
+        if [ "$(cat "$WORK/nativesource-c64.out")" != "answer: 91" ]; then fail "$name" "the C64 program printed: $(cat "$WORK/nativesource-c64.out")"; return; fi
+    else
+        echo "     (no VICE or llvm-mos tools: the C64 program built, not run)"
+    fi
+    pass "$name"
+}
+
 # ZeroTarget=pico2 and r4: the first build downloads NativeAOT-LLVM and Arm
 # Toolchain for Embedded into ZERO_TOOLS_CACHE (zero-bitcode's Tools.cs); a
 # Mac runs both in Docker. The pico2 build makes the real board's UF2 (the
 # RP2350's family, the vector table first and the boot ROM's IMAGE_DEF block
 # at 0x40), its ELF, and QEMU's ELF; the r4's is for QEMU. Where
 # qemu-system-arm is installed, dotnet run runs each there: a C# interrupt
-# handler counts ten ticks and turns the LED over each time.
+# handler counts ten ticks and turns the LED over each time, and the program
+# prints the arguments dotnet run passed (zero-bitcode qemu-run) and exits with
+# their count. ZeroRun=board (a real Pico 2) can't run here: what's checked is
+# that the board's program has its argument slot, and ZERO023.
 test_arm_target() {
     local name="microcontroller targets" dir out target words
     can_build "$name" || return
@@ -641,12 +964,21 @@ test_arm_target() {
     if grep -q "arm-bitcode" "$LOG"; then fail "$name" "the second build compiled again"; return; fi
     if command -v qemu-system-arm > /dev/null 2>&1; then
         for target in pico2 r4; do
-            if ! run_in "$dir" run-$target run -p:ZeroTarget=$target < /dev/null; then fail "$name" "dotnet run in QEMU ($target) failed"; return; fi
+            run_in "$dir" run-$target run -p:ZeroTarget=$target -- one "two words" "" "50%,x" < /dev/null
+            if [ $? != 4 ]; then fail "$name" "dotnet run in QEMU ($target) didn't exit with 4, its arguments' count"; return; fi
             if ! grep -q "ticks: 10, LED on: False" "$LOG"; then fail "$name" "dotnet run in QEMU ($target) printed something else"; return; fi
+            if ! grep -q "argument: \[one\]" "$LOG" || ! grep -q "argument: \[two words\]" "$LOG" || ! grep -q "argument: \[\]" "$LOG" || ! grep -q "argument: \[50%,x\]" "$LOG"; then
+                fail "$name" "dotnet run in QEMU ($target) didn't pass the arguments as they were"; return
+            fi
         done
     else
         echo "     (no qemu-system-arm: built, not run)"
     fi
+    # ZeroRun=board takes the arguments into a copy of the program; with no
+    # serial port to read it stops before installing anything.
+    if run_in "$dir" board run -p:ZeroTarget=pico2 -p:ZeroRun=board -p:ZeroBoardSerial=nothing-here -- one < /dev/null; then fail "$name" "ZeroRun=board ran without a board"; return; fi
+    if ! grep -q "no serial port nothing-here\|Can't set up nothing-here\|There is no serial port nothing-here" "$LOG"; then fail "$name" "ZeroRun=board didn't stop at the missing serial port: $(grep -m1 'board-run' "$LOG")"; return; fi
+    if run_in "$dir" run-bogus run -p:ZeroTarget=pico2 -p:ZeroRun=bogus < /dev/null || ! grep -q "ZERO023" "$LOG"; then fail "$name" "ZeroRun=bogus wasn't refused with ZERO023"; return; fi
     pass "$name"
 }
 
@@ -682,6 +1014,18 @@ test_dotnet_target() {
     if ! same_output "$WORK/dotnettarget-dotnet.rest" "$WORK/dotnettarget-zero.rest" "$WORK/dotnettarget.diff"; then
         fail "$name" "on .NET it prints something else: $(cat "$WORK/dotnettarget.diff")"; return
     fi
+    # NativeAOT: lib/ makes no code at run time, so it publishes without a
+    # trim or AOT warning, and its fibers run.
+    if ! run_in "$dir" dotnettarget-aot publish -c Release -p:ZeroTarget=dotnet -p:PublishAot=true; then
+        fail "$name" "the NativeAOT publish failed"; return
+    fi
+    if grep -qE 'warning IL[0-9]+' "$LOG"; then fail "$name" "the NativeAOT publish has trim or AOT warnings: $(grep -oE 'warning IL[0-9]+[^[]*' "$LOG" | sort -u | head -3)"; return; fi
+    LOG=$WORK/dotnettarget-aot.txt
+    if ! (cd "$dir" && run_limited 60 "$LOG" "bin/Release/net11.0/$HOST_RID/publish/dotnettarget"); then fail "$name" "the NativeAOT program failed"; return; fi
+    tail -n +2 "$LOG" > "$WORK/dotnettarget-aot.rest"
+    if ! same_output "$WORK/dotnettarget-aot.rest" "$WORK/dotnettarget-zero.rest" "$WORK/dotnettarget-aot.diff"; then
+        fail "$name" "with NativeAOT it prints something else: $(cat "$WORK/dotnettarget-aot.diff")"; return
+    fi
     pass "$name"
 }
 
@@ -710,6 +1054,17 @@ arena: 300
 EXPECTED
     if ! same_output "$LOG" "$WORK/dotnetnet.expected" "$WORK/dotnetnet.diff"; then
         fail "$name" "it prints something else: $(cat "$WORK/dotnetnet.diff")"; return
+    fi
+    # NativeAOT, with lib/ as the ZeroCSharp.Dotnet.Net assembly: no trim or
+    # AOT warning from it, and its fibers run.
+    if ! run_in "$dir" dotnetnet-aot publish -c Release -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net -p:PublishAot=true; then
+        fail "$name" "the NativeAOT publish failed"; return
+    fi
+    if grep -qE 'warning IL[0-9]+' "$LOG"; then fail "$name" "the NativeAOT publish has trim or AOT warnings: $(grep -oE 'warning IL[0-9]+[^[]*' "$LOG" | sort -u | head -3)"; return; fi
+    LOG=$WORK/dotnetnet-aot.txt
+    if ! (cd "$dir" && run_limited 60 "$LOG" "bin/Release/net11.0/$HOST_RID/publish/dotnetnet"); then fail "$name" "the NativeAOT program failed"; return; fi
+    if ! same_output "$LOG" "$WORK/dotnetnet.expected" "$WORK/dotnetnet-aot.diff"; then
+        fail "$name" "with NativeAOT it prints something else: $(cat "$WORK/dotnetnet-aot.diff")"; return
     fi
     # The default is lib/'s own: the same program doesn't build with it (no StreamWriter there).
     dir=$(fixture dotnetnet dotnetnet-zero)
@@ -888,6 +1243,17 @@ test_dotnet_target_errors() {
         dir=$(fixture fs-with-libs dotnet-cslib)
         if run_in "$dir/CsLib" dotnet-cslib build -p:ZeroTarget=dotnet; then fail "$name" "a C# library built"; return; fi
         if ! grep -q "ZERO016" "$LOG" || ! grep -q "not C# libraries" "$LOG"; then fail "$name" "no ZERO016 for a C# library"; return; fi
+        # [ThreadStatic] fields the fibers of a thread can't share on .NET: a
+        # warning for each, none for the one that is carried.
+        dir=$(fixture threadstatic-warn)
+        if ! run_in "$dir" threadstatic-warn build -p:ZeroTarget=dotnet; then fail "$name" "the [ThreadStatic] program didn't build"; return; fi
+        if ! grep -q "ZERO024.*Hidden.t_secret.*declare 'Hidden' partial" "$LOG" || ! grep -q "ZERO024.*Hidden.t_point" "$LOG" \
+            || ! grep -q "ZERO024.*Cache.t_items.*generic" "$LOG" \
+            || ! grep -q "ZERO024.*Plain.t_x.*declare 'Plain' partial" "$LOG" \
+            || ! grep -q "ZERO024.*Guarded.t_guarded.*drop 'readonly'" "$LOG"; then
+            fail "$name" "no ZERO024 for each [ThreadStatic] field that isn't carried"; return
+        fi
+        if grep -q "ZERO024.*Carried" "$LOG"; then fail "$name" "ZERO024 for a [ThreadStatic] field that is carried"; return; fi
     fi
     dir=$(fixture dotnettarget dotnet-oldsdk)
     if run_in "$dir" dotnet-oldsdk build -p:ZeroTarget=dotnet -p:NETCoreSdkVersion=10.0.404; then fail "$name" "the build with the .NET SDK 10 succeeded"; return; fi
@@ -966,6 +1332,21 @@ test_size() {
 # Release builds leave out debug information and the symbol table
 # (ZeroStripSymbols), and changing the setting relinks: on macOS too, where
 # ld64.lld's command line is a file of its own. Both targets build anywhere.
+# elf_segments_end <file>: where the last segment of a 64-bit ELF program ends
+# (the largest p_offset + p_filesz of its program headers).
+elf_segments_end() {
+    local phoff phentsize phnum i at offset size end=0
+    read -r phoff < <(od -An -t u8 -j 32 -N 8 "$1")
+    read -r phentsize phnum < <(od -An -t u2 -j 54 -N 4 "$1")
+    for ((i = 0; i < phnum; i++)); do
+        at=$((phoff + i * phentsize))
+        read -r offset < <(od -An -t u8 -j $((at + 8)) -N 8 "$1")
+        read -r size < <(od -An -t u8 -j $((at + 32)) -N 8 "$1")
+        if ((offset + size > end)); then end=$((offset + size)); fi
+    done
+    echo "$end"
+}
+
 test_strip_symbols() {
     local name="strip symbols" dir t out stripped kept
     can_build "$name" || return
@@ -978,6 +1359,196 @@ test_strip_symbols() {
         kept=$(wc -c < "$out")
         if [ "$kept" -le "$stripped" ]; then fail "$name" "$t: ZeroStripSymbols=false didn't relink with symbols ($stripped, then $kept bytes)"; return; fi
     done
+    # Linux: the stripped program has no section headers (e_shoff, at 40, is
+    # 0), ends where its last segment does, and runs (on a Linux host, for
+    # that host); with the crash trace asked for (StackTraceSupport=true) it
+    # keeps its unwind tables, so it's larger.
+    t=linux-x64
+    if [ "$HOST_OS" = Linux ]; then t=$HOST_RID; fi
+    dir=$(fixture native "strip-trim")
+    out="$dir/bin/Release/$TFM/$t/native"
+    if ! run_in "$dir" strip-trim build -c Release -p:ZeroTarget=$t; then fail "$name" "trim: dotnet build -c Release failed"; return; fi
+    stripped=$(wc -c < "$out")
+    if [ "$(od -An -t u8 -j 40 -N 8 "$out" | tr -d ' ')" != 0 ]; then fail "$name" "the Linux Release program still has section headers"; return; fi
+    if [ "$(elf_segments_end "$out")" -ne "$stripped" ]; then fail "$name" "the Linux Release program ($stripped bytes) doesn't end where its last segment does ($(elf_segments_end "$out"))"; return; fi
+    if [ "$HOST_OS" = Linux ] && [ "$("$out")" != hi ]; then fail "$name" "the trimmed Linux Release program didn't print hi"; return; fi
+    if ! run_in "$dir" strip-trim-unwind build -c Release -p:ZeroTarget=$t -p:StackTraceSupport=true; then fail "$name" "trim: the build with StackTraceSupport=true failed"; return; fi
+    kept=$(wc -c < "$out")
+    if [ "$kept" -le "$stripped" ]; then fail "$name" "StackTraceSupport=true didn't keep the unwind tables ($stripped, then $kept bytes)"; return; fi
+    pass "$name"
+}
+
+# A program stopped by a throw nothing caught prints where it was, one line
+# of offsets under the message (Environment.FailFast): in Debug builds, and in
+# others with StackTraceSupport=true, .NET's property. A Release build leaves
+# the line out (bflat --feature), so it doesn't grow unasked.
+test_crash_trace() {
+    local name="crash trace" dir exe out config
+    can_build "$name" || return
+    dir=$(fixture crashtrace)
+    for config in Debug Release-on Release; do
+        case "$config" in
+            Debug)      run_in "$dir" crashtrace-debug build -v:n ;;
+            Release-on) run_in "$dir" crashtrace-release-on build -c Release -v:n -p:StackTraceSupport=true ;;
+            Release)    run_in "$dir" crashtrace-release build -c Release -v:n ;;
+        esac || { fail "$name" "$config: dotnet build failed"; return; }
+        exe=$(exe "$dir/bin/${config%-on}/$TFM/crashtrace")
+        out=$("$exe" 2>&1 | tr -d '\r')
+        if [[ "$out" != *"Unhandled exception: stopped on purpose"* ]]; then fail "$name" "$config: no message: '$out'"; return; fi
+        if [ "$config" = Release ]; then
+            if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG"; then fail "$name" "Release: bflat wasn't given the feature switch"; return; fi
+            if grep -q '^at ' <<< "$out"; then fail "$name" "Release: printed a trace: '$out'"; return; fi
+        else
+            if grep -q 'bflat arguments:.*Zero.Diagnostics.CrashTrace=false' "$LOG"; then fail "$name" "$config: bflat was given the switch off"; return; fi
+            if ! grep -qE '^at( \+0x[0-9a-f]+)+$' <<< "$out"; then fail "$name" "$config: no trace under the message: '$out'"; return; fi
+        fi
+    done
+    pass "$name"
+}
+
+# Allocation-site traces use the same maps and streaming parser as crashes.
+# Only leading runtime helpers disappear: similarly named application methods
+# and any runtime frame below an application frame must remain.
+test_allocation_report_names() {
+    local name="allocation report names" dir=$WORK/allocation-report-names tool
+    tool=$ROOT/sdk/ZeroCSharp.Sdk/payload/tools/zero-bitcode/zero-bitcode.dll
+    mkdir -p "$dir"
+    cat > "$dir/sites.map" <<'EOF'
+             VMA              LMA     Size Align Out     In      Symbol
+          400100           400100      100     16 .text
+          400110           400110       10     1                 S_P_CoreLib_System_Runtime_AllocationReport__Allocate
+          400120           400120       10     1                 S_P_CoreLib_System_Runtime_ObjectAllocator__AllocateFromHeap
+          400130           400130       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__AllocateZeroed
+          400140           400140       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhpNewArray
+          400150           400150       10     1                 Example_Program__FirstSite
+          400160           400160       10     1                 Example_System_Runtime_RuntimeExports__Allocate
+          400170           400170       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__NewArray
+          400180           400180       10     1                 S_P_CoreLib_System_Runtime_RuntimeExports__RhBox
+EOF
+    printf 'never freed: 117 bytes in 1 allocations\n  117 bytes in 1 allocations\nat +0x111 +0x121 +0x131 +0x141 +0x171 +0x181 +0x151 +0x161 +0x111\n' > "$dir/input.txt"
+    LOG=$dir/named.log
+    if ! dotnet "$tool" name-trace "$dir/sites.map" "$dir/input.txt" > "$LOG" 2>&1; then fail "$name" "name-trace failed"; return; fi
+    cat > "$dir/expected.txt" <<'EOF'
+never freed: 117 bytes in 1 allocations
+  117 bytes in 1 allocations
+   at Example_Program__FirstSite +0x1
+   at Example_System_Runtime_RuntimeExports__Allocate +0x1
+   at S_P_CoreLib_System_Runtime_AllocationReport__Allocate +0x1
+EOF
+    if ! same_output "$LOG" "$dir/expected.txt" "$dir/diff.txt"; then fail "$name" "$(cat "$dir/diff.txt")"; return; fi
+    pass "$name"
+}
+
+# Reports run on normal return and Environment.Exit, independently of crash
+# traces. The baseline includes a list object, but not its freed backing arrays
+# or the arena's scoped array. Lasting() deliberately escapes that arena.
+test_allocation_report() {
+    local name="allocation report" dir exe map out base bytes count added mode status allocations frame tables
+    can_build "$name" || return
+    dir=$(fixture allocationreport)
+    exe=$(exe "$dir/bin/Release/$TFM/allocationreport")
+    map="$dir/bin/Release/$TFM/allocationreport.map"
+    if ! run_in "$dir" allocationreport-off build -c Release -v:n; then fail "$name" "default build failed"; return; fi
+    out=$("$exe" 1 2>&1)
+    if [[ "$out" == *"never freed:"* ]] || [ -e "$map" ]; then fail "$name" "Release enabled allocation diagnostics by default"; return; fi
+    if grep -q '<MethodCode Name="S_P_CoreLib_System_Runtime_AllocationReport__' "$dir/obj/Release/$TFM/zero-native.$HOST_RID.map.xml"; then
+        fail "$name" "default-off program retained allocation report methods"; return
+    fi
+    if ! run_in "$dir" allocationreport-on build -c Release -v:n -p:ZeroAllocationReport=true -p:StackTraceSupport=false -p:ZeroUnwindTables=false; then fail "$name" "opt-in build failed"; return; fi
+    if [ ! -s "$map" ]; then fail "$name" "Release opt-in wrote no map"; return; fi
+    # The report walks the stack: through the unwind tables on x64, so they
+    # stay; through frame records on linux-arm64, so they go there.
+    tables=present
+    if [ "$HOST_RID" = linux-arm64 ]; then tables=absent; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.AllocationReport=true' "$LOG" ||
+       ! grep -q 'bflat arguments:.*--feature Zero.Diagnostics.CrashTrace=false' "$LOG" ||
+       { [ "$tables" = present ] && grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; } ||
+       { [ "$tables" = absent ] && ! grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; }; then
+        fail "$name" "opt-in didn't keep the unwind tables it needs (expected: $tables)"; return
+    fi
+    base=$("$exe" 0 2>&1 | tr -d '\r')
+    bytes=$(sed -n 's/^never freed: \([0-9]*\) bytes in [0-9]* allocations$/\1/p' <<< "$base")
+    count=$(sed -n 's/^never freed: [0-9]* bytes in \([0-9]*\) allocations$/\1/p' <<< "$base")
+    if [ -z "$bytes" ] || [ -z "$count" ] || [ "$bytes" -ge 4096 ]; then fail "$name" "scoped or freed arrays were counted: '$base'"; return; fi
+    for mode in 1 2 3; do
+        "$exe" "$mode" > "$WORK/allocationreport-out.txt" 2> "$WORK/allocationreport-saved.txt"
+        status=$?
+        if { [ "$mode" != 2 ] && [ "$status" != 0 ]; } || { [ "$mode" = 2 ] && [ "$status" != 23 ]; }; then fail "$name" "mode $mode: exit $status"; return; fi
+        added=$(sed -n 's/^added bytes: \([0-9]*\)\r*$/\1/p' "$WORK/allocationreport-out.txt")
+        if [ -z "$added" ]; then fail "$name" "mode $mode: missing allocation size"; return; fi
+        # Three FirstSite, SecondSite, LastingSite and two strings; mode 3
+        # adds 64 of each site per thread and this thread's statics.
+        allocations=7
+        [ "$mode" != 3 ] || allocations=264
+        out=$(tr -d '\r' < "$WORK/allocationreport-saved.txt")
+        if [ "$(grep -c '^never freed:' <<< "$out")" != 1 ] ||
+           ! grep -qx "never freed: $((bytes + added)) bytes in $((count + allocations)) allocations" <<< "$out"; then
+            fail "$name" "mode $mode: wrong never-freed totals: '$out'"; return
+        fi
+        if ! run_in "$dir" allocationreport-saved build -t:ZeroNameTrace -c Release -p:ZeroTrace="$WORK/allocationreport-saved.txt"; then fail "$name" "saved report naming failed"; return; fi
+        for frame in FirstSite SecondSite LastingSite ConcatFirst ConcatSecond; do
+            if ! grep -q "_Program__$frame +0x" "$LOG"; then fail "$name" "missing $frame in named report"; return; fi
+        done
+        # Both reach the heap through String.Concat: still two sites.
+        if ! awk '/[0-9]+ bytes in [0-9]+ allocations/ { if (a && b) both = 1; a = b = 0 }
+                  /_Program__ConcatFirst \+0x/ { a = 1 }
+                  /_Program__ConcatSecond \+0x/ { b = 1 }
+                  END { if (a && b) both = 1; exit both }' "$LOG"; then
+            fail "$name" "mode $mode: the two concatenations are one site"; return
+        fi
+        if grep -q '^   at S_P_CoreLib_System_Runtime_\(AllocationReport__\|RuntimeExports__Allocate\|ObjectAllocator__AllocateFromHeap\)' "$LOG"; then
+            fail "$name" "named allocation sites start in runtime helpers"; return
+        fi
+    done
+    if ! run_in "$dir" allocationreport-run run -c Release --no-build -p:ZeroAllocationReport=true -- 1; then fail "$name" "dotnet run failed"; return; fi
+    if ! grep -q '_Program__FirstSite +0x' "$LOG"; then fail "$name" "Release dotnet run didn't name allocation sites"; return; fi
+    pass "$name"
+}
+
+# The names for that line: Debug builds write the linker's map beside the
+# program, and dotnet run names the trace from it (zero-bitcode run-named:
+# the program runs with the console as it is, and the methods follow its
+# trace line). A saved trace is named with the ZeroNameTrace target. Release
+# builds, with no trace, write no map.
+test_crash_trace_names() {
+    local name="crash trace names" dir exe map out frames frame
+    can_build "$name" || return
+    dir=$(fixture crashtrace)
+    exe=$(exe "$dir/bin/Debug/$TFM/crashtrace")
+    map="$dir/bin/Debug/$TFM/crashtrace.map"
+    # ILC names a method after the native program's assembly (a name of
+    # the SDK's own), then <Type>__<Method>.
+    frames=("_Program__Fail +0x" "_Program__Main +0x")
+    if ! run_in "$dir" crashtrace-names build; then fail "$name" "dotnet build failed"; return; fi
+    if [ ! -s "$map" ]; then fail "$name" "no link map at $map"; return; fi
+    if run_in "$dir" crashtrace-names-run run --no-build; then fail "$name" "dotnet run exited with 0: $(tail -5 "$LOG")"; return; fi
+    out=$(tr -d '\r' < "$LOG")
+    if [[ "$out" != *"Unhandled exception: stopped on purpose"* ]] || ! grep -qE '^at( \+0x[0-9a-f]+)+$' <<< "$out"; then
+        fail "$name" "dotnet run: no message and trace line: '$out'"; return
+    fi
+    for frame in "${frames[@]}"; do
+        if [[ "$out" != *"$frame"* ]]; then fail "$name" "dotnet run didn't name '${frame% +0x}': '$out'"; return; fi
+    done
+    # FailFast and the code that got there aren't the program's: left out.
+    if [[ "$(grep -m1 '^   at ' <<< "$out")" != *"_Program__Fail +0x"* ]]; then fail "$name" "the names don't start at Fail: '$out'"; return; fi
+    "$exe" > /dev/null 2> "$WORK/crashtrace-saved.txt"
+    if ! run_in "$dir" crashtrace-names-saved build -t:ZeroNameTrace -p:ZeroTrace="$WORK/crashtrace-saved.txt"; then fail "$name" "ZeroNameTrace failed: $(tail -5 "$LOG")"; return; fi
+    out=$(tr -d '\r' < "$LOG")
+    for frame in "${frames[@]}"; do
+        if [[ "$out" != *"$frame"* ]]; then fail "$name" "ZeroNameTrace didn't name '${frame% +0x}': '$out'"; return; fi
+    done
+    if ! run_in "$dir" crashtrace-names-release build -c Release; then fail "$name" "the Release build failed"; return; fi
+    if [ -e "$dir/bin/Release/$TFM/crashtrace.map" ]; then fail "$name" "Release wrote a link map"; return; fi
+    # A space in the project's path: the map's path goes to the linker
+    # relative to the project, so it still splits nowhere. A space below the
+    # project (its output folder): no map, and the build still works.
+    dir=$(fixture crashtrace "space dir/crashtrace")
+    if ! run_in "$dir" crashtrace-names-space build; then fail "$name" "the build in a folder with a space failed: $(tail -5 "$LOG")"; return; fi
+    if [ ! -s "$dir/bin/Debug/$TFM/crashtrace.map" ]; then fail "$name" "no link map in a folder with a space"; return; fi
+    if run_in "$dir" crashtrace-names-space-run run --no-build; then fail "$name" "dotnet run in a folder with a space exited with 0"; return; fi
+    if [[ "$(tr -d '\r' < "$LOG")" != *"_Program__Fail +0x"* ]]; then fail "$name" "dotnet run in a folder with a space didn't name Fail: $(tail -5 "$LOG")"; return; fi
+    if ! run_in "$dir" crashtrace-names-spaced-out build "-p:OutDir=out dir/"; then fail "$name" "the build with a space in OutDir failed: $(tail -5 "$LOG")"; return; fi
+    if [ -e "$dir/out dir/crashtrace.map" ] && [ "$(uname)" != Darwin ]; then fail "$name" "a map with a space in its path was written"; return; fi
     pass "$name"
 }
 
@@ -996,6 +1567,79 @@ test_ideograph_orders() {
     if ! grep -q 'bflat arguments:.*--feature Zero.Globalization.IdeographOrders=false' "$LOG"; then fail "$name" "bflat wasn't given the feature switch"; return; fi
     out=$("$exe" | tr -d '\r'); if [ "$out" != "上海 中国 北京" ]; then fail "$name" "printed '$out', not the root order"; return; fi
     if [ "$(wc -c < "$exe")" -ge $((full - 200000)) ]; then fail "$name" "not smaller ($full, then $(wc -c < "$exe") bytes)"; return; fi
+    pass "$name"
+}
+
+# Debug builds have Arena.DebugChecks and Arena.GuardPages on from the first
+# arena (ZeroDebugChecks and ZeroGuardPages, the feature switches
+# Zero.DebugChecks and Zero.GuardPages); Release builds don't, and the
+# properties decide either way. Android and .NET get DebugChecks only.
+test_debug_guards() {
+    local name="debug guards" dir out
+    can_build "$name" || return
+    dir=$(fixture guards)
+    guards_run() { # <configuration>: the program's output, or "timed out"
+        run_limited 60 "$WORK/guards-run.txt" "$(exe "$dir/bin/$1/$TFM/guards")" || { echo "failed or timed out"; return; }
+        tr -d '\r' < "$WORK/guards-run.txt"
+    }
+    guards_dotnet() { # <configuration>: the .NET program's output
+        (cd "$dir" && run_limited 60 "$WORK/guards-run.txt" dotnet "bin/$1/net11.0/guards.dll") || { echo "failed or timed out"; return; }
+        tr -d '\r' < "$WORK/guards-run.txt"
+    }
+    if ! run_in "$dir" guards-debug build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true --feature Zero.GuardPages=true' "$LOG"; then fail "$name" "Debug: bflat wasn't given both switches"; return; fi
+    out=$(guards_run Debug)
+    if [ "$out" != "checks True, pages True" ]; then fail "$name" "Debug printed '$out'"; return; fi
+    if ! run_in "$dir" guards-release build -c Release -v:n; then fail "$name" "dotnet build -c Release failed"; return; fi
+    if grep -q 'bflat arguments:.*Zero.DebugChecks\|bflat arguments:.*Zero.GuardPages' "$LOG"; then fail "$name" "Release: bflat was given a switch"; return; fi
+    out=$(guards_run Release)
+    if [ "$out" != "checks False, pages False" ]; then fail "$name" "Release printed '$out'"; return; fi
+    if ! run_in "$dir" guards-no-pages build -p:ZeroGuardPages=false; then fail "$name" "Debug with ZeroGuardPages=false failed"; return; fi
+    out=$(guards_run Debug)
+    if [ "$out" != "checks True, pages False" ]; then fail "$name" "Debug with ZeroGuardPages=false printed '$out'"; return; fi
+    if ! run_in "$dir" guards-no-checks build -p:ZeroDebugChecks=false; then fail "$name" "Debug with ZeroDebugChecks=false failed"; return; fi
+    out=$(guards_run Debug)
+    if [ "$out" != "checks False, pages True" ]; then fail "$name" "Debug with ZeroDebugChecks=false printed '$out'"; return; fi
+    if ! run_in "$dir" guards-release-on build -c Release -p:ZeroDebugChecks=true -p:ZeroGuardPages=true; then fail "$name" "Release with both on failed"; return; fi
+    out=$(guards_run Release)
+    if [ "$out" != "checks True, pages True" ]; then fail "$name" "Release with both on printed '$out'"; return; fi
+    # Android: DebugChecks without guard pages (the program isn't run here).
+    if ! run_in "$dir" guards-android build -p:ZeroTarget=android-arm64 -v:n; then fail "$name" "android-arm64: dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true' "$LOG" || grep -q 'bflat arguments:.*Zero.GuardPages' "$LOG"; then
+        fail "$name" "android-arm64: bflat wasn't given DebugChecks alone"; return
+    fi
+    # Windows on arm64: both (CI runs Guards' pages- cases on windows-11-arm;
+    # the program isn't run here).
+    if ! run_in "$dir" guards-win-arm64 build -p:ZeroTarget=win-arm64 -v:n; then fail "$name" "win-arm64: dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*--feature Zero.DebugChecks=true --feature Zero.GuardPages=true' "$LOG"; then
+        fail "$name" "win-arm64: bflat wasn't given both switches"; return
+    fi
+    # On .NET the switch reaches lib/ through the runtimeconfig.json; guard
+    # pages stay off there.
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$dir" guards-dotnet build -p:ZeroTarget=dotnet; then fail "$name" ".NET: dotnet build failed"; return; fi
+        out=$(guards_dotnet Debug)
+        if [ "$out" != "checks True, pages False" ]; then fail "$name" ".NET Debug printed '$out'"; return; fi
+        if ! run_in "$dir" guards-dotnet-off build -p:ZeroTarget=dotnet -p:ZeroDebugChecks=false; then fail "$name" ".NET: the build with ZeroDebugChecks=false failed"; return; fi
+        out=$(guards_dotnet Debug)
+        if [ "$out" != "checks False, pages False" ]; then fail "$name" ".NET with ZeroDebugChecks=false printed '$out'"; return; fi
+        if ! run_in "$dir" guards-dotnet-release build -c Release -p:ZeroTarget=dotnet; then fail "$name" ".NET: dotnet build -c Release failed"; return; fi
+        out=$(guards_dotnet Release)
+        if [ "$out" != "checks False, pages False" ]; then fail "$name" ".NET Release printed '$out'"; return; fi
+    else
+        echo "     (.NET: not tried, it needs the .NET SDK 11 on macOS or Linux)"
+    fi
+    # The bitcode targets get the switches on zero-bitcode's command line:
+    # changing one must still build the program again.
+    if [ "$HOST_RID" != osx-arm64 ] || docker info > /dev/null 2>&1; then
+        if ! run_in "$dir" guards-r4 build -p:ZeroTarget=r4; then fail "$name" "r4: dotnet build failed"; return; fi
+        if ! run_in "$dir" guards-r4-on build -p:ZeroTarget=r4 -p:ZeroDebugChecks=true -v:n; then fail "$name" "r4: the build with ZeroDebugChecks=true failed"; return; fi
+        if ! grep -q 'arm-bitcode.*--feature:Zero.DebugChecks=true' "$LOG"; then fail "$name" "r4: ZeroDebugChecks=true didn't build the program again with the switch"; return; fi
+        if ! run_in "$dir" guards-r4-again build -p:ZeroTarget=r4 -p:ZeroDebugChecks=true -v:n; then fail "$name" "r4: the third build failed"; return; fi
+        if grep -q 'arm-bitcode' "$LOG"; then fail "$name" "r4: the same build compiled again"; return; fi
+    else
+        echo "     (r4: not tried, on a Mac it needs Docker)"
+    fi
     pass "$name"
 }
 
@@ -1268,6 +1912,287 @@ test_library_import() {
     pass "$name"
 }
 
+# A source generator of the project's own, as a project (a ProjectReference
+# with OutputItemType="Analyzer" and nothing else): bflat gets what it wrote,
+# for each target, and the same project builds for .NET. A file the generator
+# no longer writes is deleted instead of compiled, and so is a generator the
+# project no longer has: both would define a class twice here.
+source_generator_prints() {
+    [ "$("$1" | tr -d '\r' | tr '\n' ' ')" = "$2" ]
+}
+test_source_generator() {
+    local name="source generator" dir app generated program
+    can_build "$name" || return
+    dir=$(fixture sourcegen)
+    app=$dir/App
+    generated=$app/obj/Debug/$TFM/generated/InputGen/InputGen.InputGenerator
+    program=$(exe "$app/bin/Debug/$TFM/App")
+    if ! run_in "$app" sourcegen build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    # Nothing changed: no compile, no bflat, and the generated files stay.
+    if ! run_in "$app" sourcegen-unchanged build -v:n || ran_bflat; then fail "$name" "an unchanged project ran bflat again"; return; fi
+    if [ ! -f "$generated/Day1Input.g.cs" ]; then fail "$name" "an unchanged build deleted the generated file"; return; fi
+    # A second input: a second class, which the program uses.
+    sleep 1
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'Console.WriteLine(Day2Input.Sum);' >> "$app/Program.cs"
+    if ! run_in "$app" sourcegen-added build -v:n; then fail "$name" "the build with a second input failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 30 "; then fail "$name" "with a second input it printed '$("$program")'"; return; fi
+    # The input is gone and the class is the project's own.
+    sleep 1
+    rm "$app/day2.txt"
+    echo 'static class Day2Input { public const long Sum = 99; }' > "$app/Day2.cs"
+    if ! run_in "$app" sourcegen-removed build -v:n; then fail "$name" "the build after an input was removed failed"; return; fi
+    if [ -e "$generated/Day2Input.g.cs" ]; then fail "$name" "the removed input's generated file is still there"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "after an input was removed it printed '$("$program")'"; return; fi
+    # A compile that fails still writes the generated files. Here the
+    # input comes back with an error, then goes for good with the error
+    # fixed: the failed compile's Day2Input.g.cs must not reach bflat.
+    sleep 1
+    rm "$app/Day2.cs"
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'int broken = "x";' > "$app/Broken.cs"
+    if run_in "$app" sourcegen-broken build -v:n; then fail "$name" "a build with an error passed"; return; fi
+    if [ ! -f "$generated/Day2Input.g.cs" ]; then fail "$name" "the failed compile wrote no Day2Input.g.cs (the case this checks is gone)"; return; fi
+    sleep 1
+    rm "$app/day2.txt" "$app/Broken.cs"
+    echo 'static class Day2Input { public const long Sum = 99; }' > "$app/Day2.cs"
+    if ! run_in "$app" sourcegen-fixed build -v:n; then fail "$name" "the build after a failed one failed"; return; fi
+    if [ -e "$generated/Day2Input.g.cs" ]; then fail "$name" "the failed compile's generated file is still there"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "after a failed build it printed '$("$program")'"; return; fi
+    # Only the native step runs again: the compile is up to date, and its files are still wanted.
+    rm "$program"
+    if ! run_in "$app" sourcegen-native-only build -v:n || ! ran_bflat; then fail "$name" "the build without the program failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 99 "; then fail "$name" "built again, it printed '$("$program")'"; return; fi
+    if c64_usable; then
+        if ! run_in "$app" sourcegen-c64 build -p:ZeroTarget=c64; then fail "$name" "the build for the C64 failed"; return; fi
+        if [ "$(head -c 2 "$app/bin/Debug/$TFM/c64/App.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then fail "$name" "no C64 program"; return; fi
+    fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$app" sourcegen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/App.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 99 " ]; then fail "$name" "on .NET it printed something else"; return; fi
+    fi
+    # The project drops the generator and has the class itself: the
+    # generator's folder is still in obj/, and bflat doesn't get it.
+    sleep 1
+    sed -i.bak -e '/InputGen/d' -e '/AdditionalFiles/d' "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    echo 'static class Day1Input { public const long Sum = 1; public static System.ReadOnlySpan<int> Numbers => [2]; }' > "$app/Day1.cs"
+    if ! run_in "$app" sourcegen-dropped build -v:n; then fail "$name" "the build without the generator failed"; return; fi
+    if grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat got the dropped generator's file"; return; fi
+    if ! source_generator_prints "$program" "1 4 99 "; then fail "$name" "without the generator it printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# The generator's reference in Directory.Build.targets, in a project that
+# builds several targets, .NET's among them (two frameworks): the generator
+# builds for its own framework, whatever the program's. An input whose name
+# can't be a class gets the generator's error, not broken code.
+test_source_generator_elsewhere() {
+    local name="source generator elsewhere" dir app targets
+    can_build "$name" || return
+    dir=$(fixture sourcegen sourcegen-elsewhere)
+    app=$dir/App
+    targets=$HOST_RID
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        targets="$targets;dotnet"
+    fi
+    sed -i.bak -e '/InputGen/d' -e "s|<OutputType>Exe</OutputType>|<OutputType>Exe</OutputType><ZeroTargets>$targets</ZeroTargets>|" "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    cat > "$app/Directory.Build.targets" <<'EOF2'
+<Project>
+  <ItemGroup>
+    <ProjectReference Include="../InputGen/InputGen.csproj" OutputItemType="Analyzer" />
+  </ItemGroup>
+</Project>
+EOF2
+    if ! run_in "$app" sourcegen-elsewhere build; then fail "$name" "dotnet build ($targets) failed"; return; fi
+    if ! source_generator_prints "$(exe "$app/bin/Debug/$TFM/$HOST_RID/App")" "12 50 "; then fail "$name" "printed '$("$(exe "$app/bin/Debug/$TFM/$HOST_RID/App")")'"; return; fi
+    case "$targets" in *dotnet*)
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/App.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 " ]; then fail "$name" "on .NET it printed something else"; return; fi ;;
+    esac
+    echo 7 > "$app/day-2.txt"
+    if run_in "$app" sourcegen-bad-name build; then fail "$name" "an input named day-2.txt built"; return; fi
+    if ! grep -q "INPUT001: 'day-2.txt' would make the class 'Day-2Input'" "$LOG"; then fail "$name" "no INPUT001 for day-2.txt"; return; fi
+    pass "$name"
+}
+
+# The same generator from a NuGet package (analyzers/dotnet/cs), with its
+# project gone: the compiler gets it from the restored package, and bflat its
+# file, also from a Roslyn version's folder of the package.
+test_source_generator_package() {
+    local name="source generator package" dir app program
+    can_build "$name" || return
+    dir=$(fixture sourcegen sourcegen-package)
+    app=$dir/App
+    program=$(exe "$app/bin/Debug/$TFM/App")
+    rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.inputgen"
+    # In a Roslyn version's folder, as packages that ship one generator per
+    # Roslyn version do: the compiler picks it, and names its output folder
+    # after the assembly, not the package.
+    sed -i.bak 's|PackagePath="analyzers/dotnet/cs"|PackagePath="analyzers/dotnet/roslyn4.8/cs"|' "$dir/InputGen/InputGen.csproj" && rm -f "$dir/InputGen/InputGen.csproj.bak"
+    if ! run_in "$dir/InputGen" sourcegen-pack pack -o "$dir/feed"; then fail "$name" "the generator didn't pack"; return; fi
+    if ! zip_list "$dir/feed/ZeroTest.InputGen.1.0.0.nupkg" | grep -q '^analyzers/dotnet/roslyn4.8/cs/InputGen.dll$'; then fail "$name" "the package has no analyzers/dotnet/roslyn4.8/cs/InputGen.dll"; return; fi
+    rm -rf "$dir/InputGen"
+    add_source "$dir/nuget.config" generator "$dir/feed"
+    sed -i.bak 's|<ProjectReference .*/>|<PackageReference Include="ZeroTest.InputGen" Version="1.0.0" PrivateAssets="all" />|' "$app/App.csproj" && rm -f "$app/App.csproj.bak"
+    if ! run_in "$app" sourcegen-package build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*Day1Input.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# The same generator in an F# project: fsc runs no generators, so the SDK
+# writes a C# library that runs them (obj/zero-generators/) and the program
+# references it. Its classes (internal) are there for fsc and in the program,
+# for the host, the C64 and .NET; an input added later gets its class, and a
+# project without generators has no such library.
+test_fsharp_source_generator() {
+    local name="F# source generator" dir app program
+    can_build "$name" || return
+    dir=$(fixture sourcegen fssourcegen)
+    app=$dir/FsApp
+    program=$(exe "$app/bin/Debug/$TFM/FsApp")
+    if ! run_in "$app" fssourcegen build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if [ ! -f "$app/obj/zero-generators/FsApp.Generated.csproj" ]; then fail "$name" "no obj/zero-generators/FsApp.Generated.csproj"; return; fi
+    if ! source_generator_prints "$program" "12 50 "; then fail "$name" "printed '$("$program")'"; return; fi
+    if ! run_in "$app" fssourcegen-unchanged build -v:n || ran_bflat; then fail "$name" "an unchanged project ran bflat again"; return; fi
+    sleep 1
+    printf '10\n20\n' > "$app/day2.txt"
+    echo 'Console.WriteLine(Day2Input.Sum)' >> "$app/Program.fs"
+    if ! run_in "$app" fssourcegen-added build -v:n; then fail "$name" "the build with a second input failed"; return; fi
+    if ! source_generator_prints "$program" "12 50 30 "; then fail "$name" "with a second input it printed '$("$program")'"; return; fi
+    if c64_usable; then
+        if ! run_in "$app" fssourcegen-c64 build -p:ZeroTarget=c64; then fail "$name" "the build for the C64 failed"; return; fi
+        if [ "$(head -c 2 "$app/bin/Debug/$TFM/c64/FsApp.prg" | od -An -tx1 | tr -d ' \n')" != 0108 ]; then fail "$name" "no C64 program"; return; fi
+    fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$app" fssourcegen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/FsApp.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 30 " ]; then fail "$name" "on .NET it printed something else"; return; fi
+        # Both in one build (ZeroTargets): the library gets .NET's framework too.
+        rm -rf "$app/bin" "$app/obj/Debug"
+        sed -i.bak "s|<OutputType>Exe</OutputType>|<OutputType>Exe</OutputType><ZeroTargets>$HOST_RID;dotnet</ZeroTargets>|" "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+        if ! run_in "$app" fssourcegen-targets build; then fail "$name" "the build with ZeroTargets $HOST_RID;dotnet failed"; return; fi
+        if ! source_generator_prints "$(exe "$app/bin/Debug/$TFM/$HOST_RID/FsApp")" "12 50 30 "; then fail "$name" "with ZeroTargets the program printed something else"; return; fi
+        if [ "$(cd "$app" && dotnet bin/Debug/net11.0/FsApp.dll | tr -d '\r' | tr '\n' ' ')" != "12 50 30 " ]; then fail "$name" "with ZeroTargets .NET printed something else"; return; fi
+        sed -i.bak 's|<ZeroTargets>.*</ZeroTargets>||' "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+    fi
+    # Without the generator: the program's own values, and no library.
+    sleep 1
+    sed -i.bak -e '/InputGen/d' -e '/AdditionalFiles/d' "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+    printf '%s\n' '[<AutoOpen>]' 'module Inputs' 'module Day1Input =' '    let Sum = 1' '    let Numbers = [| 2 |]' 'module Day2Input =' '    let Sum = 3' > "$app/Inputs.fs"
+    sed -i.bak 's|<Compile Include="Program.fs" />|<Compile Include="Inputs.fs" /><Compile Include="Program.fs" />|' "$app/FsApp.fsproj" && rm -f "$app/FsApp.fsproj.bak"
+    if ! run_in "$app" fssourcegen-dropped build -v:n; then fail "$name" "the build without the generator failed"; return; fi
+    if grep -q 'FsApp.Generated -> ' "$LOG"; then fail "$name" "the build without the generator still built FsApp.Generated"; return; fi
+    if ! source_generator_prints "$program" "1 4 3 "; then fail "$name" "without the generator it printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# An F# library with the generator, in a folder whose name MSBuild and XML
+# both treat specially: a program referencing the library gets its generated
+# library too (bflat needs it), dotnet pack puts that dll beside the
+# library's instead of naming it as a package, and a generator can come from
+# a package (PackageReference with OutputItemType="Analyzer").
+test_fsharp_source_generator_library() {
+    local name="F# source generator library" dir lib app program nupkg
+    can_build "$name" || return
+    dir=$(fixture sourcegen fssourcegen-lib)
+    lib="$dir/A&B's lib \$(x)"
+    app=$dir/LibApp
+    mkdir -p "$lib" "$app"
+    cp "$dir/FsApp/day1.txt" "$lib/"
+    sed -e 's|<OutputType>Exe</OutputType>|<OutputType>Library</OutputType><PackageId>ZeroTest.FsGenLib</PackageId><Version>1.0.0</Version>|' \
+        -e 's|Program.fs|Lib.fs|' "$dir/FsApp/FsApp.fsproj" > "$lib/FsLib.fsproj"
+    printf '%s\n' 'module FsLib' 'let numbers () = Day1Input.Numbers.ToArray()' > "$lib/Lib.fs"
+    sed -e 's|<Compile Include="Program.fs" />|<Compile Include="Program.fs" /><ProjectReference Include="../A\&amp;B'"'"'s lib %24(x)/FsLib.fsproj" />|' \
+        -e '/InputGen/d' -e '/AdditionalFiles/d' "$dir/FsApp/FsApp.fsproj" > "$app/LibApp.fsproj"
+    printf '%s\n' 'module Program' '[<EntryPoint>]' 'let main _ =' '    System.Console.WriteLine(Array.sum (FsLib.numbers ()))' '    0' > "$app/Program.fs"
+    program=$(exe "$app/bin/Debug/$TFM/LibApp")
+    if ! run_in "$app" fssourcegen-lib build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q 'bflat arguments:.*FsLib.Generated.dll' "$LOG"; then fail "$name" "bflat didn't get FsLib.Generated.dll"; return; fi
+    if [ "$("$program" | tr -d '\r')" != 12 ]; then fail "$name" "printed '$("$program")'"; return; fi
+    if ! run_in "$lib" fssourcegen-lib-pack pack -o "$dir/feed"; then fail "$name" "the library didn't pack"; return; fi
+    nupkg=$dir/feed/ZeroTest.FsGenLib.1.0.0.nupkg
+    if ! zip_list "$nupkg" | grep -q "^lib/$TFM/FsLib.Generated.dll$"; then fail "$name" "the package has no lib/$TFM/FsLib.Generated.dll"; return; fi
+    if zip_cat "$nupkg" '*.nuspec' | grep -q 'Generated'; then fail "$name" "the package depends on FsLib.Generated"; return; fi
+    # The generator from a package instead of its project.
+    rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerotest.inputgen"
+    if ! run_in "$dir/InputGen" fssourcegen-genpack pack -o "$dir/feed"; then fail "$name" "the generator didn't pack"; return; fi
+    rm -rf "$dir/InputGen"
+    add_source "$dir/nuget.config" generator "$dir/feed"
+    # Without OutputItemType="Analyzer" the package's generator can't run:
+    # ZERO026 says why the class is missing.
+    sed -i.bak 's|<ProjectReference .*InputGen.*/>|<PackageReference Include="ZeroTest.InputGen" Version="1.0.0" PrivateAssets="all" />|' "$lib/FsLib.fsproj" && rm -f "$lib/FsLib.fsproj.bak"
+    if run_in "$app" fssourcegen-lib-unmarked build; then fail "$name" "the generator's package without the mark built"; return; fi
+    if ! grep -q 'ZERO026: The package ZeroTest.InputGen has C# analyzers or source generators' "$LOG"; then fail "$name" "no ZERO026 for the unmarked package"; return; fi
+    sed -i.bak 's|PrivateAssets="all" />|PrivateAssets="all" OutputItemType="Analyzer" />|' "$lib/FsLib.fsproj" && rm -f "$lib/FsLib.fsproj.bak"
+    rm -f "$program"
+    if ! run_in "$app" fssourcegen-lib-package build -v:n; then fail "$name" "the build with the generator's package failed"; return; fi
+    if [ "$("$program" | tr -d '\r')" != 12 ]; then fail "$name" "with the generator's package it printed '$("$program")'"; return; fi
+    pass "$name"
+}
+
+# [JsonSerializable] contexts: the SDK's generator writes their code and bflat
+# gets it; on ZeroTarget=dotnet the same program prints the same, with lib/'s
+# JsonSerializer (the SDK's generator) and with .NET's (.NET's generator).
+test_json_context() {
+    local name="json context" dir exe expected
+    can_build "$name" || return
+    dir=$(fixture jsoncontext)
+    if ! run_in "$dir" jsoncontext build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*JsonContexts.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    expected=$(printf '%s\n%s' '{"name":"line","points":[{"x":0,"y":0},{"x":3,"y":4}],"tags":{"width":2},"layer":null}' \
+        'line: 2 points, last (3, 4), layer none')
+    exe=$(exe "$dir/bin/Debug/$TFM/jsoncontext")
+    if [ "$("$exe" | tr -d '\r')" != "$expected" ]; then fail "$name" "printed '$("$exe")'"; return; fi
+    if [ "$HOST_OS" = Windows ] || ! has_dotnet_11; then json_context_errors "$name"; return; fi
+    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then json_context_errors "$name"; return; fi
+    if ! run_in "$dir" jsoncontext-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+    if [ "$(cd "$dir" && dotnet bin/Debug/net11.0/jsoncontext.dll | tr -d '\r')" != "$expected" ]; then fail "$name" "on .NET it printed something else"; return; fi
+    if ! run_in "$dir" jsoncontext-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" "the build for .NET with .NET's types failed"; return; fi
+    if [ "$(cd "$dir" && dotnet bin/Debug/net11.0/jsoncontext.dll | tr -d '\r')" != "$expected" ]; then fail "$name" "with .NET's types it printed something else"; return; fi
+    json_context_errors "$name"
+}
+
+json_context_errors() {
+    local name=$1 dir expect
+    dir=$(fixture jsoncontext-errors)
+    if run_in "$dir" jsoncontext-errors build; then fail "$name" "members it can't do built"; return; fi
+    for expect in "ZERO019: 'Event.When': type 'System.DateTime' isn't supported yet" \
+                  "ZERO019: 'Event.Payload': object members need polymorphism" \
+                  "ZERO019: 'Event.Counts': type 'System.Collections.Generic.IList<int>' isn't supported yet" \
+                  "ZERO019: 'Event.ById': only dictionaries with string keys are supported" \
+                  "ZERO019: 'Event.Grid': only arrays of one dimension are supported"; do
+        if ! grep -q "$expect" "$LOG"; then fail "$name" "no error: $expect"; return; fi
+    done
+    pass "$name"
+}
+
+# new XmlSerializer(typeof(T)): the SDK's generator writes the code and bflat
+# gets it; on ZeroTarget=dotnet the same program prints the same, with lib/'s
+# XmlSerializer (the SDK's generator) and with .NET's own.
+test_xml_serializer() {
+    local name="xml serializer" dir exe
+    can_build "$name" || return
+    dir=$(fixture xmlserializer)
+    if ! run_in "$dir" xmlserializer build -v:n; then fail "$name" "dotnet build failed"; return; fi
+    if ! grep -q "bflat arguments:.*XmlSerializers.g.cs" "$LOG"; then fail "$name" "bflat didn't get the generated file"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/xmlserializer")
+    "$exe" > "$WORK/xmlserializer.out" 2>&1
+    if ! same_output "$WORK/xmlserializer.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "printed: $(head -c 400 "$WORK/xmlserializer.diff")"; return; fi
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11 && { [ "$HOST_OS" != Darwin ] || [ -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; }; then
+        if ! run_in "$dir" xmlserializer-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        (cd "$dir" && dotnet bin/Debug/net11.0/xmlserializer.dll > "$WORK/xmlserializer-dotnet.out" 2>&1)
+        if ! same_output "$WORK/xmlserializer-dotnet.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "on .NET it printed something else"; return; fi
+        if ! run_in "$dir" xmlserializer-net build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes=Net; then fail "$name" "the build for .NET with .NET's types failed"; return; fi
+        (cd "$dir" && dotnet bin/Debug/net11.0/xmlserializer.dll > "$WORK/xmlserializer-net.out" 2>&1)
+        if ! same_output "$WORK/xmlserializer-net.out" "$dir/expected.txt" "$WORK/xmlserializer.diff"; then fail "$name" "with .NET's types it printed something else"; return; fi
+    fi
+    dir=$(fixture xmlserializer-errors)
+    if run_in "$dir" xmlserializer-errors build; then fail "$name" "members it can't do built"; return; fi
+    if ! grep -q "ZERO020: .*When" "$LOG" || ! grep -q "ZERO020: .*Payload" "$LOG"; then fail "$name" "no ZERO020 for When and Payload"; return; fi
+    pass "$name"
+}
+
 test_inherited_settings() {
     local name="inherited settings" dir out
     can_build "$name" || return
@@ -1415,20 +2340,23 @@ test_zero_targets_library() {
     if ! grep -qx "lib/$TFM/Lib.dll" <<< "$files" || ! grep -qx "lib/net11.0/Lib.dll" <<< "$files"; then
         fail "$name" "the package hasn't lib/$TFM/Lib.dll and lib/net11.0/Lib.dll: $(tr '\n' ' ' <<< "$files")"; return
     fi
-    if ! grep -q 'id="ZeroCSharp.Dotnet"' <<< "$(unzip -p "$pkg" ZeroTest.Greeting.nuspec)"; then fail "$name" "the package doesn't depend on ZeroCSharp.Dotnet for .NET"; return; fi
+    if ! grep -q 'id="ZeroCSharp.Dotnet"' <<< "$(zip_cat "$pkg" ZeroTest.Greeting.nuspec)"; then fail "$name" "the package doesn't depend on ZeroCSharp.Dotnet for .NET"; return; fi
     # Installed: in a zero program, and in a .NET program without the zero SDK.
     mkdir -p "$dir/PkgZero" "$dir/PkgPlain"
     echo 'printfn "%s" (Greeting.hello "package")' | tee "$dir/PkgZero/Program.fs" > "$dir/PkgPlain/Program.fs"
+    # ZERO only where the zero SDK builds (F# has no #error: a type error).
+    printf 'module Check\n#if ZERO\nlet zeroDefined : int = "ZERO in a plain .NET build"\n#endif\n' > "$dir/PkgPlain/Check.fs"
+    printf 'module Check\n#if !ZERO\nlet zeroMissing : int = "no ZERO in a zero build"\n#endif\n' > "$dir/PkgZero/Check.fs"
     cat > "$dir/PkgZero/PkgZero.fsproj" <<EOF2
 <Project Sdk="ZeroCSharp.Sdk/$VERSION">
   <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
-  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+  <ItemGroup><Compile Include="Check.fs" /><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
 </Project>
 EOF2
     cat > "$dir/PkgPlain/PkgPlain.fsproj" <<'EOF2'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0</TargetFramework></PropertyGroup>
-  <ItemGroup><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
+  <ItemGroup><Compile Include="Check.fs" /><Compile Include="Program.fs" /><PackageReference Include="ZeroTest.Greeting" Version="1.0.0" /></ItemGroup>
 </Project>
 EOF2
     sed -i.bak "s|</packageSources>|<add key=\"greeting\" value=\"$(native_path "$WORK/zerotargets-feed")\" /></packageSources>|" "$dir/nuget.config" && rm -f "$dir/nuget.config.bak"
@@ -1527,13 +2455,13 @@ test_release_tag_check() {
     local name="release tag check"
     LOG=$WORK/tagcheck.log
     # BFLAT_REF named: CI's environment sets it (sdk.yml).
-    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$VERSION" > "$LOG" 2>&1; then fail "$name" "sdk-v$VERSION was refused"; return; fi
-    if BFLAT_REF=master sdk/check-tag.sh "sdk-v0.0.9" > "$LOG" 2>&1; then fail "$name" "sdk-v0.0.9 was accepted for $VERSION"; return; fi
-    if ! grep -q "$VERSION" "$LOG"; then fail "$name" "the error doesn't name $VERSION"; return; fi
+    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$RELEASE_VERSION" > "$LOG" 2>&1; then fail "$name" "sdk-v$RELEASE_VERSION was refused"; return; fi
+    if BFLAT_REF=master sdk/check-tag.sh "sdk-v0.0.9" > "$LOG" 2>&1; then fail "$name" "sdk-v0.0.9 was accepted for $RELEASE_VERSION"; return; fi
+    if ! grep -q "$RELEASE_VERSION" "$LOG"; then fail "$name" "the error doesn't name $RELEASE_VERSION"; return; fi
     # A release carries bflat from the fork's master, never a branch build.
-    if BFLAT_REF=windows-lld sdk/check-tag.sh "sdk-v$VERSION" > "$LOG" 2>&1; then fail "$name" "a release from the fork branch windows-lld was accepted"; return; fi
+    if BFLAT_REF=windows-lld sdk/check-tag.sh "sdk-v$RELEASE_VERSION" > "$LOG" 2>&1; then fail "$name" "a release from the fork branch windows-lld was accepted"; return; fi
     if ! grep -q "BFLAT_REF" "$LOG"; then fail "$name" "the error doesn't name BFLAT_REF"; return; fi
-    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$VERSION" > "$LOG" 2>&1; then fail "$name" "BFLAT_REF=master was refused"; return; fi
+    if ! BFLAT_REF=master sdk/check-tag.sh "sdk-v$RELEASE_VERSION" > "$LOG" 2>&1; then fail "$name" "BFLAT_REF=master was refused"; return; fi
     pass "$name"
 }
 
@@ -1697,7 +2625,8 @@ test_failure_keeps_output() {
     if ! run_in "$dir" failfast build; then fail "$name" "dotnet build failed"; return; fi
     run_limited 30 "$WORK/failfast.out" "$(exe "$dir/bin/Debug/$TFM/failfast")"
     status=$?
-    out=$(tr -d '\r' < "$WORK/failfast.out")
+    # Debug builds add a trace ("at +0x...") under the message; not checked here.
+    out=$(tr -d '\r' < "$WORK/failfast.out" | grep -v '^at +0x')
     if [ "$status" -eq 0 ]; then fail "$name" "exit 0: $out"; return; fi
     if [ "$out" != "a b c IndexOutOfRangeException" ]; then fail "$name" "printed '$out'"; return; fi
     pass "$name"
@@ -1760,6 +2689,20 @@ test_native_library_two() {
     cp "$NATIVELIB" "$WORK/two/a$HOST_LIB_EXT"
     cp "$NATIVELIB" "$WORK/two/b$HOST_LIB_EXT"
     if ! call_native two "$WORK/two/a$HOST_LIB_EXT" "$WORK/two/b$HOST_LIB_EXT"; then fail "$name" "the copies share state"; return; fi
+    pass "$name"
+}
+
+# Loading and unloading a library again and again: each load's thread-local
+# keys (Arena.Scratch, [ThreadStatic], CultureInfo, a static constructor run
+# at run time) are deleted when it unloads, so they don't run out, and a
+# thread that used the library ends without calling into it afterwards.
+test_native_library_unload() {
+    local name="native library unload" dir lib
+    can_build "$name" || return
+    dir=$(fixture nativelib-unload)
+    if ! run_in "$dir" nativelib-unload build; then fail "$name" "dotnet build failed"; return; fi
+    lib=$dir/bin/Debug/$TFM/native/nativelib-unload$HOST_LIB_EXT
+    if ! call_native unload "$lib"; then fail "$name" "$(tail -3 "$LOG" | tr '\n' ' ')"; return; fi
     pass "$name"
 }
 
@@ -1956,6 +2899,16 @@ test_link_library() {
     if ! run_in "$app" linklib-path build -v:n "-p:ZlinkPath=$(native_path "$implib")"; then fail "$name" "the build by path failed"; return; fi
     if ! grep -q -- "-i zlink" "$LOG"; then fail "$name" "bflat didn't get -i zlink"; return; fi
     out=$(run_app); if [ "$out" != "add 5" ]; then fail "$name" "by path, printed '$out'"; return; fi
+    # Linux Release: a program that links a C library keeps the unwind tables
+    # (lld would drop the library's too, and a static C++ one needs them to
+    # throw), unless ZeroUnwindTables=false says to leave them out anyway.
+    if [ "$HOST_OS" = Linux ]; then
+        if ! run_in "$app" linklib-release build -c Release -v:n "-p:ZlinkPath=$(native_path "$implib")"; then fail "$name" "the Release build failed"; return; fi
+        if grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then fail "$name" "Release: left out the unwind tables of a program that links a C library"; return; fi
+        if ! run_in "$app" linklib-release-nounwind build -c Release -v:n "-p:ZlinkPath=$(native_path "$implib")" -p:ZeroUnwindTables=false; then fail "$name" "the Release build with ZeroUnwindTables=false failed"; return; fi
+        if ! grep -q 'bflat arguments:.*no-unwind-tables.ld' "$LOG"; then fail "$name" "ZeroUnwindTables=false kept the unwind tables"; return; fi
+        out=$(LD_LIBRARY_PATH=$native "$app/bin/Release/$TFM/linklib-app"); if [ "$out" != "add 5" ]; then fail "$name" "Release without unwind tables printed '$out'"; return; fi
+    fi
     # By name: libzlink.so or .dylib in ZeroLibraryPath (Windows looks for zlink.lib).
     if [ "$HOST_OS" != Windows ]; then
         rm -rf "$app/bin" "$app/obj"
@@ -1983,7 +2936,7 @@ test_link_library() {
 # in, packed into <feed>.
 sdl3_package() {
     local dir=$1 feed=$2
-    rm -rf "$dir" "$feed" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3"
+    rm -rf "$dir" "$feed" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3/$VERSION_FOLDER"
     mkdir -p "$dir"
     "$ROOT/sdk/ZeroCSharp.SDL3/fetch-windows-sdl.sh" > "$WORK/sdl3-fetch.log" 2>&1 || { cat "$WORK/sdl3-fetch.log"; return 1; }
     cp -R "$ROOT/sdk/ZeroCSharp.SDL3" "$dir/Sdl3"
@@ -2109,23 +3062,23 @@ test_sdl3() {
     pass "$name"
 }
 
-# Every host builds the library for all four targets. CI runs the results on
+# Every host builds the library for all five targets. CI runs the results on
 # their own systems with sdk/test/call-native-lib.sh (sdk.yml: mac-programs,
 # windows-built-linux, macos-built), from the folders these are copied to.
 test_native_library_cross() {
     local name="native library cross" dir t f
     can_build "$name" || return
     dir=$(fixture nativelib nativelib-cross)
-    for t in linux-x64 linux-arm64 win-x64 osx-arm64; do
+    for t in linux-x64 linux-arm64 win-x64 win-arm64 osx-arm64; do
         if ! run_in "$dir" "nativelib-cross-$t" build -p:ZeroTarget=$t; then fail "$name" "the $t build failed"; return; fi
         case "$t" in
             linux-*)   f=$dir/bin/Debug/$TFM/$t/native/nativelib.so; is_elf_shared "$f" ;;
-            win-x64)   f=$dir/bin/Debug/$TFM/$t/native/nativelib.dll; is_pe_dll "$f" ;;
+            win-*)     f=$dir/bin/Debug/$TFM/$t/native/nativelib.dll; is_pe_dll "$f" && is_pe_for "$f" "${t#win-}" ;;
             osx-arm64) f=$dir/bin/Debug/$TFM/$t/native/nativelib.dylib; is_macho_dylib "$f" ;;
         esac || { fail "$name" "$t's library isn't a $t shared library"; return; }
         case "$HOST_OS:$t" in
             Windows:linux-*)  mkdir -p "$WORK/windows-built/$t" && cp "$f" "$WORK/windows-built/$t/" ;;
-            Darwin:linux-* | Darwin:win-x64) mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/" ;;
+            Darwin:linux-* | Darwin:win-*) mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/" ;;
             *:osx-arm64)      [ "$HOST_OS" != Darwin ] && mkdir -p "$WORK/mac-built/$HOST_RID" && cp "$f" "$WORK/mac-built/$HOST_RID/" ;;
         esac
     done
@@ -2313,6 +3266,178 @@ test_fsharp_collections() {
             fail "$name" "printed (Optimize=$opt): $(head -c 300 "$WORK/fscollections.diff")"; return
         fi
     done
+    pass "$name"
+}
+
+# Shapes (lib/Shapes.cs) in a C# SDK project: the SDK carries the [Shape]
+# generator (sdk/ZeroCSharp.Shapes) and runs it. SPIKE (branch type-shapes-spike).
+test_csharp_shapes() {
+    local name="C# shapes" dir exe
+    can_build "$name" || return
+    dir=$(fixture csshapes)
+    if ! run_in "$dir" csshapes build; then fail "$name" "dotnet build failed"; return; fi
+    exe=$(exe "$dir/bin/Debug/$TFM/csshapes")
+    "$exe" > "$WORK/csshapes.out" 2>&1
+    if ! same_output "$WORK/csshapes.out" "$dir/expected.txt" "$WORK/csshapes.diff"; then
+        fail "$name" "printed: $(head -c 300 "$WORK/csshapes.diff")"; return
+    fi
+    pass "$name"
+}
+
+# Shapes (lib/Shapes.cs) from F#: hand-written shapes of a record, a union
+# and a list, through lib's struct visitors, which zero mode resolves only if
+# fsc calls them constrained (no generic virtual methods); both ways fsc
+# optimizes, then on the C64. SPIKE (branch type-shapes-spike).
+test_fsharp_shapes() {
+    local name="F# shapes" dir exe opt prg
+    can_build "$name" || return
+    dir=$(fixture fsshapes)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsshapes build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsshapes")
+        "$exe" > "$WORK/fsshapes.out" 2>&1
+        if ! same_output "$WORK/fsshapes.out" "$dir/expected.txt" "$WORK/fsshapes.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 300 "$WORK/fsshapes.diff")"; return
+        fi
+    done
+    if ! c64_usable; then pass "$name (native only: this host doesn't build for the C64)"; return; fi
+    if ! run_in "$dir" fsshapes-c64 build -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+    prg=$dir/bin/Debug/$TFM/c64/fsshapes.prg
+    echo "     (C64: $(wc -c < "$prg" | tr -d ' ') bytes)"
+    if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null' 2> /dev/null; then
+        echo "     (no VICE: built, not run)"
+        pass "$name"
+        return
+    fi
+    mkdir -p bin/c64
+    cp "$prg" bin/c64/FsShapes.prg
+    cp "$prg.elf" bin/c64/FsShapes.prg.elf
+    LOG=$WORK/fsshapes-c64.log
+    if ! c64/run.sh FsShapes > "$WORK/fsshapes-c64.out" 2> "$LOG"; then
+        fail "$name" "the C64 program failed: $(tr '\n' ' ' < "$WORK/fsshapes-c64.out")"; return
+    fi
+    if ! same_output "$WORK/fsshapes-c64.out" "$dir/expected.txt" "$WORK/fsshapes.diff"; then
+        fail "$name" "printed on the C64: $(cat "$WORK/fsshapes.diff")"; return
+    fi
+    pass "$name"
+}
+
+# F# shapes written by zero-fsshapes (sdk/ZeroCSharp.FSharpShapes) for the
+# [<Shape>] types of Types.fs: records, unions that reach themselves, enums,
+# lists, options, arrays, tuples. Both ways fsc optimizes, on the C64 where
+# this host builds for it, and on .NET with the same output.
+test_fsharp_generated_shapes() {
+    local name="F# generated shapes" dir exe opt prg
+    can_build "$name" || return
+    dir=$(fixture fsshapesgen)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsshapesgen build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsshapesgen")
+        "$exe" > "$WORK/fsshapesgen.out" 2>&1
+        if ! same_output "$WORK/fsshapesgen.out" "$dir/expected.txt" "$WORK/fsshapesgen.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 600 "$WORK/fsshapesgen.diff")"; return
+        fi
+    done
+    # A second build with nothing changed writes nothing: fsc has no reason to run.
+    # GNU stat first: its -f is file-system status, which prints free-block
+    # counts that change between builds; BSD stat refuses -c and prints nothing.
+    local gen="$dir/obj/Debug/$TFM/zero-shapes/Shapes.g.fs" stamp
+    stamp=$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")
+    if [ -z "$stamp" ]; then fail "$name" "no obj/Debug/$TFM/zero-shapes/Shapes.g.fs"; return; fi
+    sleep 1
+    if ! run_in "$dir" fsshapesgen-again build -p:Optimize=false; then fail "$name" "the second build failed"; return; fi
+    if [ "$stamp" != "$(stat -c %Y "$gen" 2>/dev/null || stat -f %m "$gen")" ]; then
+        fail "$name" "a build with nothing changed wrote Shapes.g.fs again"; return
+    fi
+    # A shape used in the file that declares its type: F# reads files in
+    # order and Shapes.g.fs comes after it, so the tool says where to move it.
+    cp "$dir/Types.fs" "$WORK/fsshapesgen-Types.fs"
+    printf '\nlet early = DrawingShape { Title = ""; Layers = [] }\n' >> "$dir/Types.fs"
+    if run_in "$dir" fsshapesgen-early build; then
+        cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+        fail "$name" "a shape used before Shapes.g.fs built"; return
+    fi
+    cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+    if ! grep -q "error ZERO027: DrawingShape is generated after Types.fs" "$LOG"; then
+        fail "$name" "no ZERO027 for a shape used before Shapes.g.fs: $(grep -m3 error "$LOG")"; return
+    fi
+    # [<Shape>] spelled another way still runs the tool (the SDK only runs
+    # it for files whose attributes name Shape).
+    sed 's/\[<Shape>\]/[< TypeShapes.Shape >]/' "$WORK/fsshapesgen-Types.fs" > "$dir/Types.fs"
+    if ! run_in "$dir" fsshapesgen-spelled build; then
+        cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+        fail "$name" "[< TypeShapes.Shape >] didn't build: $(grep -m3 error "$LOG")"; return
+    fi
+    cp "$WORK/fsshapesgen-Types.fs" "$dir/Types.fs"
+    if [ "$HOST_OS" != Windows ] && has_dotnet_11; then
+        if ! run_in "$dir" fsshapesgen-dotnet build -p:ZeroTarget=dotnet; then fail "$name" "the build for .NET failed"; return; fi
+        LOG=$WORK/fsshapesgen-dotnet.txt
+        if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/fsshapesgen.dll); then fail "$name" "the .NET program failed"; return; fi
+        if ! same_output "$LOG" "$dir/expected.txt" "$WORK/fsshapesgen.diff"; then
+            fail "$name" "on .NET it printed: $(head -c 600 "$WORK/fsshapesgen.diff")"; return
+        fi
+    fi
+    if ! c64_usable; then pass "$name (native and .NET: this host doesn't build for the C64)"; return; fi
+    if ! run_in "$dir" fsshapesgen-c64 build -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+    prg=$dir/bin/Debug/$TFM/c64/fsshapesgen.prg
+    echo "     (C64: $(wc -c < "$prg" | tr -d ' ') bytes)"
+    if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null' 2> /dev/null; then
+        echo "     (no VICE: built, not run)"
+        pass "$name"
+        return
+    fi
+    mkdir -p bin/c64
+    cp "$prg" bin/c64/FsShapesGen.prg
+    cp "$prg.elf" bin/c64/FsShapesGen.prg.elf
+    LOG=$WORK/fsshapesgen-c64.log
+    if ! c64/run.sh FsShapesGen > "$WORK/fsshapesgen-c64.out" 2> "$LOG"; then
+        fail "$name" "the C64 program failed: $(tr '\n' ' ' < "$WORK/fsshapesgen-c64.out")"; return
+    fi
+    if ! same_output "$WORK/fsshapesgen-c64.out" "$dir/expected-c64.txt" "$WORK/fsshapesgen.diff"; then
+        fail "$name" "printed on the C64: $(cat "$WORK/fsshapesgen.diff")"; return
+    fi
+    pass "$name"
+}
+
+# Thoth.Json (fsharp/thoth/): decoders, encoders, codecs and their error
+# messages, against .NET's output with the Thoth.Json packages; both ways fsc
+# optimizes.
+test_fsharp_thoth() {
+    local name="F# Thoth.Json" dir exe opt
+    can_build "$name" || return
+    dir=$(fixture fsthoth)
+    for opt in true false; do
+        rm -rf "$dir/bin" "$dir/obj"
+        if ! run_in "$dir" fsthoth build -p:Optimize=$opt; then fail "$name" "dotnet build failed (Optimize=$opt)"; return; fi
+        exe=$(exe "$dir/bin/Debug/$TFM/fsthoth")
+        "$exe" > "$WORK/fsthoth.out" 2>&1
+        if ! same_output "$WORK/fsthoth.out" "$dir/expected.txt" "$WORK/fsthoth.diff"; then
+            fail "$name" "printed (Optimize=$opt): $(head -c 600 "$WORK/fsthoth.diff")"; return
+        fi
+    done
+    pass "$name"
+}
+
+# The same Thoth.Json program on a microcontroller: F# through the bitcode
+# route to the Pico 2, run in QEMU, printing what .NET prints.
+test_fsharp_thoth_pico2() {
+    local name="F# Thoth.Json on the Pico 2" dir
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the microcontrollers need Docker, which isn't running"; return
+    fi
+    dir=$(fixture fsthoth fsthoth-pico2)
+    if ! run_in "$dir" fsthoth-pico2 build -p:ZeroTarget=pico2; then fail "$name" "the pico2 build failed"; return; fi
+    if [ ! -s "$dir/bin/Debug/$TFM/pico2/fsthoth.uf2" ]; then fail "$name" "no pico2/fsthoth.uf2"; return; fi
+    if ! command -v qemu-system-arm > /dev/null 2>&1; then
+        echo "     (no qemu-system-arm: built, not run)"; pass "$name"; return
+    fi
+    if ! run_in "$dir" fsthoth-pico2-run run --no-build -p:ZeroTarget=pico2 < /dev/null; then fail "$name" "dotnet run in QEMU failed"; return; fi
+    if ! same_output "$LOG" "$dir/expected.txt" "$WORK/fsthoth-pico2.diff"; then
+        fail "$name" "printed: $(head -c 600 "$WORK/fsthoth-pico2.diff")"; return
+    fi
     pass "$name"
 }
 
@@ -2505,6 +3630,137 @@ test_fsharp_unsafe_calls() {
     pass "$name"
 }
 
+# ZERO025: a static filled outside a static constructor, in C# and F#. Each
+# fixture marks the lines that must warn with `// warns`; the stores under
+# ObjectAllocator.Lasting(), of null, of a literal, in a static constructor or
+# F# module initialization, the [ScopeSafe] one and the compiler's lambda
+# caches must not. Built with and without Optimize; the programs still run.
+test_statics_filled_on_first_use() {
+    local name="statics filled on first use" fixture file dir want got opt exe cs_dir
+    can_build "$name" || return
+    for fixture in csstatics:Program.cs fsstatics:Caches.fs; do
+        file=${fixture#*:}
+        dir=$(fixture "${fixture%%:*}")
+        [ "${fixture%%:*}" = csstatics ] && cs_dir=$dir
+        want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
+        for opt in true false; do
+            rm -rf "$dir/bin" "$dir/obj"
+            if ! run_in "$dir" "${fixture%%:*}" build -p:Optimize=$opt; then fail "$name" "dotnet build of ${fixture%%:*} failed (Optimize=$opt)"; return; fi
+            got=$(tr -d '\r' < "$LOG" | sed -n "s/.*${file//./\\.}(\([0-9]*\),[0-9]*): warning ZERO025.*/\1/p" | sort -un | tr '\n' ' ')
+            if [ "$got" != "$want" ]; then fail "$name" "${fixture%%:*} warned for lines $got, not $want (Optimize=$opt)"; return; fi
+            if grep 'warning ZERO025' "$LOG" | grep -v "$file(" | grep -q .; then
+                fail "$name" "${fixture%%:*}: a ZERO025 warning without a line: $(grep -m1 'warning ZERO025' "$LOG" | grep -v "$file(")"; return
+            fi
+            exe=$(exe "$dir/bin/Debug/$TFM/${fixture%%:*}")
+            "$exe" > "$WORK/${fixture%%:*}.out" 2>&1
+            if ! same_output "$WORK/${fixture%%:*}.out" "$dir/expected.txt" "$WORK/${fixture%%:*}.diff"; then
+                fail "$name" "${fixture%%:*} printed (Optimize=$opt): $(head -c 300 "$WORK/${fixture%%:*}.diff")"; return
+            fi
+        done
+    done
+    if ! grep -q 'warning ZERO025: Caches.Get fills the static Caches.Instance outside a static constructor' "$WORK/csstatics.log"; then
+        fail "$name" "an auto-property's store isn't named by the property"; return
+    fi
+    if ! grep -q 'warning ZERO025: Caches.AddAll (in a lambda, closure or async method) fills the static Caches.s_trail' "$WORK/csstatics.log" \
+        || ! grep -q 'warning ZERO025: Caches.addAll (in a lambda, closure or async method) fills the static Caches.trail' "$WORK/fsstatics.log"; then
+        fail "$name" "a lambda's store isn't named by the function around it"; return
+    fi
+    if ! grep -q 'warning ZERO025: Caches.unitOf fills the static Caches.units outside a static constructor' "$WORK/fsstatics.log"; then
+        fail "$name" "a module's let mutable isn't named as the module's value"; return
+    fi
+    # Warned again in a build with nothing changed (the project the loop
+    # built, not a fresh copy); as an error, every build fails.
+    dir=$cs_dir
+    if ! run_in "$dir" csstatics-again build; then fail "$name" "the second build failed"; return; fi
+    if ! grep -q 'warning ZERO025' "$LOG"; then fail "$name" "a build with nothing changed didn't warn again"; return; fi
+    if run_in "$dir" csstatics-error build -p:WarningsAsErrors=ZERO025; then fail "$name" "built with WarningsAsErrors=ZERO025"; return; fi
+    if run_in "$dir" csstatics-error-again build -p:WarningsAsErrors=ZERO025; then fail "$name" "the second build with WarningsAsErrors=ZERO025 passed"; return; fi
+    # ZeroStaticsCheck=false turns it off.
+    if ! run_in "$dir" csstatics-off build -p:ZeroStaticsCheck=false --no-incremental; then fail "$name" "the build with ZeroStaticsCheck=false failed"; return; fi
+    if grep -q 'warning ZERO025' "$LOG"; then fail "$name" "ZeroStaticsCheck=false still warned"; return; fi
+    pass "$name"
+}
+
+# ZERO027: an interrupt handler (Board.StartTicks here), or a method marked
+# [NoAlloc] or [NoLock], that allocates or may wait for a lock, directly or
+# through lib/ (the package's no-alloc/*.txt), in programs for the Pico 2,
+# the host and Windows, and in a library built for the host. Each fixture line
+# marked "// warns" warns, and nothing else. Only the IL (ZeroBuildsNative=false): the check runs
+# after CoreCompile, and the pico2 link needs Docker on a Mac.
+test_handlers_that_allocate() {
+    local name="handlers that allocate or wait" fixture file dir want got
+    can_build "$name" || return
+    for fixture in cshandlers:Program.cs cshandlershost:Program.cs cshandlerswin:Program.cs fshandlers:Program.fs cshandlerslib:Helpers.cs; do
+        file=${fixture#*:}
+        dir=$(fixture "${fixture%%:*}")
+        want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
+        if ! run_in "$dir" "${fixture%%:*}" build -p:ZeroBuildsNative=false; then fail "$name" "dotnet build of ${fixture%%:*} failed: $(grep -m1 'error' "$LOG")"; return; fi
+        got=$(tr -d '\r' < "$LOG" | sed -n "s/.*${file//./\\.}(\([0-9]*\),[0-9]*): warning ZERO027.*/\1/p" | sort -un | tr '\n' ' ')
+        if [ "$got" != "$want" ]; then fail "$name" "${fixture%%:*} warned for lines $got, not $want: $(grep -m3 'warning ZERO027' "$LOG")"; return; fi
+        if grep 'warning ZERO027' "$LOG" | grep -v "$file(" | grep -q .; then
+            fail "$name" "${fixture%%:*}: a ZERO027 warning without a line: $(grep -m1 'warning ZERO027' "$LOG" | grep -v "$file(")"; return
+        fi
+    done
+    if ! grep -q 'warning ZERO027: Handlers.Prints runs in an interrupt and allocates: Int32.ToString: System.Number::FormatInt64' "$WORK/cshandlers.log"; then
+        fail "$name" "a call into lib/ isn't followed through the summary"; return
+    fi
+    if ! grep -q 'warning ZERO027: Handlers.Locks runs in an interrupt and may wait for a lock' "$WORK/cshandlers.log" \
+        || ! grep -q 'warning ZERO027: Program.locks is marked \[NoLock\] and may wait for a lock' "$WORK/fshandlers.log"; then
+        fail "$name" "a lock isn't reported as a wait"; return
+    fi
+    if ! grep -q 'warning ZERO027: Handlers.MarkedMalloc is marked \[NoAlloc\] and allocates' "$WORK/cshandlers.log"; then
+        fail "$name" "the program's own P/Invoke of malloc isn't reported"; return
+    fi
+    if ! grep -q "warning ZERO027: Handlers.CallsDelegate runs in an interrupt and calls code the check can't see" "$WORK/cshandlers.log"; then
+        fail "$name" "a delegate's call isn't reported"; return
+    fi
+    # Checked once per target: the same project built for the Pico 2 after
+    # the host (obj/ shared, the IL unchanged) is checked again, against
+    # the microcontrollers' summary.
+    if ! run_in "$WORK/cshandlershost" cshandlershost-pico2 build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2; then fail "$name" "the Pico 2 build of cshandlershost failed"; return; fi
+    if ! grep -q 'warning ZERO027: Program.Locks' "$LOG"; then fail "$name" "the Pico 2 build after the host's wasn't checked"; return; fi
+    # A clean check leaves a stamp, so the next build skips it; one stamp
+    # per target, or the host's would keep the Pico 2 build from being
+    # checked at all. (The Pico 2 build's IncrementalClean then removes the
+    # host's: a host build after it checks again.)
+    dir=$(fixture cshandlersclean)
+    if ! run_in "$dir" cshandlersclean build -p:ZeroBuildsNative=false; then fail "$name" "the host build of cshandlersclean failed"; return; fi
+    if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "cshandlersclean warned: $(grep -m1 'warning ZERO027' "$LOG")"; return; fi
+    local stamps
+    stamps=$(find "$dir/obj" -name 'zero-handlers-check.*stamp' | wc -l | tr -d ' ')
+    if [ "$stamps" != 1 ]; then fail "$name" "the clean host build left $stamps stamps, not 1"; return; fi
+    if ! run_in "$dir" cshandlersclean-pico2 build -p:ZeroBuildsNative=false -p:ZeroTarget=pico2; then fail "$name" "the Pico 2 build of cshandlersclean failed"; return; fi
+    if [ -z "$(find "$dir/obj" -name 'zero-handlers-check.pico2.stamp')" ]; then fail "$name" "the clean Pico 2 build after the host's wasn't checked (no stamp of its own)"; return; fi
+    # ZeroHandlersCheck=false turns it off.
+    if ! run_in "$WORK/cshandlers" cshandlers-off build -p:ZeroBuildsNative=false -p:ZeroHandlersCheck=false --no-incremental; then fail "$name" "the build with ZeroHandlersCheck=false failed"; return; fi
+    if grep -q 'warning ZERO027' "$LOG"; then fail "$name" "ZeroHandlersCheck=false still warned"; return; fi
+    pass "$name"
+}
+
+# ZERO028: an arena, ArenaList or Dict shared between threads, in C# and F#
+# (scripts/thread-capture's rules, run by zero-bitcode thread-capture): each
+# line marked "// warns" warns, at that line, and no other; one through a
+# helper of the program's and one through lib/'s StrDict, whose code the
+# check follows. ZeroThreadCaptureCheck=false turns it off.
+test_threads_shared() {
+    local name="arenas and collections shared between threads" fixture file dir want got
+    can_build "$name" || return
+    for fixture in cssharedthreads:Program.cs fssharedthreads:Program.fs; do
+        file=${fixture#*:}
+        dir=$(fixture "${fixture%%:*}")
+        want=$(grep -n '// warns' "$dir/$file" | cut -d: -f1 | tr '\n' ' ')
+        if ! run_in "$dir" "${fixture%%:*}" build -p:ZeroBuildsNative=false; then fail "$name" "dotnet build of ${fixture%%:*} failed: $(grep -m1 'error' "$LOG")"; return; fi
+        got=$(tr -d '\r' < "$LOG" | sed -n "s/.*${file//./\\.}(\([0-9]*\),[0-9]*): warning ZERO028.*/\1/p" | sort -un | tr '\n' ' ')
+        if [ "$got" != "$want" ]; then fail "$name" "${fixture%%:*} warned for lines $got, not $want: $(grep -m3 'warning ZERO028' "$LOG")"; return; fi
+    done
+    if ! grep -q 'warning ZERO028: Program.AddsThroughStrDict the body given to Parallel.For changes state (StrDict`1::Set -> ' "$WORK/cssharedthreads.log"; then
+        fail "$name" "a change through lib/'s StrDict isn't followed: $(grep -m1 'AddsThroughStrDict' "$WORK/cssharedthreads.log")"; return
+    fi
+    if ! run_in "$WORK/cssharedthreads" cssharedthreads-off build -p:ZeroBuildsNative=false -p:ZeroThreadCaptureCheck=false --no-incremental; then fail "$name" "the build with ZeroThreadCaptureCheck=false failed"; return; fi
+    if grep -q 'warning ZERO028' "$LOG"; then fail "$name" "ZeroThreadCaptureCheck=false still warned"; return; fi
+    pass "$name"
+}
+
 # ZERO007 across libraries: a C# zero library's own `unsafe` method, and an
 # F# library's [<RequiresUnsafe>] function, are unsafe to call from F#; an F#
 # library's function with [<Safety>] is not, and the library itself builds
@@ -2616,6 +3872,14 @@ test_fsharp_c64() {
     # About 50 KB for the program, its heap and its stack.
     size=$(wc -c < "$prg" | tr -d ' ')
     if [ "$size" -gt 45000 ]; then fail "$name" "fspaddles.prg is $size bytes, more than 45000"; return; fi
+    if bash -c 'source ./env.sh && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
+        if ! bash -c 'source ./env.sh && "$LLVM_MOS/bin/llvm-nm" "$1"' _ "$prg.elf" > "$WORK/fspaddles-symbols.txt"; then
+            fail "$name" "could not read C64 symbols"; return
+        fi
+        if grep -q 'ZeroSpanHelpers' "$WORK/fspaddles-symbols.txt"; then
+            fail "$name" "unused F# span helpers are linked into the C64 program"; return
+        fi
+    fi
     if ! bash -c 'source ./env.sh && find_c64_emulator > /dev/null && [ -x "$LLVM_MOS/bin/llvm-nm" ]' 2> /dev/null; then
         echo "     (no VICE or ./setup.sh --c64 tools: built, not run)"
         pass "$name"
@@ -2630,6 +3894,32 @@ test_fsharp_c64() {
     fi
     if ! same_output "$WORK/fspaddles.out" tests/expected/Paddles.txt "$WORK/fspaddles.diff"; then
         fail "$name" "not the C# game's match: $(cat "$WORK/fspaddles.diff")"; return
+    fi
+    pass "$name"
+}
+
+test_fsharp_span_helpers() {
+    local name="F# span helpers" dir mode
+    can_build "$name" || return
+    dir=$(fixture fstoplevel fs-span-helpers)
+    cp "$ROOT/samples/SpanHelpers.fs" "$dir/Program.fs"
+    if ! run_in "$dir" fs-span-zero build -p:WarningsAsErrors=FS0009; then fail "$name" "zero build failed"; return; fi
+    if ! "$(exe "$dir/bin/Debug/$TFM/fstoplevel")" > "$WORK/fs-span.out" ||
+       ! same_output "$WORK/fs-span.out" "$ROOT/tests/expected/SpanHelpers.fs.txt" "$WORK/fs-span.diff"; then
+        fail "$name" "zero output differs"; return
+    fi
+    if dotnet_target_usable; then
+        for mode in Zero Net; do
+            if ! run_in "$dir" "fs-span-dotnet-$mode" build -p:ZeroTarget=dotnet -p:ZeroDotnetTypes="$mode" -p:WarningsAsErrors=FS0009; then
+                fail "$name" ".NET $mode build failed"; return
+            fi
+            if ! dotnet "$dir/bin/Debug/net11.0/fstoplevel.dll" > "$WORK/fs-span.out" ||
+               ! same_output "$WORK/fs-span.out" "$ROOT/tests/expected/SpanHelpers.fs.txt" "$WORK/fs-span.diff"; then
+                fail "$name" ".NET $mode output differs"; return
+            fi
+        done
+    else
+        echo "     (.NET builds unavailable on this host)"
     fi
     pass "$name"
 }
@@ -2710,6 +4000,14 @@ test_fsharp_native_library_cross() {
     if ! LC_ALL=C grep -aq 'fsnativelib\.dll' "$dir/bin/Debug/$TFM/win-x64/native/fsnativelib.lib"; then
         fail "$name" "the import library doesn't name fsnativelib.dll"; return
     fi
+    # arm64: the import library is made for its machine (/machine:arm64).
+    if ! run_in "$dir" fsnativelib-cross-win-arm64 build -p:ZeroTarget=win-arm64; then fail "$name" "win-arm64 build failed"; return; fi
+    if ! is_pe_dll "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.dll" || ! is_pe_for "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.dll" arm64; then
+        fail "$name" "no Windows arm64 DLL"; return
+    fi
+    if ! LC_ALL=C grep -aq 'fsnativelib\.dll' "$dir/bin/Debug/$TFM/win-arm64/native/fsnativelib.lib"; then
+        fail "$name" "the arm64 import library doesn't name fsnativelib.dll"; return
+    fi
     if [ "$HOST_ARCH_NAME" = x64 ]; then other=linux-arm64; other_arch=aarch64; else other=linux-x64; other_arch=x86-64; fi
     if ! run_in "$dir" fsnativelib-cross-linux build -p:ZeroTarget=$other; then fail "$name" "$other build failed"; return; fi
     if ! is_elf_shared "$dir/bin/Debug/$TFM/$other/native/fsnativelib.so"; then fail "$name" "no shared library for $other"; return; fi
@@ -2774,11 +4072,11 @@ test_fsharp_native_library_errors() {
     pass "$name"
 }
 
-ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
-    native_hello_runs cross_targets android_target c64_target cx16_target arm_target gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
-    bflat_failure_fails_the_build size strip_symbols ideograph_orders debug_unoptimized mac_debug_object_kept windows_debugger macos_error
+ALL_TESTS=(host_packages payload_complete handlers_that_allocate threads_shared hello_compiles console_is_an_error old_dotnet_sdk_refused unions_compile plain_packages_refused
+    native_hello_runs cross_targets android_target c64_target cx16_target wasm_target web_tutorial arm_target native_source gpu_template gpu_errors cuda_build cuda_errors bad_target dotnet_target dotnet_net_types dotnet_fsharp dotnet_target_errors path_with_spaces compile_items incremental
+    bflat_failure_fails_the_build size strip_symbols crash_trace crash_trace_names allocation_report_names allocation_report ideograph_orders debug_unoptimized debug_guards mac_debug_object_kept windows_debugger macos_error
     project_reference library_change_rebuilds pack_and_package_reference version_mismatch templates
-    custom_packages_folder dotnet_run publish extra_dll_imports library_import inherited_settings clean_and_rebuild
+    custom_packages_folder dotnet_run publish extra_dll_imports library_import source_generator source_generator_package source_generator_elsewhere fsharp_source_generator fsharp_source_generator_library json_context xml_serializer inherited_settings clean_and_rebuild
     targets_side_by_side zero_targets zero_targets_library zero_targets_errors language_settings_forwarded target_framework_is_an_error read_only_packages_folder
     release_tag_check payload_folder_guard target_from_directory_targets upgrade_from_0_1_0
     long_command_line windows_builds_linux unusual_packages_folder crlf_input
@@ -2787,15 +4085,15 @@ ALL_TESTS=(host_packages payload_complete hello_compiles console_is_an_error old
     mac_target mac_target_links_libm_and_threads mac_target_path_with_spaces mac_target_undefined_import
     ios_simulator_target ios_simulator_errors
     trim_macos_layout mac_host_builds_all_targets mac_target_common_libc mac_target_user_tbd mac_target_newer_dylib
-    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime failure_keeps_output
-    native_library_dotnet native_library_exports native_library_two native_library_errors
+    tutorial_steps fsharp_doc_samples simd_instruction_set static_constructor_threads comptime comptime_limits comptime_bitcode fsharp_tables fsharp_tables_c64 failure_keeps_output
+    native_library_dotnet native_library_exports native_library_two native_library_unload native_library_errors
     native_library_not_packable native_library_publish native_library_incremental native_library_clean
     native_library_path_with_spaces native_library_with_zero_reference native_library_dotted_name
     native_library_c native_library_c_linked native_library_with_zero_exe native_library_cross
     link_library link_library_passed_on link_library_newer_glibc sdl3 sdl3_windows
     native_library_name_with_spaces native_library_reference_kinds native_library_app_recipe native_library_bindings
     native_library_visual_studio
-    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build fsharp_collections fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64
+    fsharp_program fsharp_printf fsharp_printf_scope invalid_il_fails_the_build extended_layout extended_layout_c64 extended_layout_dotnet fsharp_collections fsharp_shapes fsharp_generated_shapes csharp_shapes fsharp_thoth fsharp_thoth_pico2 fsharp_builders fsharp_async fsharp_arena_post fsharp_catch fsharp_memory fsharp_must_not_compile fsharp_scratch_ref_struct_state fsharp_unsafe_calls fsharp_unsafe_calls_libraries statics_filled_on_first_use fsharp_decimal fsharp_top_level fsharp_libraries fsharp_cross_targets fsharp_incremental fsharp_publish fsharp_c64 fsharp_span_helpers
     fsharp_native_library fsharp_native_library_cross fsharp_native_library_errors
     fsharp_native_library_bindings fsharp_program_calls_native_library fsharp_native_library_bindings_all_types)
 
@@ -2871,7 +4169,7 @@ test_sdl_template() {
     local name="sdl template" dir=$WORK/sdltemplate out run=
     can_build "$name" || return
     if [ ! -f "$FEED/ZeroCSharp.SDL3.$VERSION.nupkg" ]; then fail "$name" "the feed has no ZeroCSharp.SDL3"; return; fi
-    rm -rf "$dir" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3" && mkdir -p "$dir"
+    rm -rf "$dir" "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdl3/$VERSION_FOLDER" && mkdir -p "$dir"
     fixture hello sdltemplate-config > /dev/null    # just for its nuget.config
     cp "$WORK/sdltemplate-config/nuget.config" "$dir/"
     dotnet new uninstall ZeroCSharp.Templates > /dev/null 2>&1 || true
@@ -2953,7 +4251,7 @@ test_newer_sdk_library() {
     for v in 99.0.0 "$VERSION" 0.3.0-preview1; do
         src=$WORK/newersdk-src/$v
         mkdir -p "$src" "$WORK/newersdk-feeds/$v"
-        (cd "$src" && unzip -qo "$WORK/newersdk-feed/ZeroTest.Geometry.1.0.0.nupkg")
+        zip_extract "$WORK/newersdk-feed/ZeroTest.Geometry.1.0.0.nupkg" "$src"
         if [ ! -f "$src/build/ZeroTest.Geometry.props" ]; then fail "$name" "the package has no build/ZeroTest.Geometry.props"; return; fi
         # NuGet imports buildTransitive/'s copy when there is one: change both.
         for f in "$src/build/ZeroTest.Geometry.props" "$src/buildTransitive/ZeroTest.Geometry.props"; do
@@ -3058,7 +4356,7 @@ test_mac_target_newer_dylib() {
     can_build "$name" || return
     lib=$(fixture nativelib macnewer-lib)
     if ! run_in "$lib" macnewer-lib build -p:ZeroTarget=osx-arm64; then fail "$name" "the library didn't build"; return; fi
-    lld=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.bflat.$HOST_RID/$(echo "$VERSION" | tr 'A-Z' 'a-z')/tools/bflat/bin/lld
+    lld=${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.bflat.$HOST_RID/$VERSION_FOLDER/tools/bflat/bin/lld
     [ "$HOST_OS" = Windows ] && lld=$lld.exe
     newer=$(native_path "$WORK/macnewer/libnewer.dylib" | tr '\\' '/')
     mkdir -p "$WORK/macnewer"
@@ -3143,7 +4441,7 @@ STUB
 }
 
 # On an Apple Silicon Mac: the Mac's own program, signed ad hoc and run, and
-# the other three targets. They're kept in $WORK/macos-built/<rid>/ for CI,
+# the other four targets. They're kept in $WORK/macos-built/<rid>/ for CI,
 # which runs them on their own systems (sdk.yml, macos-built-*).
 test_mac_host_builds_all_targets() {
     local name="mac host builds all targets" dir out t f
@@ -3152,13 +4450,14 @@ test_mac_host_builds_all_targets() {
     if ! run_in "$dir" machost build; then fail "$name" "dotnet build failed"; return; fi
     if ! codesign -v "$dir/bin/Debug/$TFM/native" 2> /dev/null; then fail "$name" "the program isn't signed"; return; fi
     out=$("$dir/bin/Debug/$TFM/native"); if [ "$out" != hi ]; then fail "$name" "printed '$out'"; return; fi
-    for t in linux-x64 linux-arm64 win-x64; do
+    for t in linux-x64 linux-arm64 win-x64 win-arm64; do
         if ! run_in "$dir" "machost-$t" build -p:ZeroTarget=$t; then fail "$name" "the $t build failed"; return; fi
-        f=$dir/bin/Debug/$TFM/$t/native; [ "$t" = win-x64 ] && f=$f.exe
+        f=$dir/bin/Debug/$TFM/$t/native; [[ "$t" = win-* ]] && f=$f.exe
         case "$t" in
             linux-x64)   is_elf "$f" x86-64 ;;
             linux-arm64) is_elf "$f" aarch64 ;;
-            win-x64)     is_pe "$f" ;;
+            win-x64)     is_pe_for "$f" x64 ;;
+            win-arm64)   is_pe_for "$f" arm64 ;;
         esac || { fail "$name" "$t/native isn't a $t program"; return; }
         mkdir -p "$WORK/macos-built/$t" && cp "$f" "$WORK/macos-built/$t/"
     done
@@ -3286,6 +4585,55 @@ test_invalid_il_fails_the_build() {
     pass "$name"
 }
 
+# [ExtendedLayout] (ZERO022): bflat's ILC lays out no kind, so a host build of
+# a program that uses one stops, naming the type, not with ILC's message about
+# ThrowTypeLoadException; a program that declares them but doesn't use them
+# builds, as ILC lays out only what the program uses.
+test_extended_layout() {
+    local name="extended layout" dir
+    can_build "$name" || return
+    dir=$(fixture extended-layout)
+    if run_in "$dir" extended-layout build; then fail "$name" "the host build succeeded"; return; fi
+    if ! grep -q 'ZERO022.*Point has \[ExtendedLayout(ExtendedLayoutKind.CStruct)\]' "$LOG"; then fail "$name" "no ZERO022 for Point: $(grep -m1 'error' "$LOG")"; return; fi
+    if ! run_in "$dir" extended-layout-unused build -p:Unused=true; then fail "$name" "the build of unused types failed: $(grep -m1 'error' "$LOG")"; return; fi
+    if [ "$(cd "$dir" && "$(exe "bin/Debug/$TFM/extended-layout")" | tr -d '\r')" != "no layouts" ]; then fail "$name" "the program of unused types didn't run"; return; fi
+    pass "$name"
+}
+
+# The C64's NativeAOT-LLVM ILC lays out CStruct, but not CUnion (ZERO022).
+test_extended_layout_c64() {
+    local name="extended layout on the c64" dir
+    can_build "$name" || return
+    case "$HOST_RID" in
+        linux-x64|win-x64) ;;
+        osx-arm64) docker info > /dev/null 2>&1 || { skip "$name" "on a Mac the C64 needs Docker, which isn't running"; return; } ;;
+        *) skip "$name" "not a host for the C64"; return ;;
+    esac
+    dir=$(fixture extended-layout extended-layout-c64)
+    if ! run_in "$dir" extended-layout-c64 build -p:ZeroTarget=c64; then fail "$name" "the build of a CStruct failed: $(grep -m1 'error' "$LOG")"; return; fi
+    if run_in "$dir" extended-layout-c64-union build -p:ZeroTarget=c64 -p:Union=true; then fail "$name" "the build of a CUnion succeeded"; return; fi
+    if ! grep -q 'ZERO022.*Either has \[ExtendedLayout(ExtendedLayoutKind.CUnion)\]' "$LOG"; then fail "$name" "no ZERO022 for Either: $(grep -m1 'error' "$LOG")"; return; fi
+    if grep -q 'ZERO022.*Point' "$LOG"; then fail "$name" "ZERO022 for Point, which the C64 lays out"; return; fi
+    pass "$name"
+}
+
+# .NET lays out both kinds, as C does.
+test_extended_layout_dotnet() {
+    local name="extended layout on .NET" dir
+    can_build "$name" || return
+    if [ "$HOST_OS" = Windows ]; then skip "$name" "ZeroTarget=dotnet builds on macOS and Linux for now"; return; fi
+    if ! has_dotnet_11; then skip "$name" "needs the .NET SDK 11"; return; fi
+    if [ "$HOST_OS" = Darwin ] && [ ! -f "$ROOT/sdk/ZeroCSharp.Sdk/payload/dotnet/native/osx/libzerocompat.dylib" ]; then
+        skip "$name" "this payload has no libzerocompat.dylib (it was built off a Mac)"; return
+    fi
+    dir=$(fixture extended-layout extended-layout-dotnet)
+    if ! run_in "$dir" extended-layout-dotnet build -p:ZeroTarget=dotnet -p:Union=true; then fail "$name" "the build failed: $(grep -m1 'error' "$LOG")"; return; fi
+    LOG=$WORK/extended-layout-dotnet.txt
+    if ! (cd "$dir" && run_limited 60 "$LOG" dotnet bin/Debug/net11.0/extended-layout.dll); then fail "$name" "the program failed"; return; fi
+    if [ "$(tr -d '\r' < "$LOG")" != "$(printf '16 8\n4')" ]; then fail "$name" "it printed $(cat "$LOG")"; return; fi
+    pass "$name"
+}
+
 # The docs' F# tabs: each samples/<Name>.fs here is the Program.fs of an F# zero
 # project, and prints what its C# twin samples/<Name>.cs prints
 # (tests/expected/<Name>.txt), or, for a test sample whose twin checks only
@@ -3300,6 +4648,7 @@ FSHARP_DOC_SAMPLES=(
     Strings
     Unicode
     Parsing
+    Decimals
     Pipe
     Keys
     Memory
@@ -3307,8 +4656,10 @@ FSHARP_DOC_SAMPLES=(
     Files
     Streams
     Catches
+    Faults
     Fibers
     SmallConsoleError
+    WebEncode
 )
 test_fsharp_doc_samples() {
     local name="F# doc samples" s dir input out expected code
@@ -3369,7 +4720,7 @@ test_comptime() {
     sed -i.bak 's|t\[i\] = i \* i;|t[i] = i >> 1;|' "$dir/Program.cs" && rm -f "$dir/Program.cs.bak"
     if run_in "$dir" comptime-shift build -c Release; then fail "$name" "built with a shift in a [Comptime] constructor"; return; fi
     if ! grep -q 'Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\]' "$LOG"; then fail "$name" "no ZERO017 for Squares at line 10"; return; fi
-    if ! grep -q "ZERO017: Tables.Inside.Squares.*ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.*no ^, >>, >>> or ~" "$LOG"; then fail "$name" "ZERO017 without ILC's reason and the hint"; return; fi
+    if ! grep -q "ZERO017: Tables.Inside.Squares.*no ^, >>, >>> or ~.*(ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.)" "$LOG"; then fail "$name" "ZERO017 without the hint and ILC's reason"; return; fi
     if grep -q 'ZERO017: Tables.Inside.Outer\|ZERO017: Tables.Inside.Sized' "$LOG"; then fail "$name" "ZERO017 for a type that folded"; return; fi
     if run_in "$dir" comptime-shift-again build -c Release; then fail "$name" "the second build passed"; return; fi
     if ! grep -q 'error ZERO017' "$LOG"; then fail "$name" "no ZERO017 in the second build"; return; fi
@@ -3386,8 +4737,191 @@ type Squares() =
 EOF
     printf 'printfn "%%d" Shapes.Squares.Table.[63]\n' > "$dir/Program.fs"
     if run_in "$dir" fscomptime build -c Release; then fail "$name" "the F# build with a static let passed"; return; fi
-    if ! grep -q "Shapes.fs([0-9]*,[0-9]*): error ZERO017: Shapes.Squares is marked \[Comptime\].*Store into other static.*F# sets" "$LOG"; then fail "$name" "no ZERO017 for F#'s static let"; return; fi
+    if ! grep -q "Shapes.fs([0-9]*,[0-9]*): error ZERO017: Shapes.Squares is marked \[Comptime\].*F# sets.*Store into other static" "$LOG"; then fail "$name" "no ZERO017 for F#'s static let"; return; fi
     pass "$name"
+}
+
+# F# literal tables warn without [Comptime] if their startup doesn't fold.
+# The same data in a C# span property needs no startup allocation.
+test_fsharp_tables() {
+    local name="F# constant module tables" dir config out i binding map
+    can_build "$name" || return
+    dir=$(fixture fstables)
+    if ! run_in "$dir" fstables-folded build -c Release; then fail "$name" "plain literal build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "a folded literal warned"; return; fi
+    for config in Release; do
+        if ! run_in "$dir" "fstables-$config" build -c "$config" -p:TableEffect=true; then fail "$name" "$config build failed"; return; fi
+        if ! grep -q 'Program.fs(13,.*warning ZERO024: Program.table.*256 elements.*file of its own.*C# ReadOnlySpan<T> literal property' "$LOG"; then
+            fail "$name" "no named ZERO024 with source line and fix ($config)"; return
+        fi
+        if grep -q 'ZERO017' "$LOG"; then fail "$name" "ZERO017 without [Comptime]"; return; fi
+        out=$("$(exe "$dir/bin/$config/$TFM/fstables")" | tr -d '\r\n')
+        if [ "$out" != "table: 32640" ]; then fail "$name" "printed: $out"; return; fi
+    done
+    if ! run_in "$dir" fstables-again build -c Release -p:TableEffect=true; then fail "$name" "incremental build failed"; return; fi
+    if ! grep -q 'warning ZERO024' "$LOG"; then fail "$name" "no incremental warning"; return; fi
+    for config in first second; do
+        if run_in "$dir" "fstables-error-$config" build -c Release -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
+            fail "$name" "WarningsAsErrors passed ($config)"; return
+        fi
+        if ! grep -q 'error ZERO024' "$LOG"; then fail "$name" "no ZERO024 error ($config)"; return; fi
+    done
+    if ! run_in "$dir" fstables-nowarn build -c Release -p:TableEffect=true -p:NoWarn=ZERO024; then fail "$name" "NoWarn build failed"; return; fi
+    if grep -q 'warning ZERO024' "$LOG"; then fail "$name" "NoWarn still warned"; return; fi
+    # The fix the warning gives first: the table alone in a file of its own
+    # folds, though Program.fs still writes at startup.
+    if ! run_in "$dir" fstables-file build -c Release -p:TableEffect=true -p:TableFile=true; then fail "$name" "own-file build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "a table in its own file warned"; return; fi
+    map=$(ls "$dir"/obj/Release/"$TFM"/zero-native.*.map.xml 2> /dev/null | head -1)
+    if [ -z "$map" ] || ! grep -q 'StartupCode_fstables___Program___cctor' "$map"; then
+        fail "$name" "no map of the own-file program to check"; return
+    fi
+    if grep -q 'StartupCode_fstables___Data___cctor' "$map"; then
+        fail "$name" "a table in its own file didn't fold"; return
+    fi
+    out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
+    if [ "$out" != "table: 32640" ]; then fail "$name" "own file printed: $out"; return; fi
+    if ! run_in "$dir" fstables-span build -c Release -p:TableEffect=true -p:TableSpan=true; then fail "$name" "span build failed"; return; fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "span property warned"; return; fi
+    out=$("$(exe "$dir/bin/Release/$TFM/fstables")" | tr -d '\r\n')
+    if [ "$out" != "table: 32640" ]; then fail "$name" "span printed: $out"; return; fi
+    # RVA literals and per-element stores, both sides of the cutoff, and
+    # arrays which aren't constant module tables.
+    {
+        echo 'module Cases'
+        printf 'let small = [|'
+        for ((i = 0; i < 63; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet cutoff = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet strings = [|'
+        for ((i = 0; i < 64; i++)); do printf '"%d"; ' "$i"; done
+        printf '|]\nlet local () = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\nlet computed = Array.init 64 id\nlet dynamic = [|'
+        for ((i = 0; i < 64; i++)); do printf 'local().Length; '; done
+        printf '|]\ntype Holder() =\n    static let held = [|'
+        for ((i = 0; i < 64; i++)); do printf '%d; ' "$i"; done
+        printf '|]\n    static member Held = held\n'
+    } > "$dir/Cases.fs"
+    for config in Release; do
+        if ! run_in "$dir" "fstables-cases-$config" build -c "$config" -p:TableSpan=true -p:TableCases=true; then
+            fail "$name" "cases build failed ($config)"; return
+        fi
+        for binding in cutoff strings; do
+            if ! grep -q "warning ZERO024: Cases.$binding.*64 elements" "$LOG"; then
+                fail "$name" "no warning for $binding ($config)"; return
+            fi
+        done
+        # A class's static let can't fold in any file: its own message.
+        if ! grep -q 'warning ZERO024: Cases.Holder.*64 elements in a type.s static let' "$LOG"; then
+            fail "$name" "no static let warning ($config)"; return
+        fi
+        if grep -q 'ZERO024: Cases\.\(small\|local\|computed\|dynamic\)' "$LOG"; then
+            fail "$name" "warned about a small, local, or computed array ($config)"; return
+        fi
+    done
+    pass "$name"
+}
+
+# A size comparison of the same F# program and table, not two languages'
+# different runtimes. NoInlining keeps the lookup in the linked program.
+test_fsharp_tables_c64() {
+    local name="F# constant module tables on the C64" dir program before after file symbols
+    if ! c64_usable; then skip "$name" "this host doesn't build for the C64"; return; fi
+    dir=$(fixture fstables fstables-c64)
+    program=$dir/bin/Release/$TFM/c64/fstables.prg
+    if ! run_in "$dir" fstables-c64-before build -c Release -p:ZeroTarget=c64 -p:TableEffect=true; then
+        fail "$name" "array build failed"; return
+    fi
+    if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "C64 symbol table not read"; return; fi
+    before=$(wc -c < "$program" | tr -d ' ')
+    symbols=$(dotnet "${NUGET_PACKAGES:-$HOME/.nuget/packages}/zerocsharp.sdk/$VERSION_FOLDER/payload/tools/zero-bitcode/zero-bitcode.dll" tools llvm-mos)/bin/llvm-nm
+    symbols=$(exe "$symbols")
+    "$symbols" "$program.elf" > "$WORK/fstables-c64-before.nm"
+    if ! grep -q 'Program__at' "$WORK/fstables-c64-before.nm"; then fail "$name" "array lookup folded away"; return; fi
+    if ! run_in "$dir" fstables-c64-again build -c Release -p:ZeroTarget=c64 -p:TableEffect=true; then
+        fail "$name" "incremental build failed"; return
+    fi
+    if ! grep -q 'warning ZERO024: Program.table' "$LOG"; then fail "$name" "no incremental C64 warning"; return; fi
+    if grep -q 'ZERO023' "$LOG"; then fail "$name" "incremental C64 symbol table not read"; return; fi
+    if run_in "$dir" fstables-c64-error build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:WarningsAsErrors=ZERO024; then
+        fail "$name" "C64 WarningsAsErrors passed"; return
+    fi
+    if ! grep -q 'error ZERO024: Program.table' "$LOG"; then fail "$name" "no C64 ZERO024 error"; return; fi
+    if ! run_in "$dir" fstables-c64-after build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableSpan=true; then
+        fail "$name" "span build failed"; return
+    fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "C64 span warned"; return; fi
+    after=$(wc -c < "$program" | tr -d ' ')
+    "$symbols" "$program.elf" > "$WORK/fstables-c64-after.nm"
+    if ! grep -q 'Program__at' "$WORK/fstables-c64-after.nm"; then fail "$name" "span lookup folded away"; return; fi
+    if ! run_in "$dir" fstables-c64-file build -c Release -p:ZeroTarget=c64 -p:TableEffect=true -p:TableFile=true; then
+        fail "$name" "own-file build failed"; return
+    fi
+    if grep -q 'ZERO024' "$LOG"; then fail "$name" "C64 table in its own file warned"; return; fi
+    file=$(wc -c < "$program" | tr -d ' ')
+    echo "     C64 fstables: F# array $before bytes; C# span $after bytes; F# array in its own file $file bytes"
+    if [ "$after" -ge "$before" ]; then fail "$name" "span didn't reduce the C64 program"; return; fi
+    if [ "$file" -ge "$before" ]; then fail "$name" "own file didn't reduce the C64 program"; return; fi
+    pass "$name"
+}
+
+# [Comptime]'s limits a user found one build at a time: an element's address,
+# another type's static array (whose Length ILC reports only as "Invalid IL"),
+# the 100,000-instruction count, which includes the static constructors
+# of the types read, and a span read element by element, which uses it up
+# far sooner than an array. Each ZERO017 says what stopped ILC and what to do, and
+# quotes ILC; the types that show the way around each are worked out.
+test_comptime_limits() {
+    local name="[Comptime] limits" dir type
+    can_build "$name" || return
+    dir=$(fixture comptime-limits)
+    if run_in "$dir" comptime-limits build -c Release; then fail "$name" "built with types ILC can't work out"; return; fi
+    if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: AddressFails is marked \[Comptime\].*can't take an array element's address.*Span<T>.*(ILC stopped at: Method 'AddressFails.Make()', opcode 'ldelema'.)" "$LOG"; then fail "$name" "no ZERO017 for an element's address"; return; fi
+    if ! grep -q "error ZERO017: OtherArrayFails is marked \[Comptime\].*gave up without saying where.*Other.Table.Length.*ReadOnlySpan<T> property.*(ILC stopped at: Method 'OtherArrayFails..cctor()': Invalid IL or CLR metadata.)" "$LOG"; then fail "$name" "no ZERO017 explaining Invalid IL"; return; fi
+    if ! grep -q "error ZERO017: BothFails is marked \[Comptime\].*100,000 IL instructions.*includes the static constructors of the other types it reads.*(ILC stopped at: Method 'Work.Loop(int32)': Instruction limit.)" "$LOG"; then fail "$name" "no ZERO017 for the shared instruction count"; return; fi
+    if ! grep -q "error ZERO017: SpanLoopFails is marked \[Comptime\].*finished table (not its input).*counted call per element read.*8,192 elements.*static int\[\] Ids() => \[1, 2, 3\];.*once into a local" "$LOG"; then fail "$name" "no ZERO017 for reading a span too often, or without the advice to use an array"; return; fi
+    for type in ThroughSpan OtherSpan Half Alone ArrayLoop; do
+        if grep -q "ZERO017: $type " "$LOG"; then fail "$name" "ZERO017 for $type, which ILC works out"; return; fi
+    done
+    pass "$name"
+}
+
+# [Comptime] on the targets NativeAOT-LLVM compiles: ZERO017 from the linked
+# program's symbols and NativeAOT-LLVM's verbose output (zero-bitcode's
+# ilc.log), on the C64 (where this host builds for it) and the Uno R4. The
+# program is deleted, so the next build checks again; Debug isn't checked.
+test_comptime_bitcode() {
+    local name="[Comptime] check on the C64 and the R4" dir out c64=yes
+    can_build "$name" || return
+    if [ "$HOST_RID" = osx-arm64 ] && ! docker info > /dev/null 2>&1; then
+        skip "$name" "on a Mac the C64 and the microcontrollers need Docker, which isn't running"; return
+    fi
+    c64_usable || c64=
+    dir=$(fixture comptime comptime-bitcode)
+    out=$dir/bin/Release/$TFM
+    if [ -n "$c64" ]; then
+        if ! run_in "$dir" comptime-c64 build -c Release -p:ZeroTarget=c64; then fail "$name" "the C64 build failed"; return; fi
+        if [ ! -s "$out/c64/comptime.prg" ]; then fail "$name" "no c64/comptime.prg"; return; fi
+    fi
+    if ! run_in "$dir" comptime-r4 build -c Release -p:ZeroTarget=r4; then fail "$name" "the r4 build failed"; return; fi
+    sed -i.bak 's|t\[i\] = i \* i;|t[i] = i >> 1;|' "$dir/Program.cs" && rm -f "$dir/Program.cs.bak"
+    if [ -n "$c64" ]; then
+        if run_in "$dir" comptime-c64-shift build -c Release -p:ZeroTarget=c64; then fail "$name" "the C64 build passed with a shift in a [Comptime] constructor"; return; fi
+        if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\].*no ^, >>, >>> or ~.*(ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.)" "$LOG"; then fail "$name" "no ZERO017 with ILC's reason on the C64"; return; fi
+        if grep -q 'ZERO017: Tables.Inside.Outer\|ZERO017: Tables.Inside.Sized' "$LOG"; then fail "$name" "ZERO017 on the C64 for a type that folded"; return; fi
+        if [ -e "$out/c64/comptime.prg" ] || [ -e "$out/c64/comptime.prg.elf" ]; then fail "$name" "the C64 program is still there"; return; fi
+        if run_in "$dir" comptime-c64-again build -c Release -p:ZeroTarget=c64; then fail "$name" "the second C64 build passed"; return; fi
+        if ! grep -q 'error ZERO017' "$LOG"; then fail "$name" "no ZERO017 in the second C64 build"; return; fi
+        # NativeAOT-LLVM always optimizes for the C64, so Debug is checked too.
+        if run_in "$dir" comptime-c64-debug build -p:ZeroTarget=c64; then fail "$name" "the C64 Debug build passed with a shift in a [Comptime] constructor"; return; fi
+        if ! grep -q "error ZERO017: Tables.Inside.Squares is marked" "$LOG"; then fail "$name" "no ZERO017 in the C64 Debug build"; return; fi
+    fi
+    if run_in "$dir" comptime-r4-shift build -c Release -p:ZeroTarget=r4; then fail "$name" "the r4 build passed with a shift in a [Comptime] constructor"; return; fi
+    if ! grep -q "Program.cs(10,[0-9]*): error ZERO017: Tables.Inside.Squares is marked \[Comptime\].*(ILC stopped at: Method 'Tables.Inside.Squares.Make()', opcode 'shr'.)" "$LOG"; then fail "$name" "no ZERO017 with ILC's reason on the r4"; return; fi
+    if [ -e "$out/r4/comptime.elf" ]; then fail "$name" "the r4 program is still there"; return; fi
+    if [ -n "$c64" ]; then pass "$name"; else pass "$name (r4 only: this host doesn't build for the C64)"; fi
 }
 
 # ---- Run ---------------------------------------------------------------------
@@ -3400,8 +4934,14 @@ if [ -z "${ZERO_NO_PACK:-}" ]; then
     fi
 fi
 # The feed's packages keep their version between runs, so drop the cached
-# copies: restore must take the ones just packed.
-rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}"/zerocsharp.*
+# copies of that version: restore must take the ones just packed. Only that
+# version: a release's packages, and other checkouts' tests, stay.
+rm -rf "${NUGET_PACKAGES:-$HOME/.nuget/packages}"/zerocsharp.*/"$VERSION_FOLDER"
+# Other checkouts' test versions (about 300 MB each: the SDK and bflat for
+# this host) restored more than three days ago: a checkout still testing
+# restores its own afresh each run, so these are left by removed worktrees.
+find "${NUGET_PACKAGES:-$HOME/.nuget/packages}" -mindepth 2 -maxdepth 2 -path '*/zerocsharp.*/*-test.w*' \
+    -type d -mtime +3 -exec rm -rf {} + 2>/dev/null || true
 # MSBuild processes that stay alive between builds keep the SDK's files in
 # memory; with the same version repacked, they'd build with the old ones.
 export MSBUILDDISABLENODEREUSE=1

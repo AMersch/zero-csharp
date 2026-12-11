@@ -10,7 +10,7 @@ need the repository to build it. This is all of it:
 
 <!-- sample: samples/Hello.cs file -->
 ```csharp
-// Example: zero-mode "Hello World" through Console (~13 KB, no .NET runtime).
+// Example: zero-mode "Hello World" through Console (~12 KB, no .NET runtime).
 // Build: ./build.sh Hello
 //
 // lib/ puts Console in zero mode: Console.WriteLine buffers its text and
@@ -45,7 +45,7 @@ printfn "Hello from zero-mode!"
 `Console.WriteLine` is the call you know from .NET, but no .NET runtime runs behind it. Zero mode
 has none: the program is compiled to machine code, and `lib/`, which every zero-mode program is built
 with, supplies `Console`. It holds the text in a buffer, encodes it as UTF-8 and writes each line to
-standard output in one call. [Coming from .NET](coming-from-dotnet.html) lists what else `Console`
+standard output in one call. [Coming from .NET](../from-dotnet/what-to-use-instead.html) lists what else `Console`
 has, and what it doesn't.
 
 </div>
@@ -55,7 +55,7 @@ has, and what it doesn't.
 `printfn` is the call you know from F#, but no .NET runtime runs behind it. Zero mode has none: the
 program is compiled to machine code, and the SDK's own small FSharp.Core and `lib/` supply what it
 calls. `printfn` formats the line in a small buffer it reuses and writes it to standard output in
-one call. [Write a program in F#](../how-to/write-fsharp.html) lists what else F# has, and what it
+one call. [Write a program in F#](../how-to/fsharp/write-fsharp.html) lists what else F# has, and what it
 doesn't.
 
 </div>
@@ -96,7 +96,7 @@ ls -l bin/Debug/zero03/Hello
 A Debug build is unoptimized and carries debug information, for debugging. `dotnet build -c Release`
 optimizes it and leaves out the debug information and the symbol table. Either needs nothing
 installed to run: no .NET, no runtime, only the C library every system has. In the repository,
-`./build.sh Hello` builds it optimized for size: 13 KB on Linux.
+`./build.sh Hello` builds it optimized for size: 12 KB on Linux.
 
 <div class="lang-text" data-lang="fsharp">
 
@@ -113,7 +113,7 @@ call the C library itself. `Minimal` prints the same line through `puts`:
 
 <!-- sample: samples/Minimal.cs file -->
 ```csharp
-// Example: Minimal zero-mode "Hello World" (~12 KB, no .NET runtime).
+// Example: Minimal zero-mode "Hello World" (~11 KB, no .NET runtime).
 // Build: ./build.sh Minimal
 //
 // Under the updated memory safety rules, creating a pointer (stackalloc) is

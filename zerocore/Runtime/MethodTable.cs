@@ -21,6 +21,7 @@ namespace Internal.Runtime
         private const uint HasFinalizerFlag = 0x00100000;
         private const uint HasSealedVTableEntriesFlag = 0x00400000;
         private const uint GenericVarianceFlag = 0x00800000;
+        private const uint IsGenericFlag = 0x02000000;
         private const uint ElementTypeMask = 0x7C000000;
         private const int ElementTypeShift = 26;
         private const uint ElementTypeNullable = 0x12;
@@ -68,6 +69,48 @@ namespace Internal.Runtime
 
         internal bool HasGenericVariance => (_flags & GenericVarianceFlag) != 0;
 
+        // ---- where an object's references are (lib/ArenaCopy.cs) ----
+        //
+        // For a type whose objects hold references, the compiler writes their
+        // places just before the method table, in the form CoreCLR's collector
+        // reads (gcdesc.h), even though zero mode has no collector:
+        //
+        //   [series k-1] ... [series 0] [count] [this struct]
+        //
+        // count > 0: each series is (size, offset), a run of references from
+        // offset (counted from the object's start, where the method table
+        // pointer is) whose length in bytes is size + the object's size.
+        // count < 0: an array of structs holding references. One series:
+        // offset, the first element's place, and -count (pointer count, skip
+        // bytes) pairs, half a pointer each, that repeat to the end.
+        private const uint HasPointersFlag = 0x01000000;
+        private const uint RequiresAlign8Flag = 0x00001000; // low bits, types without a component size
+
+        internal bool HasPointers => (_flags & HasPointersFlag) != 0;
+
+        // On 32-bit targets: a field needs 8-byte alignment (a long or a
+        // double). A boxed struct with one is allocated misaligned by 4
+        // (RuntimeExports.RhpNewFastMisalign), so its value is aligned.
+        internal bool RequiresAlign8 => (_flags & (HasComponentSizeFlag | RequiresAlign8Flag)) == RequiresAlign8Flag;
+
+        // .NET's EETypeElementType: Boolean (2) up to Nullable (18) are structs.
+        internal bool IsValueType => !IsParameterized && ElementTypeKind >= 2 && ElementTypeKind <= 18;
+
+        // Only for HasPointers types: there is nothing before the others.
+        internal nint GCSeriesCount => ((nint*)Start)[-1];
+
+        internal nint GCSeriesSize(int series) => ((nint*)Start)[-3 - 2 * series];
+
+        internal nint GCSeriesOffset(int series) => ((nint*)Start)[-2 - 2 * series];
+
+        // count < 0: pair i (0, 1, ...) of the repeating pattern, which goes
+        // down from where series 0's size would be.
+        internal nuint GCPatternPointers(int pair) => sizeof(nint) == 8
+            ? ((uint*)Start)[-6 - 2 * pair] : ((ushort*)Start)[-6 - 2 * pair];
+
+        internal nuint GCPatternSkip(int pair) => sizeof(nint) == 8
+            ? ((uint*)Start)[-5 - 2 * pair] : ((ushort*)Start)[-5 - 2 * pair];
+
         internal MethodTable* BaseType => IsParameterized ? null : _relatedType;
 
         internal MethodTable* ElementType => _relatedType;
@@ -96,6 +139,50 @@ namespace Internal.Runtime
         // if the type itself implements none.
         internal DispatchMap* DispatchMap
             => (_flags & HasDispatchMapFlag) != 0 ? (DispatchMap*)ReadOptionalField(DispatchMapField) : null;
+
+        // An instantiated generic type (IEnumerable<string>) has two more
+        // optional fields after the sealed virtual slots: its generic
+        // definition (IEnumerable<T>) and its type arguments.
+        internal bool IsGeneric => (_flags & IsGenericFlag) != 0;
+
+        private byte* GenericDefinitionField
+        {
+            get
+            {
+                byte* at = DispatchMapField;
+                if ((_flags & HasDispatchMapFlag) != 0)
+                    at += OptionalFieldSize;
+                if ((_flags & HasFinalizerFlag) != 0)
+                    at += OptionalFieldSize;
+                if ((_flags & HasSealedVTableEntriesFlag) != 0)
+                    at += OptionalFieldSize;
+                return at;
+            }
+        }
+
+        internal MethodTable* GenericDefinition
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            get => (MethodTable*)ReadOptionalField(GenericDefinitionField);
+        }
+
+        // A generic definition with the variance flag has, where an
+        // instantiation has its definition, a byte per type parameter saying
+        // how it varies: 1 covariant (out T), 2 contravariant (in T), 0x20
+        // only for arrays (IList<T> and ICollection<T>: a string[] is an
+        // IList<object>, a List<string> isn't).
+        // (The same slot GenericDefinition reads, so it shares that code.)
+        internal byte* GenericVariance
+            => (_flags & GenericVarianceFlag) != 0 && !IsGeneric ? (byte*)GenericDefinition : null;
+
+        // A generic definition's base size is its number of type parameters.
+        // With one, the field after the definition is the argument itself;
+        // with several, it points to a list of them.
+        internal MethodTable* FirstGenericArgument
+        {
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            get => (MethodTable*)ReadOptionalField(GenericDefinitionField + OptionalFieldSize);
+        }
 
         // Virtual methods that can't be overridden any further aren't in the
         // vtable; they're in a table of their own, of relative or full pointers

@@ -84,6 +84,32 @@ static void protect_flash(void)
     __asm__ volatile("dsb\n\tisb" ::: "memory");
 }
 
+// The shadow stack's guard (arm/bare-metal.c): MPU region 1, which writes
+// fault in (ARMv8-M has no way to stop privileged reads; ARMv7-M stops
+// both). MemManage faults on, so arm_memmanage_isr below sees the address.
+// Only where protect_flash turned the MPU on.
+#define SCB_SHCSR (*(volatile uint32_t *)0xE000ED24)
+
+static void protect_guard(uint32_t start, uint32_t size)
+{
+    if ((MPU_CTRL & MPU_CTRL_ENABLE) == 0 || size < 32 || (size & (size - 1)) || (start & (size - 1)))
+        return;
+    MPU_RNR = 1;
+#if defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
+    MPU_RBAR = start | (2u << 1) | 1u;                                // AP = read-only, privileged; XN
+    *(volatile uint32_t *)0xE000EDA0 = ((start + size - 1) & ~31u) | 1u; // MPU_RLAR: attribute 0, enabled
+#else
+    MPU_RBAR = start;
+    uint32_t log2 = 5;
+    while ((1u << log2) < size)
+        log2++;
+    // XN; AP = 000: no access; C; SIZE = log2 - 1; enabled.
+    *(volatile uint32_t *)0xE000EDA0 = (1u << 28) | (1u << 17) | ((log2 - 1) << 1) | 1u; // MPU_RASR
+#endif
+    SCB_SHCSR |= 1u << 16; // MEMFAULTENA
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+}
+
 // For bare-metal.c's 64-bit Volatile and Interlocked operations, which no
 // Cortex-M has an instruction for: interrupts held off (PRIMASK), with a
 // barrier on each side, and a lock the other core takes too (the RP2350's
@@ -123,6 +149,44 @@ void zero_irq_restore(uint32_t primask)
 }
 
 #include "bare-metal.c"
+
+// A MemManage fault: one in the shadow stack's guard stops the program with
+// a message; any other goes on to picolibc's HardFault handler, as it did
+// before MemManage faults were turned on (CFSR's MMARVALID says MMFAR holds
+// the address).
+void zero_memmanage_check(void)
+{
+    uint32_t status = *(volatile uint32_t *)0xE000ED28; // CFSR
+    if ((status & 0x80u) && in_shadow_guard(*(volatile uint32_t *)0xE000ED34)) { // MMFAR
+        uint32_t sp;
+        __asm__ volatile("mrs %0, msp" : "=r"(sp));
+        shadow_stack_overflow(sp);
+    }
+}
+
+// With interrupts held off (PRIMASK: inside a CriticalSection), a MemManage
+// fault can't come: it becomes a HardFault (HFSR's FORCED), which goes to
+// picolibc's handler, which prints the registers and calls _exit. In QEMU,
+// arm/semihost.c's _exit asks this, and then says what happened.
+int zero_escalated_guard_fault(void)
+{
+    uint32_t forced = *(volatile uint32_t *)0xE000ED2C & (1u << 30); // HFSR
+    uint32_t status = *(volatile uint32_t *)0xE000ED28;              // CFSR
+    return forced && (status & 0x80u) && in_shadow_guard(*(volatile uint32_t *)0xE000ED34);
+}
+
+void zero_say_shadow_overflow(void) { write(2, shadow_overflow_message, sizeof shadow_overflow_message - 1); }
+
+void arm_hardfault_isr(void);
+
+__attribute__((naked)) void arm_memmanage_isr(void)
+{
+    __asm__ volatile(
+        "push    {r0, lr}\n"
+        "bl      zero_memmanage_check\n"
+        "pop     {r0, lr}\n"
+        "b       arm_hardfault_isr\n");
+}
 
 // ---- the timer, for lib/Board.cs ------------------------------------------------
 //
@@ -175,6 +239,7 @@ int zero_tick_start(int32_t hz, void (*handler)(void))
         return -1;
     SYST_CSR = 0;
     nesting_check = check_not_nested;
+    zero_handlers_start();
     tick_handler = handler;
     SYST_RVR = reload - 1;
     SYST_CVR = 0;
@@ -216,18 +281,32 @@ static void irq_unattached(void)
 // VTOR wants the table aligned to its size, rounded up to a power of 2.
 static void (*ram_vectors[16 + ZERO_IRQ_COUNT])(void) __attribute__((aligned(512)));
 
+// The table is filled once, by whichever core comes first, and each core
+// then points its own VTOR at it: the Pico 2's two cores each have a VTOR
+// but share the table, and a core that took "my VTOR isn't there yet" for
+// "the table is empty" filled it again, wiping the handlers the other core
+// had attached. The other core waits while the first fills it.
+static volatile int ram_vectors_state; // 0: empty, 1: being filled, 2: filled
+
 static void use_ram_vectors(void)
 {
-    if (SCB_VTOR != (uint32_t)ram_vectors) {
+    if (SCB_VTOR == (uint32_t)ram_vectors)
+        return;
+    int empty = 0;
+    if (__atomic_compare_exchange_n(&ram_vectors_state, &empty, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         void (**flash)(void) = (void (**)(void))__interrupt_vector;
         for (int i = 0; i < 16; i++)
             ram_vectors[i] = flash[i];
         for (int i = 16; i < 16 + ZERO_IRQ_COUNT; i++)
             ram_vectors[i] = irq_unattached;
-        __asm__ volatile("dsb" ::: "memory");
-        SCB_VTOR = (uint32_t)ram_vectors;
-        __asm__ volatile("dsb\n\tisb" ::: "memory");
+        __atomic_store_n(&ram_vectors_state, 2, __ATOMIC_RELEASE);
     }
+    while (__atomic_load_n(&ram_vectors_state, __ATOMIC_ACQUIRE) != 2) {
+        // the other core is filling it
+    }
+    __asm__ volatile("dsb" ::: "memory");
+    SCB_VTOR = (uint32_t)ram_vectors;
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
 }
 
 // 0, or -1 if there is no such line.
@@ -237,6 +316,7 @@ int zero_irq_attach(int32_t irq, void (*handler)(void))
         return -1;
     use_ram_vectors();
     nesting_check = check_not_nested;
+    zero_handlers_start();
     ram_vectors[16 + irq] = handler ? handler : irq_unattached;
     __asm__ volatile("dsb" ::: "memory");
     return 0;

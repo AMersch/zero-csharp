@@ -12,6 +12,7 @@
 using System;
 using System.Buffers.Binary;
 using System.IO;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 
 namespace System.Net.Security;
@@ -85,11 +86,13 @@ internal sealed class TlsCipher : IDisposable
 {
     readonly AesGcm _aes;
     readonly ChaCha20Poly1305 _chacha;
+    readonly ushort _suite;
     Bytes12 _iv;
     ulong _sequence;
 
     internal TlsCipher(TlsSuite suite, ReadOnlySpan<byte> trafficSecret)
     {
+        _suite = suite.Code;
         Span<byte> key = stackalloc byte[suite.KeySize];
         TlsKeys.ExpandLabel(suite, trafficSecret, "key"u8, ReadOnlySpan<byte>.Empty, key);
         TlsKeys.ExpandLabel(suite, trafficSecret, "iv"u8, ReadOnlySpan<byte>.Empty, _iv);
@@ -98,6 +101,21 @@ internal sealed class TlsCipher : IDisposable
         else
             _aes = new AesGcm(key, 16);
         CryptographicOperations.ZeroMemory(key);
+    }
+
+    internal void Rekey(TlsSuite suite, ReadOnlySpan<byte> trafficSecret)
+    {
+        if (suite.Code != _suite)
+            throw new InvalidOperationException("SslStream: the cipher suite changed.");
+        Span<byte> key = stackalloc byte[suite.KeySize];
+        TlsKeys.ExpandLabel(suite, trafficSecret, "key"u8, ReadOnlySpan<byte>.Empty, key);
+        if (_chacha != null)
+            _chacha.Rekey(key);
+        else
+            _aes.Rekey(key);
+        CryptographicOperations.ZeroMemory(key);
+        TlsKeys.ExpandLabel(suite, trafficSecret, "iv"u8, ReadOnlySpan<byte>.Empty, _iv);
+        _sequence = 0;
     }
 
     void Nonce(Span<byte> nonce)
@@ -211,6 +229,13 @@ internal sealed class TlsRecordLayer : IDisposable
     internal string Error;
     internal byte ErrorAlert;
 
+    /// <summary>
+    /// Why a record couldn't be sent (a NetworkStream's write timed out or
+    /// failed). The other end can't read anything sealed after it, so every
+    /// later write is dropped too.
+    /// </summary>
+    internal string WriteError;
+
     internal TlsRecordLayer(Stream inner) { _inner = inner; }
 
     internal bool Encrypting => _write != null;
@@ -218,14 +243,18 @@ internal sealed class TlsRecordLayer : IDisposable
 
     internal void SetReadKey(TlsSuite suite, ReadOnlySpan<byte> secret)
     {
-        _read?.Dispose();
-        _read = new TlsCipher(suite, secret);
+        if (_read == null)
+            _read = new TlsCipher(suite, secret);
+        else
+            _read.Rekey(suite, secret);
     }
 
     internal void SetWriteKey(TlsSuite suite, ReadOnlySpan<byte> secret)
     {
-        _write?.Dispose();
-        _write = new TlsCipher(suite, secret);
+        if (_write == null)
+            _write = new TlsCipher(suite, secret);
+        else
+            _write.Rekey(suite, secret);
     }
 
     bool Fail(string message, byte alert)
@@ -293,19 +322,26 @@ internal sealed class TlsRecordLayer : IDisposable
         return true;
     }
 
-    /// <summary>Sends data as records of this type, encrypted once there is a write key.</summary>
-    internal void Write(byte contentType, ReadOnlySpan<byte> data)
+    /// <summary>
+    /// Sends data as records of this type, encrypted once there is a write key.
+    /// False if one couldn't be sent (WriteError).
+    /// </summary>
+    internal bool Write(byte contentType, ReadOnlySpan<byte> data)
     {
         do
         {
             int n = Math.Min(data.Length, MaxPlaintext);
-            WriteOne(contentType, data.Slice(0, n));
+            if (!WriteOne(contentType, data.Slice(0, n)))
+                return false;
             data = data.Slice(n);
         } while (!data.IsEmpty);
+        return true;
     }
 
-    void WriteOne(byte contentType, ReadOnlySpan<byte> data)
+    bool WriteOne(byte contentType, ReadOnlySpan<byte> data)
     {
+        if (WriteError != null)
+            return false;
         _out ??= new byte[HeaderSize + MaxPlaintext + 1 + TagSize];
         Span<byte> record;
         if (_write == null || contentType == ChangeCipherSpec)
@@ -335,16 +371,27 @@ internal sealed class TlsRecordLayer : IDisposable
         }
         FirstRecord = false;
         _inner.Write(record);
+        // A NetworkStream doesn't throw when a send fails or times out (.NET's
+        // does): the record's sequence number is used, so it must not pass as sent.
+        if (_inner is NetworkStream network && network.LastWriteError != SocketError.Success)
+        {
+            WriteError = network.LastWriteError == SocketError.TimedOut
+                ? "a record couldn't be sent in time (WriteTimeout)"
+                : "the connection broke while a record was sent";
+            return false;
+        }
+        return true;
     }
 
-    /// <summary>Sends an alert: close_notify is a warning, everything else fatal.</summary>
-    internal void SendAlert(byte description)
+    /// <summary>Sends an alert: close_notify is a warning, everything else fatal. False if it couldn't be sent.</summary>
+    internal bool SendAlert(byte description)
     {
         Span<byte> alert = stackalloc byte[2];
         alert[0] = description == TlsAlert.CloseNotify || description == TlsAlert.UserCanceled ? (byte)1 : (byte)2;
         alert[1] = description;
-        Write(Alert, alert);
+        bool sent = Write(Alert, alert);
         _inner.Flush();
+        return sent;
     }
 
     internal void Flush() => _inner.Flush();

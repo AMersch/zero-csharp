@@ -12,6 +12,7 @@ namespace Internal.Runtime.CompilerHelpers
     {
         private const int GCStaticRegionSection = 201;
         private const int ThreadStaticRegionSection = 202;
+        private const int ModuleInitializerListSection = 213;
 
         // The low bits of a static base's address, as the compiler emits it.
         private const nint Uninitialized = 1;
@@ -35,6 +36,8 @@ namespace Internal.Runtime.CompilerHelpers
             delegate*<void> atMainReturn = Environment.s_atMainReturn;
             if (atMainReturn != null)
                 atMainReturn();
+            if (AllocationReport.Enabled)
+                AllocationReport.Write();
             return s_exitCode;
         }
 
@@ -79,6 +82,8 @@ namespace Internal.Runtime.CompilerHelpers
                 if (*module != null)
                     InitializeModule(*module);
             }
+            if (ExceptionTrace.Supported)
+                ExceptionTrace.Prepare();
 #endif
         }
 
@@ -88,7 +93,29 @@ namespace Internal.Runtime.CompilerHelpers
         // win/library.c) calls this when the library loads, to set up static
         // fields as a program's entry point does.
         [RuntimeExport("ZeroInitializeLibrary")]
-        private static void InitializeLibrary() => InitializeCommandLineArgs(0, null);
+        private static void InitializeLibrary()
+        {
+            s_library = true;
+            InitializeCommandLineArgs(0, null);
+        }
+
+        // Set in a native library: its FailFast trace holds offsets into the
+        // library, which the program's link map can't name, so it doesn't go
+        // to ZERO_TRACE_FILE (Environment.WriteTrace).
+        internal static bool s_library;
+
+        // And this when it unloads (on Windows, not when the process ends):
+        // the thread-local keys it made are deleted (ThreadKeys), and the
+        // fault handler a Catch.Run set is taken away (Faults), so the
+        // process doesn't call into the freed library on its next fault.
+        [RuntimeExport("ZeroShutdownLibrary")]
+        private static void ShutdownLibrary()
+        {
+            ThreadKeys.Delete();
+            delegate*<void> release = Faults.s_release;
+            if (release != null)
+                release();
+        }
 #endif
 
         // What the compiler calls instead on Windows, where .NET's arguments
@@ -188,6 +215,13 @@ namespace Internal.Runtime.CompilerHelpers
                     ThreadStatics.s_region = (MethodTable**)section->Start;
                     ThreadStatics.s_count = (int)((section->End - section->Start) / sizeof(nint));
                 }
+#if !C64 && !NO_MODULE_INITIALIZERS
+                if (section->Id == ModuleInitializerListSection)
+                {
+                    s_initializers = section->Start;
+                    s_initializersEnd = section->End;
+                }
+#endif
                 if (section->Id == GCStaticRegionSection)
                 {
                     InitializeStatics(section->Start, section->End);
@@ -199,6 +233,31 @@ namespace Internal.Runtime.CompilerHelpers
                 }
             }
         }
+
+        // The [ModuleInitializer] methods, in the order the compiler worked
+        // out (a module's after those of the modules it uses): its entry point
+        // calls RunModuleInitializers after InitializeCommandLineArgs, before
+        // Main. A program without any has an empty list, and the loop doesn't
+        // run. Not in the builds of zerocore for the C64, the Commander X16 and
+        // the microcontrollers (C64 or NO_MODULE_INITIALIZERS; the SDK's X16 and
+        // microcontroller targets share the C64's): the loop and its call
+        // through a function pointer cost every program, used or not, about 400
+        // bytes on the 6502 and 270 bytes of flash on a Cortex-M; without the
+        // method, the compiler calls nothing.
+#if !C64 && !NO_MODULE_INITIALIZERS
+        private static byte* s_initializers;
+        private static byte* s_initializersEnd;
+
+        private static void RunModuleInitializers()
+        {
+            bool relative = MethodTable.SupportsRelativePointers;
+            for (byte* entry = s_initializers; entry < s_initializersEnd; entry += relative ? sizeof(int) : sizeof(nint))
+            {
+                delegate*<void> initializer = relative ? (delegate*<void>)ReadRelative(entry) : *(delegate*<void>*)entry;
+                initializer();
+            }
+        }
+#endif
 
         // The GC static region, kept for StaticsReferInto. A bflat program is
         // one module, so it has one.
@@ -295,14 +354,57 @@ namespace Internal.Runtime.CompilerHelpers
         }
     }
 
-    // What compiled code calls where .NET would throw.
-    internal static class ThrowHelpers
+    // The exceptions the runtime's own checks throw, and the library's.
+    internal enum RuntimeFailure
     {
-        private static void ThrowNullReferenceException() => Environment.FailFast("NullReferenceException");
-        private static void ThrowIndexOutOfRangeException() => Environment.FailFast("IndexOutOfRangeException");
-        private static void ThrowOverflowException() => Environment.FailFast("OverflowException");
-        private static void ThrowDivideByZeroException() => Environment.FailFast("DivideByZeroException");
-        private static void ThrowArrayTypeMismatchException() => Environment.FailFast("ArrayTypeMismatchException");
+        NullReference,
+        IndexOutOfRange,
+        Overflow,
+        DivideByZero,
+        ArrayTypeMismatch,
+        InvalidCast,
+        ArgumentOutOfRange,
+        ArgumentNull,
+        Argument,
+    }
+
+    // What compiled code calls where .NET throws: an index past an array's
+    // end, a null check, `checked` arithmetic, an integer division by zero.
+    internal static unsafe class ThrowHelpers
+    {
+        private static void ThrowNullReferenceException()
+            => Fail(RuntimeFailure.NullReference, "NullReferenceException");
+        private static void ThrowIndexOutOfRangeException()
+            => Fail(RuntimeFailure.IndexOutOfRange, "IndexOutOfRangeException");
+        internal static void ThrowOverflowException()
+            => Fail(RuntimeFailure.Overflow, "OverflowException");
+        private static void ThrowDivideByZeroException()
+            => Fail(RuntimeFailure.DivideByZero, "DivideByZeroException");
+        private static void ThrowArrayTypeMismatchException()
+            => Fail(RuntimeFailure.ArrayTypeMismatch, "ArrayTypeMismatchException");
+
+        // Throws the exception .NET throws for the failure, so a Catch.Run
+        // around gets it; with none, the program ends with line. line is
+        // also the exception's message ("IndexOutOfRangeException", "Span:
+        // slice out of range"), not .NET's wording: a small machine has no
+        // room for .NET's messages in every program that can catch.
+        //
+        // The exception is made by the first Catch.Run's pointer
+        // (Runtime/Catch.cs), not here: ILC's scanner doesn't look into the
+        // helpers compiled code calls, so a type made only in them would be
+        // one it never saw made, and the build stops. Without a Catch.Run
+        // nothing could catch the throw, so nothing is made, and a program
+        // that never throws has none of the code for throwing.
+        [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+        internal static void Fail(RuntimeFailure failure, string line)
+        {
+            delegate*<RuntimeFailure, string, void> thrower = CatchFrames.s_fail;
+            if (thrower != null)
+                thrower(failure, line);
+            Environment.FailFast(line);
+            while (true) { } // so the compiler knows Fail never returns, as FailFast
+        }
+
         private static void ThrowInvalidProgramException() => Environment.FailFast("InvalidProgramException");
         // No ThrowInvalidProgramExceptionWithArgument, on purpose: for a method
         // whose IL it can't compile, ILC would compile a call of it in its place,
@@ -310,7 +412,9 @@ namespace Internal.Runtime.CompilerHelpers
         // build stops, and the SDK explains ILC's message (ZERO015).
         private static void ThrowPlatformNotSupportedException() => Environment.FailFast("PlatformNotSupportedException");
         private static void ThrowArgumentException() => Environment.FailFast("ArgumentException");
-        private static void ThrowArgumentOutOfRangeException() => Environment.FailFast("ArgumentOutOfRangeException");
+        // .NET's message: a Catch.Run sees it as the exception's Message.
+        private static void ThrowArgumentOutOfRangeException()
+            => Fail(RuntimeFailure.ArgumentOutOfRange, "Specified argument was out of the range of valid values.");
         private static void ThrowDataMisalignedException() => Environment.FailFast("DataMisalignedException");
     }
 }
@@ -356,49 +460,218 @@ namespace System.Runtime.CompilerServices
         // ran the constructor and cleared it first: the code it interrupted
         // then called address 0. Or a handler coming while the constructor
         // ran saw it cleared and used the statics half set. So the address
-        // is taken in one exchange, and the constructor runs with this
-        // core's interrupts held off (arm/runtime.c, riscv/runtime.c): it is
-        // over before any handler looks. Nested constructors nest the hold.
+        // is taken in one exchange, and, once the program has a C# handler,
+        // the constructor runs with this core's interrupts held off
+        // (zero_cctor_begin, arm/bare-metal.c): it is over before any
+        // handler looks. Nested constructors nest the hold. Before the
+        // first handler there is nothing to hold off, so a program without
+        // handlers runs constructors as any one-thread target does.
+        //
+        // The RP2350 has a second core (lib/Multicore.cs), which holding
+        // interrupts off doesn't stop. While a constructor runs, the address
+        // holds which core runs it (1 + its number, never a code address):
+        // the other core waits until it's over, instead of going on to
+        // statics still unset; the same core goes on, as .NET lets a
+        // constructor use its own type's statics. Each core notes the
+        // constructor it waits for: two cores each in a constructor needing
+        // the other's would wait forever, so, as in .NET, a core goes on
+        // when the other waits for one it runs, and sees those statics as
+        // they are so far.
+        //
+        // The allocator setting is one for the whole chip (bare-metal.c's
+        // pthread keys), core 0's: a constructor on core 1 runs without
+        // clearing and restoring it under core 0. (Core 1 may not allocate.)
+        //
+        // A program's first Fiber.Spawn switches to RunOrWaitWithFibers
+        // (FiberExecution.Install), which tells fibers apart: a program
+        // without fibers doesn't carry it (about 1 KB on the Uno R4).
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
-        private static extern uint zero_irq_save();
+        private static extern uint zero_cctor_begin();
 
         [System.Runtime.InteropServices.DllImport("*"), System.Runtime.InteropServices.SuppressGCTransition]
-        private static extern void zero_irq_restore(uint saved);
+        private static extern void zero_cctor_end(uint saved);
+
+        // The constructor each core waits for (its context), or 0.
+        private struct Awaited { public nint Core0, Core1; }
+        private static Awaited s_awaits;
+
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
-            uint saved = zero_irq_save();
-            nint constructor = Interlocked.Exchange(ref context->cctorMethodAddress, 0);
-            if (constructor != 0)
-                ObjectAllocator.RunStaticConstructor(constructor);
-            zero_irq_restore(saved);
+            FiberExecution.Hooks fibers = FiberExecution.s_hooks;
+            if (fibers != null)
+            {
+                fibers.RunConstructor(context);
+                return;
+            }
+            uint saved = zero_cctor_begin();
+            int core = Platform.zero_core_number();
+            nint mine = 1 + core;
+            ref nint awaits = ref Unsafe.Add(ref s_awaits.Core0, core);
+            while (true)
+            {
+                nint seen = Volatile.Read(ref context->cctorMethodAddress);
+                if (seen == 0 || seen == mine)
+                    break;   // run, or running on this core
+                if (seen <= 2)
+                {
+                    // Running on the other core: wait, unless it waits for
+                    // a constructor this core runs. The exchange orders the
+                    // note before the read of the other's.
+                    Interlocked.Exchange(ref awaits, (nint)context);
+                    nint theirs = Volatile.Read(ref Unsafe.Add(ref s_awaits.Core0, 1 - core));
+                    if (theirs != 0 && Volatile.Read(ref ((StaticClassConstructionContext*)theirs)->cctorMethodAddress) == mine)
+                        break;
+                    continue;
+                }
+                if (Interlocked.CompareExchange(ref context->cctorMethodAddress, mine, seen) == seen)
+                {
+                    ObjectAllocator.RunStaticConstructor(seen, keepSetting: core != 0);
+                    Volatile.Write(ref context->cctorMethodAddress, 0);
+                    break;
+                }
+            }
+            Volatile.Write(ref awaits, 0);
+            zero_cctor_end(saved);
+        }
+
+
+        // With fibers: once C# handlers are installed, a constructor runs
+        // with its core's interrupts held off, as without. The mask belongs
+        // to each fiber (Fiber's switches keep it: FiberExecution.
+        // HoldInterrupts), so a constructor that yields or sleeps holds them
+        // off only while its own fiber runs, and each call puts back the
+        // mask it found. Each core's slots tell its code outside the fibers,
+        // and an interrupt handler, apart from the fibers.
+        private struct CoreState
+        {
+            public nint WaitingFor;
+            public nint InterruptWait;
+        }
+
+        private static CoreState s_core0, s_core1;
+
+        // FiberExecution.Hooks.RunConstructor: virtual, so that this code is
+        // only in a program that both runs static constructors and has fibers.
+        internal static void RunOrWaitWithFibers(StaticClassConstructionContext* context)
+        {
+            bool inInterrupt = FiberExecution.InInterrupt();
+            nint* fiber = FiberExecution.Current(inInterrupt);
+            uint saved = zero_cctor_begin();
+            bool secondCore = Platform.zero_core_number() != 0;
+            ref CoreState core = ref (secondCore ? ref s_core1 : ref s_core0);
+            ref nint wait = ref (inInterrupt ? ref core.InterruptWait : ref core.WaitingFor);
+            Initialize(context, fiber, fiber != null ? fiber : (nint*)Unsafe.AsPointer(ref wait), secondCore);
+            zero_cctor_end(saved);
         }
 #elif WASM
-        // One thread (WebAssembly, DOS, the C64): the constructor runs now.
-        // It's marked as run first, so that its own uses of the type's
-        // statics go on, as in .NET, instead of starting it again.
+        // One thread (WebAssembly, DOS, the C64): without fibers, the
+        // constructor runs now. It's marked as run first, so that its own
+        // uses of the type's statics go on, as in .NET, instead of starting
+        // it again. A program's first Fiber.Spawn switches to
+        // RunOrWaitWithFibers (FiberExecution.Install), which lets a fiber
+        // wait for a constructor another fiber is running: a program without
+        // fibers doesn't carry it (1.1 to 1.6 KB on a C64).
+        private static nint s_threadWait;
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void RunOrWait(StaticClassConstructionContext* context)
         {
+            FiberExecution.Hooks fibers = FiberExecution.s_hooks;
+            if (fibers != null)
+            {
+                fibers.RunConstructor(context);
+                return;
+            }
             nint constructor = context->cctorMethodAddress;
             context->cctorMethodAddress = 0;
             ObjectAllocator.RunStaticConstructor(constructor);
         }
+
+
+        // Initialize's work for one thread, without its lock or thread
+        // owners, which a 6502 pays for in code: the constructor's runner
+        // goes on its stack's list; another fiber waits, yielding, until
+        // it's over; the same fiber (recursion), one in a cycle of
+        // constructors, or one that the code outside the fibers runs while
+        // it runs the constructor goes on with the statics as they are so
+        // far. Code outside the fibers can't wait for a fiber's: it would
+        // never go on, so the program stops instead of hanging.
+        // FiberExecution.Hooks.RunConstructor: virtual, so that this code is
+        // only in a program that both runs static constructors and has fibers.
+        internal static void RunOrWaitWithFibers(StaticClassConstructionContext* context)
+        {
+            nint* fiber = FiberExecution.Current(false);
+            nint* outside = (nint*)Unsafe.AsPointer(ref s_threadWait);
+            nint* me = fiber != null ? fiber : outside;
+            nint constructor;
+            while ((constructor = context->cctorMethodAddress) != 0)
+            {
+                Running* entry = Find(context);
+                if (entry == null)
+                {
+                    Running running;
+                    running.Context = context;
+                    running.Owner = me;
+                    running.Next = s_running;
+                    s_running = &running;
+                    ObjectAllocator.RunStaticConstructor(constructor);
+                    if (s_running == &running)
+                    {
+                        s_running = running.Next;
+                    }
+                    else
+                    {
+                        Running* previous = s_running;
+                        while (previous->Next != &running)
+                            previous = previous->Next;
+                        previous->Next = running.Next;
+                    }
+                    context->cctorMethodAddress = 0;
+                    return;
+                }
+                // The same thread's code goes on, as in .NET: recursion, and
+                // fibers that the code outside them, running the constructor,
+                // runs (Fiber.Run, Task.Wait).
+                if (entry->Owner == me || entry->Owner == outside || WaitsFor(entry->Owner, me))
+                    return;
+                if (me == outside)
+                    Environment.FailFast("Static constructor: the initializer is suspended on this thread.");
+                *me = (nint)context;
+                FiberExecution.Wait();
+                *me = 0;
+            }
+        }
 #else
-        // Constructors running now, each with the thread running it (its
-        // ObjectAllocator record), under a spin lock. The lock is held only
-        // to look at or change the list, never while a constructor runs.
+        // Threads: the first thread or fiber to get here runs the
+        // constructor; the others wait until it has finished (a thread
+        // yielding the processor, a fiber yielding to the other fibers).
+        // Only recursion by the same owner, or a cycle in the constructor
+        // dependency graph, gets the in-progress statics, as in .NET.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void RunOrWait(StaticClassConstructionContext* context)
+        {
+            nint* fiber = FiberExecution.Current(false);
+            Initialize(context, fiber, fiber != null ? fiber : ObjectAllocator.ThreadWaitSlot());
+        }
+#endif
+
+        // The running list points to entries on the constructors' stacks.
+        // Its lock isn't held while invoking a constructor or waiting.
         private struct Running
         {
             public StaticClassConstructionContext* Context;
-            public void* Owner;
+            public nint* Owner;
+            public nint Thread;
+            public bool Fiber;
             public Running* Next;
         }
 
-        private static int s_lock;
         private static Running* s_running;
-        private static Running* s_spare;   // finished entries, for reuse
+
+#if !WASM || INTERRUPTS
+        private static int s_lock;
 
         private static void Lock()
         {
@@ -409,6 +682,10 @@ namespace System.Runtime.CompilerServices
         }
 
         private static void Unlock() => Volatile.Write(ref s_lock, 0);
+#else
+        private static void Lock() { }
+        private static void Unlock() { }
+#endif
 
         private static Running* Find(StaticClassConstructionContext* context)
         {
@@ -420,13 +697,13 @@ namespace System.Runtime.CompilerServices
             return null;
         }
 
-        // Whether owner is waiting, directly or through other threads, for a
+        // Whether owner is waiting, directly or through other owners, for a
         // constructor that me is running: waiting for it would never end.
-        private static bool WaitsFor(void* owner, void* me)
+        private static bool WaitsFor(nint* owner, nint* me)
         {
-            for (int step = 0; step < 64 && owner != null; step++)
+            for (int step = 0; step < 64; step++)
             {
-                StaticClassConstructionContext* awaited = (StaticClassConstructionContext*)ObjectAllocator.WaitingFor(owner);
+                StaticClassConstructionContext* awaited = (StaticClassConstructionContext*)*owner;
                 Running* entry = awaited == null ? null : Find(awaited);
                 if (entry == null)
                     return false;
@@ -437,77 +714,102 @@ namespace System.Runtime.CompilerServices
             return false;
         }
 
-        // The first thread to get here runs the constructor; the others wait
-        // until it has finished, yielding the processor meanwhile. As in .NET, a thread goes on without waiting
-        // when the constructor is its own (it touched its type's statics
-        // while the constructor runs) or when waiting would close a cycle (two
-        // threads, each in a constructor that needs the other's): it then
-        // sees the type's statics as they are so far.
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static void RunOrWait(StaticClassConstructionContext* context)
+
+
+#if !WASM || INTERRUPTS
+        private static void Initialize(StaticClassConstructionContext* context, nint* fiber, nint* me, bool keepSetting = false)
         {
-            void* me = ObjectAllocator.CurrentThreadRecord();
-            while (true)
+            nint thread = FiberExecution.ThreadOwner();
+            Lock();
+            nint constructor = context->cctorMethodAddress;
+            if (constructor == 0)
             {
-                Lock();
-                nint constructor = context->cctorMethodAddress;
-                if (constructor == 0)
-                {
-                    ObjectAllocator.SetWaitingFor(me, null);
-                    Unlock();
-                    return;
-                }
-                Running* entry = Find(context);
-                if (entry == null)
-                {
-                    entry = s_spare;
-                    if (entry != null)
-                        s_spare = entry->Next;
-                    else
-                        entry = (Running*)Platform.calloc(1, (nuint)sizeof(Running));
-                    if (entry == null)
-                    {
-                        Unlock();
-                        Environment.FailFast("Static constructor: out of memory");
-                    }
-                    entry->Context = context;
-                    entry->Owner = me;
-                    entry->Next = s_running;
-                    s_running = entry;
-                    ObjectAllocator.SetWaitingFor(me, null);
-                    Unlock();
-
-                    ObjectAllocator.RunStaticConstructor(constructor);
-
-                    Lock();
-                    Volatile.Write(ref context->cctorMethodAddress, 0);
-                    if (s_running == entry)
-                    {
-                        s_running = entry->Next;
-                    }
-                    else
-                    {
-                        Running* previous = s_running;
-                        while (previous->Next != entry)
-                            previous = previous->Next;
-                        previous->Next = entry->Next;
-                    }
-                    entry->Next = s_spare;
-                    s_spare = entry;
-                    Unlock();
-                    return;
-                }
-                if (entry->Owner == me || WaitsFor(entry->Owner, me))
-                {
-                    ObjectAllocator.SetWaitingFor(me, null);
-                    Unlock();
-                    return;
-                }
-                ObjectAllocator.SetWaitingFor(me, context);
                 Unlock();
-                while (Volatile.Read(ref context->cctorMethodAddress) != 0)
-                    Platform.sched_yield(); // the other thread is still running it
+                return;
             }
+#if WASM && INTERRUPTS
+            // Started before the first Fiber.Spawn, by RunOrWait's own code,
+            // which keeps 1 + its core's number there while it runs: as
+            // there, the same core goes on, the other waits.
+            if (constructor <= 2)
+            {
+                Unlock();
+                if (constructor != 1 + Platform.zero_core_number())
+                {
+                    while (Volatile.Read(ref context->cctorMethodAddress) != 0)
+                    {
+                    }
+                }
+                return;
+            }
+#endif
+
+            Running* entry = Find(context);
+            if (entry == null)
+            {
+                Running running;
+                running.Context = context;
+                running.Owner = me;
+                running.Thread = thread;
+                running.Fiber = fiber != null;
+                running.Next = s_running;
+                s_running = &running;
+                Unlock();
+
+                ObjectAllocator.RunStaticConstructor(constructor, keepSetting);
+
+                Lock();
+                if (s_running == &running)
+                    s_running = running.Next;
+                else
+                {
+                    Running* previous = s_running;
+                    while (previous->Next != &running)
+                        previous = previous->Next;
+                    previous->Next = running.Next;
+                }
+                Volatile.Write(ref context->cctorMethodAddress, 0);
+                Unlock();
+                return;
+            }
+
+            // .NET's same-thread rule: the thread's own code goes on with the
+            // statics as they are so far. That covers the fibers and handlers
+            // of the thread (or core) whose code outside the fibers runs the
+            // constructor: it runs them itself (Fiber.Run, Task.Wait).
+            if (entry->Owner == me || (entry->Thread == thread && !entry->Fiber))
+            {
+                Unlock();
+                return;
+            }
+            // A constructor suspended in a fiber can't go on until this
+            // thread's code outside the fibers (or a handler) returns to the
+            // scheduler: waiting would never end.
+            if (entry->Thread == thread && fiber == null)
+            {
+                Unlock();
+                Environment.FailFast("Static constructor: the initializer is suspended on this thread.");
+            }
+            if (WaitsFor(entry->Owner, me))
+            {
+                Unlock();
+                return;
+            }
+
+            *me = (nint)context;
+            Unlock();
+            while (Volatile.Read(ref context->cctorMethodAddress) != 0)
+            {
+                if (fiber != null)
+                    FiberExecution.Wait();
+#if !WASM
+                else
+                    Platform.sched_yield();
+#endif
+            }
+            Lock();
+            *me = 0;
+            Unlock();
         }
 #endif
     }

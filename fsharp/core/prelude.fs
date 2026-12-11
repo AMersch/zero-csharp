@@ -31,6 +31,12 @@ namespace Microsoft.FSharp.Core
     type int = int32
     type uint = uint32
 
+    // Here, before the first struct or enum, rather than in core.fs: fsc
+    // reads the members a struct inherits from zerocore's ValueType, one of
+    // which (__GetFieldHelper) has a byref parameter.
+    type byref<'T> = (# "!0&" #)
+    type byref<'T, 'Kind> = (# "!0&" #)
+
     type ``[]``<'T> = (# "!0[]" #)
 
     type ``[,]``<'T> = (# "!0[0 ...,0 ...]" #)

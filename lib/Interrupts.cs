@@ -21,6 +21,12 @@
 // C# handler comes in the middle of another.
 //
 // A line enabled without a handler stops the program when it is raised.
+//
+// Once a program has a handler (here, or Board.StartTicks), each static
+// constructor runs with interrupts held off, so that no handler finds one
+// half done (zerocore/Runtime/Startup.cs). Keep static setup short, and
+// never wait in it for something a handler does (a flag it sets,
+// UsbSerial.IsConnected): it would wait forever. Wait in Main.
 
 using System;
 using System.Runtime.CompilerServices;

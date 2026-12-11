@@ -2,14 +2,20 @@ PASS operators (8 checks)
 PASS shortcuts (13 checks)
 PASS struct operators (6 checks)
 PASS Sum, Min and Max in vectors (7 checks)
-PASS AsParallel (7 checks)
-PASS query syntax (1 checks)
+PASS AsParallel (11 checks)
+PASS List<T> (12 checks)
+PASS .NET collections (19 checks)
+PASS query syntax (2 checks)
 PASS tuples (3 checks)
 PASS keeping results (1 checks)
 customer 7: total 420, count 2
 customer 3: total 250, count 2
 customer 5: total 75, count 1
 PASS grouping (3 checks)
+PASS aggregates (13 checks)
+PASS distinct and lookups (11 checks)
+PASS ordering (14 checks)
+PASS joins (7 checks)
 PASS allocation (4 checks)
 
 All checks passed.

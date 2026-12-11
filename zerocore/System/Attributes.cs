@@ -58,15 +58,25 @@ namespace System.Reflection
 
 namespace System.Diagnostics
 {
+    // As .NET's: more than one on a method (Contract.Assert is both DEBUG and
+    // CONTRACTS_FULL), and the call stays if any of them is defined.
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method, AllowMultiple = true)]
     public sealed class ConditionalAttribute : Attribute
     {
-        public ConditionalAttribute(string conditionString) { }
+        public ConditionalAttribute(string conditionString) => ConditionString = conditionString;
+        public string ConditionString { get; }
     }
 }
 
 namespace System.Diagnostics.CodeAnalysis
 {
     public sealed class DoesNotReturnAttribute : Attribute { }
+
+    // On a property, field or parameter that isn't nullable: null may still be
+    // passed in or set (a setter that turns null into a default), as .NET's
+    // XmlNode.Value overrides are marked.
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter | AttributeTargets.Property)]
+    public sealed class AllowNullAttribute : Attribute { }
 
     // On a bool parameter: the method doesn't return when the argument has
     // this value, so the compiler's null analysis trusts what it asserts.
@@ -241,6 +251,36 @@ namespace System.Runtime.CompilerServices
         public InlineArrayAttribute(int length) { }
     }
 
+    // A field that the methods named may fill after construction (a static:
+    // outside the static constructor) without ObjectAllocator.Lasting() or
+    // the owner's home allocator, because what they store can't outlive the
+    // scope it was made in: why says why. scripts/static-stores checks every
+    // other store, and that each method named still stores to the field.
+    [AttributeUsage(AttributeTargets.Field)]
+    internal sealed class ScopeSafeAttribute : Attribute
+    {
+        public ScopeSafeAttribute(string why, params string[] methods) { }
+    }
+
+    // A method that must not allocate (malloc, new, box), or wait for a lock,
+    // through anything it calls: one an interrupt or a signal can run in the
+    // middle of malloc or of a lock's holder. scripts/no-alloc checks it.
+    [AttributeUsage(AttributeTargets.Method | AttributeTargets.Constructor)]
+    internal sealed class NoAllocAttribute : Attribute { }
+
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class NoLockAttribute : Attribute { }
+
+    // A method that allocates only the first time (per program, thread or
+    // type) and keeps what it made: scripts/no-alloc reports what reaches it
+    // as allocating "on its first use", not on every call. A static
+    // constructor counts as one without the mark. The check takes the mark
+    // on trust, like a line of allowed.txt: nothing it calls counts as per
+    // call but a delegate or virtual call. Say next to each mark where it
+    // keeps what it made, and keep the marks few.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class AllocatesOnceAttribute : Attribute { }
+
     public sealed class FixedBufferAttribute : Attribute
     {
         public FixedBufferAttribute(Type elementType, int length) { }
@@ -274,10 +314,30 @@ namespace System.Runtime.CompilerServices
     public class CallConvStdcall { }
 
     public class CallConvSuppressGCTransition { }
+
+    // Marks a member that hands out a collection's own storage, which the
+    // collection moves (and may free) when it grows: scripts/exclusivity
+    // reports code that keeps such a view while running code of the caller's.
+    // Matched by name, as lib/ has its own for the .NET target.
+    [AttributeUsage(AttributeTargets.Method)]
+    internal sealed class StorageViewAttribute : Attribute { }
 }
 
 namespace System.Runtime.InteropServices
 {
+    // A parameter's default value and whether it may be left out, as compilers
+    // write them for optional parameters (F# [<Optional; DefaultParameterValue>],
+    // and the members a type provider generates).
+    [AttributeUsage(AttributeTargets.Parameter)]
+    public sealed class DefaultParameterValueAttribute : Attribute
+    {
+        public DefaultParameterValueAttribute(object? value) => Value = value;
+        public object? Value { get; }
+    }
+
+    [AttributeUsage(AttributeTargets.Parameter, Inherited = false)]
+    public sealed class OptionalAttribute : Attribute { }
+
     public enum LayoutKind
     {
         Sequential = 0,
@@ -335,6 +395,18 @@ namespace System.Runtime.InteropServices
         public FieldOffsetAttribute(int offset) { }
     }
 
+    public enum ExtendedLayoutKind
+    {
+        CStruct = 0,
+        CUnion = 1,
+    }
+
+    [AttributeUsage(AttributeTargets.Struct, Inherited = false)]
+    public sealed class ExtendedLayoutAttribute : Attribute
+    {
+        public ExtendedLayoutAttribute(ExtendedLayoutKind layoutKind) { }
+    }
+
     public sealed class DllImportAttribute : Attribute
     {
         public DllImportAttribute(string dllName) { }
@@ -353,6 +425,16 @@ namespace System.Runtime.InteropServices
     }
 
     public sealed class SuppressGCTransitionAttribute : Attribute { }
+
+    // On WebAssembly, makes a [DllImport] an import of the module: the DLL's
+    // name becomes the import's module name and the entry point its name, to
+    // be filled in by whatever instantiates it (a page's JavaScript). Other
+    // targets ignore it, as .NET does.
+    [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+    public sealed class WasmImportLinkageAttribute : Attribute
+    {
+        public WasmImportLinkageAttribute() { }
+    }
 
     public enum StringMarshalling
     {

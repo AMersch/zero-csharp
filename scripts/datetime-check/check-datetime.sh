@@ -22,7 +22,9 @@ for f in TimeSpan DateTime DateTimeKind DateTimeOffset DateOnly DateTimeFormat T
          Globalization/DateTimeFormatInfo Globalization/TextCasing Globalization/CharUnicodeInfo Globalization/UnicodeData; do
     perl -pe 'print "using System;\nusing System.Globalization;\nusing System.Runtime.InteropServices;\n" if $. == 1;
               s/^namespace System(\.Globalization)?$/namespace ZeroTest/;
-              s/DllImport\("\*"\)/DllImport("libc")/' \
+              s/DllImport\("\*"\)/DllImport("libc")/;
+              s/string\.Allocate\(/new string((char)0, /;
+              s/&result\.FirstChar/result/' \
         "$root/zerocore/System/$f.cs" > "$work/$(basename "$f").cs"
 done
 cat > "$work/check.csproj" <<'EOT'
@@ -40,7 +42,7 @@ cat > "$work/check.csproj" <<'EOT'
 EOT
 dotnet build -c Release -v q "$work/check.csproj" -o "$work/out" > "$work/build.log" || { cat "$work/build.log"; exit 1; }
 status=0
-for zone in ${ZONES:-UTC America/New_York Europe/Istanbul Asia/Kathmandu Australia/Lord_Howe Europe/Dublin}; do
+for zone in ${ZONES:-UTC America/New_York Europe/Istanbul Asia/Kathmandu Australia/Lord_Howe Europe/Dublin Asia/Manila America/Havana Pacific/Kiritimati}; do
     echo "== TZ=$zone"
     TZ=$zone "$work/out/check" "${1:-100000}" "${2:-12345}" || status=1
 done

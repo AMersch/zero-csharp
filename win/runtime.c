@@ -72,10 +72,55 @@ i64 write(int fd, const void *buffer, u64 count)
 #define KEYS_POLL keys_poll
 #include "console-keys.h"
 
+// A typed line from the console, as UTF-8. ReadFile would give it in the
+// console's input code page (OEM: 437, 850...), where lib/In reads UTF-8,
+// so "café" came out as "caf\uFFFD"; ReadConsoleW gives UTF-16, as .NET
+// reads it, and that is converted here. What doesn't fit the caller's
+// buffer waits for the next read; a high surrogate at the end of a batch
+// waits for its other half. A line that starts with Ctrl+Z is the end, as
+// ReadFile and .NET have it.
+static char console_text[3 * 1024];
+static u32 console_text_at, console_text_end;
+static wchar console_high; // a surrogate's first half, held over
+
+static i64 read_console(Handle file, char *bytes, u32 chunk)
+{
+    while (console_text_at == console_text_end) {
+        wchar wide[1025];
+        u32 held = console_high != 0, got = 0;
+        if (held)
+            wide[0] = console_high;
+        console_high = 0;
+        if (!ReadConsoleW(file, wide + held, 1024 - held, &got, 0))
+            return -1;
+        if (got == 0)
+            return 0;
+        if (wide[held] == 0x1A) // Ctrl+Z
+            return 0;
+        got += held;
+        if (wide[got - 1] >= 0xD800 && wide[got - 1] <= 0xDBFF)
+            console_high = wide[--got];
+        u32 kept = 0;
+        for (u32 i = 0; i < got; i++)
+            if (wide[i] != '\r')
+                wide[kept++] = wide[i];
+        console_text_at = 0;
+        console_text_end = kept ? (u32)WideCharToMultiByte(CP_UTF8, 0, wide, (int)kept, console_text, sizeof console_text, 0, 0) : 0;
+    }
+    u32 n = console_text_end - console_text_at;
+    if (n > chunk)
+        n = chunk;
+    for (u32 i = 0; i < n; i++)
+        bytes[i] = console_text[console_text_at + i];
+    console_text_at += n;
+    return n;
+}
+
 // A console hands over typed lines ending in "\r\n", so carriage returns from
-// a console are dropped. In raw mode (Console.ReadKey) it hands over keys, as
-// console-keys.h has them. A file or a pipe is passed through as it is: its
-// bytes may not be text (lib/In's Read), and In's ReadLine handles "\r\n".
+// a console are dropped (read_console above). In raw mode (Console.ReadKey)
+// it hands over keys, as console-keys.h has them. A file or a pipe is passed
+// through as it is: its bytes may not be text (lib/In's Read), and In's
+// ReadLine handles "\r\n".
 i64 read(int fd, void *buffer, u64 count)
 {
     if (handle_kind(fd))
@@ -88,22 +133,12 @@ i64 read(int fd, void *buffer, u64 count)
     if (fd == 0 && keys_raw)
         return keys_read(buffer, chunk);
     u32 mode;
-    int console = GetConsoleMode(file, &mode);
-    for (;;) {
-        u32 got = 0;
-        if (!ReadFile(file, bytes, chunk, &got, 0))
-            return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
-        if (got == 0)
-            return 0;
-        if (!console)
-            return got;
-        u32 kept = 0;
-        for (u32 i = 0; i < got; i++)
-            if (bytes[i] != '\r')
-                bytes[kept++] = bytes[i];
-        if (kept > 0)
-            return kept;
-    }
+    if (GetConsoleMode(file, &mode))
+        return read_console(file, bytes, chunk);
+    u32 got = 0;
+    if (!ReadFile(file, bytes, chunk, &got, 0))
+        return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
+    return got;
 }
 
 // ---- threads, as pthreads ---------------------------------------------------
@@ -113,23 +148,86 @@ i64 read(int fd, void *buffer, u64 count)
 
 typedef struct { void *(*start)(void *); void *argument; } ThreadStart;
 
+// The keys with a destructor (zerocore's thread statics, lib's Scratch
+// arena, getenv's buffer below): a TLS slot has none, so run_thread calls
+// them when the thread's start function returns, as pthreads does. Only
+// threads made by pthread_create, and not the main thread at exit: as on
+// Linux. A destructor is published after its slot, so a thread that ends
+// meanwhile sees either both or neither.
+enum { MaxKeyDestructors = 16, DestructorPasses = 4 }; // PTHREAD_DESTRUCTOR_ITERATIONS
+static struct { u32 index; void (*destructor)(void *); } key_destructors[MaxKeyDestructors];
+static int key_destructor_count;
+
+static void run_key_destructors(void)
+{
+    int count = __atomic_load_n(&key_destructor_count, __ATOMIC_ACQUIRE);
+    // A destructor may set a key again: look again, a few times, as pthreads does.
+    for (int pass = 0; pass < DestructorPasses; pass++) {
+        int called = 0;
+        for (int i = 0; i < count; i++) {
+            void (*destructor)(void *) = __atomic_load_n(&key_destructors[i].destructor, __ATOMIC_ACQUIRE);
+            if (!destructor)
+                continue;
+            u32 index = key_destructors[i].index;
+            void *value = TlsGetValue(index);
+            if (value) {
+                TlsSetValue(index, 0);
+                destructor(value);
+                called = 1;
+            }
+        }
+        if (!called)
+            break;
+    }
+}
+
 static u32 run_thread(void *parameter)
 {
     ThreadStart start = *(ThreadStart *)parameter;
     HeapFree(GetProcessHeap(), 0, parameter);
     start.start(start.argument);
+    run_key_destructors();
     return 0;
 }
 
-int pthread_create(Handle *thread, void *attributes, void *(*start)(void *), void *argument)
+// pthread_attr_t as lib/Threads.cs's NativeThread uses it: the stack size
+// only, which CreateThread reserves (0: the program's default).
+typedef struct { u64 stack_size; } ThreadAttributes;
+
+int pthread_attr_init(ThreadAttributes *attributes)
+{
+    attributes->stack_size = 0;
+    return 0;
+}
+
+int pthread_attr_setstacksize(ThreadAttributes *attributes, u64 size)
+{
+    attributes->stack_size = size;
+    return 0;
+}
+
+int pthread_attr_getstacksize(ThreadAttributes *attributes, u64 *size)
+{
+    *size = attributes->stack_size;
+    return 0;
+}
+
+int pthread_attr_destroy(ThreadAttributes *attributes)
 {
     (void)attributes;
+    return 0;
+}
+
+int pthread_create(Handle *thread, ThreadAttributes *attributes, void *(*start)(void *), void *argument)
+{
+    u64 stack_size = attributes ? attributes->stack_size : 0;
     ThreadStart *parameter = HeapAlloc(GetProcessHeap(), 0, sizeof(ThreadStart));
     if (!parameter)
         return 11; // EAGAIN
     parameter->start = start;
     parameter->argument = argument;
-    *thread = CreateThread(0, 0, run_thread, parameter, 0, 0);
+    // STACK_SIZE_PARAM_IS_A_RESERVATION: reserved, committed as it grows.
+    *thread = CreateThread(0, stack_size, run_thread, parameter, stack_size ? 0x10000 : 0, 0);
     if (!*thread) {
         HeapFree(GetProcessHeap(), 0, parameter);
         return 11;
@@ -155,13 +253,29 @@ int pthread_join(Handle thread, void **result)
 
 int pthread_key_create(u64 *key, void (*destructor)(void *))
 {
-    (void)destructor;
+    // A slot for the destructor, claimed without ever counting past the
+    // table: a thread ending meanwhile reads only slots below the count.
+    int slot = 0;
+    if (destructor) {
+        slot = __atomic_load_n(&key_destructor_count, __ATOMIC_ACQUIRE);
+        do {
+            if (slot >= MaxKeyDestructors)
+                return 11; // EAGAIN
+        } while (!__atomic_compare_exchange_n(&key_destructor_count, &slot, slot + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE));
+    }
     u32 index = TlsAlloc();
     if (index == 0xFFFFFFFF)
-        return 11;
+        return 11; // a claimed slot stays without a destructor: skipped
     *key = index;
+    if (destructor) {
+        key_destructors[slot].index = index;
+        __atomic_store_n(&key_destructors[slot].destructor, destructor, __ATOMIC_RELEASE);
+    }
     return 0;
 }
+
+// For a native library that unloads (ZeroShutdownLibrary).
+int pthread_key_delete(u64 key) { return TlsFree((u32)key) ? 0 : 22; }
 
 void *pthread_getspecific(u64 key) { return TlsGetValue((u32)key); }
 
@@ -201,7 +315,8 @@ int __wrap_remove(const char *path)
 // rename, getcwd and chdir are linked with /wrap:, like fopen; the others
 // aren't in the Universal CRT.
 
-// Which system this is: zerocore/native/win-x64.S says (4, or 5 on UEFI).
+// Which system this is: zerocore/native/win-x64.S and win-arm64.S say (4, or
+// 5 on UEFI).
 
 int *__errno_location(void) { return _errno(); }
 
@@ -411,17 +526,69 @@ int __wrap_chdir(const char *path)
 // Universal CRT before this file, so a getenv here would clash with its; the
 // link passes /wrap:getenv instead, which sends calls to getenv here.
 // (Environment.Exit uses the Universal CRT's exit, which flushes its files.)
+//
+// The value is in a buffer of the calling thread's own, valid until that
+// thread's next getenv (Environment copies it at once): one buffer for every
+// thread let a second thread's call rewrite the value while the first was
+// still reading it. The buffer grows to the longest value asked for and is
+// freed when the thread ends (pthread_key_create's destructor above).
+typedef struct { u64 size; char text[]; } EnvBuffer;
+static u32 env_key;
+static int env_key_state; // 0: no key yet, 1: being made, 2: made, 3: none to be had
+
+static void free_env_buffer(void *buffer) { HeapFree(GetProcessHeap(), 0, buffer); }
+
+static char *env_buffer(u64 size)
+{
+    int state = __atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE);
+    if (state != 2) {
+        int expected = 0;
+        if (__atomic_compare_exchange_n(&env_key_state, &expected, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            u64 key = 0;
+            int made = pthread_key_create(&key, free_env_buffer) == 0;
+            if (made)
+                env_key = (u32)key;
+            __atomic_store_n(&env_key_state, made ? 2 : 3, __ATOMIC_RELEASE);
+        }
+        while ((state = __atomic_load_n(&env_key_state, __ATOMIC_ACQUIRE)) == 1)
+            Sleep(0);
+        if (state != 2)
+            return 0;
+    }
+    EnvBuffer *buffer = TlsGetValue(env_key);
+    if (buffer && buffer->size >= size)
+        return buffer->text;
+    if (buffer)
+        HeapFree(GetProcessHeap(), 0, buffer);
+    buffer = HeapAlloc(GetProcessHeap(), 0, sizeof(EnvBuffer) + size);
+    if (buffer)
+        buffer->size = size;
+    TlsSetValue(env_key, buffer);
+    return buffer ? buffer->text : 0;
+}
+
 char *__wrap_getenv(const char *name)
 {
-    enum { MaxValue = 32767 }; // the longest a variable can be, in UTF-16
-    static wchar wide_name[256], wide_value[MaxValue];
-    static char value[MaxValue * 3 + 1];
-    if (!MultiByteToWideChar(65001, 0, name, -1, wide_name, 256))
+    wchar wide_name[256];
+    if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, wide_name, 256))
         return 0;
-    u32 length = GetEnvironmentVariableW(wide_name, wide_value, MaxValue);
-    if (length == 0 || length >= MaxValue)
-        return 0;
-    return WideCharToMultiByte(65001, 0, wide_value, -1, value, sizeof value, 0, 0) ? value : 0;
+    for (;;) {
+        u32 needed = GetEnvironmentVariableW(wide_name, 0, 0); // in UTF-16 units, with the NUL
+        if (needed == 0)
+            return 0;
+        // The UTF-16 value, then its UTF-8 (at most 3 bytes a unit) after it.
+        char *text = env_buffer((u64)needed * 2 + (u64)needed * 3);
+        if (!text)
+            return 0;
+        wchar *wide = (wchar *)text;
+        u32 length = GetEnvironmentVariableW(wide_name, wide, needed);
+        if (length == 0)
+            return 0; // removed meanwhile, or empty
+        if (length >= needed)
+            continue; // longer meanwhile: size it again
+        char *value = text + (u64)needed * 2;
+        return WideCharToMultiByte(CP_UTF8, 0, wide, -1, value, (int)needed * 3, 0, 0) ? value : 0;
+    }
 }
 
 // Linux's clock numbers, as lib/Clock.cs passes them: 0 is the wall clock
@@ -579,7 +746,7 @@ void *mmap(void *address, u64 length, int protection, int flags, int file, i64 o
 // A null handler (SIG_DFL) stops the calls.
 typedef void (*FaultHandler)(int signal, void *information, void *context);
 static FaultHandler fault_handler;
-static int fault_filter_added;
+static void *fault_filter_added;
 
 typedef struct ExceptionRecord {
     u32 code, flags;
@@ -590,14 +757,100 @@ typedef struct ExceptionRecord {
 } ExceptionRecord; // EXCEPTION_RECORD
 typedef struct { ExceptionRecord *record; void *context; } ExceptionPointers;
 
+// Whether this thread is inside ZeroBacktrace. The system's unwinder can read
+// a bad address on a frame it misreads and catch that fault itself;
+// fault_filter runs first, so it leaves that thread's faults alone.
+// Otherwise each such fault would be a FailFast that prints a trace, walks
+// the stack again, faults again, and never ends.
+// A thread-local slot says so; without one (TlsAlloc failed) a slot of
+// backtrace_threads does, one per walking thread (the allocation report,
+// and on x64 the leak report, walk on every allocation, on any thread), 0
+// in a free slot.
+static u32 backtrace_key;
+static int backtrace_key_state; // 0: new, 1: creating, 2: ready, 3: unavailable
+#define BACKTRACE_SLOTS 64
+static volatile u32 backtrace_threads[BACKTRACE_SLOTS];
+IMPORT u32 GetCurrentThreadId(void);
+IMPORT u32 GetCurrentProcessId(void);
+
+// TlsGetValue sets the last error, which the faulting code may still read.
+static int in_backtrace(void)
+{
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2) {
+        u32 error = GetLastError();
+        int inside = TlsGetValue(backtrace_key) != 0;
+        SetLastError(error);
+        return inside;
+    }
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < BACKTRACE_SLOTS; i++)
+        if (backtrace_threads[i] == thread)
+            return 1;
+    return 0;
+}
+
+// The threads inside a fault filter (fault_filter, or zerocore's through
+// ZeroAddFaultFilter), one per slot, 0 in a free one: zerocore's
+// CatchFrames.Fail asks (ZeroInFaultHandler) and makes no exception there,
+// where its HeapAlloc could be in the middle of the one the fault stopped.
+// No thread-local slot: TlsGetValue is fine here, but making one isn't.
+// A filter entered inside another on the same thread (a fault in a filter)
+// finds its thread there and takes no second slot. With every slot taken
+// the thread is counted in unmarked_handlers instead, and while that isn't
+// 0 every thread counts as inside a filter: a failed check anywhere ends
+// the program rather than the unmarked thread making its exception.
+#define HANDLER_SLOTS 64
+#define HANDLER_ALREADY_MARKED -1
+#define HANDLER_UNMARKED -2
+static volatile u32 handler_threads[HANDLER_SLOTS];
+static volatile int unmarked_handlers;
+
+// The slot taken, for leave_handler.
+static int enter_handler(void)
+{
+    u32 thread = GetCurrentThreadId();
+    // Only this thread writes its own id in or out.
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__atomic_load_n(&handler_threads[i], __ATOMIC_ACQUIRE) == thread)
+            return HANDLER_ALREADY_MARKED;
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__sync_bool_compare_and_swap(&handler_threads[i], 0, thread))
+            return i;
+    __atomic_add_fetch(&unmarked_handlers, 1, __ATOMIC_SEQ_CST);
+    return HANDLER_UNMARKED;
+}
+
+static void leave_handler(int slot)
+{
+    if (slot == HANDLER_UNMARKED)
+        __atomic_sub_fetch(&unmarked_handlers, 1, __ATOMIC_SEQ_CST);
+    else if (slot >= 0)
+        __atomic_store_n(&handler_threads[slot], 0, __ATOMIC_RELEASE);
+}
+
+int ZeroInFaultHandler(void)
+{
+    if (__atomic_load_n(&unmarked_handlers, __ATOMIC_ACQUIRE) != 0)
+        return 1;
+    u32 thread = GetCurrentThreadId();
+    for (int i = 0; i < HANDLER_SLOTS; i++)
+        if (__atomic_load_n(&handler_threads[i], __ATOMIC_ACQUIRE) == thread)
+            return 1;
+    return 0;
+}
+
 static int fault_filter(void *pointers)
 {
     ExceptionRecord *record = ((ExceptionPointers *)pointers)->record;
     FaultHandler handler = fault_handler;
+    if (in_backtrace())
+        return 0; // EXCEPTION_CONTINUE_SEARCH
     if (handler && record->code == 0xC0000005u && record->count >= 2)
     {
         u64 information[4] = { 0, 0, record->information[1], 0 };
+        int slot = enter_handler();
         handler(11, information, 0);
+        leave_handler(slot);
     }
     return 0; // EXCEPTION_CONTINUE_SEARCH
 }
@@ -611,11 +864,102 @@ int sigaction(int signal, const void *action, void *previous)
         return 0;
     fault_handler = action ? *(FaultHandler *)action : 0;
     if (fault_handler && !fault_filter_added)
-    {
-        fault_filter_added = 1;
-        AddVectoredExceptionHandler(1, fault_filter);
+        fault_filter_added = AddVectoredExceptionHandler(1, fault_filter);
+    return 0;
+}
+
+// zerocore/Runtime/SignalChain.cs, which lib/ArenaGuard.cs doesn't call
+// here (fault_filter passes each fault on by itself). raise is the UCRT's.
+int pthread_sigmask(int how, const void *set, void *previous)
+{
+    (void)how; (void)set; (void)previous;
+    return -1;
+}
+
+// When a DLL unloads (win/library.c): the filter above, if it was added,
+// would otherwise stay in the process's list, and the next access violation
+// anywhere in the process would call into the freed DLL.
+void zero_remove_fault_filters(void)
+{
+    void *filter = fault_filter_added;
+    fault_filter_added = 0;
+    fault_handler = 0;
+    if (filter)
+        RemoveVectoredExceptionHandler(filter);
+}
+
+// For zerocore's Runtime/Faults.cs, which makes a fault in compiled C# code
+// (a null dereference, an integer division by zero) a throw: the bounds of
+// that code, and a vectored exception handler, first in line, with its
+// removal. The compiler puts the code in ".managedcode$I", the linker sorts
+// sections by the part after "$", and bflat merges .managedcode into .text,
+// so these two functions land just before and just after it. Their bodies
+// differ, so /opt:icf doesn't fold them into one.
+__attribute__((section(".managedcode$A"), used)) static int managed_code_first(void) { return 1; }
+__attribute__((section(".managedcode$Z"), used)) static int managed_code_last(void) { return 2; }
+
+void ZeroManagedCode(void **start, void **end)
+{
+    *start = (void *)managed_code_first;
+    *end = (void *)managed_code_last;
+}
+
+static int (*zerocore_filter)(void *pointers);
+
+static int zerocore_filter_call(void *pointers)
+{
+    int slot = enter_handler();
+    int result = zerocore_filter(pointers);
+    leave_handler(slot);
+    return result;
+}
+
+void *ZeroAddFaultFilter(int (*filter)(void *pointers))
+{
+    zerocore_filter = filter;
+    return AddVectoredExceptionHandler(1, zerocore_filter_call);
+}
+
+void ZeroRemoveFaultFilter(void *filter)
+{
+    RemoveVectoredExceptionHandler(filter);
+}
+
+// Whether the function at pc has an exception handler of its own
+// (__try/__except, a C++ catch): Faults.cs's handler runs before any, and
+// leaves a fault in such a function to it. From the function's unwind data:
+// none at all means a leaf function, which has no handler. On x64,
+// UNWIND_INFO's first byte holds the flags above its 3-bit version
+// (UNW_FLAG_EHANDLER 1, UNW_FLAG_UHANDLER 2), and UNW_FLAG_CHAININFO (4)
+// means the function's primary entry follows the unwind codes. On arm64 an
+// entry's low 2 bits are 0 when it points to .xdata, whose header has the X
+// bit (20) when exception data follows; packed unwind data has none.
+IMPORT void *RtlLookupFunctionEntry(u64 pc, u64 *image_base, void *history);
+
+int ZeroHasExceptionHandler(u64 pc)
+{
+    u64 image_base;
+    u32 *entry = RtlLookupFunctionEntry(pc, &image_base, 0);
+    if (!entry)
+        return 0;
+#if defined(__x86_64__)
+    for (int chained = 0; chained < 8; chained++) {
+        unsigned char *info = (unsigned char *)(image_base + entry[2]);
+        unsigned flags = info[0] >> 3u;
+        if (flags & 3)
+            return 1;
+        if (!(flags & 4))
+            return 0;
+        // The chained RUNTIME_FUNCTION, after an even number of 2-byte codes.
+        entry = (u32 *)(info + 4 + ((info[2] + 1) & ~1) * 2);
     }
     return 0;
+#else
+    u32 data = entry[1];
+    if (data & 3)
+        return 0;
+    return (*(u32 *)(image_base + data) >> 20) & 1;
+#endif
 }
 
 int usleep(u32 microseconds)
@@ -1226,8 +1570,18 @@ IMPORT i64 _get_osfhandle(int fd);
 
 #define HANDLE_FD_BASE 0x40000000
 #define HANDLE_FDS 1024
-static struct { Handle handle; int kind; int full; } handle_fds[HANDLE_FDS];
+// users: polls looking at the entry now; closing: closed while they were,
+// so the handle is closed (and the entry free to reuse) when the last ends.
+static struct { Handle handle; int kind; int full; int users; int closing; } handle_fds[HANDLE_FDS];
 static int handle_lock;
+
+static void lock_handles(void)
+{
+    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
+        Sleep(0);
+}
+
+static void unlock_handles(void) { __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE); }
 
 static int handle_kind(int fd)
 {
@@ -1241,27 +1595,43 @@ static Handle handle_of(int fd) { return handle_fds[fd - HANDLE_FD_BASE].handle;
 // The handle's new fd, or -1 (EMFILE) if the table is full.
 static int add_handle_fd(Handle handle, int kind)
 {
-    while (__atomic_exchange_n(&handle_lock, 1, __ATOMIC_ACQUIRE))
-        Sleep(0);
+    lock_handles();
     int fd = -1;
     for (int i = 0; i < HANDLE_FDS; i++)
-        if (handle_fds[i].kind == HANDLE_FREE) {
+        if (handle_fds[i].kind == HANDLE_FREE && !handle_fds[i].closing) {
             handle_fds[i].handle = handle;
             handle_fds[i].full = 0;
             __atomic_store_n(&handle_fds[i].kind, kind, __ATOMIC_RELEASE);
             fd = HANDLE_FD_BASE + i;
             break;
         }
-    __atomic_store_n(&handle_lock, 0, __ATOMIC_RELEASE);
+    unlock_handles();
     if (fd < 0)
         *_errno() = 24; // EMFILE
     return fd;
 }
 
+// Closing an fd a poll in another thread is looking at: the poll sees it
+// closed (POLLNVAL), and the handle stays open until that poll ends, so it
+// never waits on a handle that was closed, or given to something else. A
+// second close of the same fd is EBADF, not a close of whatever has the
+// handle now.
 static int handle_close(int fd)
 {
-    CloseHandle(handle_of(fd));
-    __atomic_store_n(&handle_fds[fd - HANDLE_FD_BASE].kind, HANDLE_FREE, __ATOMIC_RELEASE);
+    int i = fd - HANDLE_FD_BASE;
+    lock_handles();
+    if (handle_fds[i].kind == HANDLE_FREE) {
+        unlock_handles();
+        *_errno() = 9; // EBADF
+        return -1;
+    }
+    Handle handle = handle_fds[i].handle;
+    __atomic_store_n(&handle_fds[i].kind, HANDLE_FREE, __ATOMIC_RELEASE);
+    int in_use = handle_fds[i].users != 0;
+    handle_fds[i].closing = in_use;
+    unlock_handles();
+    if (!in_use)
+        CloseHandle(handle);
     return 0;
 }
 
@@ -1328,57 +1698,83 @@ static short handle_revents(int fd, short events)
     return 0;
 }
 
+// Which entries are the table's and which are sockets is decided once, at
+// the start: an fd closed meanwhile is POLLNVAL from then on, as on Linux,
+// never taken for a socket. The table's entries are held (users) until the
+// poll ends, so their handles stay open.
 static int poll_handles(LinuxPoll *in, unsigned long long count, int timeout)
 {
     u64 start = GetTickCount64();
     u32 nap = 1;
-    LinuxPoll *sockets = 0;
-    unsigned long long socket_count = 0;
-    for (unsigned long long i = 0; i < count; i++)
-        if (!handle_kind(in[i].fd))
-            socket_count++;
-    if (socket_count) {
-        sockets = HeapAlloc(GetProcessHeap(), 0, socket_count * sizeof(LinuxPoll));
-        if (!sockets) {
-            *_errno() = 12; // ENOMEM
-            return -1;
-        }
+    // The sockets' entries for poll_sockets, then a byte per entry: the table's?
+    LinuxPoll *sockets = HeapAlloc(GetProcessHeap(), 0, count * (sizeof(LinuxPoll) + 1));
+    if (!sockets) {
+        *_errno() = 12; // ENOMEM
+        return -1;
     }
+    unsigned char *table = (unsigned char *)(sockets + count);
+    unsigned long long socket_count = 0;
+    lock_handles();
+    for (unsigned long long i = 0; i < count; i++) {
+        table[i] = handle_kind(in[i].fd) != HANDLE_FREE;
+        if (table[i])
+            handle_fds[in[i].fd - HANDLE_FD_BASE].users++;
+        else
+            socket_count++;
+    }
+    unlock_handles();
+    int ready;
     for (;;) {
-        int ready = 0;
+        ready = 0;
         unsigned long long k = 0;
         for (unsigned long long i = 0; i < count; i++) {
-            if (handle_kind(in[i].fd)) {
-                in[i].revents = handle_revents(in[i].fd, in[i].events);
-                if (in[i].revents)
-                    ready++;
-            } else {
+            if (!table[i]) {
                 sockets[k++] = in[i];
+                continue;
             }
+            in[i].revents = handle_kind(in[i].fd) == HANDLE_FREE
+                ? 0x20 // POLLNVAL: closed meanwhile
+                : handle_revents(in[i].fd, in[i].events);
+            if (in[i].revents)
+                ready++;
         }
         if (socket_count) {
             int found = poll_sockets(sockets, socket_count, 0);
             k = 0;
             for (unsigned long long i = 0; i < count; i++)
-                if (!handle_kind(in[i].fd))
+                if (!table[i])
                     in[i].revents = found < 0 ? 1 : sockets[k++].revents;
             ready += found < 0 ? (int)socket_count : found;
         }
         u64 waited = GetTickCount64() - start;
-        if (ready || timeout == 0 || (timeout > 0 && waited >= (u64)timeout)) {
-            if (sockets)
-                HeapFree(GetProcessHeap(), 0, sockets);
-            return ready;
-        }
+        if (ready || timeout == 0 || (timeout > 0 && waited >= (u64)timeout))
+            break;
         u32 left = timeout < 0 ? 0xFFFFFFFF : (u32)((u64)timeout - waited);
-        if (count == 1 && handle_kind(in[0].fd) == HANDLE_PROCESS) {
-            WaitForSingleObject(handle_of(in[0].fd), left); // nothing else to watch: wait for it
+        if (count == 1 && table[0] && handle_kind(in[0].fd) == HANDLE_PROCESS) {
+            // Nothing else to watch: wait for it. The handle is held open
+            // (users) even if another thread closes the fd meanwhile; the
+            // wait goes in slices of 100 ms, after each of which the loop
+            // looks again and reports such a close (POLLNVAL).
+            WaitForSingleObject(handle_of(in[0].fd), left < 100 ? left : 100);
             continue;
         }
         Sleep(nap < left ? nap : left);
         if (nap < 10)
             nap++;
     }
+    lock_handles();
+    for (unsigned long long i = 0; i < count; i++) {
+        if (!table[i])
+            continue;
+        int e = in[i].fd - HANDLE_FD_BASE;
+        if (--handle_fds[e].users == 0 && handle_fds[e].closing) {
+            CloseHandle(handle_fds[e].handle);
+            handle_fds[e].closing = 0;
+        }
+    }
+    unlock_handles();
+    HeapFree(GetProcessHeap(), 0, sockets);
+    return ready;
 }
 
 // pipe2: a real anonymous pipe, both ends kept to this program (not
@@ -1479,9 +1875,10 @@ typedef struct { Handle process, thread; u32 processId, threadId; } ProcessInfor
 // program's). flags: 1 detached, without a console (DETACHED_PROCESS),
 // 2 no console window (CREATE_NO_WINDOW).
 // Returns the process id, and in *exitFd the process as one of the table's
-// fds; -1 and errno if it couldn't start.
+// fds; -1, errno and in *windowsError CreateProcessW's error (GetLastError,
+// which .NET's Win32Exception carries) if it couldn't start.
 int ZeroSpawn(const char *commandLine, const char *environment, const char *directory,
-              const int *stdio, int flags, int *exitFd)
+              const int *stdio, int flags, int *exitFd, int *windowsError)
 {
     int result = -1;
     wchar *line = to_utf16(commandLine, -1);
@@ -1530,9 +1927,11 @@ int ZeroSpawn(const char *commandLine, const char *environment, const char *dire
                  | ((flags & 1) ? 0x8 : 0)                 // DETACHED_PROCESS
                  | ((flags & 2) && !(flags & 1) ? 0x08000000 : 0); // CREATE_NO_WINDOW
     ProcessInformation process;
-    int started = line && (!directory || folder) && (!environment || block)
-        && CreateProcessW(0, line, 0, 0, count > 0, creation, block, folder, &info, &process);
-    u32 error = started ? 0 : line ? GetLastError() : 87;
+    // ERROR_INVALID_PARAMETER when a string wasn't UTF-8 (or there was no
+    // memory for its UTF-16) and CreateProcessW never ran.
+    int ready = line && (!directory || folder) && (!environment || block);
+    int started = ready && CreateProcessW(0, line, 0, 0, count > 0, creation, block, folder, &info, &process);
+    u32 error = started ? 0 : ready ? GetLastError() : 87;
     if (attributes) {
         DeleteProcThreadAttributeList(attributes);
         HeapFree(GetProcessHeap(), 0, attributes);
@@ -1560,6 +1959,7 @@ int ZeroSpawn(const char *commandLine, const char *environment, const char *dire
         case 193: case 216: e = 8; break;           // not a program: ENOEXEC
         default: e = 22; break;                     // EINVAL
         }
+        *windowsError = (int)error;
         *_errno() = e;
     }
     if (line)
@@ -1653,3 +2053,174 @@ i64 syscall(i64 number, i64 a, i64 b, i64 c) { (void)number; (void)a; (void)b; (
 int dup2(int fd, int to) { (void)fd; (void)to; return no_such_call(); }
 int access(const char *path, int mode) { (void)path; (void)mode; return no_such_call(); }
 int getrlimit(int resource, i64 *limits) { (void)resource; (void)limits; return no_such_call(); }
+
+// ---- the trace Environment.FailFast prints ----------------------------------
+//
+// ZeroBacktrace(frames, max) fills frames with the return addresses of the
+// calls the thread is in, innermost first, and returns how many, without its
+// own. They are found with the unwind tables (.pdata) every function has, so
+// methods without a frame pointer are found too. ZeroImageStart and
+// ZeroImageEnd bound this program (or DLL), so the trace prints offsets into
+// it and leaves out ntdll's and kernel32's frames.
+//
+// On x64 the walk is this file's own, not RtlCaptureStackBackTrace: under
+// Wine that one never came back from some traces (an IndexOutOfRange thrown
+// by a runtime helper, for one). A call that never returns can be a
+// function's last instruction, so its return address is the next function's
+// first byte; the walk looks up the address before it (pc - 1), as debuggers
+// do. It reads only the thread's own stack, and stops when a frame isn't
+// above the one before it.
+
+extern char __ImageBase[];
+
+#if defined(__x86_64__)
+IMPORT void RtlCaptureContext(void *context);
+IMPORT void *RtlLookupFunctionEntry(u64 pc, u64 *image_base, void *history);
+IMPORT void *RtlVirtualUnwind(u32 type, u64 image_base, u64 pc, void *function,
+                              void *context, void **handler_data, u64 *frame, void *pointers);
+
+// CONTEXT on x64: 1232 bytes, 16-byte aligned, Rsp at 0x98 and Rip at 0xF8.
+#define CONTEXT_RSP(c) (*(u64 *)((c) + 0x98))
+#define CONTEXT_RIP(c) (*(u64 *)((c) + 0xF8))
+
+// Inlined, so its first step leaves ZeroBacktrace's frame for its caller's.
+static inline __attribute__((always_inline)) int walk_stack(void **frames, int max)
+{
+    __attribute__((aligned(16))) unsigned char context[1232];
+    // The stack's bounds from the thread information block: gs:[8] its top,
+    // gs:[16] its lowest committed page. Fibers (win-x64.S) switch both, so
+    // on a fiber these are the fiber's stack.
+    u64 low, high;
+    __asm__ volatile("mov %%gs:16, %0" : "=r"(low));
+    __asm__ volatile("mov %%gs:8, %0" : "=r"(high));
+    RtlCaptureContext(context);
+    int count = 0;
+    for (int step = 0; count < max && step < max + 16; step++)
+    {
+        u64 pc = CONTEXT_RIP(context), sp = CONTEXT_RSP(context);
+        if (pc == 0 || sp < low || sp >= high)
+            break;
+        // The first pc is in this function, at RtlCaptureContext's return;
+        // the others are return addresses, so the call is the byte before.
+        u64 call = step == 0 ? pc : pc - 1;
+        u64 image_base = 0;
+        void *function = RtlLookupFunctionEntry(call, &image_base, 0);
+        if (function)
+        {
+            void *handler_data;
+            u64 frame;
+            RtlVirtualUnwind(0, image_base, call, function, context, &handler_data, &frame, 0);
+        }
+        else
+        {
+            // A function without unwind data has no frame: the return
+            // address is on top of the stack.
+            if (high - sp < 8)
+                break;
+            CONTEXT_RIP(context) = *(u64 *)sp;
+            CONTEXT_RSP(context) = sp + 8;
+        }
+        u64 next_pc = CONTEXT_RIP(context), next_sp = CONTEXT_RSP(context);
+        if (next_pc == 0 || next_sp <= sp || next_sp < low || next_sp > high)
+            break;
+        frames[count++] = (void *)next_pc;
+    }
+    return count;
+}
+#else
+IMPORT unsigned short RtlCaptureStackBackTrace(u32 skip, u32 count, void **frames, u32 *hash);
+
+static inline __attribute__((always_inline)) int walk_stack(void **frames, int max)
+{
+    // 1: from the caller on, without this function's own frame.
+    return RtlCaptureStackBackTrace(1, (u32)max, frames, 0);
+}
+#endif
+
+int ZeroBacktrace(void **frames, int max)
+{
+    if (max <= 0)
+        return 0;
+    // A caught throw goes on afterwards: the last error is left as it was.
+    u32 error = GetLastError();
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&backtrace_key_state, &expected, 1, 0,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+    {
+        backtrace_key = TlsAlloc();
+        __atomic_store_n(&backtrace_key_state,
+            backtrace_key == 0xFFFFFFFF ? 3 : 2, __ATOMIC_RELEASE);
+    }
+    while (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 1) { }
+    int keyed = __atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2;
+    // Not again inside a walk (a fault in it that ends in a FailFast).
+    if (keyed ? TlsGetValue(backtrace_key) || !TlsSetValue(backtrace_key, (void *)1)
+              : in_backtrace())
+    {
+        SetLastError(error);
+        return 0;
+    }
+    // Without a thread-local slot, a slot of its own; with every slot taken
+    // (64 threads walking at once) the walk goes on unmarked.
+    int slot = -1;
+    if (!keyed)
+    {
+        u32 thread = GetCurrentThreadId();
+        for (int i = 0; i < BACKTRACE_SLOTS && slot < 0; i++)
+            if (__sync_bool_compare_and_swap(&backtrace_threads[i], 0, thread))
+                slot = i;
+    }
+    int count = 0;
+    // Unlike FailFast, a caught throw must go on even if an unwind table
+    // leads our x64 walker to an unreadable address: an access violation
+    // ends the walk. Anything else (a stack overflow) goes on as it would.
+    // ARM64 uses the system's guarded RtlCaptureStackBackTrace instead.
+#if defined(__x86_64__)
+    __try {
+        count = walk_stack(frames, max);
+    }
+    __except (__exception_code() == 0xC0000005u) { }
+#else
+    count = walk_stack(frames, max);
+#endif
+    if (keyed)
+        TlsSetValue(backtrace_key, 0);
+    else if (slot >= 0)
+        __atomic_store_n(&backtrace_threads[slot], 0, __ATOMIC_RELEASE);
+    SetLastError(error);
+    return count;
+}
+
+// For the leak report (zerocore's LeakReport): the same walk on x64.
+// Windows' unwinder reads the unwind tables, as C# code on x64 keeps no
+// frame pointer in many methods; the report asks for only the frames it
+// needs. On arm64, zerocore/native/win-arm64.S follows the frame records.
+#if defined(__x86_64__)
+int ZeroFrameWalk(void **frames, int max)
+{
+    return ZeroBacktrace(frames, max);
+}
+#endif
+
+void ZeroBacktraceShutdown(void)
+{
+    if (__atomic_load_n(&backtrace_key_state, __ATOMIC_ACQUIRE) == 2)
+        TlsFree(backtrace_key);
+}
+
+void *ZeroImageStart(void)
+{
+    return __ImageBase;
+}
+
+// The PE header's SizeOfImage: e_lfanew at 0x3C, then 4 bytes of signature,
+// 20 of file header and 56 into the optional header.
+void *ZeroImageEnd(void)
+{
+    u32 header = *(u32 *)(__ImageBase + 0x3C);
+    return __ImageBase + *(u32 *)(__ImageBase + header + 4 + 20 + 56);
+}
+
+// The process's number, before each trace line zerocore copies to
+// ZERO_TRACE_FILE (Environment.WriteTrace). The UCRT has only _getpid.
+int getpid(void) { return (int)GetCurrentProcessId(); }

@@ -42,7 +42,7 @@ public static class Program
             for (int x = 100; x < 108; x++)
                 for (int w = 1; w <= 9; w++)
                 {
-                    Bitmap.Fill(x, 62, w, tall == 1 ? 130 : 3, 77);
+                    CX16.Bitmap.Fill(x, 62, w, tall == 1 ? 130 : 3, 77);
                     int row = tall == 1 ? 120 : 63;
                     bool right = Pixel(x - 1, row) == 0 && Pixel(x + w, row) == 0 && Pixel(x - 1, 62) == 0 && Pixel(x + w, 62) == 0;
                     for (int i = 0; i < w; i++)
@@ -50,7 +50,7 @@ public static class Program
                     if (tall == 1)
                         right &= Pixel(x, 191) == 77 && Pixel(x + w - 1, 191) == 77 && Pixel(x, 192) == 0 && Pixel(x, 61) == 0;
                     aligned &= right;
-                    Bitmap.Fill(x - 1, 61, w + 2, 133, 0);
+                    CX16.Bitmap.Fill(x - 1, 61, w + 2, 133, 0);
                 }
         return aligned;
     }
@@ -60,8 +60,8 @@ public static class Program
     // away from the exact line (the video chip's line helper rounds the slope to 9 bits).
     static bool LineIsRight(int x0, int y0, int x1, int y1)
     {
-        Bitmap.Fill(0, 60, 320, 140, 0);
-        Bitmap.Line(x0, y0, x1, y1, 77);
+        CX16.Bitmap.Fill(0, 60, 320, 140, 0);
+        CX16.Bitmap.Line(x0, y0, x1, y1, 77);
         int dx = x1 - x0, dy = y1 - y0;
         int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
         bool ok = Pixel(x0, y0) == 77 && Pixel(x1, y1) == 77;
@@ -110,7 +110,7 @@ public static class Program
         lines &= LineIsRight(160, 130, 161, 132);
         lines &= LineIsRight(60, 100, 319, 190);     // long, to the edge of the picture
         lines &= LineIsRight(0, 61, 319, 198);       // and across all of it
-        Bitmap.Fill(0, 60, 320, 140, 0);
+        CX16.Bitmap.Fill(0, 60, 320, 140, 0);
         return lines;
     }
 
@@ -228,8 +228,8 @@ public static class Program
     // outside and in, and now and then across it. (Every pixel would take minutes.)
     static bool TriangleIsRight(int x0, int y0, int x1, int y1, int x2, int y2)
     {
-        Bitmap.Fill(0, 60, 320, 140, 0);
-        Bitmap.FillTriangle(x0, y0, x1, y1, x2, y2, 77);
+        CX16.Bitmap.Fill(0, 60, 320, 140, 0);
+        CX16.Bitmap.FillTriangle(x0, y0, x1, y1, x2, y2, 77);
         int[] vx = s_vx, vy = s_vy;
         vx[0] = x0; vx[1] = x1; vx[2] = x2;
         vy[0] = y0; vy[1] = y1; vy[2] = y2;
@@ -287,12 +287,12 @@ public static class Program
         int firstThenSecond = 0, secondThenFirst = 0;
         for (int order = 0; order < 2; order++)
         {
-            Bitmap.Fill(0, 60, 320, 140, 0);
+            CX16.Bitmap.Fill(0, 60, 320, 140, 0);
             if (order == 0)
-                Bitmap.FillTriangle(ax, ay, bx, by, cx, cy, 77);
-            Bitmap.FillTriangle(ax, ay, cx, cy, dx, dy, 78);
+                CX16.Bitmap.FillTriangle(ax, ay, bx, by, cx, cy, 77);
+            CX16.Bitmap.FillTriangle(ax, ay, cx, cy, dx, dy, 78);
             if (order == 1)
-                Bitmap.FillTriangle(ax, ay, bx, by, cx, cy, 77);
+                CX16.Bitmap.FillTriangle(ax, ay, bx, by, cx, cy, 77);
             for (int y = ay + 12; y < cy - 12; y++)      // away from the ends, where the band would leave the shape
             {
                 int along = ax + (cx - ax) * (y - ay) / (cy - ay);
@@ -315,15 +315,15 @@ public static class Program
 
     static void Everything(string how)
     {
-        Bitmap.Fill(0, 60, 320, 140, 0);
+        CX16.Bitmap.Fill(0, 60, 320, 140, 0);
         Check("fills of every width at every alignment, tall and short", FillsAreRight(), how);
         Check("lines in every direction have both ends, one pixel a step, and stay within one pixel of the exact line", LinesAreRight(), how);
         Check("filled triangles agree with the rule, pixel by pixel", TrianglesAreRight(), how);
 
         // Two triangles with a side in common leave no gap along it.
-        Bitmap.Fill(0, 60, 320, 140, 0);
-        Bitmap.FillTriangle(60, 80, 200, 70, 250, 180, 77);
-        Bitmap.FillTriangle(60, 80, 250, 180, 80, 170, 78);
+        CX16.Bitmap.Fill(0, 60, 320, 140, 0);
+        CX16.Bitmap.FillTriangle(60, 80, 200, 70, 250, 180, 77);
+        CX16.Bitmap.FillTriangle(60, 80, 250, 180, 80, 170, 78);
         bool seam = true;
         for (int x = 75; x < 240; x++)
         {
@@ -335,17 +335,17 @@ public static class Program
         Check("and neither gap nor overlap where their other corners are in different rows",
             NoSeam(60, 70, 200, 65, 250, 180, 80, 170) && NoSeam(100, 61, 230, 77, 139, 197, 47, 101), how);
 
-        Bitmap.Fill(0, 60, 320, 140, 0);
-        Bitmap.Triangle(100, 80, 200, 80, 150, 160, 9);
+        CX16.Bitmap.Fill(0, 60, 320, 140, 0);
+        CX16.Bitmap.Triangle(100, 80, 200, 80, 150, 160, 9);
         Check("a triangle's outline has its corners and sides", Pixel(100, 80) == 9 && Pixel(200, 80) == 9 && Pixel(150, 160) == 9
             && Pixel(150, 80) == 9 && Pixel(150, 120) == 0, how);
-        Bitmap.Fill(0, 60, 320, 140, 0);
+        CX16.Bitmap.Fill(0, 60, 320, 140, 0);
     }
 
     public static int Main()
     {
-        Check("the bitmap mode is switched to", Bitmap.Enable() && Bitmap.IsEnabled);
-        Bitmap.Clear(0);
+        Check("the bitmap mode is switched to", CX16.Bitmap.Enable() && CX16.Bitmap.IsEnabled);
+        CX16.Bitmap.Clear(0);
         Check("the helpers are used where the chip has them", CX16.UseVeraFx == CX16.HasVeraFx);
         Everything("");
 

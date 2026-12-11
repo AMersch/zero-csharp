@@ -244,6 +244,12 @@ public partial class Socket : IDisposable
     bool _connected;
     Catch.Ticket _ticket;  // for a Catch.Run to close the socket after a throw
     int _receiveTimeout, _sendTimeout; // milliseconds; 0: none
+    bool _bound;
+    // Calls that use the socket's number right now, on any thread, and the
+    // number a Close left for the last of them to close (see Close).
+    int _busy;
+    int _closeLater = -1;
+    internal readonly ObjectHome Home = ObjectHome.Here(); // for what it makes on first use
 
     /// <summary>A socket for the family, type and protocol. Failing throws a SocketException.</summary>
     public Socket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType)
@@ -251,7 +257,7 @@ public partial class Socket : IDisposable
         SocketError error = SocketNative.Create(addressFamily, socketType, protocolType, out _fd);
         if (error != SocketError.Success)
             throw new SocketException((int)error);
-        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle); } // SAFETY: CloseHandle closes a socket's number
+        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
         AddressFamily = addressFamily;
         SocketType = socketType;
         ProtocolType = protocolType == ProtocolType.Unspecified
@@ -268,7 +274,7 @@ public partial class Socket : IDisposable
     {
         _fd = fd;
         _connected = true;
-        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle); } // SAFETY: CloseHandle closes a socket's number
+        unsafe { _ticket = Catch.Opened(_fd, &SocketNative.CloseHandle, &SocketNative.Abandon); } // SAFETY: CloseHandle closes a socket's number, Abandon only lists it
         AddressFamily = family;
         SocketType = type;
         ProtocolType = protocol;
@@ -383,6 +389,7 @@ public partial class Socket : IDisposable
         SocketError error = SocketNative.Bind(Fd, ToIP(localEP));
         if (error != SocketError.Success)
             throw new SocketException((int)error);
+        _bound = true;
     }
 
     /// <summary>Starts taking connections, with room for <paramref name="backlog"/> waiting to be accepted.</summary>
@@ -404,13 +411,15 @@ public partial class Socket : IDisposable
     /// <summary>The next connection, waiting for one, or why there isn't one.</summary>
     public bool TryAccept(out Socket socket, out SocketError error)
     {
-        if (Number < 0)
+        int number = Enter(out Catch.Ticket used);
+        if (number < 0)
         {
             socket = null;
             error = SocketError.OperationAborted;
             return false;
         }
-        error = SocketNative.Accept(_fd, out int fd);
+        error = SocketNative.Accept(number, out int fd);
+        Leave(used);
         socket = error == SocketError.Success ? new Socket(fd, AddressFamily, SocketType, ProtocolType) : null;
         return socket != null;
     }
@@ -438,12 +447,15 @@ public partial class Socket : IDisposable
     /// <summary>Connects to the endpoint, or says why it couldn't: ConnectionRefused, TimedOut, HostUnreachable...</summary>
     public bool TryConnect(EndPoint remoteEP, out SocketError error)
     {
-        if (Number < 0)
+        IPEndPoint endpoint = ToIP(remoteEP);
+        int number = Enter(out Catch.Ticket used);
+        if (number < 0)
         {
             error = SocketError.OperationAborted;
             return false;
         }
-        error = SocketNative.Connect(_fd, ToIP(remoteEP));
+        error = SocketNative.Connect(number, endpoint);
+        Leave(used);
         _connected = error == SocketError.Success;
         return _connected;
     }
@@ -454,6 +466,7 @@ public partial class Socket : IDisposable
         if (!Dns.TryGetHostAddresses(host, out IPAddress[] addresses, out error))
             return false;
         error = SocketError.HostNotFound;
+        bool tried = false;
         foreach (IPAddress address in addresses)
         {
             IPAddress target = address;
@@ -464,10 +477,53 @@ public partial class Socket : IDisposable
                 else
                     continue;
             }
+            if (tried && (error = Renew()) != SocketError.Success)
+                return false;
+            tried = true;
             if (TryConnect(new IPEndPoint(target, port), out error))
                 return true;
         }
         return false;
+    }
+
+    // A socket whose connect failed can't try again: macOS says it's
+    // connected (EISCONN), Linux that it was aborted (ECONNABORTED). So the
+    // next address of a host name gets a new socket, as in .NET, with this
+    // one's options, in the same place in Catch.Run's lists (Reopened). Not
+    // once bound (the new one wouldn't have the address), nor while anything
+    // else uses or is closing this one. Fails if no socket can be made.
+    internal SocketError Renew()
+    {
+        int old = Number;
+        if (old < 0 || _bound || System.Threading.Volatile.Read(ref _busy) != 0 || System.Threading.Volatile.Read(ref _closeLater) >= 0)
+            return SocketError.Success;
+        SocketError error = SocketNative.Create(AddressFamily, SocketType, ProtocolType, out int fd);
+        if (error != SocketError.Success)
+            return error;
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.AfterRenewCreate != null)
+            unsafe { SocketTestHooks.AfterRenewCreate(fd); } // SAFETY: a test's static method
+#endif
+        SocketNative.CopyOptions(old, fd, AddressFamily == AddressFamily.InterNetworkV6, SocketType == SocketType.Stream);
+        if (!Catch.Reopened(_ticket, fd))
+        {
+            // A Catch.Run (on another thread) took the old one to close
+            // meanwhile, so the socket is closed: the new number, maybe the
+            // old one given again, isn't needed.
+            SocketNative.CloseHandle(fd);
+            return SocketError.Success;
+        }
+        // Only if the socket still has the number read above: a Close on
+        // another thread that took it (it reads as closed, _fd -1) closes
+        // that number itself, and the new socket must not bring the socket
+        // back to life.
+        if (System.Threading.Interlocked.CompareExchange(ref _fd, fd, old) != old)
+        {
+            SocketNative.CloseHandle(fd);
+            return SocketError.Success;
+        }
+        SocketNative.CloseHandle(old);
+        return SocketError.Success;
     }
 
     /// <summary>Sends all of the bytes, waiting while the system's buffer is full. Failing throws a SocketException.</summary>
@@ -485,12 +541,14 @@ public partial class Socket : IDisposable
     /// <summary>Sends all of the bytes, or as many as went before a failure, which <paramref name="errorCode"/> says.</summary>
     public int Send(ReadOnlySpan<byte> buffer, SocketFlags socketFlags, out SocketError errorCode)
     {
-        if (Number < 0)
+        int number = Enter(out Catch.Ticket used);
+        if (number < 0)
         {
             errorCode = SocketError.OperationAborted;
             return 0;
         }
-        errorCode = SocketNative.Send(_fd, buffer, socketFlags, null, out int sent, SocketNative.Deadline(_sendTimeout));
+        errorCode = SocketNative.Send(number, buffer, socketFlags, null, out int sent, SocketNative.Deadline(_sendTimeout));
+        Leave(used);
         Failed(errorCode);
         return sent;
     }
@@ -524,12 +582,14 @@ public partial class Socket : IDisposable
     /// <summary>Receive, saying why it failed (ConnectionReset...) instead of ending the program.</summary>
     public int Receive(Span<byte> buffer, SocketFlags socketFlags, out SocketError errorCode)
     {
-        if (Number < 0)
+        int number = Enter(out Catch.Ticket used);
+        if (number < 0)
         {
             errorCode = SocketError.OperationAborted;
             return 0;
         }
-        errorCode = SocketNative.Receive(_fd, buffer, socketFlags, out int received, null, SocketNative.Deadline(_receiveTimeout));
+        errorCode = SocketNative.Receive(number, buffer, socketFlags, out int received, null, SocketNative.Deadline(_receiveTimeout));
+        Leave(used);
         Failed(errorCode);
         return received;
     }
@@ -547,7 +607,10 @@ public partial class Socket : IDisposable
     /// <summary>Sends a datagram to the endpoint (UDP). Failing throws a SocketException.</summary>
     public int SendTo(ReadOnlySpan<byte> buffer, EndPoint remoteEP)
     {
-        SocketError error = SocketNative.Send(Fd, buffer, SocketFlags.None, ToIP(remoteEP), out int sent, SocketNative.Deadline(_sendTimeout));
+        IPEndPoint to = ToIP(remoteEP);
+        int number = EnterOpen(out Catch.Ticket used);
+        SocketError error = SocketNative.Send(number, buffer, SocketFlags.None, to, out int sent, SocketNative.Deadline(_sendTimeout));
+        Leave(used);
         if (error != SocketError.Success)
             throw new SocketException((int)error);
         return sent;
@@ -563,7 +626,9 @@ public partial class Socket : IDisposable
     public int ReceiveFrom(Span<byte> buffer, ref EndPoint remoteEP)
     {
         IPEndPoint from = new IPEndPoint(IPAddress.Any, 0);
-        SocketError error = SocketNative.Receive(Fd, buffer, SocketFlags.None, out int received, from, SocketNative.Deadline(_receiveTimeout));
+        int number = EnterOpen(out Catch.Ticket used);
+        SocketError error = SocketNative.Receive(number, buffer, SocketFlags.None, out int received, from, SocketNative.Deadline(_receiveTimeout));
+        Leave(used);
         if (error != SocketError.Success)
             throw new SocketException((int)error);
         remoteEP = from;
@@ -583,22 +648,80 @@ public partial class Socket : IDisposable
     }
 
     /// <summary>
-    /// Closes the socket. Fibers waiting on it wake, and their calls fail with
-    /// OperationAborted (NetworkStream's Read returns 0): closing a socket from
-    /// another fiber is how to give up on a connection.
+    /// Closes the socket. Calls waiting on it wake, and fail with
+    /// OperationAborted (NetworkStream's Read returns 0), whichever fiber or
+    /// thread they wait on: closing a socket from another fiber or thread is
+    /// how to give up on a connection.
     /// </summary>
+    // The number goes on Fiber.Closing, and every thread waiting on sockets
+    // is woken (SocketNative.WakeAll) to look there. The number stays open
+    // until the last call using it has left (Leave): no other socket can
+    // get it while a wait may still use it.
     public void Close()
     {
         if (Number < 0)
             return;
-        int fd = _fd;
-        _fd = -1;
+        int fd = System.Threading.Interlocked.Exchange(ref _fd, -1);
+        if (fd < 0)
+            return;
+#if ZERO_TEST_HOOKS
+        if (SocketTestHooks.BetweenCloseSteps != null)
+            unsafe { SocketTestHooks.BetweenCloseSteps(); } // SAFETY: a test's static method
+#endif
         _connected = false;
         // Not if a Catch.Run on another thread has just taken it to close.
         bool mine = Catch.Closing(_ticket);
         _ticket = default;
-        if (mine)
-            SocketNative.Close(fd);
+        if (!mine)
+            return;
+        Fiber.Closing.Add(fd);
+        System.Threading.Interlocked.Exchange(ref _closeLater, fd);
+        if (System.Threading.Volatile.Read(ref _busy) == 0)
+        {
+            CloseNow();
+            return;
+        }
+        SocketNative.WakeAll();
+        Fiber.CancelIO(fd); // this thread's waiters wake at once
+    }
+
+    // Before a call that may wait on the socket: its number, or -1 once
+    // it's closed. Each number returned needs a Leave with `used`, which
+    // also tells a Catch.Run that closes the socket meanwhile to leave the
+    // closing to the last Leave (Catch.Using).
+    internal int Enter(out Catch.Ticket used)
+    {
+        System.Threading.Interlocked.Increment(ref _busy);
+        used = _ticket;
+        int fd = Number;
+        if (fd >= 0 && Catch.Using(used))
+            return fd;
+        used = default;
+        Leave(used);
+        return -1;
+    }
+
+    // Enter, for the calls that throw on a closed socket.
+    int EnterOpen(out Catch.Ticket used)
+    {
+        int fd = Enter(out used);
+        return fd >= 0 ? fd : throw new ObjectDisposedException("Socket");
+    }
+
+    // After the call: the last one out closes the socket, if Close or a
+    // Catch.Run asked.
+    internal void Leave(Catch.Ticket used)
+    {
+        Catch.DoneUsing(used);
+        if (System.Threading.Interlocked.Decrement(ref _busy) == 0 && System.Threading.Volatile.Read(ref _closeLater) >= 0)
+            CloseNow();
+    }
+
+    void CloseNow()
+    {
+        int fd = System.Threading.Interlocked.Exchange(ref _closeLater, -1);
+        if (fd >= 0)
+            SocketNative.CloseHandle(fd);
     }
 
     /// <summary>Closes the socket.</summary>
@@ -683,8 +806,30 @@ public partial class NetworkStream : Stream
     /// The first such failure stays. TimedOut (a ReadTimeout or WriteTimeout
     /// ran out), or OperationAborted from a canceled ReadAsync or WriteAsync,
     /// says why the last call returned early; the next call tries again.
+    /// Except for a write cut off part way: the other end couldn't tell
+    /// where the next write's bytes begin, so writing stays failed (Write
+    /// drops its bytes and sets Error again), and reading goes on.
     /// </summary>
     public SocketError Error { get; internal set; }
+
+    // Why a write was cut off part way (Success: none was): later writes
+    // are dropped. .NET's Write throws IOException instead.
+    internal SocketError WriteFailure;
+
+    // Why the last Write dropped some or all of its bytes (Success: it sent
+    // them all). SslStream checks it: a record that didn't go breaks TLS.
+    internal SocketError LastWriteError;
+
+    // Whether a write may go ahead: Usable, and no write was cut off.
+    internal bool Writable()
+    {
+        if (!Usable())
+            return false;
+        if (WriteFailure == SocketError.Success)
+            return true;
+        Error = WriteFailure;
+        return false;
+    }
 
     // Whether the next call may go ahead: not on a broken connection. A
     // timeout or a canceled async call leaves the connection as it was.
@@ -781,15 +926,26 @@ public partial class NetworkStream : Stream
         Write(new ReadOnlySpan<byte>(buffer, offset, count));
     }
 
-    /// <summary>Sends all of the bytes; on a broken connection (Error), drops them.</summary>
+    /// <summary>
+    /// Sends all of the bytes; on a broken connection (Error), drops them.
+    /// After a write cut off part way (by WriteTimeout), later writes drop
+    /// theirs too.
+    /// </summary>
     public override void Write(ReadOnlySpan<byte> buffer)
     {
         EnsureOpen();
-        if (!Usable())
+        if (!Writable())
+        {
+            LastWriteError = Error;
             return;
-        Socket.Send(buffer, SocketFlags.None, out SocketError error);
-        if (error != SocketError.Success)
-            Error = error;
+        }
+        int sent = Socket.Send(buffer, SocketFlags.None, out SocketError error);
+        LastWriteError = error;
+        if (error == SocketError.Success)
+            return;
+        Error = error;
+        if (sent > 0)
+            WriteFailure = error;
     }
 
     /// <summary>Nothing to do: sends aren't buffered here.</summary>
@@ -882,6 +1038,7 @@ public partial class TcpClient : IDisposable
 {
     Socket _socket;
     NetworkStream _stream;
+    readonly ObjectHome _home = ObjectHome.Here(); // for the stream
 
     /// <summary>An unconnected IPv4 client.</summary>
     public TcpClient() : this(AddressFamily.InterNetwork) { }
@@ -952,7 +1109,10 @@ public partial class TcpClient : IDisposable
             throw new ObjectDisposedException("TcpClient");
         if (!_socket.Connected)
             throw new InvalidOperationException("TcpClient: not connected");
-        return _stream ??= new NetworkStream(_socket, true);
+        if (_stream == null)
+            using (_home.Enter())
+                _stream = new NetworkStream(_socket, true);
+        return _stream;
     }
 
     /// <summary>Closes the connection.</summary>
@@ -971,6 +1131,7 @@ public partial class TcpClient : IDisposable
 public partial class UdpClient : IDisposable
 {
     Socket _socket;
+    readonly ObjectHome _home = ObjectHome.Here(); // for the receive buffer
 
     /// <summary>An IPv4 client on a port the system chooses.</summary>
     public UdpClient() : this(AddressFamily.InterNetwork) { }
@@ -1024,7 +1185,7 @@ public partial class UdpClient : IDisposable
     /// </summary>
     public byte[] Receive(ref IPEndPoint remoteEP)
     {
-        byte[] buffer = new byte[65536];
+        byte[] buffer = Datagram; // the client's own, as ReceiveAsync's
         EndPoint from = remoteEP ?? new IPEndPoint(IPAddress.Any, 0);
         int n = _socket.ReceiveFrom(buffer, ref from);
         remoteEP = (IPEndPoint)from;
@@ -1053,6 +1214,166 @@ public partial class UdpClient : IDisposable
     {
         _socket?.Close();
         _socket = null;
+    }
+}
+
+// Where an object came from: the allocator in effect when it was made (the
+// heap, or an arena's object scope). A socket or client makes some objects
+// on first use (its stream, its async operations, a receive buffer), and a
+// certificate its key and names (lib/CryptoX509.cs). The home identifies
+// the allocator, not a mark within an arena: a nested scope on that arena can
+// still free objects made there. (See also CollectionHome.)
+internal readonly struct ObjectHome
+{
+    readonly delegate*<void*, nuint, void*> _allocate;
+    readonly void* _context;
+
+    ObjectHome(delegate*<void*, nuint, void*> allocate, void* context)
+    {
+        _allocate = allocate;
+        _context = context;
+    }
+
+    // Where objects made now on this thread come from.
+    internal static ObjectHome Here()
+    {
+        delegate*<void*, nuint, void*> allocate;
+        void* context;
+        unsafe { System.Runtime.ObjectAllocator.Get(out allocate, out context); } // SAFETY: only reads the setting
+        return new ObjectHome(allocate, context);
+    }
+
+    internal bool IsHeap => _allocate == null;
+
+    // Until Dispose, this thread's objects come from here.
+    internal Scope Enter()
+    {
+        delegate*<void*, nuint, void*> allocate;
+        void* context;
+        unsafe { System.Runtime.ObjectAllocator.Get(out allocate, out context); } // SAFETY: only reads the setting
+        if (allocate == _allocate && context == _context)
+            return default;
+        // SAFETY: the setting this object's owner was made under, which
+        // lives at least as long as the owner (an arena outlives its objects).
+        unsafe { System.Runtime.ObjectAllocator.Set(_allocate, _context); }
+        return new Scope(allocate, context);
+    }
+
+    internal readonly ref struct Scope
+    {
+        readonly delegate*<void*, nuint, void*> _allocate;
+        readonly void* _context;
+        readonly bool _restore;
+
+        internal Scope(delegate*<void*, nuint, void*> allocate, void* context)
+        {
+            _allocate = allocate;
+            _context = context;
+            _restore = true;
+        }
+
+        // Puts back the allocator that was in effect.
+        public void Dispose()
+        {
+            if (_restore)
+                unsafe { System.Runtime.ObjectAllocator.Set(_allocate, _context); } // SAFETY: the setting Enter found
+        }
+    }
+}
+
+// Each thread that waits on sockets has a wake pipe, which it polls along
+// with them (SocketNative.Wait outside a fiber, Fiber.Run's PollIO in one).
+// A Close that other threads' waits may be using writes a byte to every
+// pipe (All), and each woken thread looks whether its sockets are on
+// Fiber.Closing. At most a byte or two sits in a pipe (Pending), so a write
+// never blocks, even to a thread that has stopped waiting. Pipes are made
+// once per thread and kept: a thread that ends leaves its two descriptors.
+static partial class Wakes
+{
+    [DllImport("libc")] static unsafe extern int pipe(int* fds);
+    [DllImport("libc")] static unsafe extern nint read(int fd, void* buffer, nuint count);
+    [DllImport("libc")] static unsafe extern nint write(int fd, void* buffer, nuint count);
+    [DllImport("libc")] static unsafe extern void* calloc(nuint count, nuint size);
+
+    struct Wake
+    {
+        public Wake* Next;
+        public int Read, Write;
+        public int Pending;     // 1 once a byte has been written and not read
+    }
+
+    static nint s_all;      // Wake*, the newest first
+    static int s_lock;
+    [ThreadStatic] static Wake* t_wake;
+    [ThreadStatic] static bool t_none;   // pipe failed here: waits look now and then instead
+
+    // This thread's wake pipe, to poll for input: made on first use; -1 if
+    // it can't be.
+    internal static int Fd()
+    {
+        unsafe
+        {
+            // SAFETY: from calloc, kept for the program's life; the list only
+            // grows, each entry published after it's filled.
+            Wake* wake = t_wake;
+            if (wake != null)
+                return wake->Read;
+            if (t_none)
+                return -1;
+            int* fds = stackalloc int[2];
+            if (pipe(fds) != 0 || (wake = (Wake*)calloc(1, (nuint)sizeof(Wake))) == null)
+            {
+                t_none = true; // (a pipe made before calloc failed stays: rare, and once)
+                return -1;
+            }
+            wake->Read = fds[0];
+            wake->Write = fds[1];
+            while (System.Threading.Interlocked.CompareExchange(ref s_lock, 1, 0) != 0) { }
+            wake->Next = (Wake*)s_all;
+            System.Threading.Volatile.Write(ref s_all, (nint)wake);
+            System.Threading.Volatile.Write(ref s_lock, 0);
+            t_wake = wake;
+            return wake->Read;
+        }
+    }
+
+    // Poll said this thread's pipe has something: take it.
+    internal static void Woken()
+    {
+        unsafe
+        {
+            // SAFETY: this thread's entry; read gets at most 16 bytes, into
+            // this stack, and doesn't wait (poll said there's input).
+            Wake* wake = t_wake;
+            if (wake == null)
+                return;
+            // Read first, then clear Pending: cleared first, a byte written
+            // in between would be read here with Pending left at 1, and no
+            // later All would write again. This way a byte written in
+            // between at worst wakes once more for nothing; and one that All
+            // skipped (Pending still 1) was for a close already on the list,
+            // which the caller looks at after this.
+            byte* buffer = stackalloc byte[16];
+            read(wake->Read, buffer, 16);
+#if ZERO_TEST_HOOKS
+            if (SocketTestHooks.BetweenReadAndClear != null)
+                unsafe { SocketTestHooks.BetweenReadAndClear(); } // SAFETY: a test's static method
+#endif
+            System.Threading.Volatile.Write(ref wake->Pending, 0);
+        }
+    }
+
+    // Wakes every thread's waits.
+    internal static void All()
+    {
+        unsafe
+        {
+            // SAFETY: entries are never freed; a byte from this stack.
+            byte one = 1;
+            for (Wake* wake = (Wake*)System.Threading.Volatile.Read(ref s_all); wake != null; wake = wake->Next)
+                if (System.Threading.Interlocked.CompareExchange(ref wake->Pending, 1, 0) == 0)
+                    write(wake->Write, &one, 1);
+        }
     }
 }
 
@@ -1233,6 +1554,8 @@ static class SocketNative
             // SAFETY: the C calls get memory on this stack (or from calloc), of
             // the sizes they are told, and keep none of it past the call.
             UsePoll();
+            if (Fiber.Closing.Contains(fd))
+                return SocketError.OperationAborted;
             short revents = Fiber.WaitForIO(fd, events, deadline);
             if (revents == Fiber.Cancelled)
                 return SocketError.OperationAborted;
@@ -1240,19 +1563,61 @@ static class SocketNative
                 return SocketError.TimedOut;
             if (revents != 0)
                 return SocketError.Success;
-            long one = 0;
-            *(int*)&one = fd;
-            *((short*)&one + 2) = events;
-            int timeout = -1;
-            if (deadline != 0)
+            // fd, and this thread's wake pipe: Close on another thread
+            // writes to it (WakeAll).
+            long* entries = stackalloc long[2];
+#if ZERO_TEST_HOOKS
+            if (SocketTestHooks.BeforeWakePipe != null)
+                unsafe { SocketTestHooks.BeforeWakePipe(); } // SAFETY: a test's static method
+#endif
+            int wake = Wakes.Fd();
+            int count = wake >= 0 ? 2 : 1;
+            // MillisecondsUntil gives at most 1000 s at a time: poll again
+            // until the deadline itself has passed.
+            while (true)
             {
-                timeout = Fiber.MillisecondsUntil(deadline);
-                if (timeout == 0)
-                    return SocketError.TimedOut;
+                int timeout = -1;
+                if (deadline != 0)
+                {
+                    timeout = Fiber.MillisecondsUntil(deadline);
+                    if (timeout == 0)
+                        return SocketError.TimedOut;
+                }
+                if (wake < 0 && (uint)timeout > Fiber.Closing.LookMilliseconds)
+                    timeout = Fiber.Closing.LookMilliseconds; // no pipe: look now and then
+                // Made before this look: a Close after it writes to the pipe.
+                if (Fiber.Closing.Contains(fd))
+                    return SocketError.OperationAborted;
+                entries[0] = entries[1] = 0;
+                *(int*)entries = fd;
+                *((short*)entries + 2) = events;
+                *(int*)(entries + 1) = wake;
+                *((short*)(entries + 1) + 2) = POLLIN;
+                int ready = poll(entries, (nuint)count, timeout);
+                if (ready < 0 || *((short*)entries + 3) != 0)
+                    return SocketError.Success; // the call finds out
+                if (wake >= 0 && *((short*)(entries + 1) + 3) != 0)
+                    Wakes.Woken();
+                if (Fiber.Closing.Contains(fd))
+                    return SocketError.OperationAborted;
             }
-            return poll(&one, 1, timeout) == 0 ? SocketError.TimedOut : SocketError.Success;
         }
     }
+
+#if ZERO_TEST_HOOKS
+    // Whether fd has something to read now (SocketTestHooks).
+    internal static bool Readable(int fd)
+    {
+        unsafe
+        {
+            // SAFETY: one pollfd (8 bytes) on this stack.
+            long entry = 0;
+            *(int*)&entry = fd;
+            *((short*)&entry + 2) = POLLIN;
+            return poll(&entry, 1, 0) > 0 && *((short*)&entry + 3) != 0;
+        }
+    }
+#endif
 
     // Fiber.Run polls through Fiber.Poll: set it before anything waits.
     internal static void UsePoll()
@@ -1288,6 +1653,12 @@ static class SocketNative
             fd = socket(domain, kind, (int)protocol);
             if (fd < 0)
                 return LastError();
+            if (Fiber.Closing.WakeFd == null)
+            {
+                // From now on waits look for closes (Fiber.Closing).
+                Fiber.Closing.Woken = &Wakes.Woken;
+                Fiber.Closing.WakeFd = &Wakes.Fd;
+            }
             Prepare(fd);
             return SocketError.Success;
         }
@@ -1497,14 +1868,26 @@ static class SocketNative
         unsafe { return shutdown(fd, (int)how) == 0 ? SocketError.Success : LastError(); } // SAFETY: no pointers
     }
 
-    internal static void Close(int fd)
+    // Closes the number, which comes off Fiber.Closing if it's there.
+    internal static void CloseHandle(nint number)
     {
+        int fd = (int)number;
+        Fiber.Closing.Remove(fd);
         Fiber.CancelIO(fd); // before the number can go to another socket
         unsafe { close(fd); } // SAFETY: no pointers
     }
 
-    // Close, as Catch.Run's records call it (Catch.cs).
-    internal static void CloseHandle(nint fd) => Close((int)fd);
+    // A Catch.Run has taken the socket to close while calls use it (Catch.cs,
+    // under its lock): they give up (Fiber.Closing), and the last one closes
+    // it (Catch.DoneUsing, CloseHandle).
+    internal static void Abandon(nint number)
+    {
+        Fiber.Closing.Add((int)number);
+        WakeAll();
+    }
+
+    // Wakes every thread that waits on sockets, to look at Fiber.Closing.
+    internal static void WakeAll() => Wakes.All();
 
     internal static IPEndPoint Name(int fd, bool peer)
     {
@@ -1571,6 +1954,22 @@ static class SocketNative
             if (setsockopt(fd, SOL_SOCKET, SO_LINGER, &linger, 8) != 0)
                 throw new SocketException((int)LastError());
         }
+    }
+
+    // What Socket.Renew carries to the new socket: the options set
+    // through Socket's properties.
+    internal static void CopyOptions(int from, int to, bool v6, bool stream)
+    {
+        if (v6)
+            SetOption(to, Option.V6Only, GetOption(from, Option.V6Only));
+        if (stream && GetOption(from, Option.NoDelay) != 0)
+            SetOption(to, Option.NoDelay, 1);
+        if (!stream && GetOption(from, Option.Broadcast) != 0)
+            SetOption(to, Option.Broadcast, 1);
+        // The time stays when linger is off (LingerOption(false, 30)).
+        GetLinger(from, out bool on, out int seconds);
+        if (on || seconds != 0)
+            SetLinger(to, on, seconds);
     }
 
     internal static int GetOption(int fd, Option option)

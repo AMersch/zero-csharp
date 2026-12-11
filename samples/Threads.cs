@@ -6,6 +6,7 @@
 // thread and give the same answers, which is what the checks look at.
 
 using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 
 namespace ThreadsSample;
@@ -52,6 +53,53 @@ public static class Program
     static int s_sectionChecks;
     static int s_sectionFailures;
 
+    sealed class Reads
+    {
+        public string Long, Short; // two variables' values, read before
+        public string LongName, ShortName;
+        public int Rounds, Wrong;
+    }
+
+    // Threads reading two variables over and over must each get the value
+    // they asked for. (Windows' getenv once kept the value in one buffer for
+    // every thread: a value of one could be read with another's in it.)
+    // Where there are no threads it's one thread taking turns.
+    static bool NoTornValues()
+    {
+        var reads = new Reads
+        {
+            LongName = "PATH",
+            ShortName = OperatingSystem.IsWindows() ? "SystemRoot" : "HOME",
+            Rounds = Parallel.ProcessorCount > 1 ? 3000 : 20,
+        };
+        reads.Long = Environment.GetEnvironmentVariable(reads.LongName);
+        reads.Short = Environment.GetEnvironmentVariable(reads.ShortName);
+        Parallel.For(0, 8, reads, static (r, part) =>
+        {
+            string name = part % 2 == 0 ? r.LongName : r.ShortName;
+            string expected = part % 2 == 0 ? r.Long : r.Short;
+            // The values go into an arena, emptied after each read.
+            Arena arena = Arena.Create(4096);
+            Arena.ObjectScope objects;
+            // SAFETY: no value read outlives the round it was read in.
+            unsafe { objects = arena.AllocateObjectsHere(); }
+            using (objects)
+            {
+                Arena.Mark mark = arena.Save();
+                for (int i = 0; i < r.Rounds; i++)
+                {
+                    if (Environment.GetEnvironmentVariable(name) != expected)
+                        Interlocked.Increment(ref r.Wrong);
+                    unsafe { arena.Restore(mark); } // SAFETY: see above.
+                }
+            }
+            unsafe { arena.Destroy(); } // SAFETY: see above.
+        });
+        if (reads.Wrong != 0)
+            Console.WriteLine($"  {reads.Wrong} of {8 * reads.Rounds} reads gave another value");
+        return reads.Wrong == 0;
+    }
+
     static void Section(string section)
     {
         Console.WriteLine($"{(s_sectionFailures == 0 ? "PASS" : "FAIL")} {section} ({s_sectionChecks} checks)");
@@ -80,6 +128,67 @@ public static class Program
     {
         public int[] Hits; // one int, counted with Interlocked
     }
+
+    sealed class KeyUse
+    {
+        public int Set; // workers that set the key, counted with Interlocked
+    }
+
+#if !ZERO_DOTNET
+    // C's thread keys, where zerocore keeps a thread's [ThreadStatic] fields
+    // and lib/ its scratch arena: a key's destructor frees them when the
+    // thread ends. (Windows' runtime once dropped the destructors, and each
+    // ended thread leaked its memory.)
+    [DllImport("libc")]
+    static unsafe extern int pthread_key_create(nuint* key, delegate* unmanaged<void*, void> destructor);
+
+    [DllImport("libc")]
+    static unsafe extern int pthread_setspecific(nuint key, void* value);
+
+    [DllImport("libc")]
+    static unsafe extern void* pthread_getspecific(nuint key);
+
+    static nuint s_key;
+    static int s_keyDestroyed;
+
+    [UnmanagedCallersOnly]
+    static void KeyDestroyed(void* value) => Interlocked.Increment(ref s_keyDestroyed);
+
+    // Each worker that runs an iteration sets the key once; the destructor
+    // must have run for each by the time Parallel.For has joined them. (No
+    // workers where there are no threads: then neither count moves.)
+    static bool KeyDestructorsRun()
+    {
+        nuint key = 0;
+        unsafe
+        {
+            // SAFETY: key is a local; KeyDestroyed has a destructor's signature.
+            if (pthread_key_create(&key, &KeyDestroyed) != 0)
+                return false;
+            // This thread has it set already: only the workers count.
+            pthread_setspecific(key, (void*)1);
+        }
+        s_key = key;
+        var use = new KeyUse();
+        Parallel.For(0, 2000, use, static (u, i) =>
+        {
+            SlowSquare(i);
+            unsafe
+            {
+                // SAFETY: a key from pthread_key_create; the value is a marker, never followed.
+                if (pthread_getspecific(s_key) == null)
+                {
+                    pthread_setspecific(s_key, (void*)1);
+                    Interlocked.Increment(ref u.Set);
+                }
+            }
+        });
+        return Volatile.Read(ref s_keyDestroyed) == use.Set;
+    }
+#else
+    // .NET frees a thread's [ThreadStatic] fields itself when it ends.
+    static bool KeyDestructorsRun() => true;
+#endif
 
     struct Parts
     {
@@ -123,6 +232,20 @@ public static class Program
 
         Parallel.For(5, 5, counter, static (c, i) => c.Hits[0] = -1);
         Check("an empty range runs nothing", counter.Hits[0] == 100000);
+
+        // A prime length leaves a partial chunk at the end on every processor count.
+        var last = new int[1031];
+        Parallel.For(int.MaxValue - last.Length, int.MaxValue, last, static (hits, i) =>
+        {
+            int index = i - (int.MaxValue - hits.Length);
+            if ((uint)index >= (uint)hits.Length)
+                Environment.FailFast("Parallel.For ran an index outside the requested range");
+            Interlocked.Increment(ref hits[index]);
+        });
+        bool lastOnce = true;
+        foreach (int hit in last)
+            lastOnce &= hit == 1;
+        Check("every index near int.MaxValue runs exactly once", lastOnce);
         Section("Parallel.For");
 
         // docs:arena-per-part
@@ -184,6 +307,8 @@ public static class Program
             Configured.Value == 0 && Configured.ConstructorRuns == 1);
         Configured.Value = 3;
         Check("then its own copy", Configured.Value == 3 && Configured.ConstructorRuns == 1);
+        Check("a thread's key destructors run when it ends", KeyDestructorsRun());
+        Check("threads reading variables at once each get their own", NoTornValues());
         Section("[ThreadStatic]");
 
         var shared = new Shared();

@@ -1,0 +1,14 @@
+# Reports of scripts/no-alloc that are fine, one per line: the report, then
+# " # " and why. check.sh fails on a report not listed here, and on a line
+# here that no longer matches one.
+#
+#   bug: <what goes wrong>, fix pending   remove the line with the fix
+#   fine: <why>                           why that path can't run in a handler,
+#                                         or can't hurt there
+#
+# A line starting with "? " is about code only some of zerocore's builds
+# have (Faults: the desktops', not the microcontrollers'), so a build
+# without the report doesn't fail.
+
+Rp2350.PinHandlers::OnBank0: allocates: calls a function pointer, code the check can't see # fine: the program's own pin handler (Pin.OnChange), which runs in the interrupt and has the same rules (lib/Interrupts.cs)
+Rp2350.PinHandlers::OnBank0: may wait: calls a function pointer, code the check can't see # fine: the program's own pin handler, as above

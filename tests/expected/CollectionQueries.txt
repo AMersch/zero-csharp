@@ -1,0 +1,4 @@
+PASS AsQuery, Where and Select (20 checks)
+PASS AsParallel (10 checks)
+
+All checks passed.

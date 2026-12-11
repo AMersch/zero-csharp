@@ -2,7 +2,90 @@ ok   a callback that returns gives null
 ok   a throw three calls down comes back, skipping the rest of each call
 ok   rethrown, an exception goes to the Catch.Run around
 ok   an inner Catch.Run keeps its exception from the outer
+ok   a throw out of a Sort's comparison leaves the list usable
 ok   throw null throws a NullReferenceException
+ok   ArgumentException.ThrowIfNullOrEmpty
+ok   ArgumentOutOfRangeException.ThrowIfGreaterThan
+ok   an index past an array's end throws IndexOutOfRangeException
+ok   and so does one before a string[]'s start
+ok   and one past a Span's end
+ok   and one before a ReadOnlySpan's start
+ok   a slice past a Span's end throws ArgumentOutOfRangeException
+ok   and so does a range past a ReadOnlySpan's end
+ok   and a Span made over more than its array
+ok   and the Span of a torn Memory whose range is past its array
+ok   and a range past an array's end
+ok   a CopyTo into a shorter span throws ArgumentException
+ok   a range of a null array throws ArgumentNullException
+ok   string index past the end throws IndexOutOfRangeException
+ok   string index before the start throws IndexOutOfRangeException
+ok   Substring start past the end throws ArgumentOutOfRangeException
+ok   a reversed string range throws ArgumentOutOfRangeException
+ok   new string with a range on a null array throws ArgumentNullException
+ok   new string with an array range past the end throws ArgumentOutOfRangeException
+ok   new string with a negative count throws ArgumentOutOfRangeException
+ok   Index with a negative value throws ArgumentOutOfRangeException
+ok   Interlocked.Exchange of a plain struct throws NotSupportedException
+ok   and so does CompareExchange of a struct holding a reference
+ok   and Exchange of a Nullable of one
+ok   and CompareExchange of a Nullable of one
+ok   Interlocked.And of a float throws NotSupportedException
+ok   Interlocked on a short across 8-byte words throws DataMisalignedException
+ok   Convert.FromHexString(null) throws ArgumentNullException
+ok   and so does Convert.FromBase64String(null)
+ok   and Environment.GetEnvironmentVariable(null)
+ok   and Comparer.Create(null)
+ok   Comparer<object> on two objects without IComparable throws ArgumentException
+ok   an eight-item ValueTuple whose Rest isn't a tuple throws ArgumentException
+ok   and so does comparing a tuple with something else
+ok   an int stored in a string[] seen as object[] throws ArrayTypeMismatchException
+ok   and so does an object[] stored in a string[][] seen as object[][]
+ok   a Span<object> over a string[] throws ArrayTypeMismatchException
+ok   and so does one over part of it
+ok   and a Memory<object> over it
+ok   and a Memory<object> over part of it
+ok   and a TensorSpan<object> over it
+ok   and AsTensorSpan
+ok   and Tensor.Create
+ok   and Tensor.Create over part of it
+ok   a ReadOnlySpan<object> over it is fine
+ok   and so is a Span<object> over an object[]
+ok   copying an object[] of strings into a string[] works, as in .NET
+ok   and copying an int[] into it throws InvalidCastException
+ok   and so is a List<object>'s CopyTo into it
+ok   which throws InvalidCastException for an item that isn't a string
+ok   and a Queue<object>'s CopyTo into it
+ok   which throws InvalidCastException for an item that isn't a string
+ok   copying a string[] into an object[] works, as in .NET
+ok   and an object[] of strings into an IComparable[]
+ok   but a string[] into an int[] throws ArrayTypeMismatchException
+ok   Encoding.GetEncoding with a name it doesn't know throws ArgumentException
+ok   with "utf-7", NotSupportedException
+ok   and with its alias "x-unicode-2-0-utf-7"
+ok   "ucs-4" isn't a name .NET's GetEncoding knows: ArgumentException
+ok   but "x-unicode-1-1-utf-8" is UTF-8
+ok   with a code page it has no data for, NotSupportedException
+ok   with UTF-7's code page, NotSupportedException
+ok   with code page 42, ArgumentException
+ok   with one outside 0 to 65535, ArgumentOutOfRangeException
+ok   and code page 0 is Encoding.Default
+ok   a tensor shape whose size overflows throws ArgumentOutOfRangeException
+ok   an int*[] isn't an object[]
+ok   and storing one in an object[][] throws ArrayTypeMismatchException
+ok   a string stored in an IEnumerable<int>[] throws ArrayTypeMismatchException
+ok   an Exception[] isn't an IComparable<string>[]
+ok   nor is an Exception an IComparable<string>
+ok   checked arithmetic that overflows throws OverflowException
+ok   and so does Math.Abs of int.MinValue, as on .NET
+ok   and of long, short and sbyte MinValue
+ok   while MinValue + 1 gives MaxValue
+ok   a cast to the wrong type throws InvalidCastException
+ok   unboxing uint as int throws InvalidCastException
+ok   unboxing long as an int enum throws InvalidCastException
+ok   unboxing an array as int throws InvalidCastException
+ok   and none of them changed what they would have
+ok   a closed StringWriter throws ObjectDisposedException
+ok   and keeps its text
 ok   a function's result comes back
 ok   a function that throws gives default
 ok   Convert.ToHexString past the end names offset, as .NET does
@@ -13,6 +96,19 @@ ok   and its next read runs the factory again
 ok   changes to a ref state before the throw stay
 ok   10000 throws in a row, each caught
 ok   opening a missing file throws an IOException
+ok   File.ReadAllText of a missing file throws FileNotFoundException
+ok   File.ReadAllBytes in a missing directory throws DirectoryNotFoundException
+ok   File.ReadAllLines of a missing file throws FileNotFoundException
+ok   File.WriteAllText into a missing directory throws DirectoryNotFoundException
+ok   so does File.AppendAllText
+ok   and File.WriteAllBytes
+ok   File.ReadAllText of a directory throws UnauthorizedAccessException
+ok   an empty path throws ArgumentException
+ok   null bytes throw ArgumentNullException
+ok   MemoryMarshal.Cast of a type with references throws
+ok   MemoryMarshal.Read from too few bytes throws
+ok   MemoryMarshal.Write into too few bytes throws
+ok   MemoryMarshal.AsRef of too few bytes throws
 ok   a file opened inside is closed after a throw
 ok   what was flushed is in it; what was still buffered isn't
 ok   using the stream afterwards throws, as for a disposed one
@@ -30,8 +126,66 @@ ok   a file a callback returns stays open
 ok   Copy reports a missing source
 ok   Copy copies
 ok   scratch memory from the calls jumped out of is freed
+ok   Arena.CopyOut of a caught exception keeps its stack trace
+ok   a CopyOut that runs out of memory under Catch.Run is reported, every time
 ok   objects go where they went before the scope, not to its arena
 ok   a Reset after Catch.Run frees what the callback allocated
 ok   1000 failed attempts in an arena leave nothing behind
+ok   an object scope past its arena's maxCapacity throws OutOfMemoryException
+ok   a Dictionary or HashSet out of memory between its first arrays is empty and usable after
+ok   100 requests over budget throw the same exception and leave nothing behind
+ok   an arena made with throwOnOutOfMemory throws OutOfMemoryException, and stays usable
+ok   and under DebugChecks another thread can use it after
+ok   and an ArenaList that grew past it is unchanged, and usable from another thread
+ok   20 arenas destroyed in a Catch.Run under DebugChecks, then a throw
+ok   an array longer than Array.MaxLength throws OutOfMemoryException
+ok   and so does a string longer than the longest (arm64 .NET: OverflowException)
+ok   but a negative length is a bug: OverflowException, as .NET
+ok   a throw out of an object scope closes it
+ok   a throw inside lock (a Lock) leaves the lock
+ok   and inside lock on an object (Monitor)
+ok   a lock held before Catch.Run stays held, once
+ok   what a returned Catch.Run still held is left by the one around it
+ok   a lock left inside isn't left again after the throw
+ok   six locks held at the throw are all left
+ok   and six taken and left in a Catch.Run that returns, 100 times
 ok   each fiber's throw comes back to its own Catch.Run
+ok   a fiber's throw leaves its own locks, not another fiber's
+ok   Average of no items throws
+ok   Average of a selector over no items throws
+ok   MinBy of no ints throws
+ok   Aggregate without a seed over no items throws
+ok   Average of longs whose sum overflows throws
+ok   and so does it after a Where, one item at a time
+ok   ToDictionary throws on a key that comes twice
+ok   an OrderBy whose key selector threw has no items left
+ok   string.LastIndexOf ignoring case refuses startIndex == Length
+ok   string.LastIndexOf in a culture takes startIndex == Length
+ok   string.IndexOf refuses a start past the end
+ok   string.Contains(null) throws ArgumentNullException
+ok   string.IndexOf(Rune) names a negative start as .NET does
+ok   string.IndexOf(Rune) names a start past the end as .NET does
+ok   string.LastIndexOf(Rune) names a start at the end as .NET does
+ok   string.LastIndexOf(char) ignoring case names its start as .NET does
+ok   string.CopyTo names a count past the end as .NET does
+ok   string.ToCharArray compares a negative start as uint, as .NET does
+ok   a throw inside string.Join comes back, and Join still works
+ok   an empty ToCharArray is the shared empty array
+ok   ArgumentNullException.ParamName is the argument's expression
+ok   ArgumentOutOfRangeException keeps ParamName and ActualValue
+ok   string.IndexOf names startIndex in ParamName
+ok   ArgumentException without a parameter has no ParamName
+ok   string.IndexOf ignoring case keeps an int ActualValue, as .NET does
+ok   Convert.FromHexString(null) names s, as .NET does
+ok   string.ToCharArray compares as uint, so ActualValue is a uint
+ok   ParamName reads a name with "')" in it whole, as .NET keeps it
+ok   ParamName past the names it keeps is still the name
+ok   Contract.ForAll/Exists over nothing: true and false
+ok   Contract.ForAll/Exists answer over ranges and collections
+ok   Contract.ForAll/Exists stop at the first answer
+ok   Contract.Exists disposes the enumerator it stopped early
+ok   Contract.ForAll checks a reversed range before a null predicate, as .NET does
+ok   Contract.Exists names a null predicate
+ok   Contract.ForAll checks the collection first
+ok   Contract.Exists over a collection names a null predicate
 All checks passed.

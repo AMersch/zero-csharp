@@ -39,17 +39,17 @@ namespace System.Text
         internal override int Encode(char* chars, int charCount, byte* bytes, int capacity)
         {
             int written = 0;
+            // Counting stops where an int does (see Encoding.Counted).
+            int room = capacity < 0 ? int.MaxValue : capacity;
             for (int i = 0; i < charCount; i++)
             {
                 int c = chars[i];
                 if (c < 0x80)
                 {
+                    if (written == room)
+                        return -1;
                     if (capacity >= 0)
-                    {
-                        if (written == capacity)
-                            return -1;
                         bytes[written] = (byte)c;
-                    }
                     written++;
                     continue;
                 }
@@ -67,10 +67,10 @@ namespace System.Text
                     }
                 }
                 int length = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+                if (room - written < length)
+                    return -1;
                 if (capacity >= 0)
                 {
-                    if (capacity - written < length)
-                        return -1;
                     byte* b = bytes + written;
                     if (length == 2)
                     {

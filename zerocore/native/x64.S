@@ -44,6 +44,17 @@ RhpByRefAssignRef:
 // Fast path: after its first call, the cell's second word points at a cache
 // of four entries, each a class and the method it resolved to. If the object's
 // class is among them, jump. rax and r10 are free to use here.
+//
+// The whole stub, fast and slow path, is in a section of its own, which lld
+// drops (--gc-sections) from a program that makes no interface call. Its slow
+// path calls RhpResolveInterfaceMethod, which the bflat fork compiles in only
+// for programs that make interface calls (export-roots-on-demand; without this
+// section, a program with no interface call fails to link). ELF only: lld-link and
+// ld64 report undefined names even in what they drop, so the fork keeps the
+// resolver on PE and Mach-O. The stub stays last in its section: the .text
+// below ends it.
+    .section .text.RhpInitialDynamicInterfaceDispatch, "ax", @progbits
+    .p2align 4
     .global RhpInitialDynamicInterfaceDispatch
     .type RhpInitialDynamicInterfaceDispatch, @function
 RhpInitialDynamicInterfaceDispatch:
@@ -120,6 +131,8 @@ RhpInitialDynamicInterfaceDispatch:
 // goes: Linux refuses to grow the stack for an access far below rsp.
 // r11: the lowest address of the frame being allocated (kept)
 // rsp: somewhere on the last page already touched
+// This .text ends RhpInitialDynamicInterfaceDispatch's section.
+    .text
     .globl RhpStackProbe
 RhpStackProbe:
     push    rbp
@@ -243,6 +256,54 @@ ZeroCatchJump:
     .type ZeroSystem, @function
 ZeroSystem:
     mov     eax, 1
+    ret
+
+// For Environment.FailFast's trace: ZeroBacktrace(frames, max) fills frames
+// with the return addresses of the calls the thread is in, innermost first,
+// and returns how many (glibc's backtrace, which follows .eh_frame, so it
+// also walks the methods that keep no frame pointer). ZeroImageStart and
+// ZeroImageEnd bound this program (or library), so the trace prints offsets
+// into it and leaves out the C library's frames.
+    .global ZeroBacktrace
+    .type ZeroBacktrace, @function
+ZeroBacktrace:
+    jmp     backtrace@PLT
+
+// ZeroFrameWalk, for the leak report (see arm64.S): glibc's backtrace here
+// too. C# code on x64 keeps no frame pointer in many methods (those that
+// make no frame, and rbp is a register like the others), so only .eh_frame
+// says where the callers are. The report asks for only the frames it needs.
+    .global ZeroFrameWalk
+    .type ZeroFrameWalk, @function
+ZeroFrameWalk:
+    jmp     backtrace@PLT
+
+    .hidden __ehdr_start
+    .global ZeroImageStart
+    .type ZeroImageStart, @function
+ZeroImageStart:
+    lea     rax, [rip + __ehdr_start]
+    ret
+
+    .hidden _end
+    .global ZeroImageEnd
+    .type ZeroImageEnd, @function
+ZeroImageEnd:
+    lea     rax, [rip + _end]
+    ret
+
+// For Runtime/Faults.cs: ZeroManagedCode(start, end) stores the bounds of
+// the compiled C# code, the __managedcode section, whose ends the linker
+// names (each program or library its own).
+    .hidden __start___managedcode
+    .hidden __stop___managedcode
+    .global ZeroManagedCode
+    .type ZeroManagedCode, @function
+ZeroManagedCode:
+    lea     rax, [rip + __start___managedcode]
+    mov     [rdi], rax
+    lea     rax, [rip + __stop___managedcode]
+    mov     [rsi], rax
     ret
 
 // ZeroRootCertificate(previous, data, length), for lib/CryptoX509Chain.cs:

@@ -46,32 +46,67 @@ namespace System
                 Info = null;
             }
 
-            public bool Fits => Length <= _capacity;
+            // Length stops at int.MaxValue: a symbol of your own can be
+            // millions of characters, and a count that wrapped negative would
+            // pass the compares below and write before the buffer.
+            public bool Fits => (uint)Length <= (uint)_capacity;
 
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             public void Add(char c)
             {
-                if (Length < _capacity)
+                if ((uint)Length < (uint)_capacity)
                     _chars[Length] = c;
-                Length++;
+                if (++Length < 0)
+                    TooLong();
             }
 
             [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
             public void Add(char c, int count)
             {
-                while (count > 0 && Length < _capacity)
+                while (count > 0 && (uint)Length < (uint)_capacity)
                 {
                     _chars[Length++] = c;
                     count--;
                 }
                 if (count > 0)
-                    Length += count;
+                    Grow(count);
             }
 
+            // Past the buffer, text is only counted, all at once.
             public void Add(string text)
             {
+                if ((uint)Length >= (uint)_capacity)
+                {
+                    Grow(text.Length);
+                    return;
+                }
                 for (int i = 0; i < text.Length; i++)
                     Add(text[i]);
+            }
+
+            // Counts characters past the buffer. Both counts are at most
+            // int.MaxValue, so a sum past it is negative, never wrapped
+            // round to a positive one.
+            private void Grow(int count)
+            {
+                Length += count;
+                if (Length < 0)
+                    TooLong();
+            }
+
+            // More characters than an int counts. .NET throws
+            // ArgumentOutOfRangeException. The 6502s stop instead: the
+            // exception's class and message would cost them some 550 bytes,
+            // and the microcontrollers 90.
+            [System.Diagnostics.CodeAnalysis.DoesNotReturn]
+            [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+            private static void TooLong()
+            {
+#if MOS6502 || INTERRUPTS
+                Environment.FailFast("Out of memory");
+#else
+                throw new ArgumentOutOfRangeException();
+#endif
             }
         }
 
@@ -587,7 +622,15 @@ namespace System
 
         private static void FormatBinaryDigits(ulong mantissa, int exponent, bool unequalMargins, int cutoff, bool significant, int capacity, bool shortest, int roundTripDigits, char format, int precision, ref Digits n, ref Sink s)
         {
-            if (mantissa != 0)
+            // A whole number below 2^32: its neighbours are 1 away, so its
+            // shortest digits are its own, without Dragon4's big-integer work.
+            // Larger ones, rarer, are left to Dragon4, which keeps this to
+            // 32-bit division; and so is everything on a 6502, where even that
+            // costs more room than the time it saves is worth.
+            if (!System.Runtime.Intrinsics.Mos.Mos6502.IsProcessor && shortest && mantissa != 0 && exponent < 0 && exponent > -64
+                && mantissa << (64 + exponent) == 0 && mantissa >> -exponent <= uint.MaxValue)
+                WholeDigits((uint)(mantissa >> -exponent), ref n);
+            else if (mantissa != 0)
                 Dragon4(mantissa, exponent, unequalMargins, cutoff, significant, capacity, ref n);
             if (shortest)
             {
@@ -597,6 +640,31 @@ namespace System
             }
             Round(ref n, n.Count);
             Emit(ref n, format, precision, 0, false, ref s);
+        }
+
+        // The digits of a nonzero whole number as Dragon4 leaves them: no
+        // trailing zeros, Scale the count of digits before the point.
+        private static void WholeDigits(uint value, ref Digits n)
+        {
+            // Last digit first, then turned around: one division loop.
+            byte* d = n.D;
+            int length = 0, zeros = 0;
+            do
+            {
+                d[length++] = (byte)(value % 10);
+                if (d[zeros] == 0)
+                    zeros++;
+                value /= 10;
+            }
+            while (value != 0);
+            for (int a = 0, b = length - 1; a < b; a++, b--)
+            {
+                byte t = d[a];
+                d[a] = d[b];
+                d[b] = t;
+            }
+            n.Count = length - zeros;
+            n.Scale = length;
         }
 
         // NaN, Infinity and -Infinity, whatever the format.

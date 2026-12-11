@@ -48,9 +48,10 @@ namespace System.Diagnostics
             Stop("Debug.Fail: ", message, null, member, file, line);
         }
 
+        // Also Contract's checks (System.Diagnostics.Contracts).
         [MethodImpl(MethodImplOptions.NoInlining)]
         [DoesNotReturn]
-        private static void Stop(string what, string text, string message, string member, string file, int line)
+        internal static void Stop(string what, string text, string message, string member, string file, int line)
         {
             Write(what);
             Write(text);

@@ -182,6 +182,9 @@ namespace System.Runtime
 
         public static unsafe bool StaticsReferInto(void* start, void* end) => false;
 
+        // As zerocore's: memory from the heap, for an allocator's overflow.
+        public static unsafe void* AllocateFromHeap(nuint size) => System.Runtime.InteropServices.NativeMemory.AllocZeroed(size);
+
         // As zerocore's: puts the setting aside until Dispose, so a value
         // kept in a static isn't made in an object scope. The GC owns every
         // object here, so only the setting is kept and put back.
@@ -193,7 +196,7 @@ namespace System.Runtime
             return scope;
         }
 
-        public ref struct LastingScope
+        public ref struct LastingScope : System.IDisposable
         {
             internal nint Allocate;
             internal nint Context;
@@ -220,6 +223,9 @@ namespace System.Runtime
     // - what the runtime throws for a bug (an index out of range, a failed
     //   cast, a null dereference) is caught too, where zero mode ends the
     //   program: .NET can't tell `throw null` from a null dereference.
+    // OutOfMemoryException is caught as zero mode catches it (an arena's
+    // budget, an array too long, the heap full), and as .NET's own
+    // catch (Exception) does; stack overflows aren't.
     internal struct CatchFrame
     {
         public unsafe void* Saved;
@@ -227,6 +233,8 @@ namespace System.Runtime
         public Exception Exception;
         public unsafe void* Handles;
         public bool Inner;
+        public unsafe void* Locks;   // never filled here: a throw unwinds through lock's finally
+        public int Claims;           // lib/Arena.cs's DebugChecks claims held when the mark was made
     }
 
     internal static class CatchFrames
@@ -238,6 +246,8 @@ namespace System.Runtime
         // by itself, and each fiber is a thread with its own marks.
         internal static unsafe delegate*<object, void> s_throw;
         internal static unsafe delegate*<void*, void*> s_swap;
+        internal static unsafe delegate*<int> s_claimCount;
+        internal static unsafe delegate*<int, void> s_releaseClaims;
 
         internal static unsafe void Run(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
@@ -245,13 +255,15 @@ namespace System.Runtime
             {
                 // SAFETY: frame is in the caller's stack frame, as zerocore's Run needs.
                 frame->Exception = null;
+                delegate*<int> claimCount = s_claimCount;
+                frame->Claims = claimCount != null ? claimCount() : 0;
                 frame->Outer = t_innermost;
                 t_innermost = frame;
                 try
                 {
                     body(argument);
                 }
-                catch (Exception e) when (e is not (OutOfMemoryException or StackOverflowException or InsufficientExecutionStackException))
+                catch (Exception e) when (e is not (StackOverflowException or InsufficientExecutionStackException) && ReleaseClaims(frame))
                 {
                     frame->Exception = e;
                 }
@@ -262,12 +274,43 @@ namespace System.Runtime
             }
         }
 
+        // In the filter, before .NET unwinds: the frames the throw leaves are
+        // still there (an arena in a stackalloc'd buffer keeps its busy word
+        // in them), as zero mode's Throw does before its jump.
+        static unsafe bool ReleaseClaims(CatchFrame* frame)
+        {
+            unsafe
+            {
+                // SAFETY: frame is the running Run's.
+                delegate*<int, void> releaseClaims = s_releaseClaims;
+                if (releaseClaims != null)
+                    releaseClaims(frame->Claims);
+            }
+            return true;
+        }
+
         internal static unsafe void RunInner(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
             unsafe { Run(frame, body, argument); } // SAFETY: as Run
         }
 
         internal static unsafe CatchFrame* Innermost { get { unsafe { return t_innermost; } } }
+    }
+
+    // zerocore/Runtime/RuntimeExports.cs's, for an arena made with
+    // throwOnOutOfMemory (lib/Arena.cs): an OutOfMemoryException into a
+    // waiting Catch.Run, or return and the arena stops the program, as zero
+    // mode does.
+    internal static class RuntimeExports
+    {
+        internal static void ThrowOutOfMemoryIfCaught()
+        {
+            unsafe
+            {
+                if (CatchFrames.Innermost != null)
+                    throw new OutOfMemoryException();
+            }
+        }
     }
 
     // zerocore's Platform, the part lib/ uses: pthread keys (Arena.Scratch's
@@ -315,6 +358,7 @@ namespace System.Runtime.Intrinsics.Mos
     public static class Mos6502
     {
         public static bool IsSupported => false;
+        public static bool IsProcessor => false;
     }
 }
 
@@ -328,21 +372,41 @@ namespace System.Runtime.Intrinsics.Mos
 //   macOS program links), which passes the rest on to the system's library.
 public static class NativeResolver
 {
-    static readonly System.Collections.Generic.HashSet<System.Reflection.Assembly> s_registered = new();
-
     [System.Runtime.CompilerServices.ModuleInitializer]
     internal static void Register() => Register(typeof(NativeResolver).Assembly);
 
     /// <summary>The same for a program's own DllImports (dotnet/Sample/ZeroStartup.cs).</summary>
     public static void Register(System.Reflection.Assembly assembly)
     {
-        // Once for an assembly: .NET refuses a second resolver, and a program
-        // that has all of this in its own assembly (the SDK's) asks twice.
-        lock (s_registered)
+        // Once for an assembly: a program that has all of this in its own
+        // assembly (the SDK's) asks twice. A resolver someone else set first
+        // still makes .NET throw, as it should. Nothing of lib/ may run
+        // before the resolver is in place, so no lock (lib/'s Monitor in such
+        // a program) and no lib/ collection: a libc import called first binds
+        // "libc" to the system's library, and NativeAOT keeps that for every
+        // libc import after. A list pushed with Interlocked instead.
+        while (true)
         {
-            if (!s_registered.Add(assembly))
-                return;
+            Registered head = System.Threading.Volatile.Read(ref s_registered);
+            for (Registered r = head; r != null; r = r.Next)
+                if (r.Assembly == assembly)
+                    return;
+            if (System.Threading.Interlocked.CompareExchange(ref s_registered, new Registered(assembly, head), head) == head)
+                break;
         }
+        SetResolver(assembly);
+    }
+
+    sealed class Registered(System.Reflection.Assembly assembly, Registered next)
+    {
+        public readonly System.Reflection.Assembly Assembly = assembly;
+        public readonly Registered Next = next;
+    }
+
+    static Registered s_registered;
+
+    static void SetResolver(System.Reflection.Assembly assembly)
+    {
         NativeLibrary.SetDllImportResolver(assembly, static (name, assembly, path) =>
         {
             if (name is not ("*" or "libc" or "libm.so.6"))
@@ -352,13 +416,24 @@ public static class NativeResolver
                 // Next to the program (the SDK copies it there), or where
                 // NuGet puts a package's native asset for a .NET project that
                 // installed an F# zero library (runtimes/osx/native, found
-                // through the program's deps.json).
-                string local = System.IO.Path.Combine(AppContext.BaseDirectory, "libzerocompat.dylib");
-                return System.IO.File.Exists(local) ? NativeLibrary.Load(local) : NativeLibrary.Load("libzerocompat", assembly, null);
+                // through the program's deps.json). Nothing of lib/ in here:
+                // its File calls libc, so asking it from the resolver would
+                // resolve libc again, and NativeAOT keeps the library that
+                // inner lookup found (the system's) for every libc import.
+                return NativeLibrary.TryLoad(AppContext.BaseDirectory + "libzerocompat.dylib", out nint local)
+                    ? local : NativeLibrary.Load("libzerocompat", assembly, null);
             }
             if (OperatingSystem.IsLinux())
                 return NativeLibrary.Load(name == "libm.so.6" ? "libm.so.6" : "libc.so.6");
             throw new PlatformNotSupportedException("Zero C# programs run on .NET on macOS and Linux for now.");
         });
     }
+}
+
+namespace System
+{
+    // zerocore's mark for a struct whose Equals(object) keeps nothing
+    // (System/Object.cs, Boxes), which lib's structs carry. Nothing reads it
+    // on .NET.
+    internal interface IKeepsNoArgument { }
 }

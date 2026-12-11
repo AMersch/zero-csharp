@@ -58,6 +58,7 @@ enum SystemKind
     C64 = 9,
     Android = 10,
     CX16 = 11,
+    RiscVMicrocontroller = 12,
 }
 
 static class FileSystem
@@ -152,6 +153,10 @@ static class FileSystem
     {
         get { unsafe { return *__errno_location(); } } // SAFETY: as above
     }
+
+    // Whether a call since ClearError failed: fread returns 0 both at the end
+    // and for an error, and only errno tells them apart.
+    internal static bool ErrorSet => Errno != 0;
 
     // The error the last failed call left, as a FileError. The numbers differ:
     // WASI numbers its own way, and macOS and the Universal CRT differ from

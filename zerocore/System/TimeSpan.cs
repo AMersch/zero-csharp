@@ -6,7 +6,7 @@ namespace System
     // The From* methods taking a double truncate to a tick, as .NET's do;
     // past the range they throw OverflowException. Those taking integers are
     // exact, and throw ArgumentOutOfRangeException past the range.
-    public readonly struct TimeSpan : IEquatable<TimeSpan>, IComparable<TimeSpan>, IComparable, ISpanFormattable
+    public readonly struct TimeSpan : IEquatable<TimeSpan>, IComparable<TimeSpan>, IComparable, ISpanFormattable, IKeepsNoArgument
     {
         public const long NanosecondsPerTick = 100;
         public const long TicksPerMicrosecond = 10;
@@ -289,9 +289,9 @@ namespace System
         /// <summary>[-][d.]hh:mm:ss[.fffffff], as .NET's "c" format.</summary>
         public override string ToString() => DateTimeFormat.FormatTimeSpan(this, null);
         public string ToString(string format) => DateTimeFormat.FormatTimeSpan(this, format);
-        public string ToString(string format, IFormatProvider formatProvider) => DateTimeFormat.FormatTimeSpan(this, format);
+        public string ToString(string format, IFormatProvider formatProvider) => DateTimeFormat.FormatTimeSpan(this, format, formatProvider);
 
         public bool TryFormat(Span<char> destination, out int charsWritten, ReadOnlySpan<char> format = default, IFormatProvider formatProvider = null)
-            => DateTimeFormat.TryFormatTimeSpan(this, destination, out charsWritten, format);
+            => DateTimeFormat.TryFormatTimeSpan(this, destination, out charsWritten, format, formatProvider);
     }
 }

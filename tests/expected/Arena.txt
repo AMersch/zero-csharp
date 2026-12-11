@@ -43,6 +43,7 @@ Objects in an arena, 1000 rounds: heap growth 0 bytes, arena blocks 1
 Every round ran: True
 Objects freed with their scope, 1000 rounds: heap growth 0 bytes, arena blocks 1
 Only the scopes' objects freed: True
+Cache made inside a scope outlives it: True
 
 maxCapacity 65536: 4000 bytes allocated, 400000 bytes refused, capacity 4096
 FromBuffer 1024: capacity 864, 2000 bytes refused
@@ -50,10 +51,13 @@ Arena "local": 16 of 864 bytes used (peak 16 of 864), 1 block, in a buffer
   block 1: 864 bytes, 848 free (current)
 
 Static kept from a scope on a lasting arena: True, a second Dispose left the newer scope: True
+Dispose after using: kept what came after: True, left the newer scope: True
+Dispose after using, newer scope on the same arena: left it open with its objects: True
+Text too big for printf's buffer went to the object scope's arena: True
 Comparers and encodings first made inside a scope: True
 lib's caches first made inside a scope: True
 
-With guard pages: older data intact: True, object rounds total 1046890, budget kept: True, scratch 42
+With guard pages: older data intact: True, object rounds total 1046890, budget kept: True, loop kept small: True, scratch 42, grows after off: True
 
 DebugChecks: pointer is live before Reset: True
 After Reset the stale pointer reads 0xDDDDDDDD, IsLive: False

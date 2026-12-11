@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks zerocore's TensorPrimitives against .NET's (the System.Numerics.Tensors
-# package): builds zerocore/System/Numerics/Tensors/TensorPrimitives.cs, moved
+# package): builds zerocore/System/Numerics/Tensors/TensorPrimitives.cs (with ScalarF.cs), moved
 # into namespace ZeroTest, into an ordinary .NET program with Program.cs, which
 # runs both on random spans of every length up to 70 (covering the vector
 # loops and their tails) and on the argument errors, and reports the largest
@@ -21,8 +21,17 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 cp "$here/Program.cs" "$work/"
-perl -pe 'print "using System;\n" if $. == 1; s/^namespace System\.Numerics\.Tensors$/namespace ZeroTest/' \
-    "$root/zerocore/System/Numerics/Tensors/TensorPrimitives.cs" > "$work/TensorPrimitives.cs"
+# TensorPrimitives.cs and the scalar formulas it uses (ScalarF.cs); the
+# tensor types' part (TensorPrimitives.Tensors.cs) stays out. Math.cs too,
+# so MathF is zerocore's (Log10, Sinh and the like in double, rounded once),
+# not .NET's, which calls the C library's float functions.
+perl -pe 'print "using System;\n" if $. == 1; s/^namespace System$/namespace ZeroTest/; s/^\s*\[Intrinsic\]\s*$//' \
+    "$root/zerocore/System/Math.cs" > "$work/Math.cs"
+cp "$root/scripts/zerocore-math-shims.cs" "$work/"
+for f in TensorPrimitives ScalarF; do
+    perl -pe 'print "using System;\nusing System.Numerics;\n" if $. == 1; s/^namespace System\.Numerics\.Tensors$/namespace ZeroTest/' \
+        "$root/zerocore/System/Numerics/Tensors/$f.cs" > "$work/$f.cs"
+done
 cat > "$work/fuzz.csproj" <<'PROJ'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>

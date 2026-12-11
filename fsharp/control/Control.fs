@@ -493,8 +493,7 @@ namespace Microsoft.FSharp.Control
 
     // ----------------------------------------------------------------- task
 
-    /// Code inside task { }: given the runner and what comes next. (Not a
-    /// delegate: fsc gives those BeginInvoke, which needs IAsyncResult.)
+    /// Code inside task { }: given the runner and what comes next.
     type TaskCode<'T> = Runner -> ('T -> unit) -> unit
 
     /// Builds task { }: starts at once, on the caller's stack, and gives a
@@ -909,6 +908,23 @@ namespace Microsoft.FSharp.Control
 
         /// The same as task { } here: there's one thread.
         let backgroundTask = TaskBuilder()
+
+#if ZERO
+    /// FSharp.Core's lock, here because Monitor is lib/'s, which FSharp.Core
+    /// doesn't reference. Zero mode only: on .NET (dotnet/ZeroLib.FSharp)
+    /// FSharp.Core has its own.
+    [<AutoOpen>]
+    module Locking =
+        /// Runs action holding lockObj's monitor, as C#'s lock statement does.
+        [<CompiledName("Lock")>]
+        let inline lock (lockObj: 'Lock when 'Lock: not struct) ([<InlineIfLambda>] action: unit -> 'T) : 'T =
+            let mutable lockTaken = false
+            try
+                Monitor.Enter(box lockObj, &lockTaken)
+                action ()
+            finally
+                if lockTaken then Monitor.Exit(box lockObj)
+#endif
 
 namespace Microsoft.FSharp
     [<assembly: AutoOpen("Microsoft.FSharp.Control")>]

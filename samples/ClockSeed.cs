@@ -2,7 +2,8 @@
 // reads the real-time clock (once, then it counts jiffies), CX16.SetDateTime sets
 // it, Clock.Monotonic starts at a random moment, and CX16.Entropy gives 24
 // random bits. This sets the machine's clock, to dates in the 2020s and 2030s,
-// and puts the time back at the end (to the second: the X16's clock has no more).
+// and puts the time back at the end (to the second: the X16's clock has no more, and the seconds the
+// run took are lost: a real machine's clock is left that much behind).
 // The emulator is started with -rtc, which gives it the computer's time.
 // Exit code = number of failed checks.
 // Build: ./build.sh --cx16 ClockSeed
@@ -51,7 +52,7 @@ public static class Program
         long ms = Clock.UnixMilliseconds;
         Check("as Unix time", ms >= 1927857906000L && ms < 1927857908000L);
 
-        CX16.SetDateTime(2024, 2, 29, 23, 59, 59);
+        CX16.SetDateTime(2024, 2, 29, 23, 59, 50);      // not on a minute's end: a second may pass before it is read
         CalendarTime leap = Clock.UtcNow;
         Check("a leap day", leap.Year == 2024 && leap.Month == 2 && leap.Day == 29 && leap.Hour == 23);
         Check("a Thursday", leap.DayOfWeek == 4);
@@ -59,6 +60,9 @@ public static class Program
         CX16.SetDateTime(2031, 13, 3, 0, 0, 0);
         CX16.SetDateTime(1800, 1, 1, 0, 0, 0);
         CX16.SetDateTime(2031, 1, 1, 24, 0, 0);
+        CX16.SetDateTime(2031, 2, 29, 0, 0, 0);
+        CX16.SetDateTime(2100, 2, 29, 0, 0, 0);
+        CX16.SetDateTime(2031, 4, 31, 0, 0, 0);
         Check("dates that don't exist change nothing", Clock.UtcNow.Year == 2024);
 
         // The random bits.

@@ -36,6 +36,12 @@ public struct Modulo : IEqualityComparer<int>
 // docs:end
 
 // The 500-key check's map and what it found, passed to Arena.Scratch by ref.
+// A value on the heap (on .NET, the GC's), for StrDict's references.
+public sealed class Box
+{
+    public int N;
+}
+
 public struct SquareWork
 {
     public StrDict<long> Map;
@@ -45,6 +51,109 @@ public struct SquareWork
 
 public static class Program
 {
+    // The order foreach gives after adds and removes: .NET's Dictionary and
+    // HashSet give these same lines (an add after a Remove takes its place).
+    static void PrintOrder()
+    {
+        Arena order = Arena.Create(4096);
+        Dict<int, int> map = Dict<int, int>.Create(order, 8);
+        ArenaHashSet<int> set = ArenaHashSet<int>.Create(order, 8);
+        StrDict<int> named = StrDict<int>.Create(order, 8);
+        Span<char> name = stackalloc char[4];
+        foreach (int k in (ReadOnlySpan<int>)[5, 3, 9, 1])
+        {
+            map.Set(k, k * 10);
+            set.Add(k);
+            named.Set(Name(k, name), k);
+        }
+        map.Remove(3);
+        set.Remove(3);
+        named.Remove("3");
+        map.Set(7, 70);
+        set.Add(7);
+        named.Set("7", 7);
+        foreach (int k in (ReadOnlySpan<int>)[5, 9])
+        {
+            map.Remove(k);
+            set.Remove(k);
+            named.Remove(Name(k, name));
+        }
+        foreach (int k in (ReadOnlySpan<int>)[2, 4, 6])
+        {
+            map.Set(k, k * 10);
+            set.Add(k);
+            named.Set(Name(k, name), k);
+        }
+        map.Set(1, 11);
+        named.Set("1", 11);
+        for (int k = 100; k < 140; k++) // past the first capacity: the table grows
+        {
+            map.Set(k, k);
+            set.Add(k);
+        }
+
+        Console.Write("Dict order:");
+        int shown = 0;
+        foreach (var pair in map)
+        {
+            if (shown++ < 12)
+                Console.Write($" {pair.Key}={pair.Value}");
+        }
+        Console.WriteLine();
+        Console.Write("ArenaHashSet order:");
+        shown = 0;
+        foreach (int item in set)
+        {
+            if (shown++ < 12)
+                Console.Write($" {item}");
+        }
+        Console.WriteLine();
+        Console.Write("StrDict order:");
+        foreach (var pair in named)
+            Console.Write($" {pair.Key}={pair.Value}");
+        Console.WriteLine();
+
+        // A query made before a Clear reads only what was added since: the
+        // entries it would have read are gone.
+        var before = map.AsQuery();
+        map.Clear();
+        map.Set(8, 80);
+        int seen = 0;
+        foreach (var pair in before)
+            seen++;
+        Console.WriteLine($"A query from before a Clear sees {seen} item, as many as the map holds: {map.Count}");
+
+        // A query made before an add reads the new item too, and its Count
+        // agrees with its foreach, as a query over a .NET Dictionary.
+        var pairs = map.AsQuery();
+        var items = set.AsQuery();
+        var names = named.AsQuery();
+        var keys = map.Keys.AsQuery();
+        map.Set(9, 90);
+        set.Add(9);
+        named.Set("9", 9);
+        int read = 0;
+        foreach (var pair in pairs)
+            read++;
+        foreach (int item in items)
+            read++;
+        foreach (var pair in names)
+            read++;
+        foreach (int key in keys)
+            read++;
+        int counted = pairs.Count() + items.Count() + names.Count() + keys.Count();
+        int filtered = pairs.Where(static _ => true).Count() + items.Where(static _ => true).Count()
+            + names.Where(static _ => true).Count() + keys.Where(static _ => true).Count();
+        Console.WriteLine($"Queries made before an add: foreach reads {read}, Count says {counted}, Where-Count {filtered}");
+        unsafe { order.Destroy(); } // SAFETY: nothing from it is used after this.
+    }
+
+    static ReadOnlySpan<char> Name(int k, Span<char> buffer)
+    {
+        k.TryFormat(buffer, out int written);
+        return buffer.Slice(0, written);
+    }
+
     public static int Main()
     {
         Arena arena = Arena.Create(64 * 1024);
@@ -188,7 +297,7 @@ public static class Program
         Console.WriteLine($"Remove(3): {scores.Remove(3)}, again: {scores.Remove(3)}, Count: {scores.Count}");
         long total = 0;
         int pairs = 0;
-        foreach (var pair in scores) // no particular order
+        foreach (var pair in scores) // in the order they were added, as on .NET
         {
             total += pair.Value;
             pairs++;
@@ -203,6 +312,7 @@ public static class Program
                 odd++;
         }
         Console.WriteLine($"After removing the 500 even keys: Count {squares.Count}, odd keys intact: {odd}");
+        PrintOrder();
         Console.WriteLine();
 
         // A separate arena, so the byte count printed at the end stays the same.
@@ -371,8 +481,10 @@ public static class Program
         var counts = StrDict<int>.Create(arena, 0);
         Span<char> wordBuffer = stackalloc char[8]; // every word is read into this buffer
         // docs:word-counts
-        foreach (ReadOnlySpan<char> w in "the cat and the hat and the bat".Split(' '))
+        const string sentence = "the cat and the hat and the bat";
+        foreach (Range r in sentence.AsSpan().Split(' ')) // no allocation
         {
+            ReadOnlySpan<char> w = sentence.AsSpan()[r];
             for (int i = 0; i < w.Length; i++)
                 wordBuffer[i] = w[i];
             ReadOnlySpan<char> key = wordBuffer.Slice(0, w.Length);
@@ -428,6 +540,46 @@ public static class Program
         labels.Set("ok", Str.Format(arena, $"fine x{2}"));
         // docs:end
         Console.WriteLine($"StrDict<string>: ok = {(labels.TryGet("ok", out string label) ? label : "missing")}, Count {labels.Count}");
+        // Values made with new (on .NET in the GC's heap, which moves and
+        // frees what it sees nothing refer to): the map must keep them, across
+        // growing, removing, cloning and collections.
+        Arena boxArena = Arena.Create(16384); // its boxArena: Arena used below stays
+        var boxes = StrDict<Box>.Create(boxArena, 8);
+        var texts = StrDict<string>.Create(boxArena, 8);
+        for (int i = 0; i < 60; i++)
+        {
+            boxes.Set(Str.Format(boxArena, $"b{i}"), new Box { N = i });
+            texts.Set(Str.Format(boxArena, $"n{i}"), (i * 7).ToString());
+        }
+        for (int i = 0; i < 60; i += 3)
+        {
+            boxes.Remove(Str.Format(boxArena, $"b{i}"));
+            texts.Remove(Str.Format(boxArena, $"n{i}"));
+        }
+#if ZERO_DOTNET
+        for (int round = 0; round < 3; round++)
+        {
+            for (int i = 0; i < 2000; i++)
+                _ = new byte[100];
+            GC.Collect(2, GCCollectionMode.Forced, true, true);
+        }
+#endif
+        StrDict<Box> boxCopy = boxes.Clone(boxArena);
+        long boxSum = 0, textSum = 0;
+        int boxesRight = 0;
+        for (int i = 0; i < 60; i++)
+        {
+            if (boxes.TryGet(Str.Format(boxArena, $"b{i}"), out Box box) && box.N == i)
+                boxesRight++;
+            if (texts.TryGet(Str.Format(boxArena, $"n{i}"), out string text))
+                textSum += long.Parse(text);
+        }
+        foreach (var pair in boxCopy)
+            boxSum += pair.Value.N;
+        Console.WriteLine($"StrDict<Box> and <string> of new values: {boxesRight} boxes found, clone sums {boxSum}, texts sum {textSum}");
+        if (boxesRight != 40 || boxSum != 1200 || textSum != 8400)
+            return 1; // also for the runs that check only the exit code
+        unsafe { boxArena.Destroy(); } // SAFETY: nothing from it is used after this
         StrDict<int> noCounts = default;
         Console.WriteLine($"default(StrDict): Count {noCounts.Count}, Set returns {noCounts.Set("x", 1)}, found: {noCounts.ContainsKey("x")}");
         Console.WriteLine();

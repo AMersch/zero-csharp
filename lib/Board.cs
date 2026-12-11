@@ -63,6 +63,8 @@ public static class Board
     /// static method marked [UnmanagedCallersOnly], with no parameters.
     /// A throw in it ends the program, also when the code it interrupted
     /// is inside a Catch.Run; a Catch.Run in the handler itself works.
+    /// From the first start on, static constructors run with interrupts held
+    /// off (see Hardware.Interrupts): keep them short, and wait in Main.
     /// Returns false if the timer can't count that rate.
     /// </summary>
     public static unsafe bool StartTicks(int hz, delegate* unmanaged<void> handler)

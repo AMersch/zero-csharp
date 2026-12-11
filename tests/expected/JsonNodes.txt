@@ -1,0 +1,40 @@
+{"born":1816,"tags":["math","poetry"],"home":{"city":"London","street":"St James\u0027s Square"},"name":"Ada Lovelace"}
+London 1816 2
+True
+$.tags[1]
+$.home.street
+{
+  "title": "Dune",
+  "year": 1965,
+  "price": 9.5,
+  "tags": [
+    "novel",
+    "sf",
+    "classic"
+  ],
+  "sequel": null
+}
+5 5 5
+False True 5
+4 2 5
+x False 1.50
+tab	here
+[
+  1,
+  {
+    "a": null
+  }
+]
+street 1 True True
+$['first tag'] 1
+True True
+False
+True
+{"c":3,"b":1,"z":4} -1 b
+  c = 3
+  b = 1
+  z = 4
+x
+21 [3,5]
+1852
+{"k":1} then True

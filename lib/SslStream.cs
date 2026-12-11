@@ -27,8 +27,10 @@
 //   0 and drops writes, and its Error says why), so over a TcpClient it never
 //   throws (scripts/tls-interop.sh checks hang-ups). A stream of your own that
 //   throws still ends the program. After the handshake, Read and Write throw
-//   IOException for a record that fails its check or an alert, as .NET's do;
-//   a connection that just ends reads as 0.
+//   IOException for a record that fails its check or an alert, as .NET's do,
+//   and for a record the NetworkStream couldn't send (a WriteTimeout ran out,
+//   or the connection broke), where .NET's NetworkStream throws; a fatal
+//   error leaves the stream unusable. A connection that just ends reads as 0.
 // - ApplicationProtocols is an array, not a List.
 // - Dispose doesn't send close_notify, as in .NET; ShutdownAsync does.
 // - EnabledSslProtocols may only be None (the default) or include Tls13.
@@ -160,6 +162,8 @@ namespace System.Net.Security
         SslApplicationProtocol _alpn;
         string _targetHost;
         bool _authenticated;
+        string _failure;
+        byte _failureAlert;
         bool _receivedClose, _sentClose, _disposed;
         byte[] _pending;                    // decrypted application data not yet read
         int _pendingStart, _pendingEnd;
@@ -345,8 +349,8 @@ namespace System.Net.Security
 
         // ---- Stream ----
 
-        public override bool CanRead => _authenticated && !_disposed;
-        public override bool CanWrite => _authenticated && !_disposed;
+        public override bool CanRead => _authenticated && !_disposed && _failure == null;
+        public override bool CanWrite => _authenticated && !_disposed && _failure == null;
         public override bool CanSeek => false;
         public override long Length => throw new NotSupportedException();
         public override long Position
@@ -428,7 +432,9 @@ namespace System.Net.Security
                     }
                     if (fragment[1] == TlsAlert.UserCanceled)
                         return true;
-                    throw new IOException(string.Concat("SslStream: the server reported an error: ", TlsAlert.Name(fragment[1])));
+                    _failure = "the server reported an error";
+                    _failureAlert = fragment[1];
+                    throw new IOException(FailureMessage());
                 case TlsRecordLayer.Handshake:
                     PostHandshake(fragment);
                     return true;
@@ -464,6 +470,9 @@ namespace System.Net.Security
                         Fatal(TlsAlert.DecodeError, "a malformed KeyUpdate");
                     bool requested = _handshake[4] == 1;
                     _handshakeLength = 0;
+                    // Set this before any operation can throw: zero mode skips
+                    // catch and finally blocks on a throw caught by Catch.Run.
+                    _failure = "the KeyUpdate didn't complete";
                     NextSecret(_readSecret);
                     _records.SetReadKey(_suite, _readSecret);
                     if (requested && !_sentClose)
@@ -474,10 +483,12 @@ namespace System.Net.Security
                         update[2] = 0;
                         update[3] = 1;
                         update[4] = 0; // update_not_requested
-                        _records.Write(TlsRecordLayer.Handshake, update);
+                        if (!_records.Write(TlsRecordLayer.Handshake, update))
+                            WriteFailed();
                         NextSecret(_writeSecret);
                         _records.SetWriteKey(_suite, _writeSecret);
                     }
+                    _failure = null;
                     return;
                 }
                 if (type != 4) // NewSessionTicket
@@ -497,6 +508,7 @@ namespace System.Net.Security
 
         void Fatal(byte alert, string message)
         {
+            _failure = message;
             if (!_sentClose && alert != 0)
             {
                 _sentClose = true;
@@ -505,14 +517,26 @@ namespace System.Net.Security
             throw new IOException(string.Concat("SslStream: ", message));
         }
 
-        /// <summary>Encrypts data and sends it, in records of up to 16 KB.</summary>
+        // A record couldn't be sent: the server can't read anything after it.
+        void WriteFailed()
+        {
+            _failure = _records.WriteError;
+            _failureAlert = 0;
+            throw new IOException(FailureMessage());
+        }
+
+        /// <summary>
+        /// Encrypts data and sends it, in records of up to 16 KB. A record the
+        /// connection couldn't take (WriteTimeout, a broken connection) throws
+        /// IOException and leaves the stream unusable, as in .NET.
+        /// </summary>
         public override void Write(ReadOnlySpan<byte> buffer)
         {
             CheckAuthenticated();
             if (_sentClose)
                 throw new IOException("SslStream: written after closing.");
-            if (!buffer.IsEmpty)
-                _records.Write(TlsRecordLayer.ApplicationData, buffer);
+            if (!buffer.IsEmpty && !_records.Write(TlsRecordLayer.ApplicationData, buffer))
+                WriteFailed();
         }
 
         /// <summary>Sends close_notify: the server's reads end, and writing after it throws.</summary>
@@ -522,7 +546,8 @@ namespace System.Net.Security
             if (!_sentClose)
             {
                 _sentClose = true;
-                _records.SendAlert(TlsAlert.CloseNotify);
+                if (!_records.SendAlert(TlsAlert.CloseNotify))
+                    WriteFailed();
             }
             return Task.CompletedTask;
         }
@@ -550,8 +575,14 @@ namespace System.Net.Security
         {
             if (_disposed)
                 throw new ObjectDisposedException(nameof(SslStream));
+            if (_failure != null)
+                throw new IOException(FailureMessage());
             if (!_authenticated)
                 throw new InvalidOperationException("SslStream: not authenticated: call AuthenticateAsClient first.");
         }
+
+        string FailureMessage() => _failureAlert == 0
+            ? string.Concat("SslStream: ", _failure)
+            : string.Concat("SslStream: ", _failure, ": ", TlsAlert.Name(_failureAlert));
     }
 }

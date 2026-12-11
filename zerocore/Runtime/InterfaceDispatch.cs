@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
 using Internal.Runtime;
 
@@ -59,7 +60,7 @@ namespace System.Runtime
         internal static nint Resolve(object obj, nint* cell)
         {
             if (obj == null)
-                Environment.FailFast("NullReferenceException");
+                ThrowHelpers.Fail(RuntimeFailure.NullReference, "NullReferenceException");
 
             MethodTable* type = obj.m_pEEType;
             Cache* cache = CacheOf(cell);
@@ -107,7 +108,7 @@ namespace System.Runtime
 
             Cache* cache = (Cache*)Platform.calloc(1, (nuint)sizeof(Cache));
             if (cache == null)
-                Environment.FailFast("Out of memory");
+                RuntimeExports.OutOfMemory(); // nothing changed yet: safe to throw
             cache->Interface = InterfaceOf(cell, value);
             cache->Slot = (ushort)last[1];
 

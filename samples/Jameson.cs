@@ -5,7 +5,7 @@
 // The lines that are hidden are not drawn. The ship is convex (no part of it can be in front of another), so
 // that is simple: a face shows if its corners go round the right way on the screen, and an edge is drawn if
 // one of its two faces shows. Rotation and perspective are whole numbers throughout, with the video chip's
-// multiplier (CX16.Multiply); the lines are its line helper's (Bitmap.Line). The video memory has no room for
+// multiplier (CX16.Multiply); the lines are its line helper's (CX16.Bitmap.Line). The video memory has no room for
 // a second picture, so the picture on show is changed, one edge at a time: the old line is drawn over in black
 // and the new one at once in white, so that only one line is ever missing. Then all are drawn once more, which
 // closes the gaps where erasing one line cut another. (Erasing them all first flickers badly: half the
@@ -101,7 +101,7 @@ public static class Program
     static void Line(int edge, int color)
     {
         int i = 4 * edge;
-        Bitmap.Line(s_drawn[i], s_drawn[i + 1], s_drawn[i + 2], s_drawn[i + 3], color);
+        CX16.Bitmap.Line(s_drawn[i], s_drawn[i + 1], s_drawn[i + 2], s_drawn[i + 3], color);
     }
 
     // Takes the ship off the screen.
@@ -149,13 +149,13 @@ public static class Program
         int size = frame < Grow ? frame : Grow;
         if (size == 0)
         {
-            Bitmap.Plot(160, 120, 1);
+            CX16.Bitmap.Plot(160, 120, 1);
             return;
         }
         Project(Distance * Grow / size);
         CX16.WaitFrame();
         if (frame == 1)
-            Bitmap.Plot(160, 120, 0);
+            CX16.Bitmap.Plot(160, 120, 0);
         Draw();
     }
 
@@ -240,7 +240,7 @@ public static class Program
             bool lit = false;
             for (int dy = -1; dy <= 1; dy++)
                 for (int dx = -1; dx <= 1; dx++)
-                    lit |= Bitmap.Get(x + dx, y + dy) == 1;
+                    lit |= CX16.Bitmap.Get(x + dx, y + dy) == 1;
             ok &= lit == expected;
         }
         return ok;
@@ -250,7 +250,7 @@ public static class Program
     {
         for (int y = 16; y < 224; y++)
             for (int x = 50; x < 270; x += 1)
-                if (Bitmap.Get(x, y) != 0)
+                if (CX16.Bitmap.Get(x, y) != 0)
                     return false;
         return true;
     }
@@ -289,14 +289,14 @@ public static class Program
 
     public static int Main()
     {
-        Bitmap.Enable();
-        Bitmap.Clear(0);
+        CX16.Bitmap.Enable();
+        CX16.Bitmap.Clear(0);
         CX16.SetColor(1, 15, 15, 15);
         Checks();
 
-        Bitmap.Clear(0);
-        Bitmap.Text(132, 4, "JAMESON", 1);
-        Bitmap.Text(92, 230, "press any key", 1);
+        CX16.Bitmap.Clear(0);
+        CX16.Bitmap.Text(132, 4, "JAMESON", 1);
+        CX16.Bitmap.Text(92, 230, "press any key", 1);
         int frame = 0;
         while (frame <= Grow + 8 || CX16.ReadKey() == 0)
         {

@@ -10,9 +10,12 @@
 // delegates, and static constructors.
 //
 // Not supported, and reported at run time rather than answered wrongly:
-// variance (IProducer<string> as IProducer<object>, string[] as object[]).
+// generic variance (IProducer<string> as IProducer<object>). Arrays are
+// covariant, as in .NET (string[] as object[], string[][] as object[][]),
+// and so are stores of a string[] into an object[][].
 
 using System;
+using System.Collections.Generic;
 
 namespace CastsSample;
 
@@ -157,6 +160,19 @@ public static class Program
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     static object Opaque(object o) => o;
 
+    static IEnumerable<string> Letters()
+    {
+        yield return "a";
+        yield return "b";
+    }
+
+    enum OtherDay : int { }
+    enum UnsignedByte : byte { }
+    enum UnsignedShort : ushort { }
+    enum UnsignedInt : uint { }
+    enum UnsignedLong : ulong { }
+    enum SignedByte : sbyte { }
+
     static int TotalArea(object[] items)
     {
         int total = 0;
@@ -220,6 +236,17 @@ public static class Program
         Check("unboxing", point is Point p && p.Y == 2);
         Section("structs");
 
+        object day = Opaque(DayOfWeek.Monday);
+        Check("unbox enum as its underlying integer", (int)day == 1);
+        Check("unbox integer as enum", (DayOfWeek)Opaque(3) == DayOfWeek.Wednesday);
+        Check("unbox as another enum with the same underlying kind", (OtherDay)day == (OtherDay)1);
+        Check("byte enum uses unsigned decimal", Opaque((UnsignedByte)200).ToString() == "200");
+        Check("ushort enum uses unsigned decimal", Opaque((UnsignedShort)60000).ToString() == "60000");
+        Check("uint enum uses unsigned decimal", Opaque((UnsignedInt)uint.MaxValue).ToString() == "4294967295");
+        Check("ulong enum uses unsigned decimal", Opaque((UnsignedLong)ulong.MaxValue).ToString() == "18446744073709551615");
+        Check("signed enum still uses signed decimal", Opaque((SignedByte)(-56)).ToString() == "-56");
+        Section("enums");
+
         Check("static constructor ran once", Registry.Shapes.Length == 3 && Registry.Constructed == 1);
         Check("interface call per element", Registry.Shapes[0].Area() + Registry.Shapes[1].Area() + Registry.Shapes[2].Area() == 49);
         object[] mixed = { circle, plain, rect, null, "text", point };
@@ -231,6 +258,31 @@ public static class Program
         target[0] = (IShape)circle; // storing checks the element type
         target[1] = new Square { W = 1, H = 1 };
         Check("storing into an interface array", target[0].Area() + target[1].Area() == 13);
+        object words = Opaque(new string[] { "a", "b" });
+        Check("array covariance", words is object[] all && all.Length == 2
+            && words is IComparable[] && !(words is IShape[]));
+        object rows = Opaque(new string[1][]);
+        Check("array covariance, one level down", rows is object[][]
+            && !(Opaque(new int[1][]) is object[][]));
+        // (The program makes an object[][] and an IComparable[][]: the fork loops
+        // on a test for an array type that nothing creates.)
+        object[][] jagged = (object[][])Opaque(new object[2][]);
+        jagged[0] = (string[])words; // a string[] is an object[]: the store checks that
+        jagged[1] = (object[])Opaque(new IShape[1]);
+        IComparable[][] comparables = (IComparable[][])Opaque(new IComparable[1][]);
+        Check("an array of arrays of interfaces", comparables.Length == 1);
+        comparables[0] = (string[])words;
+        Check("covariant stores into arrays of arrays", jagged[0].Length == 2
+            && jagged[1].Length == 1 && comparables[0].Length == 2 && ((string[])jagged[0])[1] == "b");
+        // Generic variance isn't supported, but these need none: a string is
+        // an IComparable<string>, which no variance makes an IComparable<int>.
+        Check("generic interfaces that variance can't change", !(Opaque("x") is IComparable<int>)
+            && !(circle is IComparable<string>) && !(Opaque(new string[1]) is IComparable<int>[]));
+        // ICollection<T> isn't variant, though the compiler marks it so for
+        // arrays: an iterator (an IEnumerable<string>) simply isn't one. This
+        // is what List<T>'s constructor asks, which then copies item by item
+        // (not done here: List<T> would grow this sample 15 KB on the R4).
+        Check("a sequence that isn't an ICollection<T>", !(Opaque(Letters()) is ICollection<string>));
         Section("arrays");
 
         ICalc calc = (ICalc)Opaque(new Calc { Base = 100 });

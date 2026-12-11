@@ -30,7 +30,7 @@ namespace System
 
         public bool Equals(sbyte other) => (sbyte)this == other;
 
-        public int CompareTo(sbyte other) => (sbyte)this < other ? -1 : (sbyte)this > other ? 1 : 0;
+        public int CompareTo(sbyte other) => (sbyte)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is sbyte other && (sbyte)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatInt64((long)this);
@@ -50,7 +50,7 @@ namespace System
 
         public bool Equals(byte other) => (byte)this == other;
 
-        public int CompareTo(byte other) => (byte)this < other ? -1 : (byte)this > other ? 1 : 0;
+        public int CompareTo(byte other) => (byte)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is byte other && (byte)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatUInt64((ulong)this);
@@ -70,7 +70,7 @@ namespace System
 
         public bool Equals(short other) => (short)this == other;
 
-        public int CompareTo(short other) => (short)this < other ? -1 : (short)this > other ? 1 : 0;
+        public int CompareTo(short other) => (short)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is short other && (short)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatInt64((long)this);
@@ -90,7 +90,7 @@ namespace System
 
         public bool Equals(ushort other) => (ushort)this == other;
 
-        public int CompareTo(ushort other) => (ushort)this < other ? -1 : (ushort)this > other ? 1 : 0;
+        public int CompareTo(ushort other) => (ushort)this - other; // as .NET: the difference, not just its sign
         public override bool Equals(object obj) => obj is ushort other && (ushort)this == other;
         public override int GetHashCode() => unchecked((int)this);
         public override string ToString() => Number.FormatUInt64((ulong)this);
@@ -293,10 +293,14 @@ namespace System
 
         }
         public override bool Equals(object obj) => obj is float other && Equals(other);
+        // As .NET: every NaN hashes alike, and so do 0 and -0, since Equals
+        // says they're equal. (bits - 1) wraps both zeros above infinity.
         public override int GetHashCode()
         {
-            float value = (float)this == 0 ? 0 : (float)this;
-            return *(int*)&value;
+            uint bits = Bits((float)this);
+            if (((bits - 1) & 0x7FFFFFFF) >= 0x7F800000)
+                bits &= 0x7F800000;
+            return (int)bits;
         }
         public override string ToString() => ToString((string)null);
         public string ToString(string format) => ToString(format, null);
@@ -361,10 +365,12 @@ namespace System
 
         }
         public override bool Equals(object obj) => obj is double other && Equals(other);
+        // As .NET: every NaN hashes alike, and so do 0 and -0 (see float's).
         public override int GetHashCode()
         {
-            double value = (double)this == 0 ? 0 : (double)this;
-            long bits = *(long*)&value;
+            ulong bits = Bits((double)this);
+            if (((bits - 1) & 0x7FFFFFFFFFFFFFFF) >= 0x7FF0000000000000)
+                bits &= 0x7FF0000000000000;
             return unchecked((int)bits ^ (int)(bits >> 32));
         }
         public override string ToString() => ToString((string)null);

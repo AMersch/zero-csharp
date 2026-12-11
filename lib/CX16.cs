@@ -28,7 +28,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-public static class CX16
+public static partial class CX16
 {
     // The 16 colors of the video chip's palette at startup: the C64's.
     public const int Black = 0, White = 1, Red = 2, Cyan = 3, Purple = 4, Green = 5, Blue = 6, Yellow = 7;
@@ -66,7 +66,7 @@ public static class CX16
     [DllImport("libc")] static safe extern int cx16_mode_number();
     [DllImport("libc")] static safe extern int cx16_columns();
     [DllImport("libc")] static safe extern int cx16_rows();
-    [DllImport("libc")] static unsafe extern void cx16_print(int column, int row, char* text, int count, int color);
+    [DllImport("libc")] static unsafe extern int cx16_print(int column, int row, char* text, int count, int color);
     [DllImport("libc")] static safe extern void cx16_wait_frame();
     [DllImport("libc")] static safe extern int cx16_key();
     [DllImport("libc")] static safe extern uint cx16_ticks();
@@ -117,7 +117,13 @@ public static class CX16
     /// and in Graphics320x240 the whole picture is 320 by 240 pixels, sprites and the mouse
     /// included.
     /// </summary>
-    public static bool SetMode(int mode) => cx16_mode(mode) != 0;
+    public static bool SetMode(int mode)
+    {
+        if (cx16_mode(mode) == 0)
+            return false;
+        Tiles.Forget();
+        return true;
+    }
 
     /// <summary>Characters across the text screen: 80 at startup.</summary>
     public static int Columns => cx16_columns();
@@ -134,7 +140,7 @@ public static class CX16
     /// <summary>Sets the color of the frame around the screen.</summary>
     public static void Border(int color) => cx16_poke(BorderRegister, color);
 
-    /// <summary>The character sets for SetCharset: ISO (the one at startup), PETSCII with the graphics characters, PETSCII with small letters.</summary>
+    /// <summary>The character sets for SetCharset: ISO (what the first Clear switches the screen to; SetCharset(CharsetIso) does too), PETSCII with the graphics characters, PETSCII with small letters.</summary>
     public const int CharsetIso = 1, CharsetGraphics = 2, CharsetLowercase = 3;
 
     /// <summary>
@@ -145,9 +151,9 @@ public static class CX16
     public static bool SetCharset(int charset) => cx16_set_charset(charset) != 0;
 
     /// <summary>
-    /// Shows one of two text pages: 0, the screen that Out and Print write to, or 1, a second one of
-    /// TextColumns', which lies where the bitmap would (video memory 0 to 16 KB). Draw into the hidden page and
-    /// show it, and no half-drawn picture is seen. Show page 0 again before the program ends: setting a mode
+    /// Shows one of two text pages: 0, the screen that Out writes to, or 1, a second one of
+    /// TextColumns', which lies where the bitmap would (video memory 0 to 16 KB). Draw into the hidden page with
+    /// TextColumns and show it, and no half-drawn picture is seen. Print writes to the page that is shown. Show page 0 again before the program ends: setting a mode
     /// doesn't. Returns false outside the text modes or for another page.
     /// </summary>
     public static bool ShowText(int page) => cx16_show_text(page) != 0;
@@ -169,34 +175,31 @@ public static class CX16
         }
     }
 
-    /// <summary>Writes text at a column and row, without moving Out's cursor. Returns the column after it. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
+    /// <summary>Writes text at a column and row, without moving Out's cursor. The screen takes Latin-1 codes once Clear (or SetCharset(CharsetIso)) has switched it to ISO text; before that it shows PETSCII's. Returns the column after it, counted from the row it began in: past the end of the row if the text went on in the next. Text that reaches the end of a row goes on in the next. The color is the text's, plus 16 for each step of a background color: Print(0, 0, "x", White + 16 * Blue).</summary>
     public static int Print(int column, int row, string text, int color = White)
     {
-        if (text == null || !InScreen(column, row, text.Length))
+        if (text == null)
             return column;
         unsafe
         {
-            // SAFETY: the pointer and length are the string's own, and
-            // InScreen checked that the cells are on the screen.
+            // SAFETY: the pointer and length are the string's own; the runtime
+            // writes nothing if the cells aren't on the screen.
             fixed (char* p = text)
-                cx16_print(column, row, p, text.Length, color);
+                return cx16_print(column, row, p, text.Length, color) != 0 ? column + text.Length : column;
         }
-        return column + text.Length;
     }
 
     /// <summary>Writes one character at a column and row.</summary>
     public static void Print(int column, int row, char character, int color = White)
     {
-        if (!InScreen(column, row, 1))
-            return;
         unsafe
         {
-            // SAFETY: one character, a local's; InScreen checked the cell.
+            // SAFETY: one character, a local's; the runtime checks the cell.
             cx16_print(column, row, &character, 1, color);
         }
     }
 
-    /// <summary>Writes a number at a column and row. Returns the column after it.</summary>
+    /// <summary>Writes a number at a column and row. Returns the column after it, counted from the row it began in (see Print).</summary>
     public static int Print(int column, int row, int value, int color = White)
     {
         Span<char> digits = stackalloc char[11];
@@ -211,23 +214,13 @@ public static class CX16
             digits[--at] = '-';
 
         int count = digits.Length - at;
-        if (!InScreen(column, row, count))
-            return column;
         unsafe
         {
-            // SAFETY: at..at+count is inside digits, and InScreen checked
-            // that the cells are on the screen.
+            // SAFETY: at..at+count is inside digits; the runtime writes nothing
+            // if the cells aren't on the screen.
             fixed (char* p = digits)
-                cx16_print(column, row, p + at, count, color);
+                return cx16_print(column, row, p + at, count, color) != 0 ? column + count : column;
         }
-        return column + count;
-    }
-
-    static bool InScreen(int column, int row, int count)
-    {
-        int columns = cx16_columns();
-        return column >= 0 && column < columns && row >= 0 && row < cx16_rows()
-            && row * columns + column + count <= columns * cx16_rows();
     }
 
     // ---- multiplying with the video chip --------------------------------------------------------
@@ -262,7 +255,7 @@ public static class CX16
     /// <summary>Whether the video chip has VERA FX (from VERA 0.3.1 on, and in the emulator): helpers that draw faster. Bitmap uses them when they are there, and does the same without them, slower.</summary>
     public static bool HasVeraFx => cx16_has_fx() != 0;
 
-    /// <summary>Whether Bitmap and Tiles use the video chip's helpers: true if it has them, unless a program says false, to compare the two ways or to test the one that works without them. Setting it true on a chip without them has no effect.</summary>
+    /// <summary>Whether the video chip's helpers are used, by Bitmap (Clear, Fill, lines and triangles), Tiles, Affine, Multiply and Dot: true if it has them, unless a program says false, to compare the two ways or to test the one that works without them. Setting it true on a chip without them has no effect.</summary>
     public static bool UseVeraFx
     {
         get => cx16_use_fx(-1) != 0;
@@ -284,18 +277,14 @@ public static class CX16
     // ---- sprites -------------------------------------------------------------------
 
     /// <summary>Gives sprite 0-127 a shape and shows it in front of the text. The shape is 128 bytes: 16 rows of 16 pixels, 4 bits a pixel, two pixels to a byte, the left one in the high bits. A pixel's value picks one of 16 colors from the palette, from the 16 that start at 16 times the palette offset (0-15); 0 is see-through. There is room for 64 shapes (slot 0-63); sprites can share one. For other sizes and 256 colors, see the next one.</summary>
-    public static void Sprite(int sprite, int slot, ReadOnlySpan<byte> shape, int paletteOffset = 0)
-    {
-        if ((uint)slot > 63)
-            return;
-        Sprite(sprite, SpriteShapes + slot * 128, shape, 16, 16, 4, paletteOffset);
-    }
+    public static bool Sprite(int sprite, int slot, ReadOnlySpan<byte> shape, int paletteOffset = 0)
+        => (uint)slot <= 63 && Sprite(sprite, SpriteShapes + slot * 128, shape, 16, 16, 4, paletteOffset);
 
     /// <summary>
     /// Gives sprite 0-127 a shape of any size and shows it in front of the text.
     /// The shape goes to an address of the video chip's memory (a multiple of 32, below
-    /// $1F9C0; the text screen and its font are above $1B000, and lib/CX16.cs's own
-    /// shapes at $13000-$14FFF; the KERNAL keeps sprites in $13000-$1AFFF and a bitmap in $00000-$12BFF). Its width and height are each 8, 16, 32 or 64 pixels, with 4 or
+    /// $1F9C0, the sound chip's registers; the text screen and its font are above $1B000, and lib/CX16.cs's own
+    /// shapes at $13000-$14FFF; the KERNAL keeps sprites in $13000-$1AFFF and a bitmap in $00000-$12BFF; nothing stops a shape from going over them, so a program keeps off them itself). Its width and height are each 8, 16, 32 or 64 pixels, with 4 or
     /// 8 bits a pixel, the leftmost pixel in the highest bits, row after row. With 8
     /// bits a pixel, a pixel's value is a color of the palette (0 is see-through); with
     /// 4, it is one of the 16 colors that start at 16 times the palette offset (0-15).
@@ -306,7 +295,7 @@ public static class CX16
         int w = SizeCode(width), h = SizeCode(height);
         if ((uint)sprite > 127 || w < 0 || h < 0 || (bitsPerPixel != 4 && bitsPerPixel != 8)
             || (uint)paletteOffset > 15 || address < 0 || (address & 31) != 0
-            || shape.Length != width * height * bitsPerPixel / 8 || address + shape.Length > 0x1F9C0)
+            || shape.Length != width * height * bitsPerPixel / 8 || address > 0x1F9C0 - shape.Length)
             return false;
         unsafe
         {
@@ -339,11 +328,18 @@ public static class CX16
         cx16_vpoke(attributes + 5, (y >> 8) & 3);
     }
 
-    /// <summary>Hides a sprite.</summary>
+    /// <summary>Hides a sprite: its shape, flips and collision mask stay, and ShowSprite shows it again.</summary>
     public static void HideSprite(int sprite)
     {
         if ((uint)sprite <= 127)
-            cx16_vpoke(SpriteAttributes + sprite * 8 + 6, 0);   // z-depth 0: off
+            cx16_vpoke(SpriteAttributes + sprite * 8 + 6, cx16_vpeek(SpriteAttributes + sprite * 8 + 6) & ~0x0C);   // z-depth 0: off
+    }
+
+    /// <summary>Shows a sprite that HideSprite hid, in front of the text, as it was (its flips and collision mask are as they were). Sprite shows one too, but starts it without flips and mask.</summary>
+    public static void ShowSprite(int sprite)
+    {
+        if ((uint)sprite <= 127)
+            cx16_vpoke(SpriteAttributes + sprite * 8 + 6, cx16_vpeek(SpriteAttributes + sprite * 8 + 6) | 0x0C);   // z-depth 3: in front
     }
 
     // ---- sine and cosine, from a table --------------------------------------------------
@@ -401,10 +397,13 @@ public static class CX16
     /// <summary>Sixtieths of a second since the machine was switched on.</summary>
     public static uint Ticks => cx16_ticks();
 
+    static int DaysIn(int year, int month) => month == 2 ? (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28)
+        : month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31;
+
     /// <summary>Sets the real-time clock, which keeps the date and the time of day while the machine is off (if it has a battery). Clock.UtcNow reads it, as the time that was set: the X16 knows no time zone. The year is 1900 to 2155.</summary>
     public static void SetDateTime(int year, int month, int day, int hour, int minute, int second)
     {
-        if (year < 1900 || year > 2155 || month < 1 || month > 12 || day < 1 || day > 31
+        if (year < 1900 || year > 2155 || month < 1 || month > 12 || day < 1 || day > DaysIn(year, month)
             || (uint)hour > 23 || (uint)minute > 59 || (uint)second > 59)
             return;
         cx16_set_date_time(year, month, day, hour, minute, second);
@@ -418,15 +417,15 @@ public static class CX16
     /// <summary>The next key pressed, as its character ('a', 'A', '1', ' ', '\n' for RETURN), or 0 if no key waits. Keys without an ASCII character come as the KERNAL's own codes (cursor down is 17, F1 is 133).</summary>
     public static int ReadKey() => cx16_key();
 
-    /// <summary>A joystick: Up, Down, Left, Right, Fire and Fire2, added up; 0 when it is at rest. Number 0 is the keyboard (cursor keys, Alt and Ctrl), 1-4 are the controller ports. A controller that isn't there reads as 128.</summary>
+    /// <summary>A joystick: Up, Down, Left, Right, Fire and Fire2, added up; 0 when it is at rest. Number 0 is the keyboard (cursor keys, Alt and Ctrl), 1-4 are the controller ports. A controller that isn't there, or a number above 4, reads as 128.</summary>
     public static int Joystick(int number = 0) => (uint)number > 4 ? 128 : cx16_joystick(number);
 
     // ---- sound -----------------------------------------------------------------------
 
-    /// <summary>Plays a note on one of the 16 voices (0-15): a frequency in hertz (about 0-12000) at a volume of 0-63, in a wave shape: Pulse, Sawtooth, Triangle or Noise. Volume 0 silences it.</summary>
+    /// <summary>Plays a note on one of the 16 voices (0-15): a frequency in hertz (0-24000) at a volume of 0-63, in a wave shape: Pulse, Sawtooth, Triangle or Noise. Volume 0 silences it. Does nothing for a number outside these.</summary>
     public static void Tone(int voice, int hertz, int volume, int waveform = Pulse)
     {
-        if ((uint)voice > 15 || (uint)waveform > 3)
+        if ((uint)voice > 15 || (uint)waveform > 3 || (uint)hertz > 24000 || (uint)volume > 63)
             return;
         // The chip's frequency word: hertz * 2^17 / 48828 (its sample rate).
         int word = (int)(((uint)hertz * 2684 + 500) / 1000);      // rounded: 440 Hz is 1181, which plays 439.96

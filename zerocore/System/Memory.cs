@@ -9,7 +9,7 @@ using System.Runtime.CompilerServices;
 namespace System
 {
     /// <summary>A piece of an array, kept on the heap; Span gives its elements.</summary>
-    public readonly struct Memory<T> : IEquatable<Memory<T>>
+    public readonly struct Memory<T> : IEquatable<Memory<T>>, IKeepsNoArgument
     {
         internal readonly T[]? _array;
         internal readonly int _index;
@@ -18,6 +18,8 @@ namespace System
         /// <summary>All of <paramref name="array"/> (null: empty).</summary>
         public Memory(T[]? array)
         {
+            if (array != null)
+                ArrayTypeCheck.ForWriting(array);
             _array = array;
             _index = 0;
             _length = array == null ? 0 : array.Length;
@@ -33,6 +35,7 @@ namespace System
                 this = default;
                 return;
             }
+            ArrayTypeCheck.ForWriting(array);
             if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
                 throw new ArgumentOutOfRangeException(nameof(start));
             _array = array;
@@ -47,7 +50,11 @@ namespace System
         public bool IsEmpty => _length == 0;
 
         /// <summary>The elements, as a span.</summary>
-        public Span<T> Span => _array == null ? default : new Span<T>(_array, _index, _length);
+        // Not through Span(T[], int, int): the constructor checked the
+        // array's type already. The range is checked again, as .NET does: a
+        // Memory written by one thread while another reads it can be torn,
+        // one value's array with another's start and length.
+        public Span<T> Span => ArrayTypeCheck.Own(_array, _index, _length);
 
         public Memory<T> Slice(int start)
         {
@@ -63,7 +70,7 @@ namespace System
             return new Memory<T>(_array, _index + start, length, true);
         }
 
-        Memory(T[]? array, int start, int length, bool _)
+        internal Memory(T[]? array, int start, int length, bool _)
         {
             _array = array;
             _index = start;
@@ -96,7 +103,7 @@ namespace System
     }
 
     /// <summary>A read-only piece of an array (or a string, for char), kept on the heap.</summary>
-    public readonly struct ReadOnlyMemory<T> : IEquatable<ReadOnlyMemory<T>>
+    public readonly struct ReadOnlyMemory<T> : IEquatable<ReadOnlyMemory<T>>, IKeepsNoArgument
     {
         internal readonly T[]? _array;
         internal readonly string? _text;    // for ReadOnlyMemory<char> over a string
@@ -111,9 +118,23 @@ namespace System
             _length = array == null ? 0 : array.Length;
         }
 
+        // Not through Memory's constructor: that one checks the array's type
+        // for writing, and a ReadOnlyMemory over a covariant array is fine.
         public ReadOnlyMemory(T[]? array, int start, int length)
         {
-            this = new Memory<T>(array, start, length);
+            if (array == null)
+            {
+                if (start != 0 || length != 0)
+                    throw new ArgumentOutOfRangeException(nameof(start));
+                this = default;
+                return;
+            }
+            if ((uint)start > (uint)array.Length || (uint)length > (uint)(array.Length - start))
+                throw new ArgumentOutOfRangeException(nameof(start));
+            _array = array;
+            _text = null;
+            _index = start;
+            _length = length;
         }
 
         internal ReadOnlyMemory(T[]? array, int start, int length, string? text)

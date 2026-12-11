@@ -1,3 +1,4 @@
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime;
 using Internal.Runtime;
 using System.Runtime.CompilerServices;
@@ -146,26 +147,24 @@ namespace System.Collections.Generic
 
     // For a T that implements neither IEquatable<T> nor anything else the
     // compiler picks a comparer for. A class is compared by its Equals(object).
-    // A struct is compared and hashed by its bytes, as zerocore's
-    // ValueType.Equals and GetHashCode do, but here without boxing it (which
-    // would allocate memory that is never freed). So a struct that overrides
-    // Equals(object) without implementing IEquatable<T> is still compared by
-    // its bytes: implement IEquatable<T> to have yours used.
+    // A struct whose bytes decide its equality (RuntimeHelpers.IsBitwiseEquatable)
+    // is compared by its bytes, and hashed by them unless it has its own
+    // GetHashCode; any other by its own Equals and GetHashCode, or
+    // ValueType's (field by field), called on copies on the stack (see
+    // Boxes). Only a program's own struct that overrides Equals(object)
+    // allocates here: the box of the argument to it, which it could keep.
+    // (.NET boxes on every call here.)
     public sealed unsafe class ObjectEqualityComparer<T> : EqualityComparer<T>
     {
         public override bool Equals(T x, T y)
         {
             if (default(T) != null) // a struct: the compiler keeps one branch
             {
-                uint size = MethodTable.Of<T>()->ValueTypeSize;
                 ref byte a = ref Unsafe.As<T, byte>(ref x);
                 ref byte b = ref Unsafe.As<T, byte>(ref y);
-                for (uint i = 0; i < size; i++)
-                {
-                    if (Unsafe.Add(ref a, (nint)i) != Unsafe.Add(ref b, (nint)i))
-                        return false;
-                }
-                return true;
+                if (RuntimeHelpers.IsBitwiseEquatable<T>())
+                    return ValueType.BytesEqual(ref a, ref b, MethodTable.Of<T>()->ValueTypeSize);
+                return Boxes.Equal(MethodTable.Of<T>(), ref a, ref b);
             }
             if (x != null)
                 return y != null && x.Equals(y);
@@ -175,7 +174,17 @@ namespace System.Collections.Generic
         public override int GetHashCode(T obj)
         {
             if (default(T) != null)
-                return Number.HashBytes((byte*)Unsafe.AsPointer(ref obj), (int)MethodTable.Of<T>()->ValueTypeSize);
+            {
+                ref byte data = ref Unsafe.As<T, byte>(ref obj);
+                if (RuntimeHelpers.IsBitwiseEquatable<T>())
+                {
+                    nint own = ValueType.OwnHashCode(MethodTable.Of<T>());
+                    if (own != 0)
+                        return Boxes.Hash(MethodTable.Of<T>(), ref data, own);
+                    return Number.HashBytes((byte*)Unsafe.AsPointer(ref data), (int)MethodTable.Of<T>()->ValueTypeSize);
+                }
+                return Boxes.Hash(MethodTable.Of<T>(), ref data);
+            }
             return obj == null ? 0 : obj.GetHashCode();
         }
     }
@@ -205,7 +214,7 @@ namespace System.Collections.Generic
         public static Comparer<T> Create(Comparison<T> comparison)
         {
             if (comparison == null)
-                Environment.FailFast("Comparer.Create: comparison is null");
+                ThrowHelpers.Fail(RuntimeFailure.ArgumentNull, "Comparer.Create: comparison is null");
             return new ComparisonComparer<T>(comparison);
         }
 
@@ -246,20 +255,28 @@ namespace System.Collections.Generic
         }
     }
 
-    // T's IComparable<T>, if it has one; the compiler only picks this class for
-    // a T that doesn't, or in shared code it can't see T in.
-    public sealed class ObjectComparer<T> : Comparer<T>
+    // For a T the compiler finds no IComparable<T> on, or in shared code it
+    // can't see T in. As .NET's: T's IComparable<T> if the object has it
+    // (exactly: `is IComparable<T>` would need generic variance for T = object,
+    // which zero mode refuses), else the non-generic IComparable of either
+    // side, which Comparer<object>.Default needs for boxed numbers and strings.
+    public sealed unsafe class ObjectComparer<T> : Comparer<T>
     {
         public override int Compare(T x, T y)
         {
-            if (x == null)
-                return y == null ? 0 : -1;
-            if (y == null)
+            if (default(T) != null) // a struct: compared through boxes on the stack
+                return Boxes.Compare(MethodTable.Of<T>(),
+                    ref Unsafe.As<T, byte>(ref x), ref Unsafe.As<T, byte>(ref y));
+            object a = x, b = y;
+            if (a == b)
+                return 0;
+            if (a == null)
+                return -1;
+            if (b == null)
                 return 1;
-            if (x is IComparable<T> comparable)
-                return comparable.CompareTo(y);
-            Environment.FailFast("Comparer<T>.Default: T doesn't implement IComparable<T>");
-            return 0;
+            if (TypeCast.Implements(a.m_pEEType, MethodTable.Of<IComparable<T>>()))
+                return Unsafe.As<IComparable<T>>(a).CompareTo(y);
+            return ValueType.CompareObjects(a, b);
         }
     }
 

@@ -59,6 +59,11 @@ public static class Program
         var french = CultureInfo.GetCultureInfo("fr-FR");
         Is("French", 1234567.5.ToString("N1", french), "1 234 567,5");
         Check("parse French with a space", double.Parse("1 234,5", french) == 1234.5);
+        // From UTF-8, as in .NET, a space doesn't stand for the narrow
+        // no-break space (U+202F) French groups digits with.
+        Check("UTF-8 French", int.Parse("1\u202F000"u8, NumberStyles.Number, french) == 1000
+            && !int.TryParse("1 000"u8, NumberStyles.Number, french, out _)
+            && !double.TryParse("1 234,5"u8, NumberStyles.Float | NumberStyles.AllowThousands, french, out _));
         Is("percent", 0.25.ToString("P0", french), "25 %");
         Section("numbers");
 

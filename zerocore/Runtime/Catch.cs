@@ -24,12 +24,16 @@
 // to hand to the callback.
 //
 // A program that never calls Catch.Run has none of this in it: `throw`, the
-// static constructor runner and the fiber scheduler reach it through the
-// pointers below, which the first Run sets. (A direct call would bring
+// runtime's own checks (an index out of range, a failed cast), the static
+// constructor runner and the fiber scheduler reach it through the pointers
+// below, which the first Run sets. (A direct call would bring
 // the thread-local storage code into every program that has a `throw`,
 // 2 KB for a program of 7.)
 
+using Internal.Runtime.CompilerHelpers;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Internal.Runtime;
 
 namespace System.Runtime
 {
@@ -41,14 +45,31 @@ namespace System.Runtime
         public Exception Exception;  // what was thrown, once it was
         public void* Handles;        // lib/Catch.cs's: the files and sockets to close if something is
         public bool Inner;           // one of zerocore's own (Lazy's): it has no Handles
+        public void* Natives;        // native blocks code under this mark holds (TextBuffer's): freed when Run ends
+        public void* Locks;          // lib/Catch.cs's: the locks taken under it and not yet left (Lock, Monitor)
+        public int Claims;           // lib/Arena.cs's DebugChecks claims this thread held when the mark was made
     }
 
     internal static unsafe class CatchFrames
     {
-#if WASM
-        // One thread (WebAssembly, DOS, microcontrollers, the C64): a plain
-        // static, which spares a small machine the thread-local storage code
-        // (1.2 KB on a C64).
+#if WASM && INTERRUPTS
+        // The microcontrollers: one thread, but the Pico 2 has two cores,
+        // which run at once. With one chain for both, a throw on one core
+        // could jump to a mark on the other's stack, and marks unlinked out
+        // of order left a dead one in the chain. ZeroCatchChain gives this
+        // core's own (arm/bare-metal.c; arm/rp2350.c on the real chip).
+        [DllImport("*"), SuppressGCTransition]
+        private static extern CatchFrame** ZeroCatchChain();
+
+        private static CatchFrame* t_innermost
+        {
+            get => *ZeroCatchChain();
+            set => *ZeroCatchChain() = value;
+        }
+#elif WASM
+        // One thread (WebAssembly, DOS, the C64): a plain static, which
+        // spares a small machine the thread-local storage code (1.2 KB on a
+        // C64).
         private static CatchFrame* t_innermost;
 #else
         [ThreadStatic]
@@ -58,12 +79,34 @@ namespace System.Runtime
         // Null until the first Run: see the top of the file.
         internal static delegate*<object, void> s_throw;                              // Throw
         internal static delegate*<void*, void*> s_swap;                               // Swap
+        internal static delegate*<RuntimeFailure, string, void> s_fail;               // Fail
+        internal static delegate*<void> s_outOfMemory;                                // ThrowOutOfMemory
+        // lib/Arena.cs's, set once a thread holds a DebugChecks claim: how
+        // many this thread holds, and give back those past a count.
+        internal static delegate*<int> s_claimCount;
+        internal static delegate*<int, void> s_releaseClaims;
+        private static delegate*<CatchFrame*, void> s_freeOwned;                      // FreeOwned, set by Own
 
         [RuntimeImport("*", "ZeroCatchCall"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ZeroCatchCall(void** saved, delegate*<void*, void> body, void* argument);
 
         [RuntimeImport("*", "ZeroCatchJump"), MethodImpl(MethodImplOptions.InternalCall)]
         private static extern void ZeroCatchJump(void* saved);
+
+        // Whether this is a fault's or an interrupt's handler, which a failed
+        // check must not malloc in: on a microcontroller any interrupt, even
+        // one inside a Catch.Run of its own (it may have stopped malloc);
+        // elsewhere, a fault's signal handler (Faults.InHandler).
+        private static bool InHandler()
+        {
+#if WASM && INTERRUPTS
+            return Platform.zero_in_interrupt() != 0;
+#elif WASM
+            return false;
+#else
+            return Faults.InHandler();
+#endif
+        }
 
         // Runs body(argument) with frame as the innermost mark. On return,
         // frame->Exception holds what it threw, or null. frame must be in
@@ -73,7 +116,40 @@ namespace System.Runtime
         {
             if (s_throw == null)
             {
+                // Straight from calloc, whatever allocator is set, with no
+                // constructor to run: a few bytes of code, where `new` under
+                // Lasting() cost a C64 800. Without memory even for that,
+                // running out goes on ending the program.
+                if (s_outOfMemoryException == 0)
+                {
+                    MethodTable* type = MethodTable.Of<OutOfMemoryException>();
+                    nint memory = (nint)Platform.calloc(1, ExceptionTrace.Supported
+                        ? ExceptionTrace.AllocationSize(type) : type->BaseSize);
+                    if (memory != 0)
+                    {
+                        *(MethodTable**)memory = type;
+                        Exception.MessageOf(Unsafe.As<nint, Exception>(ref memory)) = OutOfMemoryException.DefaultMessage;
+                        // Before s_outOfMemory, for threads already running.
+                        // Threads making their first Catch.Run at once: one
+                        // wins, and the others free theirs, so every throw
+                        // has the same exception.
+                        if (System.Threading.Interlocked.CompareExchange(ref s_outOfMemoryException, memory, 0) != 0)
+                            Platform.free((void*)memory);
+                    }
+                }
+                if (s_outOfMemoryException != 0)
+                    s_outOfMemory = &ThrowOutOfMemory;
                 s_swap = &Swap;
+                s_fail = &Fail;
+#if !WASM
+                // A null dereference, and on x64 an integer division by
+                // zero, are faults the compiled code leaves to the processor:
+                // made into throws from here on (Runtime/Faults.cs). Before
+                // s_throw, which lets other threads' first Catch.Run skip
+                // this block: none runs its callback before the handler is
+                // set.
+                Faults.Catch();
+#endif
                 s_throw = &Throw;
             }
             RunInner(frame, body, argument);
@@ -85,10 +161,65 @@ namespace System.Runtime
         internal static void RunInner(CatchFrame* frame, delegate*<void*, void> body, void* argument)
         {
             frame->Exception = null;
+            frame->Natives = null;
+            // Claims exist only with 64-bit pointers (lib's ThreadsChecked):
+            // elsewhere this is left out while compiling (240 bytes on the C64).
+            if (sizeof(nuint) == 8)
+            {
+                delegate*<int> claimCount = s_claimCount;
+                frame->Claims = claimCount != null ? claimCount() : 0;
+            }
             frame->Outer = t_innermost;
             t_innermost = frame;
             ZeroCatchCall(&frame->Saved, body, argument);
             t_innermost = frame->Outer;
+            // What a throw jumped past without freeing (none when body returned).
+            // Only Own adds to the list, and it sets s_freeOwned, so a program
+            // that never calls Own has none of the freeing code.
+            if (frame->Natives != null)
+                s_freeOwned(frame);
+        }
+
+        private static void FreeOwned(CatchFrame* frame)
+        {
+            while (frame->Natives != null)
+            {
+                void* block = frame->Natives;
+                frame->Natives = *(void**)block;
+                System.Runtime.InteropServices.NativeMemory.Free(block);
+            }
+        }
+
+        // A native block whose first word is free for the list: held by the
+        // innermost mark until Disown, so a throw past its owner doesn't leak
+        // it. Returns the mark (null if none: then a throw ends the program).
+        // Called directly by the code that owns such blocks (TextBuffer), so
+        // a program that catches but owns none has none of this.
+        internal static CatchFrame* Own(void* block)
+        {
+            CatchFrame* frame = t_innermost;
+            if (frame != null)
+            {
+                s_freeOwned = &FreeOwned;
+                *(void**)block = frame->Natives;
+                frame->Natives = block;
+            }
+            return frame;
+        }
+
+        // Takes block back from the mark Own gave it to.
+        internal static void Disown(CatchFrame* frame, void* block)
+        {
+            if (frame == null)
+                return;
+            for (void** link = &frame->Natives; *link != null; link = (void**)*link)
+            {
+                if (*link == block)
+                {
+                    *link = *(void**)block;
+                    return;
+                }
+            }
         }
 
         // From RhpThrowEx: back to the innermost mark, or return if there's
@@ -99,8 +230,78 @@ namespace System.Runtime
             if (frame == null)
                 return;
             frame->Exception = exception as Exception ?? new NullReferenceException();
+            if (ExceptionTrace.Supported)
+            {
+                // Each throw records where it was, as .NET's `throw e`, but
+                // the shared out-of-memory exception keeps its first.
+                Exception thrown = frame->Exception;
+                ExceptionTrace.Capture(thrown,
+                    Unsafe.As<Exception, nint>(ref thrown) == s_outOfMemoryException);
+            }
+            // Before the jump, while the frames it leaves are still there:
+            // an arena in a stackalloc'd buffer keeps its busy word in them.
+            if (sizeof(nuint) == 8)
+            {
+                delegate*<int, void> releaseClaims = s_releaseClaims;
+                if (releaseClaims != null)
+                    releaseClaims(frame->Claims);
+            }
             t_innermost = frame->Outer;
             ZeroCatchJump(frame->Saved);
+        }
+
+        // The one OutOfMemoryException every out-of-memory throws, made by
+        // the first Run: making one when memory has run out could fail too.
+        // Threads can share it; with crash tracing on, only its first throw
+        // records a trace (ExceptionTrace.Capture), so another thread's
+        // throw doesn't replace it while it's being read.
+        // Its address: an object reference would be the class's first GC
+        // static, whose access code cost a C64 some 300 bytes.
+        private static nint s_outOfMemoryException;
+
+        // From the places that run out of memory (RuntimeExports' allocation,
+        // an arena made with throwOnOutOfMemory): back to the innermost mark
+        // with s_outOfMemoryException, or return if there's none, and the
+        // caller stops the program with its own message, as it always did.
+        // Not through RhpThrowEx: with no mark that makes a message, which
+        // would allocate where nothing can.
+        private static void ThrowOutOfMemory()
+        {
+            nint made = System.Threading.Volatile.Read(ref s_outOfMemoryException);
+            if (made != 0) // 0 only on a thread that saw s_outOfMemory first: its caller stops
+                Throw(Unsafe.As<nint, Exception>(ref made));
+        }
+
+        // From ThrowHelpers.Fail (Runtime/Startup.cs): the exception .NET
+        // throws for the failure, with line as its message. Made here, where
+        // ILC's scanner sees it made.
+        //
+        // Not in a handler (InHandler): it may have stopped the program in
+        // the middle of malloc, and a malloc for the exception would corrupt
+        // the heap or wait forever for its lock (issue #450); nor may a throw
+        // leave it. Returns there, before reading a thread static (whose
+        // first read on a thread allocates), and ThrowHelpers.Fail ends the
+        // program with the message, as it does with no Catch.Run.
+        // scripts/no-alloc counts on this: it doesn't follow this function
+        // from ThrowHelpers.Fail.
+        private static void Fail(RuntimeFailure failure, string line)
+        {
+            if (InHandler())
+                return;
+            Exception exception;
+            switch (failure)
+            {
+                case RuntimeFailure.NullReference: exception = new NullReferenceException(line); break;
+                case RuntimeFailure.IndexOutOfRange: exception = new IndexOutOfRangeException(line); break;
+                case RuntimeFailure.Overflow: exception = new OverflowException(line); break;
+                case RuntimeFailure.DivideByZero: exception = new DivideByZeroException(line); break;
+                case RuntimeFailure.ArrayTypeMismatch: exception = new ArrayTypeMismatchException(line); break;
+                case RuntimeFailure.InvalidCast: exception = new InvalidCastException(line); break;
+                case RuntimeFailure.ArgumentOutOfRange: exception = new ArgumentOutOfRangeException(null, line); break;
+                case RuntimeFailure.ArgumentNull: exception = new ArgumentNullException(null, line); break;
+                default: exception = new ArgumentException(line); break;
+            }
+            throw exception;
         }
 
         // The innermost mark on this thread or fiber, or null.

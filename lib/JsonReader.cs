@@ -2,9 +2,12 @@
 // names, tokens and messages (see lib/Json.cs for an example and for what
 // differs from .NET).
 //
-// It is a ref struct over the whole document, so it allocates nothing while
-// reading: ValueSpan points into the text. GetString makes a string (on the
-// heap, or in the arena of an AllocateObjectsHere scope); ValueTextEquals and
+// It is a ref struct over the whole document: ValueSpan points into the text.
+// Reading at depths beyond 64 allocates a stack. In zero mode this is an
+// unresolved lifetime hazard: if Read allocates or grows the stack in an
+// object scope, the reader and its copies must not use it after that scope
+// closes. Copies also share the stack and can interfere when they diverge.
+// GetString makes a string (on the heap, or in an arena); ValueTextEquals and
 // CopyString compare or copy without one.
 //
 // Text that isn't JSON throws JsonException with .NET's message, which says
@@ -43,6 +46,8 @@ namespace System.Text.Json
         private ulong _kinds;      // bit d-1 set: the container at depth d is an object
         private byte[] _deepKinds; // the same past depth 64
         private bool _inObject;
+        internal IJsonPath _path; // JsonSerializer's, while it reads
+        private int _errorAt;     // ValueReaderAt's: where its conversion errors are
 
         /// <summary>A reader of <paramref name="jsonData"/>, which must be the whole document.</summary>
         public Utf8JsonReader(ReadOnlySpan<byte> jsonData, JsonReaderOptions options = default)
@@ -66,7 +71,13 @@ namespace System.Text.Json
             _kinds = 0;
             _deepKinds = null;
             _inObject = false;
+            _path = null;
+            _errorAt = -1;
         }
+
+        // The whole text, for JsonDocument.ParseValue.
+        internal readonly ReadOnlySpan<byte> Buffer => _buffer;
+        internal readonly JsonReaderOptions Options => _options;
 
         /// <summary>The kind of the last token read.</summary>
         public readonly JsonTokenType TokenType => _tokenType;
@@ -640,10 +651,36 @@ namespace System.Text.Json
             return new string(chars);
         }
 
-        // A JsonException for the text at index, with its line and position.
+        // JsonSerializer's exception for the token just read: where it ends.
+        internal readonly JsonException ErrorAfterToken(string message) => Error(message, _errorAt >= 0 ? _errorAt : _consumed);
+
+        // A reader of the value that starts at start, read already by this
+        // one (JsonSerializer reads some members after their object): its
+        // conversion errors are put where this reader is, as .NET's.
+        internal readonly Utf8JsonReader ValueReaderAt(int start)
+        {
+            var value = new Utf8JsonReader(_buffer, _options);
+            value._consumed = start;
+            value._path = _path;
+            value._errorAt = _consumed;
+            value._extraLines = _extraLines;
+            value._extraLineStart = _extraLineStart;
+            return value;
+        }
+
+        // A JsonException for the text at index, with its line and position,
+        // and, while JsonSerializer reads, the JSONPath of where it is.
         private readonly JsonException Error(string message, int index)
         {
-            long line = 0;
+            Where(index, out long line, out long position);
+            string path = _path?.Path();
+            string where = path == null ? " LineNumber: " : " Path: " + path + " | LineNumber: ";
+            return new JsonException(message + where + line.ToString() + " | BytePositionInLine: " + position.ToString() + ".", path, line, position);
+        }
+
+        private readonly void Where(int index, out long line, out long position)
+        {
+            line = 0;
             int lineStart = 0;
             for (int i = 0; i < index && i < _buffer.Length; i++)
             {
@@ -656,8 +693,7 @@ namespace System.Text.Json
             line += _extraLines;
             if (_extraLineStart > lineStart && _extraLineStart <= index)
                 lineStart = _extraLineStart;
-            long position = index - lineStart;
-            return new JsonException(message + " LineNumber: " + line.ToString() + " | BytePositionInLine: " + position.ToString() + ".", null, line, position);
+            position = index - lineStart;
         }
 
         // ---- values ----
@@ -712,7 +748,7 @@ namespace System.Text.Json
 
         // The string's text with its escapes undone, as UTF-8 that may not be
         // valid (checked by whoever uses it); a lone escaped surrogate throws.
-        private readonly ReadOnlySpan<byte> UnescapedUtf8()
+        internal readonly ReadOnlySpan<byte> UnescapedUtf8()
         {
             ReadOnlySpan<byte> value = ValueSpan;
             if (!_escaped)
@@ -840,17 +876,25 @@ namespace System.Text.Json
             if (!utf8Text.StartsWith(value.Slice(0, escape)))
                 return false;
             CheckEscapedSurrogates(value);
-            byte[] bytes = new byte[value.Length];
+            // Unescaped text is shorter than the escaped: on the stack when
+            // short, so a lookup in a loop doesn't fill the arena.
+            Span<byte> bytes = value.Length <= 256 ? stackalloc byte[value.Length] : new byte[value.Length];
             TryUnescapeUtf8(value, bytes, out int count, out _, checkUtf8: false);
-            return new ReadOnlySpan<byte>(bytes, 0, count).SequenceEqual(utf8Text);
+            return bytes.Slice(0, count).SequenceEqual(utf8Text);
         }
 
         /// <summary>Whether the string or property name, unescaped, is <paramref name="text"/>.</summary>
         public readonly bool ValueTextEquals(ReadOnlySpan<char> text)
         {
             CheckComparable();
-            // As UTF-8; text that isn't valid UTF-16 matches nothing.
-            byte[] utf8 = new byte[text.Length * 3];
+            ReadOnlySpan<byte> value = ValueSpan;
+            if (!_escaped)
+                return Utf8EqualsUtf16(value, text);
+            // As UTF-8, then as the bytes are compared (which turns down text
+            // that can't match before it looks at the escapes, as .NET does);
+            // text that isn't valid UTF-16 matches nothing.
+            int max = text.Length * 3;
+            Span<byte> utf8 = max <= 256 ? stackalloc byte[max] : new byte[max];
             int n = 0;
             for (int i = 0; i < text.Length; i++)
             {
@@ -867,7 +911,42 @@ namespace System.Text.Json
                 else if (cp < 0x10000) { utf8[n++] = (byte)(0xE0 | (cp >> 12)); utf8[n++] = (byte)(0x80 | ((cp >> 6) & 0x3F)); utf8[n++] = (byte)(0x80 | (cp & 0x3F)); }
                 else { utf8[n++] = (byte)(0xF0 | (cp >> 18)); utf8[n++] = (byte)(0x80 | ((cp >> 12) & 0x3F)); utf8[n++] = (byte)(0x80 | ((cp >> 6) & 0x3F)); utf8[n++] = (byte)(0x80 | (cp & 0x3F)); }
             }
-            return ValueTextEquals(new ReadOnlySpan<byte>(utf8, 0, n));
+            return ValueTextEquals(utf8.Slice(0, n));
+        }
+
+        // Whether UTF-8 text is the UTF-16 text, compared one code point
+        // at a time, without a copy. Text that isn't valid UTF-16 matches
+        // nothing.
+        internal static bool Utf8EqualsUtf16(ReadOnlySpan<byte> utf8, ReadOnlySpan<char> text)
+        {
+            if (utf8.Length < text.Length || utf8.Length > text.Length * 3)
+                return false;
+            int n = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                int cp = text[i];
+                if (char.IsSurrogate(text[i]))
+                {
+                    if (!char.IsHighSurrogate(text[i]) || i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1]))
+                        return false;
+                    cp = char.ConvertToUtf32(text[i], text[i + 1]);
+                    i++;
+                }
+                int length = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+                if (n + length > utf8.Length)
+                    return false;
+                bool same = length switch
+                {
+                    1 => utf8[n] == cp,
+                    2 => utf8[n] == (byte)(0xC0 | (cp >> 6)) && utf8[n + 1] == (byte)(0x80 | (cp & 0x3F)),
+                    3 => utf8[n] == (byte)(0xE0 | (cp >> 12)) && utf8[n + 1] == (byte)(0x80 | ((cp >> 6) & 0x3F)) && utf8[n + 2] == (byte)(0x80 | (cp & 0x3F)),
+                    _ => utf8[n] == (byte)(0xF0 | (cp >> 18)) && utf8[n + 1] == (byte)(0x80 | ((cp >> 12) & 0x3F)) && utf8[n + 2] == (byte)(0x80 | ((cp >> 6) & 0x3F)) && utf8[n + 3] == (byte)(0x80 | (cp & 0x3F)),
+                };
+                if (!same)
+                    return false;
+                n += length;
+            }
+            return n == utf8.Length;
         }
 
         /// <summary>Whether the string or property name, unescaped, is <paramref name="text"/>.</summary>

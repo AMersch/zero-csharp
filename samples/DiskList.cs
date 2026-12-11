@@ -59,12 +59,12 @@ public static class Program
         File.Delete(LongName);
         Disk.Command("rd:list.dir");
 
-        Check("a name with a comma", !File.WriteAllText(Long, "x"));
+        Check("a name with a comma", !File.TryWriteAllText(Long, "x"));
         Check("not there yet", !File.Exists(Short) && !File.Exists(LongName));
         Check("looking didn't make it", Found("", Short, -1, false) == 0);
 
-        Check("write", File.WriteAllText(Short, "hello"));
-        Check("write a long name", File.WriteAllBytes(LongName, new byte[300]));
+        Check("write", File.TryWriteAllText(Short, "hello"));
+        Check("write a long name", File.TryWriteAllBytes(LongName, new byte[300]));
         Check("it exists", File.Exists(Short) && File.Exists(LongName));
         Check("listed with its size", Found("", Short, 5, false) == 1);
         Check("a long name, listed", Found("", LongName, 300, false) == 1);

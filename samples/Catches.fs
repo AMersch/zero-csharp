@@ -118,6 +118,33 @@ let retry (attempts: Arena) limit =
 // docs:end
 check "retried" (retry (Arena.Create()) 5 = 5)
 
+// A list of count numbers: count * 4 bytes, and more while it grows.
+let collect count =
+    let numbers = ResizeArray<int>()
+    for i in 0 .. count - 1 do
+        numbers.Add i
+    numbers.Count
+
+// docs:budget
+// Past the arena's 4 KB, the request's next allocation throws an
+// OutOfMemoryException; the Reset frees what the request made.
+[<Safety "nothing made in the scope is used after the Reset">]
+let handle (request: Arena) =
+    let result =
+        Catch.result (fun () ->
+            use _ = request.AllocateObjectsHere()
+            collect 100_000)    // a list of 400 KB
+    request.Reset()
+    result
+// docs:end
+let request = Arena.Create(1024un, maxCapacity = 4096un)
+check "over budget" (match handle request with
+                     | Error (:? OutOfMemoryException) -> request.Used = 0un
+                     | _ -> false)
+[<Safety "nothing from the arena is used after this">]
+let destroyRequest () = request.Destroy()
+destroyRequest ()
+
 // docs:state
 // What the code changed before it threw stays changed: here, a ref cell's
 // value, as C#'s state passed by ref.
@@ -129,6 +156,42 @@ let changed: Result<unit, exn> =
 // calls.Value is 1: it stays as it was
 // docs:end
 check "state kept" (calls.Value = 1 && Result.isError changed)
+
+// abs throws for MinValue, which has no positive twin, as FSharp.Core does.
+let mutable minValue = Int32.MinValue
+let mutable minValue64 = Int64.MinValue
+let mutable minValue16 = Int16.MinValue
+let mutable minValue8 = SByte.MinValue
+let overflows f = match Catch.result f with
+                  | Error (:? OverflowException) -> true
+                  | _ -> false
+check "abs of Int32.MinValue throws" (overflows (fun () -> abs minValue |> ignore))
+check "and of Int64, Int16 and SByte MinValue" (overflows (fun () -> abs minValue64 |> ignore)
+                                                && overflows (fun () -> abs minValue16 |> ignore)
+                                                && overflows (fun () -> abs minValue8 |> ignore))
+check "while MinValue + 1 gives MaxValue" (abs (minValue + 1) = Int32.MaxValue
+                                           && abs (minValue64 + 1L) = Int64.MaxValue
+                                           && abs (minValue16 + 1s) = Int16.MaxValue
+                                           && abs (minValue8 + 1y) = SByte.MaxValue)
+
+// list.[i], with FSharp.Core's errors: a negative index on a non-empty list
+// is "must be non-negative", anything past the end (even negative, on an
+// empty list) is out of range; the parameter is "n" in both, at the end of
+// the message as .NET puts it.
+let mutable items = [ 10; 20; 30 ]
+let mutable noItems: int list = []
+let indexError (l: int list) i =
+    match Catch.result (fun () -> l.[i] |> ignore) with
+    | Error (:? ArgumentException as e) when e.Message.EndsWith("(Parameter 'n')") ->
+        if e.Message.StartsWith("The input must be non-negative.") then "negative"
+        elif e.Message.StartsWith("The index was outside the range") then "range"
+        else e.Message
+    | Error e -> e.Message
+    | Ok () -> "none"
+check "list.[i] reads the item" (items.[0] = 10 && items.[2] = 30)
+check "list.[-1] is negative" (indexError items -1 = "negative")
+check "list.[3] is out of range" (indexError items 3 = "range")
+check "[].[-1] is out of range" (indexError noItems -1 = "range")
 
 File.Delete("catches.log") |> ignore
 printfn "%s" (if failures = 0 then "All checks passed." else sprintf "%d checks FAILED." failures)

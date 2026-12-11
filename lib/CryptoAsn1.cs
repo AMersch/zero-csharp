@@ -216,11 +216,17 @@ internal ref struct DerReader
             Fail();
             return 0;
         }
+        // Each byte's bits reversed, a nibble at a time from a table: LLVM
+        // turns a bit-by-bit loop into bitreverse, and clang 18 lowers that
+        // with bswap, which the 386 (DOS) doesn't have.
+        ReadOnlySpan<byte> reversed =
+            [0x0, 0x8, 0x4, 0xC, 0x2, 0xA, 0x6, 0xE, 0x1, 0x9, 0x5, 0xD, 0x3, 0xB, 0x7, 0xF];
         int flags = 0;
         for (int i = 1; i < value.Length && i <= 3; i++)
-            for (int bit = 0; bit < 8; bit++)
-                if ((value[i] & (0x80 >> bit)) != 0)
-                    flags |= 1 << (8 * (i - 1) + bit);
+        {
+            int b = value[i];
+            flags |= (reversed[b & 15] << 4 | reversed[b >> 4]) << (8 * (i - 1));
+        }
         return flags;
     }
 
@@ -254,7 +260,11 @@ internal ref struct DerReader
     {
         if (encoded.IsEmpty || (encoded[encoded.Length - 1] & 0x80) != 0)
             return null;
-        Span<char> text = stackalloc char[encoded.Length * 4 + 8];
+        // At most 4 characters for each byte ("127."), plus the first arc's
+        // split. The OID comes from the peer, so only a short one goes on the
+        // stack: a fiber's stack is 256 KB, a C64's 2 KB.
+        int most = encoded.Length * 4 + 8;
+        Span<char> text = most <= 264 ? stackalloc char[most] : new char[most];
         int at = 0;
         ulong value = 0;
         bool first = true;

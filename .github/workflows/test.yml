@@ -70,8 +70,10 @@ jobs:
           files = open(sys.argv[1]).read().splitlines()
           code = [f for f in files if not any(re.fullmatch(p, f) for p in ignored)]
           print("code=" + ("true" if code or not files else "false"), flush=True)
-          # The proofs read zerocore, the specs and the F# core they build.
-          proved = [r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"\.github/workflows/test\.yml"]
+          # The proofs read zerocore, the specs and the F# core they build,
+          # and the root Directory.Build.props both compile with.
+          proved = [r"zerocore/.*", r"scripts/prove/.*", r"fsharp/(core|shim)/.*", r"Directory\.Build\.props",
+                    r"\.github/workflows/test\.yml"]
           prove = [f for f in files if any(re.fullmatch(p, f) for p in proved)]
           print("prove=" + ("true" if prove or not files else "false"), flush=True)
           print(f"{len(code)} of {len(files)} changed files are read by the tests", file=sys.stderr)
